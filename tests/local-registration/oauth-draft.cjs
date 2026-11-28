@@ -63,6 +63,12 @@ async function check(browser, name, delimiter, idea) {
     await expect(page).toHaveURL(app + destination, { timeout: 90000 });
     await expect(page.locator('textarea[name=prompt]')).toHaveValue(idea, { timeout: 90000 });
 
+    if (name === '8000-unit Unicode fragment') {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.locator('textarea[name=prompt]')).toHaveValue(idea, { timeout: 10000 });
+      assert.deepEqual(projectSubmissions, []);
+    }
+
     if (idea.length > 8000) {
       await expect(page.locator('textarea[name=prompt]')).toHaveAttribute('aria-invalid', 'true');
     }
@@ -76,6 +82,43 @@ async function check(browser, name, delimiter, idea) {
     assert.equal((await (await context.request.get(app + '/api/auth/user')).json()).email, 'google@local.test');
     assert.deepEqual(projectSubmissions, []);
     console.log(name + ': exact draft restored, short cookie, provider round trip, zero project submissions');
+
+    if (name === '8000-unit Unicode fragment') {
+      const textarea = page.locator('textarea[name=prompt]');
+      const revised = idea.slice(0, -4) + 'café';
+      await textarea.fill(revised);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(textarea).toHaveValue(revised);
+      assert.equal(page.url(), app + destination);
+      assert.deepEqual(projectSubmissions, []);
+
+      await page.goto(app + '/projects/new', { waitUntil: 'domcontentloaded' });
+      await expect(textarea).toHaveValue('');
+      await page.goto(app + destination, { waitUntil: 'domcontentloaded' });
+      await expect(textarea).toHaveValue(revised);
+      assert.deepEqual(projectSubmissions, []);
+
+      await page.locator('form.vc-new-project-form button[type=submit]').click();
+      await expect(page).toHaveURL(/\/(?:@[^/]+\/[^/?#]+|projects\/[^/]+\/ide)(?:[?#]|$)/, { timeout: 90000 });
+      assert.equal(projectSubmissions.length, 1);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('registrationReviewDraft')), null);
+      console.log('Edited draft survives reload, plain composer ignores it, explicit creation clears it');
+    }
+
+    if (name === 'short query') {
+      await page.evaluate(() => {
+        sessionStorage.setItem('pendingAppDescription', 'Build a local example');
+        sessionStorage.setItem('pendingAppDescriptionAt', String(Date.now()));
+        sessionStorage.setItem('composerBuildIntent', '1');
+      });
+      await page.goto(app + '/projects/new', { waitUntil: 'domcontentloaded' });
+      await expect.poll(() => projectSubmissions.length, { timeout: 90000 }).toBe(1);
+      await expect(page).toHaveURL(/\/(?:@[^/]+\/[^/?#]+|projects\/[^/]+\/ide)(?:[?#]|$)/, { timeout: 90000 });
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('composerBuildIntent')), null);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('registrationReviewDraft')), idea);
+      assert.equal(projectSubmissions.length, 1);
+      console.log('Unmarked Build Now submitted once, preserving the separate registration draft');
+    }
   } finally {
     await context.close();
   }

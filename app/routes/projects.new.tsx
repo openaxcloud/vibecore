@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MetaFunction } from 'react-router';
+import type { ClientActionFunctionArgs, MetaFunction } from 'react-router';
 import { Form, Link, useActionData, useLoaderData, useNavigation, useRouteError, useSubmit } from 'react-router';
 import { AppShell, TemplateGallery } from '~/components/dashboard/SaaSLayout';
 import { readPersistedModelId } from '~/components/marketing/ecode-exact/resolve-preferred-model';
@@ -734,6 +734,29 @@ export async function action({ request, context }: EnterpriseActionArgs) {
   return redirect(ideUrl);
 }
 
+export async function clientAction({ request, serverAction }: ClientActionFunctionArgs) {
+  if (new URL(request.url).searchParams.get('draft') !== 'registration') {
+    return serverAction<typeof action>();
+  }
+
+  try {
+    return await serverAction<typeof action>();
+  } catch (result) {
+    // React Router throws the server redirect. A login redirect or a failed create keeps the draft.
+    const location = result instanceof Response ? result.headers.get('Location') : null;
+
+    if (location && /^\/(?:@[^/?#]+\/[^/?#]+|projects\/[^/?#]+\/ide)(?:[?#]|$)/.test(location)) {
+      try {
+        sessionStorage.removeItem(REGISTRATION_DRAFT_KEY);
+      } catch {
+        // Storage failure must not interrupt the successful navigation.
+      }
+    }
+
+    throw result;
+  }
+}
+
 export default function NewProjectPage() {
   const { i18n } = useTranslation();
   const language = resolveProjectUserAreaLanguage(i18n.resolvedLanguage ?? i18n.language);
@@ -748,6 +771,18 @@ export default function NewProjectPage() {
   const [prompt, setPrompt] = useState(
     initialModelsPayload.initialPrompt || initialModelsPayload.ideeRelayee?.idea || '',
   );
+
+  function editPrompt(value: string) {
+    setPrompt(value);
+
+    if (initialModelsPayload.registrationDraft) {
+      try {
+        sessionStorage.setItem(REGISTRATION_DRAFT_KEY, value);
+      } catch {
+        // Keep the visible text editable when tab storage is unavailable.
+      }
+    }
+  }
 
   const [selectedCategory, setSelectedCategory] = useState<ArtifactCategoryId>(artifactCategoryDefinitions[0].id);
   const [promptSeed, setPromptSeed] = useState(0);
@@ -785,7 +820,6 @@ export default function NewProjectPage() {
 
           if (draft !== null) {
             setPrompt(draft);
-            sessionStorage.removeItem(REGISTRATION_DRAFT_KEY);
           }
         } catch {
           // Storage may be unavailable after returning to the application.
@@ -1169,7 +1203,7 @@ export default function NewProjectPage() {
             <textarea
               name="prompt"
               value={prompt}
-              onChange={(event) => setPrompt(event.currentTarget.value)}
+              onChange={(event) => editPrompt(event.currentTarget.value)}
               onKeyDown={(event) => {
                 /*
                  * Power-user shortcut: Cmd-Enter on macOS / Ctrl-Enter elsewhere
@@ -1394,7 +1428,7 @@ export default function NewProjectPage() {
                   <button
                     key={example}
                     type="button"
-                    onClick={() => setPrompt(example)}
+                    onClick={() => editPrompt(example)}
                     className="vc-new-project-example"
                   >
                     {example}
