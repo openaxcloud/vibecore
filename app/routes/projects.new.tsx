@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MetaFunction } from 'react-router';
+import type { ClientActionFunctionArgs, MetaFunction } from 'react-router';
 import { Form, Link, useActionData, useLoaderData, useNavigation, useRouteError, useSubmit } from 'react-router';
 import { AppShell, TemplateGallery } from '~/components/dashboard/SaaSLayout';
 import { readPersistedModelId } from '~/components/marketing/ecode-exact/resolve-preferred-model';
@@ -64,7 +64,7 @@ import { effacerLeJetonDuRelais, lireLeJetonDuRelais } from '~/lib/relais-idee.s
 import { providersStore } from '~/lib/stores/settings';
 import type { ProviderInfo } from '~/types/model';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_LIST } from '~/utils/constants';
-import { lireIdeeRelayee, oublierLeRelais } from '~/utils/idee-relayee';
+import { lireIdeeRelayee, oublierLeRelais, REGISTRATION_DRAFT_KEY } from '~/utils/idee-relayee';
 import { clearModelHandoff, readModelHandoff, resolveHandoffModelSelection } from '~/utils/model-handoff';
 import { projectIdePath } from '~/utils/project-url';
 import { categorizeProjectsNewError, type ProjectsNewErrorDescriptor } from '~/utils/projects-new-error';
@@ -433,7 +433,7 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
    * who typed an idea on the landing page doesn't have to retype it.
    */
   const requestedPrompt = new URL(request.url).searchParams.get('prompt') ?? '';
-  const initialPrompt = requestedPrompt.trim().slice(0, PROMPT_MAX_CHARS);
+  const initialPrompt = requestedPrompt.trim();
 
   const serverEnv = context.cloudflare?.env as unknown as Record<string, string> | undefined;
   const llmManager = LLMManager.getInstance(serverEnv);
@@ -496,7 +496,9 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
     }
   }
 
-  return json<ModelsPayload & { initialPrompt: string; ideeRelayee: IdeeRelayeeParLeServeur | null }>(
+  return json<
+    ModelsPayload & { initialPrompt: string; registrationDraft: boolean; ideeRelayee: IdeeRelayeeParLeServeur | null }
+  >(
     {
       modelList: visibleModelList,
       providers: visibleProviders,
@@ -511,6 +513,7 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
         language,
       ),
       initialPrompt,
+      registrationDraft: new URL(request.url).searchParams.get('draft') === 'registration',
       ideeRelayee,
     },
     { headers: entetes },
@@ -731,6 +734,29 @@ export async function action({ request, context }: EnterpriseActionArgs) {
   return redirect(ideUrl);
 }
 
+export async function clientAction({ request, serverAction }: ClientActionFunctionArgs) {
+  if (new URL(request.url).searchParams.get('draft') !== 'registration') {
+    return serverAction<typeof action>();
+  }
+
+  try {
+    return await serverAction<typeof action>();
+  } catch (result) {
+    // React Router throws the server redirect. A login redirect or a failed create keeps the draft.
+    const location = result instanceof Response ? result.headers.get('Location') : null;
+
+    if (location && /^\/(?:@[^/?#]+\/[^/?#]+|projects\/[^/?#]+\/ide)(?:[?#]|$)/.test(location)) {
+      try {
+        sessionStorage.removeItem(REGISTRATION_DRAFT_KEY);
+      } catch {
+        // Storage failure must not interrupt the successful navigation.
+      }
+    }
+
+    throw result;
+  }
+}
+
 export default function NewProjectPage() {
   const { i18n } = useTranslation();
   const language = resolveProjectUserAreaLanguage(i18n.resolvedLanguage ?? i18n.language);
@@ -745,6 +771,18 @@ export default function NewProjectPage() {
   const [prompt, setPrompt] = useState(
     initialModelsPayload.initialPrompt || initialModelsPayload.ideeRelayee?.idea || '',
   );
+
+  function editPrompt(value: string) {
+    setPrompt(value);
+
+    if (initialModelsPayload.registrationDraft) {
+      try {
+        sessionStorage.setItem(REGISTRATION_DRAFT_KEY, value);
+      } catch {
+        // Keep the visible text editable when tab storage is unavailable.
+      }
+    }
+  }
 
   const [selectedCategory, setSelectedCategory] = useState<ArtifactCategoryId>(artifactCategoryDefinitions[0].id);
   const [promptSeed, setPromptSeed] = useState(0);
@@ -773,6 +811,24 @@ export default function NewProjectPage() {
    * to this form doesn't re-fire an infinite create loop.
    */
   useEffect(() => {
+    if (initialModelsPayload.registrationDraft) {
+      if (!composerAutoSubmittedRef.current) {
+        composerAutoSubmittedRef.current = true;
+
+        try {
+          const draft = sessionStorage.getItem(REGISTRATION_DRAFT_KEY);
+
+          if (draft !== null) {
+            setPrompt(draft);
+          }
+        } catch {
+          // Storage may be unavailable after returning to the application.
+        }
+      }
+
+      return;
+    }
+
     if (composerAutoSubmittedRef.current || initialModelsPayload.initialPrompt || initialModelsPayload.ideeRelayee) {
       return;
     }
@@ -852,7 +908,12 @@ export default function NewProjectPage() {
     }
 
     submit(submitBody, { method: 'post' });
-  }, [initialModelsPayload.initialPrompt, initialModelsPayload.modelList, submit]);
+  }, [
+    initialModelsPayload.registrationDraft,
+    initialModelsPayload.initialPrompt,
+    initialModelsPayload.modelList,
+    submit,
+  ]);
 
   /*
    * Seed the provider/model dropdowns from the landing hand-off (or a returning
@@ -1142,7 +1203,7 @@ export default function NewProjectPage() {
             <textarea
               name="prompt"
               value={prompt}
-              onChange={(event) => setPrompt(event.currentTarget.value)}
+              onChange={(event) => editPrompt(event.currentTarget.value)}
               onKeyDown={(event) => {
                 /*
                  * Power-user shortcut: Cmd-Enter on macOS / Ctrl-Enter elsewhere
@@ -1367,7 +1428,7 @@ export default function NewProjectPage() {
                   <button
                     key={example}
                     type="button"
-                    onClick={() => setPrompt(example)}
+                    onClick={() => editPrompt(example)}
                     className="vc-new-project-example"
                   >
                     {example}
