@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { aiModelCatalog } from '@vibecore/billing';
 import { seedProviderRegistry } from '../app.js';
 import { TestApiStore } from './test-api-store.js';
@@ -33,6 +33,32 @@ describe('seedProviderRegistry', () => {
     expect(mini?.enabledPlans).not.toContain('free');
   });
 
+  it('seeds each missing model once when two API instances start together', async () => {
+    const store = new TestApiStore();
+    const write = vi.spyOn(store, 'upsertModelConfig');
+
+    await Promise.all([seedProviderRegistry(store), seedProviderRegistry(store)]);
+
+    expect(write).toHaveBeenCalledTimes(aiModelCatalog.length);
+    const models = await store.listModelConfigs();
+    expect(models.map((model) => [model.provider, model.modelId]).sort()).toEqual(
+      aiModelCatalog.map((model) => [model.provider, model.id]).sort(),
+    );
+  });
+
+  it('reports unrelated storage failures during startup', async () => {
+    const store = new TestApiStore();
+    const failure = new Error('fixture storage failure');
+    vi.spyOn(store, 'listModelConfigs').mockRejectedValueOnce(failure);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await seedProviderRegistry(store);
+      expect(log).toHaveBeenCalledWith('seedProviderRegistry failed (non-fatal)', failure);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('is idempotent and does not clobber an admin edit', async () => {
     const store = new TestApiStore();
     await seedProviderRegistry(store);
@@ -50,8 +76,8 @@ describe('seedProviderRegistry', () => {
       contextWindow: first.contextWindow,
     });
 
-    // Re-seed (next boot).
-    await seedProviderRegistry(store);
+    // Two replicas restart after the edit.
+    await Promise.all([seedProviderRegistry(store), seedProviderRegistry(store)]);
 
     const after = (await store.listModelConfigs()).find((m) => m.modelId === first.modelId);
     expect(after?.enabled).toBe(false); // admin's disable survived

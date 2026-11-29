@@ -9468,7 +9468,7 @@ export async function seedProviderRegistry(store: ApiStore) {
 
     for (const provider of providers) {
       if (!haveProvider.has(provider)) {
-        await store.upsertProviderConfig({
+        await store.insertDefaultProvider({
           provider,
           displayName: PROVIDER_DISPLAY_NAMES[provider] ?? provider,
           enabled: true,
@@ -9483,7 +9483,7 @@ export async function seedProviderRegistry(store: ApiStore) {
      */
     for (const name of KNOWN_LLM_PROVIDERS) {
       if (!haveProvider.has(name)) {
-        await store.upsertProviderConfig({ provider: name, displayName: name, enabled: true });
+        await store.insertDefaultProvider({ provider: name, displayName: name, enabled: true });
       }
     }
 
@@ -9493,7 +9493,7 @@ export async function seedProviderRegistry(store: ApiStore) {
       }
 
       const enabledPlans = [...new Set(model.plans.map(aiPlanToCreditPlan))];
-      await store.upsertModelConfig({
+      await store.insertDefaultModel({
         provider: model.provider,
         modelId: model.id,
         displayName: model.displayName,

@@ -2913,6 +2913,8 @@ export interface ApiStore {
     stripePriceMonthlyId?: string | null;
     stripePriceAnnualId?: string | null;
   }): Promise<void>;
+  insertDefaultProvider(input: Pick<ProviderConfigRecord, 'provider' | 'displayName' | 'enabled'>): Promise<void>;
+  insertDefaultModel(input: Parameters<ApiStore['upsertModelConfig']>[0]): Promise<void>;
   listModelConfigs(options?: { enabledOnly?: boolean }): Promise<ModelConfigRecord[]>;
   // Admin-wide listings for the supervision console.
   listAdminCreditWallets(): Promise<CreditWalletRecord[]>;
