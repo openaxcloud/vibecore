@@ -62,6 +62,7 @@ export const chatResidualsEn = {
   'chatResiduals.reconnection.success': '{provider} reconnected as {account}.',
   'chatResiduals.reconnection.title': 'Reconnect {provider}',
   'chatResiduals.reconnection.action': 'Reconnect {provider}',
+  'chatResiduals.reconnection.starting': 'Starting reconnection…',
   'chatResiduals.reconnection.waiting': 'Waiting for authorization…',
   'chatResiduals.reconnection.startFailed': 'The reconnection could not be started. Try again.',
   'chatResiduals.reconnection.authorizationFailed':
@@ -166,6 +167,7 @@ export const chatResidualsFr: ChatResidualsCopy = {
   'chatResiduals.reconnection.success': '{provider} a été reconnecté avec le compte {account}.',
   'chatResiduals.reconnection.title': 'Reconnecter {provider}',
   'chatResiduals.reconnection.action': 'Reconnecter {provider}',
+  'chatResiduals.reconnection.starting': 'Démarrage de la reconnexion…',
   'chatResiduals.reconnection.waiting': 'En attente de l’autorisation…',
   'chatResiduals.reconnection.startFailed': 'Impossible de démarrer la reconnexion. Réessayez.',
   'chatResiduals.reconnection.authorizationFailed':
