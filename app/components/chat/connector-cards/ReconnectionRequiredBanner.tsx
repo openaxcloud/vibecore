@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '~/components/ui/Button';
 import type { ReconnectionRequiredMessage, ReconnectionRequiredReason } from '~/lib/chat/connector-messages';
@@ -48,7 +48,14 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
   const { state, launch } = useConnectorPopup();
   const [requestState, setRequestState] = useState<'idle' | 'starting' | 'failed'>('idle');
 
+  const requestPending = useRef(false);
+
   const startReconnect = useCallback(async () => {
+    if (requestPending.current) {
+      return;
+    }
+
+    requestPending.current = true;
     setRequestState('starting');
 
     try {
@@ -85,6 +92,8 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
        * inline so the builder gets feedback, mirroring ConnectionRequestCard.
        */
       setRequestState('failed');
+    } finally {
+      requestPending.current = false;
     }
   }, [launch, payload.provider, projectId]);
 
@@ -117,6 +126,9 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
           <p className="mt-1 break-words text-xs text-bolt-elements-textSecondary">
             {reasonLabel(payload.reason, language)}
           </p>
+          <span role="status" className="sr-only">
+            {requestState === 'starting' ? copy['chatResiduals.reconnection.starting'] : ''}
+          </span>
           <Button
             type="button"
             onClick={startReconnect}

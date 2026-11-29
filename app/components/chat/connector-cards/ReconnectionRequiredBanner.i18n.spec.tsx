@@ -78,7 +78,9 @@ describe('<ReconnectionRequiredBanner /> i18n', () => {
 
   it('shows pending feedback, prevents a second click and keeps a retryable failure in the active language', async () => {
     const i18n = createTestI18n();
+
     let finish!: (response: Response) => void;
+
     const request = vi.fn(
       () =>
         new Promise<Response>((resolve) => {
@@ -86,13 +88,21 @@ describe('<ReconnectionRequiredBanner /> i18n', () => {
         }),
     );
     vi.stubGlobal('fetch', request);
+
     try {
       render(
         <I18nextProvider i18n={i18n}>
           <ReconnectionRequiredBanner payload={payload} />
         </I18nextProvider>,
       );
-      fireEvent.click(screen.getByRole('button', { name: 'Reconnecter GitHub' }));
+
+      const action = screen.getByRole('button', { name: 'Reconnecter GitHub' });
+      act(() => {
+        action.click();
+        action.click();
+      });
+      expect(screen.getByRole('status').textContent).toBe('Démarrage de la reconnexion…');
+
       const pending = screen.getByRole('button', { name: 'Démarrage de la reconnexion…' }) as HTMLButtonElement;
       expect(pending.disabled).toBe(true);
       fireEvent.click(pending);
