@@ -312,6 +312,15 @@ test('cancel and rollback require confirmation; Escape and Cancel send nothing',
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(dialog).toHaveCount(0);
   expect(sent).toHaveLength(1);
+  await rollback.click();
+
+  for (const name of ['Cancel', 'Roll back']) {
+    const button = dialog.getByRole('button', { name, exact: true });
+    await expect.poll(() => button.evaluate((element) => element.offsetHeight)).toBeGreaterThanOrEqual(44);
+  }
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toHaveLength(1);
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Responsive layout commits after the viewport changes; do not reopen the outgoing mobile dialog.
