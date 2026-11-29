@@ -131,6 +131,7 @@ runs:
   - name: Install Playwright browsers
     shell: bash
     env:
+      BROWSER_APT_SOURCES: ${{ steps.browser_apt.outputs.sources }}
       PLAYWRIGHT_BROWSERS: ${{ inputs.navigateurs }}
     run: |
       echo "cache des navigateurs : succes=${{ steps.cache_navigateurs.outputs.cache-hit == 'true' }} cle=${{ steps.cache_navigateurs.outputs.cache-primary-key }}"
@@ -166,6 +167,7 @@ runs:
         echo "::warning::apt en échec (tentative $attempt/3) — purge de l'index puis reprise."
         if [ "$attempt" = "3" ]; then exit 1; fi
         sudo rm -rf /var/lib/apt/lists/*
+        bash .github/scripts/retry-browser-noble-apt.sh "$attempt"
         # The next Playwright attempt performs its own apt-get update.
         sleep 10
       done

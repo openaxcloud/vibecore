@@ -199,3 +199,15 @@ it.each(['running', 'starting'] as const)(
     expect(workbenchStore.refreshRuntimePorts).not.toHaveBeenCalled();
   },
 );
+
+it('shows a toolbar Run failure and clears the error when the runtime retries', async () => {
+  const view = render(<Preview autoStart={false} setSelectedElement={() => undefined} />);
+  await act(async () => {
+    workbenchStore.previewServerState.set({ status: 'error', error: 'Workspace startup failed' });
+  });
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('Workspace startup failed');
+  await act(async () => {
+    workbenchStore.previewServerState.set({ status: 'starting' });
+  });
+  expect(view.container.textContent).not.toContain('Workspace startup failed');
+});
