@@ -94,6 +94,8 @@ test('desktop Webview keeps commands visible beside Library and after resizing',
     await page.setViewportSize({ width, height: 900 });
     await expect(page.locator('.bolt-responsive-ide-desktop')).toBeVisible();
     await expect(toolbar).toBeVisible();
+    await expect(toolbar.locator('.bolt-preview-url-text')).toBeHidden();
+    await expect(toolbar.locator('.bolt-preview-addressbar input')).toBeVisible();
     await expect.poll(() => clippedControls(toolbar)).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`preview-toolbar-${width}.png`) });
   }

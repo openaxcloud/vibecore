@@ -13573,7 +13573,7 @@ body :where(.lucide, svg[data-lucide]) {
 }
 
 /* Hors téléphone, l'URL est le champ lui-même : le bouton de lecture n'existe pas. */
-.bolt-preview-url-text {
+.bolt-project-webview-toolbar .bolt-preview-addressbar .bolt-preview-url-text {
   display: none;
 }
 
