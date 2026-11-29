@@ -194,6 +194,7 @@ it.each([
       expect(readFileSync(paths.config, 'utf8')).not.toContain('Acquire::');
     }
 
+    expect(aptSettings).toContain('APT::Update::Error-Mode "any";');
     const during = update();
     expect(during.status).toBe(200);
     expect([...new Set([...during.uris.matchAll(/'https:\/\/([^/]+)/g)].map((m) => m[1]))].sort()).toEqual([
@@ -213,6 +214,26 @@ it.each([
         /^deb \[arch=amd64 signed-by=\/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg\] https:\/\/[^ ]+ noble(?:-updates|-security)? main universe$/,
       );
     }
+    const retryScript = '.github/scripts/retry-browser-noble-apt.sh';
+    expect(steps[prepare + 1].run).toContain('bash ' + retryScript + ' "$attempt"');
+    const retry = (attempt: number) =>
+      shell('export -f sudo; bash ' + retryScript + ' ' + attempt, { BROWSER_APT_SOURCES: paths.sources });
+    retry(1);
+    const mirror = readFileSync(paths.sources, 'utf8');
+    expect(mirror).toBe(
+      sources
+        .join('\n')
+        .replaceAll(
+          /https:\/\/(archive|security)\.ubuntu\.com\/ubuntu /g,
+          'https://mirror.math.princeton.edu/pub/ubuntu ',
+        ) + '\n',
+    );
+    const mirrorUris = update().uris;
+    for (const suite of ['noble', 'noble-updates', 'noble-security']) {
+      expect(mirrorUris).toContain('https://mirror.math.princeton.edu/pub/ubuntu/dists/' + suite + '/InRelease');
+    }
+    retry(2);
+    expect(update().uris).toBe(during.uris);
     shell(cleanup.run, { BROWSER_APT_CONFIG: paths.config, BROWSER_APT_SOURCES: paths.sources });
     expect(update().status).toBe(403);
   } finally {
