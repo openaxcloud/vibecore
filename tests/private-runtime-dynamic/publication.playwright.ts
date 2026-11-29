@@ -128,21 +128,35 @@ test('publish the saved server rule and compute anonymously', async ({ page }) =
     .filter({ has: page.locator('.bolt-project-editor-toolbar-file').filter({ hasText: /^\/?rule\.json$/ }) });
   const editor = pane.locator('[data-editor-kind="monaco"] .view-lines:visible');
   await expect(editor).toContainText(a.version);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: web });
+  await page.evaluate((text) => navigator.clipboard.writeText(text), JSON.stringify(b));
   await editor.click();
   await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.insertText(JSON.stringify(b));
+  await page.keyboard.press('ControlOrMeta+v');
   await expect(editor).toContainText(b.version);
+  const savedBytes = JSON.stringify(b);
+  const writeUrl = api + '/api/runtime/workspaces/' + workspace + '/files/write';
+  let lastWrite: { pathMatch: boolean; contentMatch: boolean; nonStream: boolean; status: number } | undefined;
   const [ack] = await Promise.all([
-    page.waitForResponse((r) => {
-      if (r.request().method() !== 'PUT' || r.url() !== api + '/api/runtime/workspaces/' + workspace + '/files/write')
-        return false;
-      const body = r.request().postDataJSON();
-      return (
-        body.path === 'rule.json' &&
-        body.content === JSON.stringify(b) &&
-        r.request().headers()['x-vc-write-origin'] !== 'stream'
-      );
-    }),
+    page
+      .waitForResponse((r) => {
+        const request = r.request();
+        if (request.method() !== 'PUT' || r.url() !== writeUrl) return false;
+        const body = request.postDataJSON();
+        lastWrite = {
+          pathMatch: body.path === 'rule.json',
+          contentMatch: body.content === savedBytes,
+          nonStream: request.headers()['x-vc-write-origin'] !== 'stream',
+          status: r.status(),
+        };
+        return lastWrite.pathMatch && lastWrite.contentMatch && lastWrite.nonStream;
+      })
+      .catch((error) => {
+        if (error instanceof Error && error.name === 'TimeoutError') {
+          console.error('Save rule.json timed out', lastWrite ?? { matchingWriteResponse: false });
+        }
+        throw error;
+      }),
     pane.locator('.bolt-project-editor-save-button').click(),
   ]);
   expect(ack.status()).toBe(204);
