@@ -300,6 +300,7 @@ export default function SignupPage() {
     ? t(SIGNUP_FEEDBACK_KEYS[actionData.errorCode], actionData.errorParams)
     : undefined;
 
+  const emailError = actionData?.errorCode === 'AUTH_EMAIL_EXISTS' ? error : undefined;
   const confirmationError = actionData?.errorCode === 'AUTH_PASSWORD_MISMATCH' ? error : undefined;
   const confirmationRef = useRef<HTMLInputElement>(null);
 
@@ -307,6 +308,8 @@ export default function SignupPage() {
   useEffect(() => {
     if (actionData?.errorCode === 'AUTH_PASSWORD_MISMATCH') {
       confirmationRef.current?.focus();
+    } else if (actionData?.errorCode === 'AUTH_EMAIL_EXISTS') {
+      document.getElementById('signup-email')?.focus();
     }
   }, [actionData]);
 
@@ -415,16 +418,20 @@ export default function SignupPage() {
           icon={<UserIcon className="h-4 w-4" />}
         />
 
-        <AuthField
-          label={t('auth.common.workEmail')}
-          name="email"
-          type="email"
-          autoComplete="email"
-          required
-          defaultValue={actionData?.fields?.email ?? ''}
-          placeholder={t('auth.common.emailPlaceholder')}
-          icon={<Mail className="h-4 w-4" />}
-        />
+        <div>
+          <AuthField
+            label={t('auth.common.workEmail')}
+            name="email"
+            type="email"
+            autoComplete="email"
+            required
+            defaultValue={actionData?.fields?.email ?? ''}
+            placeholder={t('auth.common.emailPlaceholder')}
+            icon={<Mail className="h-4 w-4" />}
+            inputProps={{ id: 'signup-email', ...fieldErrorProps('signup-email', emailError) }}
+          />
+          <FieldError fieldId="signup-email" error={emailError} />
+        </div>
 
         <label className="block">
           <span className="vc-auth-label text-[13px] font-medium">{t('auth.common.password')}</span>

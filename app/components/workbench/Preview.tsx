@@ -3291,14 +3291,14 @@ export const Preview = memo(
               </>
             ) : (
               <>
-                {previewStoppedByUser || previewRunFailed || workspaceError ? (
+                {previewStoppedByUser || previewServerState.status === 'error' || previewRunFailed || workspaceError ? (
                   <PreviewNotRunningState
                     detail={
-                      previewStoppedByUser
-                        ? previewServerState.status === 'error'
-                          ? previewServerState.error
-                          : undefined
-                        : (previewStatus ?? (workspaceError ? t('idePanels.preview.workspaceFailed') : undefined))
+                      previewServerState.status === 'error'
+                        ? previewServerState.error
+                        : previewStoppedByUser
+                          ? undefined
+                          : (previewStatus ?? (workspaceError ? t('idePanels.preview.workspaceFailed') : undefined))
                     }
                     isRunning={previewServerState.status === 'stopping' || (!previewStoppedByUser && isStartingPreview)}
                     runLabel={
