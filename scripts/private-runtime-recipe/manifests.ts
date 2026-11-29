@@ -16,9 +16,11 @@ export function recipeManifests(
   sandboxScheduling = false,
   previewSecret?: string,
   dynamicPublication = false,
+  profile?: 'synthetic-transports',
 ) {
   assertRecipeClusterName(name);
 
+  const syntheticTransports = profile === 'synthetic-transports';
   const metadata = (resource: string) => ({ name: resource, namespace: name, labels: { 'recipe.vibecore/id': name } });
   const env = (values: Record<string, string>) => Object.entries(values).map(([key, value]) => ({ name: key, value }));
 
@@ -109,6 +111,20 @@ export function recipeManifests(
               },
               ...(options.storage ? { volumeMounts: [{ name: 'data', mountPath: options.mountPath }] } : {}),
             },
+            ...(syntheticTransports && resource === 'api'
+              ? [
+                  {
+                    name: 'synthetic-transports',
+                    image,
+                    imagePullPolicy: 'Never',
+                    command: ['node', 'scripts/private-runtime-recipe/synthetic-transports.mjs'],
+                    resources: { limits: { cpu: '100m', memory: '64Mi' } },
+                    readinessProbe: {
+                      exec: { command: ['curl', '-fsS', 'http://127.0.0.1:3189/health'] },
+                    },
+                  },
+                ]
+              : []),
           ],
           ...(options.storage
             ? { volumes: [{ name: 'data', persistentVolumeClaim: { claimName: options.storage } }] }
@@ -270,6 +286,7 @@ export function recipeManifests(
       probePath: '/health',
       environment: {
         ...common,
+        ...(syntheticTransports ? { EMAIL_HTTP_ENDPOINT: 'http://127.0.0.1:3189/mail' } : {}),
         API_HOST: '0.0.0.0',
         API_PORT: '3001',
         RATE_LIMIT_FORCE_SHARED: '1',
