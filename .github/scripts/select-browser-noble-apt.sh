@@ -9,7 +9,7 @@ config=$(sudo mktemp /etc/apt/apt.conf.d/zz-vibecore-browser-XXXXXXXX.conf)
 echo "sources=$sources" >> "$GITHUB_OUTPUT"
 echo "config=$config" >> "$GITHUB_OUTPUT"
 sudo install -m 0644 .github/scripts/browser-noble.list "$sources"
-printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\n' "$sources" | sudo tee "$config" >/dev/null
+printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\nAPT::Update::Error-Mode "any";\n' "$sources" | sudo tee "$config" >/dev/null
 # Retry an idle HTTPS transfer inside the existing install-deps watchdog.
 if [[ "${BROWSER_APT_RETRY_STALLS:-}" == 1 ]]; then
   printf '%s\n' 'Acquire::https::Timeout "30";' 'Acquire::Retries "1";' | sudo tee -a "$config" >/dev/null
