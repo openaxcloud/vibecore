@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { assertRecipeClusterName, assertRecipeKubeconfig, assertRecipeEvent } from './checks.js';
+import { assertRecipeClusterName, assertRecipeKubeconfig, assertRecipeEvent, useGeneratedJourney } from './checks.js';
 import { podEvidence, type EvidencePod } from './evidence.js';
 import { summarizeRuntimeLog } from '../qa/runtime-e2e-diagnostics.js';
 import { dependencyImages, recipeManifests } from './manifests.js';
@@ -11,6 +11,7 @@ import { dependencyImages, recipeManifests } from './manifests.js';
 // No target/namespace/credential inputs. Refuse reusable/self-hosted executors.
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 const browser = process.argv.includes('--browser');
+const generatedJourney = useGeneratedJourney(process.argv, process.env.GITHUB_EVENT_NAME);
 if (browser && process.env.GITHUB_EVENT_NAME === 'schedule') {
   assert.equal(
     process.env.GITHUB_WORKFLOW_REF,
@@ -168,7 +169,7 @@ async function cleanup() {
   await run('kind', ['delete', 'cluster', '--name', state.name, '--kubeconfig', state.kubeconfig], { stream: true });
 }
 
-async function forward(service: string, port: number) {
+async function forward(service: string, port: number, resource: 'service' | 'deployment' = 'service') {
   const child = spawn(
     'kubectl',
     [
@@ -180,7 +181,7 @@ async function forward(service: string, port: number) {
       state.name,
       'port-forward',
       '--address=127.0.0.1',
-      `service/${service}`,
+      `${resource}/${service}`,
       `${port}:${port}`,
     ],
     { env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'] },
@@ -362,7 +363,8 @@ async function main() {
       ...(Array.from({ length: 4 }, () => randomBytes(32).toString('hex')) as [string, string, string, string]),
       browser,
       browser ? randomBytes(32).toString('hex') : undefined,
-      browser && process.env.GITHUB_EVENT_NAME === 'schedule',
+      generatedJourney || (browser && process.env.GITHUB_EVENT_NAME === 'schedule'),
+      generatedJourney ? 'synthetic-transports' : undefined,
     );
     const late = resources.filter(
       (resource) =>
@@ -398,6 +400,7 @@ async function main() {
     }
     await forward('api', 3001);
     await forward('manager', 3010);
+    if (generatedJourney) await forward('api', 3189, 'deployment');
     if (browser) {
       await kubectl(['-n', name, 'rollout', 'status', 'deployment/preview-proxy', '--timeout=180s']);
       await forward('preview-proxy', 3020);
@@ -420,7 +423,15 @@ async function main() {
       timeout: 900_000,
       progressFile: join(evidence, 'validation-progress.txt'),
     });
-    if (browser) {
+    if (generatedJourney) {
+      stage = 'chromium-generated-project-journey';
+      process.env.PRIVATE_RECIPE_GENERATED = '1';
+      await run(
+        'pnpm',
+        ['exec', 'playwright', 'test', '--config=tests/private-runtime-generated/playwright.config.ts'],
+        { timeout: 390_000, stream: true },
+      );
+    } else if (browser) {
       stage = 'chromium-project-creation-and-execution';
       await run('bash', ['scripts/qa/runtime-e2e-browser.sh'], { timeout: 2_400_000, stream: true });
     }
@@ -434,9 +445,9 @@ async function main() {
           cluster: name,
           commit: process.env.GITHUB_SHA,
           scope: 'functional-local-only',
-          aiGeneration: 'not-tested',
+          aiGeneration: generatedJourney ? 'synthetic-provider' : 'not-tested',
           productionIsolation: 'not-tested',
-          publication: 'not-tested',
+          publication: generatedJourney ? 'anonymous-local-https' : 'not-tested',
         },
         null,
         2,

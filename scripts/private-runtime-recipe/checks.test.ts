@@ -9,6 +9,7 @@ import { verifyArchiveBytes } from './archive-checks.js';
 import {
   assertRecipeKubeconfig,
   assertRecipeEvent,
+  useGeneratedJourney,
   validationRef,
   privatePreviewUrl,
   verifyPrivatePreview,
@@ -28,6 +29,14 @@ function kubeconfig() {
     users: [{ name: context, user: { 'client-certificate-data': 'cert', 'client-key-data': 'key' } }],
   };
 }
+
+test('generated journey is opt-in and cannot replace the scheduled browser suite', () => {
+  assert.equal(useGeneratedJourney(['--browser'], 'schedule'), false);
+  assert.equal(useGeneratedJourney(['--browser'], 'workflow_dispatch'), false);
+  assert.throws(() => useGeneratedJourney(['--browser', '--generated-journey'], 'schedule'));
+  assert.throws(() => useGeneratedJourney(['--generated-journey'], 'workflow_dispatch'));
+  assert.equal(useGeneratedJourney(['--browser', '--generated-journey'], 'workflow_dispatch'), true);
+});
 
 test('only a single, generated loopback kind context with embedded TLS credentials is accepted', () => {
   assertRecipeKubeconfig(kubeconfig(), name);

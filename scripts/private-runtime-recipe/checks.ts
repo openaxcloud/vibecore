@@ -93,6 +93,12 @@ export function assertRecipeKubeconfig(value: unknown, cluster: string) {
 }
 
 export const validationRef = 'refs/heads/validation/private-runtime-20261113-7b970996';
+export function useGeneratedJourney(args: string[], event: string | undefined) {
+  if (!args.includes('--generated-journey')) return false;
+  assert.ok(args.includes('--browser') && event !== 'schedule', 'Generated journey requires a separate browser recipe');
+  return true;
+}
+
 export function assertRecipeEvent(event: string | undefined, ref: string | undefined) {
   assert.ok(
     event === 'workflow_dispatch' || (event === 'push' && ref === validationRef),
