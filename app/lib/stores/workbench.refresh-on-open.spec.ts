@@ -10,11 +10,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
 
-const { runtimeAdapterMock, distantMock } = vi.hoisted(() => {
+const { runtimeAdapterMock, distantMock, delayRead } = vi.hoisted(() => {
   const distantMock = new Map<string, string>();
 
   return {
     distantMock,
+    delayRead: vi.fn<() => Promise<void>>(),
     runtimeAdapterMock: {
       workdir: '/home/project',
       mode: 'test',
@@ -82,11 +83,12 @@ vi.mock('./files', async () => {
       }
       resetFileModifications = vi.fn();
       adoptRemoteContent = vi.fn(async (filePath: string, viewIsCurrent: () => boolean) => {
+        const distant = distantMock.get(filePath);
+        await delayRead();
+
         if (!viewIsCurrent()) {
           return 'hors-portee' as const;
         }
-
-        const distant = distantMock.get(filePath);
 
         if (distant === undefined) {
           return 'illisible' as const;
@@ -112,10 +114,13 @@ vi.mock('./editor', async () => {
   return {
     EditorStore: class {
       currentDocument = atom(undefined);
-      selectedFile = atom(undefined);
+      selectedFile = atom<string | undefined>(undefined);
       documents = map({});
-      setDocuments = vi.fn();
-      setSelectedFile = vi.fn();
+      setDocuments = (files: Record<string, { content: string }>) =>
+        this.documents.set(
+          Object.fromEntries(Object.entries(files).map(([path, file]) => [path, { value: file.content }])),
+        );
+      setSelectedFile = (filePath: string | undefined) => this.selectedFile.set(filePath);
       updateFile = vi.fn();
       updateScrollPosition = vi.fn();
     },
@@ -156,6 +161,41 @@ describe('WorkbenchStore.setSelectedFile — relire le runtime à l’ouverture'
 
     store.setSelectedFile(CHEMIN);
     await vi.waitFor(() => expect(store.files.get()[CHEMIN]).toMatchObject({ content: '# QA\nMARQUEUR-B' }));
+  });
+
+  it('actualise le fichier déjà ouvert après une sauvegarde dans un autre onglet', async () => {
+    const store = new WorkbenchStore();
+    store.files.set({ [CHEMIN]: { type: 'file', content: '', isBinary: false } });
+    store.setSelectedFile(CHEMIN);
+
+    distantMock.set(CHEMIN, 'nouveau contenu');
+    await store.refreshSelectedFile();
+
+    expect(store.selectedFile.get()).toBe(CHEMIN);
+    expect(store.files.get()[CHEMIN]).toMatchObject({ content: 'nouveau contenu' });
+  });
+
+  it('ignore une ancienne lecture même après la sauvegarde de la nouvelle frappe', async () => {
+    const store = new WorkbenchStore();
+    store.files.set({ [CHEMIN]: { type: 'file', content: 'initial', isBinary: false } });
+    store.setSelectedFile(CHEMIN);
+    store.setDocuments(store.files.get());
+    await store.refreshSelectedFile();
+
+    let release!: () => void;
+    delayRead.mockReturnValueOnce(new Promise<void>((resolve) => (release = resolve)));
+    distantMock.set(CHEMIN, 'ancienne réponse');
+
+    const read = store.refreshSelectedFile();
+
+    store.setDocumentContent(CHEMIN, 'ma frappe');
+    expect(store.unsavedFiles.get().has(CHEMIN)).toBe(true);
+    store.files.setKey(CHEMIN, { type: 'file', content: 'ma frappe', isBinary: false });
+    store.unsavedFiles.set(new Set());
+    release();
+    await read;
+
+    expect(store.files.get()[CHEMIN]).toMatchObject({ content: 'ma frappe' });
   });
 
   it('n’écrase JAMAIS une frappe non enregistrée', async () => {

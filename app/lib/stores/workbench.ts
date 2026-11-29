@@ -303,6 +303,7 @@ export class WorkbenchStore {
   #runtimeWriteDestination: string | undefined;
   #projectStorageBinding = 0;
   #snapshotFileViewEpoch = 0;
+  #selectedFileReadVersion = 0;
   #snapshotRefreshScope?: () => boolean;
   #pendingWorkspaceActions = new Set<{
     projectId: string;
@@ -2801,6 +2802,10 @@ export class WorkbenchStore {
       return;
     }
 
+    if (filePath === this.selectedFile.get()) {
+      this.#selectedFileReadVersion++;
+    }
+
     const originalContent = this.#filesStore.getFile(filePath)?.content;
     const saveKey = `${this.#projectStorageBinding}:${filePath}`;
 
@@ -2881,6 +2886,10 @@ export class WorkbenchStore {
     void this.#rafraichirDepuisLeRuntime(filePath);
   }
 
+  refreshSelectedFile() {
+    return this.#rafraichirDepuisLeRuntime(this.selectedFile.get());
+  }
+
   /**
    * À l'ouverture d'un fichier, on relit la version du runtime.
    *
@@ -2892,14 +2901,24 @@ export class WorkbenchStore {
    * laisse le tampon tel quel plutôt que d'inventer un contenu.
    */
   async #rafraichirDepuisLeRuntime(filePath: string | undefined) {
+    const readVersion = ++this.#selectedFileReadVersion;
+
     if (!filePath || this.unsavedFiles.get().has(filePath)) {
       return;
     }
 
     const viewEpoch = this.#snapshotFileViewEpoch;
+    const scopeIsCurrent = this.captureRuntimeScope();
 
     const issue = await this.#filesStore
-      .adoptRemoteContent(filePath, () => viewEpoch === this.#snapshotFileViewEpoch)
+      .adoptRemoteContent(
+        filePath,
+        () =>
+          readVersion === this.#selectedFileReadVersion &&
+          viewEpoch === this.#snapshotFileViewEpoch &&
+          scopeIsCurrent() &&
+          !this.unsavedFiles.get().has(filePath),
+      )
       .catch(() => 'illisible' as const);
 
     if (issue === 'adopte') {

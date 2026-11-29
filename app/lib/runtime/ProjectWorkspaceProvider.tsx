@@ -13,6 +13,7 @@ import {
 } from '~/lib/runtime/ecritures-en-attente';
 import { isTransientRuntimeError, withRuntimeRetry } from '~/lib/runtime/retry';
 import { fetchAnyPortServing } from '~/lib/runtime/serving-ports';
+import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { isWorkspaceQuotaError, workspaceQuotaPrompt } from '~/lib/runtime/workspace-quota';
 import { hasAdoptablePreviewPort, shouldReattachWarmWorkspace } from '~/lib/runtime/workspace-reattach';
 import { reseedProjectTree, ReseedPreflightError } from '~/lib/runtime/workspace-reseed';
@@ -83,6 +84,31 @@ export function ProjectWorkspaceProvider({
     () => adapter ?? createRuntimeAdapter(getRuntimeMode(), { projectId, workspaceId }),
     [adapter, projectId, workspaceId],
   );
+
+  useEffect(() => {
+    if (runtime.mode !== 'remote-kubernetes' || typeof BroadcastChannel === 'undefined') {
+      return undefined;
+    }
+
+    const channel = new BroadcastChannel(JSON.stringify(['vibecore.file-save', projectId, workspaceId]));
+
+    const unsubscribe = workspaceEvents.on('file:applied', ({ filePath, source }) => {
+      if (source === 'user') {
+        channel.postMessage(filePath);
+      }
+    });
+
+    channel.onmessage = ({ data }) => {
+      if (typeof data === 'string' && data === workbenchStore.selectedFile.get()) {
+        void workbenchStore.refreshSelectedFile();
+      }
+    };
+
+    return () => {
+      unsubscribe();
+      channel.close();
+    };
+  }, [projectId, workspaceId, runtime]);
 
   useEffect(() => {
     let cancelled = false;
