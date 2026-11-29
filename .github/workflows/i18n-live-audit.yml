@@ -125,6 +125,8 @@ jobs:
           fi
 
       - name: Install Playwright Chromium
+        env:
+          BROWSER_APT_SOURCES: ${{ steps.browser_apt.outputs.sources }}
         run: |
           # BUG-CI-008 — `--with-deps` lance un `apt-get update` : quand un
           # miroir amont réécrit son index PENDANT le run, apt rend « Hash Sum
@@ -143,7 +145,7 @@ jobs:
             echo "::warning::apt en échec (tentative $attempt/3) — purge de l'index puis reprise."
             if [ "$attempt" = "3" ]; then exit 1; fi
             sudo rm -rf /var/lib/apt/lists/*
-            sudo apt-get update || true
+            bash .github/scripts/retry-browser-noble-apt.sh "$attempt"
             sleep 10
           done
           pnpm exec playwright install chromium

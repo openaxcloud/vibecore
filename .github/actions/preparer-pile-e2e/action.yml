@@ -131,6 +131,7 @@ runs:
   - name: Install Playwright browsers
     shell: bash
     env:
+      BROWSER_APT_SOURCES: ${{ steps.browser_apt.outputs.sources }}
       PLAYWRIGHT_BROWSERS: ${{ inputs.navigateurs }}
     run: |
       echo "cache des navigateurs : succes=${{ steps.cache_navigateurs.outputs.cache-hit == 'true' }} cle=${{ steps.cache_navigateurs.outputs.cache-primary-key }}"
@@ -166,6 +167,7 @@ runs:
         echo "::warning::apt en échec (tentative $attempt/3) — purge de l'index puis reprise."
         if [ "$attempt" = "3" ]; then exit 1; fi
         sudo rm -rf /var/lib/apt/lists/*
+        bash .github/scripts/retry-browser-noble-apt.sh "$attempt"
         # The next Playwright attempt performs its own apt-get update.
         sleep 10
       done
@@ -220,19 +222,43 @@ runs:
   - name: Start local dependencies
     shell: bash
     run: |
-      trap 'docker compose --env-file .env -f docker-compose.dev.yml ps; docker compose --env-file .env -f docker-compose.dev.yml logs --tail=120 postgres redis mailpit' ERR
+      project="e2e-$(cat /proc/sys/kernel/random/uuid)"
+      echo "E2E_COMPOSE_PROJECT=$project" >> "$GITHUB_ENV"
+      compose() {
+        POSTGRES_PORT=127.0.0.1:0 REDIS_PORT=127.0.0.1:0 SMTP_PORT=127.0.0.1:0 MAILPIT_UI_PORT=127.0.0.1:0 \
+          docker compose -p "$project" --env-file .env -f docker-compose.dev.yml "$@"
+      }
+      trap 'compose ps; compose logs --tail=120 postgres redis mailpit' ERR
       touch .env
       # BUG-CI-008, règle 7 — la seconde tentative n'existait que dans
       # i18n-live-audit.yml : les trois fichiers portaient trois niveaux de
       # robustesse différents pour la MÊME pile. `down -v` uniquement dans
       # la branche d'échec, pour repartir d'un volume propre.
-      if ! docker compose --env-file .env -f docker-compose.dev.yml up -d --wait --wait-timeout 180 postgres redis mailpit; then
+      if ! compose up -d --wait --wait-timeout 180 postgres redis mailpit; then
         echo '::warning::Les dépendances ne sont pas devenues saines ; on repart proprement pour une seconde et dernière tentative.'
-        docker compose --env-file .env -f docker-compose.dev.yml logs --tail=80 postgres redis mailpit || true
-        docker compose --env-file .env -f docker-compose.dev.yml down -v || true
-        docker compose --env-file .env -f docker-compose.dev.yml up -d --wait --wait-timeout 180 postgres redis mailpit
+        compose logs --tail=80 postgres redis mailpit || true
+        compose down -v || true
+        compose up -d --wait --wait-timeout 180 postgres redis mailpit
       fi
-      npx wait-on --timeout 180000 --interval 1000 tcp:127.0.0.1:55432 tcp:127.0.0.1:56379 tcp:127.0.0.1:8025
+      port() {
+        local binding
+        binding=$(compose port "$1" "$2") || return 1
+        [[ $binding =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] && (( BASH_REMATCH[1] <= 65535 )) || return 1
+        echo "${BASH_REMATCH[1]}"
+      }
+      pg=$(port postgres 5432)
+      redis=$(port redis 6379)
+      smtp=$(port mailpit 1025)
+      ui=$(port mailpit 8025)
+      npx wait-on --timeout 180000 --interval 1000 "tcp:127.0.0.1:$pg" "tcp:127.0.0.1:$redis" "tcp:127.0.0.1:$smtp" "tcp:127.0.0.1:$ui"
+      {
+        echo "DATABASE_URL=postgresql://vibecore:vibecore@127.0.0.1:$pg/vibecore"
+        echo "REDIS_URL=redis://127.0.0.1:$redis"
+        echo "POSTGRES_PORT=$pg"
+        echo "REDIS_PORT=$redis"
+        echo "SMTP_PORT=$smtp"
+        echo "MAILPIT_UI_PORT=$ui"
+      } >> "$GITHUB_ENV"
 
   - name: Prepare database
     shell: bash
