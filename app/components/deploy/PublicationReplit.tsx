@@ -212,6 +212,20 @@ export const PublicationReplit = memo(
       [dernier, echecs, journal, onReparerAvecAgent],
     );
 
+    const resumeDePublication = (deploiement: Deploiement) => {
+      if (deploiement.status === 'READY' || deploiement.status === 'FAILED') {
+        return texte(copy[deploiement.status === 'READY' ? 'publication.publishedAgo' : 'publication.failedAgo'], {
+          ago: ilYA(deploiement.completedAt ?? deploiement.updatedAt ?? deploiement.createdAt),
+        });
+      }
+
+      if (deploiement.status === 'CANCELED') {
+        return copy['publication.state.annule'];
+      }
+
+      return copy[`publication.status.${etatDePastille(deploiement)}`];
+    };
+
     const copier = useCallback(async (adresse: string) => {
       try {
         await navigator.clipboard.writeText(adresse);
@@ -523,18 +537,10 @@ export const PublicationReplit = memo(
                 </span>
               }
             >
-              {dernier ? (
-                <p className="bolt-publication-quand">
-                  {texte(
-                    dernier.status === 'FAILED' ? copy['publication.failedAgo'] : copy['publication.publishedAgo'],
-                    {
-                      ago: ilYA(dernier.completedAt ?? dernier.updatedAt ?? dernier.createdAt),
-                    },
-                  )}
-                </p>
-              ) : (
-                <p className="bolt-publication-quand">{copy['publication.noHistory']}</p>
-              )}
+              {dernier?.status === 'FAILED' || dernier?.status === 'READY' ? (
+                <p className="bolt-publication-quand">{resumeDePublication(dernier)}</p>
+              ) : null}
+              {!dernier && <p className="bolt-publication-quand">{copy['publication.noHistory']}</p>}
             </Carte>
 
             <Carte
@@ -600,14 +606,7 @@ export const PublicationReplit = memo(
                   {deployments.slice(0, 10).map((deploiement, index) => (
                     <li key={deploiement.id ?? index}>
                       <code>{revisionCourte(deploiement) ?? deploiement.id?.slice(0, 9) ?? '—'}</code>
-                      <span>
-                        {texte(
-                          deploiement.status === 'FAILED'
-                            ? copy['publication.failedAgo']
-                            : copy['publication.publishedAgo'],
-                          { ago: ilYA(deploiement.completedAt ?? deploiement.updatedAt ?? deploiement.createdAt) },
-                        )}
-                      </span>
+                      <span>{resumeDePublication(deploiement)}</span>
                     </li>
                   ))}
                 </ul>

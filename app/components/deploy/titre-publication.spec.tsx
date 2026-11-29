@@ -54,6 +54,13 @@ describe('titre du panneau Publication', () => {
     expect(titre()).toBe(attendu);
   });
 
+  it.each(['QUEUED', 'BUILDING'] as const)('une publication %s ne se présente pas comme achevée', (status) => {
+    render(<PublicationReplit deployments={[{ ...UN_DEPLOIEMENT[0], status }]} language="fr" ilYA={() => 'hier'} />);
+
+    expect(screen.getByTestId('publication-pastille').textContent).toBe('En cours');
+    expect(screen.queryByText('a publié hier')).toBeNull();
+  });
+
   it('le titre et le bouton principal ne se contredisent jamais', () => {
     for (const deployments of [[], UN_DEPLOIEMENT]) {
       render(<PublicationReplit deployments={deployments} language="fr" ilYA={() => ''} />);
