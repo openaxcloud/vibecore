@@ -46,6 +46,42 @@ http.createServer((req, res) => {
   );
 }
 
+// Free signup currently routes the default build through Anthropic Messages (Power).
+function anthropicReply(res, body, artifact) {
+  const message = {
+    id: 'msg_fixture',
+    type: 'message',
+    role: 'assistant',
+    model: body.model,
+    content: [],
+    stop_reason: null,
+    stop_sequence: null,
+    usage: { input_tokens: 1, output_tokens: 0 },
+  };
+  if (body.stream !== true) {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(
+      JSON.stringify({
+        ...message,
+        content: [{ type: 'text', text: artifact ?? 'OK' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+  }
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+  for (const event of [
+    { type: 'message_start', message },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: artifact } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ])
+    res.write('event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n');
+  res.end();
+}
+
 export function startSyntheticTransports(port = 3189) {
   const inbox = new Map();
   return createServer(async (req, res) => {
@@ -70,7 +106,8 @@ export function startSyntheticTransports(port = 3189) {
       }
       if (req.method === 'GET' && url.pathname === '/v1/models')
         return reply(200, { object: 'list', data: [{ id: model, object: 'model', owned_by: 'recipe' }] });
-      if (req.method !== 'POST' || url.pathname !== '/v1/chat/completions') return reply(404, {});
+      const messages = url.pathname === '/v1/messages';
+      if (req.method !== 'POST' || (!messages && url.pathname !== '/v1/chat/completions')) return reply(404, {});
       const body = await jsonBody(req);
       const last = body.messages?.findLast((m) => m.role === 'user');
       const content = Array.isArray(last?.content)
@@ -80,6 +117,10 @@ export function startSyntheticTransports(port = 3189) {
             .join('\n')
         : last?.content;
       const match = typeof content === 'string' && content.match(prompt);
+      if (messages) {
+        if (body.model !== 'claude-opus-5' || (body.stream === true && !match)) return reply(422, {});
+        return anthropicReply(res, body, match ? calculatorArtifact(match[1], Number(match[2])) : undefined);
+      }
       if (body.model !== model || body.stream !== true || !match) return reply(422, {});
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       for (const [delta, finish_reason] of [

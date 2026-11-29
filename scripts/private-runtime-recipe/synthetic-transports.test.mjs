@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { streamText } from 'ai';
+import { generateText, streamText } from 'ai';
+import { createAnthropic } from '@ai-sdk/anthropic';
 import { test } from 'vitest';
 import { createOpenAI } from '@ai-sdk/openai';
 import { HttpEmailProvider } from '../../services/api/src/email';
@@ -76,6 +77,42 @@ test('delivers through HttpEmailProvider and streams the synthetic rule through 
       ),
     );
     assert.equal(await result.finishReason, 'stop');
+  } finally {
+    await new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+  }
+});
+
+test('answers Anthropic Messages preflight and streams the Free signup build model', async () => {
+  const server = startSyntheticTransports(0);
+  try {
+    await once(server, 'listening');
+    const provider = createAnthropic({
+      baseURL: 'http://127.0.0.1:' + server.address().port + '/v1',
+      apiKey: 'unused-fixture',
+    });
+    const model = provider('claude-opus-5');
+    const probe = await generateText({ model, prompt: 'ping', maxRetries: 0 });
+    assert.equal(probe.text, 'OK');
+    const id = randomUUID();
+    const stream = streamText({
+      model,
+      prompt: 'Build a Node calculator for version ' + id + ' using factor 2.',
+      maxRetries: 0,
+    });
+    let text = '';
+    for await (const part of stream.fullStream) {
+      if (part.type === 'error') throw part.error;
+      if (part.type === 'text-delta') text += part.textDelta;
+    }
+    assert.ok(
+      text.includes(
+        '<boltAction type="file" filePath="rule.json">' + JSON.stringify({ version: id, factor: 2 }) + '</boltAction>',
+      ),
+    );
+    assert.equal(await stream.finishReason, 'stop');
   } finally {
     await new Promise((resolve) => {
       server.close(resolve);
