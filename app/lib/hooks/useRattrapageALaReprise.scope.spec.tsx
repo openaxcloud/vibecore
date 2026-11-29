@@ -13,7 +13,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 describe('bounded transcript recovery scope', () => {
-  it.each(['project', 'conversation', 'unmount', 'stop', 'active'] as const)(
+  it.each(['project', 'conversation', 'unmount', 'stop', 'send', 'active'] as const)(
     'late server read after %s',
     async (action) => {
       let finish!: (response: Response) => void;
@@ -31,22 +31,22 @@ describe('bounded transcript recovery scope', () => {
       const messages: Message[] = [{ id: 'aimsg_user', role: 'user', content: 'fixture' }];
 
       const hook = renderHook(
-        ({ projectId }) =>
+        ({ projectId, isLoading }) =>
           useRattrapageALaReprise({
             enabled: true,
             projectId,
-            isLoading: false,
+            isLoading,
             conversationId: () => conversation,
             messages: () => messages,
             appliquer: apply,
           }),
-        { initialProps: { projectId: 'A' } },
+        { initialProps: { projectId: 'A', isLoading: false } },
       );
       act(() => hook.result.current.armer());
       expect(fetchFixture).toHaveBeenCalledOnce();
 
       if (action === 'project') {
-        hook.rerender({ projectId: 'B' });
+        hook.rerender({ projectId: 'B', isLoading: false });
       }
 
       if (action === 'conversation') {
@@ -55,6 +55,11 @@ describe('bounded transcript recovery scope', () => {
 
       if (action === 'unmount') {
         hook.unmount();
+      }
+
+      if (action === 'send') {
+        messages.push({ id: 'next-user', role: 'user', content: 'New request' });
+        hook.rerender({ projectId: 'A', isLoading: true });
       }
 
       if (action === 'stop') {
