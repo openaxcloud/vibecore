@@ -14,8 +14,8 @@
  * the parent passing projectId).
  */
 
+import * as Popover from '@radix-ui/react-popover';
 import { forwardRef, memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { ForwardedRef, MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 
@@ -99,17 +99,6 @@ const BranchRow = memo(({ node, depth, activeId, onSwitch, onRename, onRemove }:
 
 BranchRow.displayName = 'ConversationBranchesMenu.BranchRow';
 
-function assignForwardedRef<T>(ref: ForwardedRef<T>, value: T | null) {
-  if (typeof ref === 'function') {
-    ref(value);
-    return;
-  }
-
-  if (ref) {
-    (ref as MutableRefObject<T | null>).current = value;
-  }
-}
-
 export const ConversationBranchesMenu = memo(
   forwardRef<HTMLDivElement, ConversationBranchesMenuProps>(({ projectId, className }, forwardedRef) => {
     const { t } = useTranslation();
@@ -117,40 +106,25 @@ export const ConversationBranchesMenu = memo(
     const [isOpen, setIsOpen] = useState(false);
     const [renameTarget, setRenameTarget] = useState<{ id: string; title?: string } | null>(null);
     const [removeTarget, setRemoveTarget] = useState<string | null>(null);
-    const containerRef = useRef<HTMLDivElement | null>(null);
-
-    const setContainerRef = useCallback(
-      (node: HTMLDivElement | null) => {
-        containerRef.current = node;
-        assignForwardedRef(forwardedRef, node);
-      },
-      [forwardedRef],
-    );
+    const menuRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
       if (!isOpen) {
         return undefined;
       }
 
-      const handleDocumentClick = (event: MouseEvent) => {
-        if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+      // The IDE handles Escape during window capture, before the popover receives it.
+      const closeOnEscape = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && menuRef.current?.contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
           setIsOpen(false);
         }
       };
 
-      const handleEscape = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          setIsOpen(false);
-        }
-      };
+      window.addEventListener('keydown', closeOnEscape, true);
 
-      document.addEventListener('mousedown', handleDocumentClick);
-      document.addEventListener('keydown', handleEscape);
-
-      return () => {
-        document.removeEventListener('mousedown', handleDocumentClick);
-        document.removeEventListener('keydown', handleEscape);
-      };
+      return () => window.removeEventListener('keydown', closeOnEscape, true);
     }, [isOpen]);
 
     /*
@@ -225,36 +199,46 @@ export const ConversationBranchesMenu = memo(
     }
 
     return (
-      <div ref={setContainerRef} className={className ? `${className} bolt-branches-menu` : 'bolt-branches-menu'}>
-        <button
-          type="button"
-          className="bolt-branches-menu-trigger"
-          aria-haspopup="menu"
-          aria-expanded={isOpen}
-          aria-label={t('branches.ariaLabel', { count: conversations.length })}
-          title={t('branches.trigger.title')}
-          onClick={() => setIsOpen((open) => !open)}
-        >
-          <span className="i-ph:git-branch" aria-hidden />
-          <span className="bolt-branches-menu-count">{conversations.length}</span>
-        </button>
-        {isOpen ? (
-          <div className="bolt-branches-menu-popover" role="menu">
-            <ol className="bolt-branches-list">
-              {tree.map((node) => (
-                <BranchRow
-                  key={node.conversation.id}
-                  node={node}
-                  depth={0}
-                  activeId={activeId}
-                  onSwitch={handleSwitch}
-                  onRename={handleRename}
-                  onRemove={handleRemove}
-                />
-              ))}
-            </ol>
-          </div>
-        ) : null}
+      <div ref={forwardedRef} className={className ? `${className} bolt-branches-menu` : 'bolt-branches-menu'}>
+        <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              className="bolt-branches-menu-trigger"
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+              aria-label={t('branches.ariaLabel', { count: conversations.length })}
+              title={t('branches.trigger.title')}
+            >
+              <span className="i-ph:git-branch" aria-hidden />
+              <span className="bolt-branches-menu-count">{conversations.length}</span>
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              ref={menuRef}
+              align="end"
+              collisionPadding={12}
+              sideOffset={6}
+              className="bolt-branches-menu-popover"
+              role="menu"
+            >
+              <ol className="bolt-branches-list">
+                {tree.map((node) => (
+                  <BranchRow
+                    key={node.conversation.id}
+                    node={node}
+                    depth={0}
+                    activeId={activeId}
+                    onSwitch={handleSwitch}
+                    onRename={handleRename}
+                    onRemove={handleRemove}
+                  />
+                ))}
+              </ol>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
         <InputDialog
           isOpen={renameTarget !== null}
           onClose={() => setRenameTarget(null)}
