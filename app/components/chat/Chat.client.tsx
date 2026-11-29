@@ -467,6 +467,7 @@ export const ChatImpl = memo(
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const mcpSettings = useMCPStore((state) => state.settings);
     const latestMessagesRef = useRef<Message[]>(initialMessages);
+    const recoveredAssistantId = useRef<string>();
 
     /*
      * LE TOUR QUE CE NAVIGATEUR A VU PARTIR ET PAS FINIR (voir
@@ -902,6 +903,8 @@ export const ChatImpl = memo(
        * fix for the reopened-project send-stall where append() produced zero POST.
        */
       experimental_prepareRequestBody: ({ id, messages: requestMessages, requestData, requestBody }) => {
+        annulerRattrapage();
+        recoveredAssistantId.current = undefined;
         terminalRecovery.begin();
 
         // The SDK is already submitted; pre-request/template loading must not outlive its transport.
@@ -1257,7 +1260,9 @@ export const ChatImpl = memo(
       conversationId: () => backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId,
       messages: () => latestMessagesRef.current,
       appliquer: (fil) => {
+        recoveredAssistantId.current = fil.findLast((item) => item.role === 'assistant')?.id;
         latestMessagesRef.current = fil;
+        stageProjectTurn();
         setMessages(fil);
 
         /*
@@ -2355,7 +2360,8 @@ export const ChatImpl = memo(
         return;
       }
 
-      if (error != null) {
+      // The SDK retains the transport error after transcript recovery. Keep the repaired reply on the next send.
+      if (error != null && messages.at(-1)?.id !== recoveredAssistantId.current) {
         setMessages(messages.slice(0, -1));
       }
 
