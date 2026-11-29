@@ -4800,6 +4800,16 @@ export class TestApiStore implements ApiStore {
     return [...this.providerConfigs.values()].sort((a, b) => a.provider.localeCompare(b.provider));
   }
 
+  async insertDefaultProvider(input: Parameters<ApiStore['insertDefaultProvider']>[0]) {
+    if (!this.providerConfigs.has(input.provider)) await this.upsertProviderConfig(input);
+  }
+
+  async insertDefaultModel(input: Parameters<ApiStore['insertDefaultModel']>[0]) {
+    const provider = this.providerConfigs.get(input.provider);
+    if (!provider) throw new Error('Missing seed provider: ' + input.provider);
+    if (!this.modelConfigs.has(`${provider.id}:${input.modelId}`)) await this.upsertModelConfig(input);
+  }
+
   async upsertProviderConfig(input: {
     provider: string;
     displayName: string;

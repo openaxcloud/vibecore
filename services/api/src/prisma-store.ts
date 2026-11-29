@@ -6222,6 +6222,15 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
+  async insertDefaultProvider(input: Parameters<ApiStore['insertDefaultProvider']>[0]) {
+    await this.prisma.providerConfig.createMany({ data: input, skipDuplicates: true });
+  }
+
+  async insertDefaultModel({ provider, ...model }: Parameters<ApiStore['insertDefaultModel']>[0]) {
+    const { id } = await this.prisma.providerConfig.findUniqueOrThrow({ where: { provider }, select: { id: true } });
+    await this.prisma.modelConfig.createMany({ data: { ...model, providerConfigId: id }, skipDuplicates: true });
+  }
+
   async upsertProviderConfig(input: {
     provider: string;
     displayName: string;
