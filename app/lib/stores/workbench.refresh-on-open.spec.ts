@@ -112,10 +112,10 @@ vi.mock('./editor', async () => {
   return {
     EditorStore: class {
       currentDocument = atom(undefined);
-      selectedFile = atom(undefined);
+      selectedFile = atom<string | undefined>(undefined);
       documents = map({});
       setDocuments = vi.fn();
-      setSelectedFile = vi.fn();
+      setSelectedFile = (filePath: string | undefined) => this.selectedFile.set(filePath);
       updateFile = vi.fn();
       updateScrollPosition = vi.fn();
     },
@@ -156,6 +156,18 @@ describe('WorkbenchStore.setSelectedFile — relire le runtime à l’ouverture'
 
     store.setSelectedFile(CHEMIN);
     await vi.waitFor(() => expect(store.files.get()[CHEMIN]).toMatchObject({ content: '# QA\nMARQUEUR-B' }));
+  });
+
+  it('actualise le fichier déjà ouvert après une sauvegarde dans un autre onglet', async () => {
+    const store = new WorkbenchStore();
+    store.files.set({ [CHEMIN]: { type: 'file', content: '', isBinary: false } });
+    store.setSelectedFile(CHEMIN);
+
+    distantMock.set(CHEMIN, 'nouveau contenu');
+    await store.refreshSelectedFile();
+
+    expect(store.selectedFile.get()).toBe(CHEMIN);
+    expect(store.files.get()[CHEMIN]).toMatchObject({ content: 'nouveau contenu' });
   });
 
   it('n’écrase JAMAIS une frappe non enregistrée', async () => {

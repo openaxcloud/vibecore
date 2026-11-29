@@ -2881,6 +2881,10 @@ export class WorkbenchStore {
     void this.#rafraichirDepuisLeRuntime(filePath);
   }
 
+  refreshSelectedFile() {
+    return this.#rafraichirDepuisLeRuntime(this.selectedFile.get());
+  }
+
   /**
    * À l'ouverture d'un fichier, on relit la version du runtime.
    *
@@ -2899,7 +2903,10 @@ export class WorkbenchStore {
     const viewEpoch = this.#snapshotFileViewEpoch;
 
     const issue = await this.#filesStore
-      .adoptRemoteContent(filePath, () => viewEpoch === this.#snapshotFileViewEpoch)
+      .adoptRemoteContent(
+        filePath,
+        () => viewEpoch === this.#snapshotFileViewEpoch && !this.unsavedFiles.get().has(filePath),
+      )
       .catch(() => 'illisible' as const);
 
     if (issue === 'adopte') {

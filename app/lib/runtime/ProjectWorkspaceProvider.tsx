@@ -17,6 +17,7 @@ import { isWorkspaceQuotaError, workspaceQuotaPrompt } from '~/lib/runtime/works
 import { hasAdoptablePreviewPort, shouldReattachWarmWorkspace } from '~/lib/runtime/workspace-reattach';
 import { reseedProjectTree, ReseedPreflightError } from '~/lib/runtime/workspace-reseed';
 import { readSeedMarker, writeSeedMarker } from '~/lib/runtime/workspace-seed-marker';
+import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { workbenchStore } from '~/lib/stores/workbench';
 
 /*
@@ -83,6 +84,30 @@ export function ProjectWorkspaceProvider({
     () => adapter ?? createRuntimeAdapter(getRuntimeMode(), { projectId, workspaceId }),
     [adapter, projectId, workspaceId],
   );
+
+  useEffect(() => {
+    if (runtime.mode !== 'remote-kubernetes' || typeof BroadcastChannel === 'undefined') {
+      return;
+    }
+
+    const channel = new BroadcastChannel(JSON.stringify(['vibecore.file-save', projectId, workspaceId]));
+    const unsubscribe = workspaceEvents.on('file:applied', ({ filePath, source }) => {
+      if (source === 'user') {
+        channel.postMessage(filePath);
+      }
+    });
+
+    channel.onmessage = ({ data }) => {
+      if (typeof data === 'string' && data === workbenchStore.selectedFile.get()) {
+        void workbenchStore.refreshSelectedFile();
+      }
+    };
+
+    return () => {
+      unsubscribe();
+      channel.close();
+    };
+  }, [projectId, workspaceId, runtime]);
 
   useEffect(() => {
     let cancelled = false;
