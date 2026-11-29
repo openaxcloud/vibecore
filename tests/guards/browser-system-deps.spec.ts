@@ -60,7 +60,9 @@ exec "$@"
     };
 
     for (const [key, value] of Object.entries(install.env ?? {})) {
-      env[key] = String(value).replaceAll('${{ inputs.navigateurs }}', browsers);
+      env[key] = String(value)
+        .replaceAll('${{ inputs.navigateurs }}', browsers)
+        .replaceAll('${{ steps.browser_apt.outputs.sources }}', join(directory, 'browser.list'));
     }
 
     const script = String(install.run)
@@ -128,8 +130,9 @@ describe('system dependencies follow the browsers actually tested', () => {
   it('still fails after three apt failures without continuing to browser installation', () => {
     const result = runInstaller('chromium,webkit', 3);
     expect(result.status).toBe(1);
-    expect(result.calls.filter((call) => call.includes('<install-deps>'))).toHaveLength(3);
-    expect(result.calls.some((call) => call.includes('<install>'))).toBe(false);
+    expect(result.calls.filter((call) => call.startsWith('pnpm '))).toEqual(
+      Array(3).fill('pnpm <exec> <playwright> <install-deps> <chromium> <webkit>'),
+    );
   });
 
   it('fails the shard on a hard timeout without racing apt cleanup or starting a browser', () => {
