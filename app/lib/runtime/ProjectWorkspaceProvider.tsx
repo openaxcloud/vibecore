@@ -13,11 +13,11 @@ import {
 } from '~/lib/runtime/ecritures-en-attente';
 import { isTransientRuntimeError, withRuntimeRetry } from '~/lib/runtime/retry';
 import { fetchAnyPortServing } from '~/lib/runtime/serving-ports';
+import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { isWorkspaceQuotaError, workspaceQuotaPrompt } from '~/lib/runtime/workspace-quota';
 import { hasAdoptablePreviewPort, shouldReattachWarmWorkspace } from '~/lib/runtime/workspace-reattach';
 import { reseedProjectTree, ReseedPreflightError } from '~/lib/runtime/workspace-reseed';
 import { readSeedMarker, writeSeedMarker } from '~/lib/runtime/workspace-seed-marker';
-import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { workbenchStore } from '~/lib/stores/workbench';
 
 /*
@@ -87,10 +87,11 @@ export function ProjectWorkspaceProvider({
 
   useEffect(() => {
     if (runtime.mode !== 'remote-kubernetes' || typeof BroadcastChannel === 'undefined') {
-      return;
+      return undefined;
     }
 
     const channel = new BroadcastChannel(JSON.stringify(['vibecore.file-save', projectId, workspaceId]));
+
     const unsubscribe = workspaceEvents.on('file:applied', ({ filePath, source }) => {
       if (source === 'user') {
         channel.postMessage(filePath);

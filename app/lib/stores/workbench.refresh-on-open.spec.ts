@@ -185,6 +185,7 @@ describe('WorkbenchStore.setSelectedFile — relire le runtime à l’ouverture'
     let release!: () => void;
     delayRead.mockReturnValueOnce(new Promise<void>((resolve) => (release = resolve)));
     distantMock.set(CHEMIN, 'ancienne réponse');
+
     const read = store.refreshSelectedFile();
 
     store.setDocumentContent(CHEMIN, 'ma frappe');
