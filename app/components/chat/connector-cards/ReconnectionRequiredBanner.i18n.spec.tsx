@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,6 +74,51 @@ describe('<ReconnectionRequiredBanner /> i18n', () => {
     expect(screen.getAllByText('Reconnect GitHub')).toHaveLength(2);
     expect(screen.getByText('The current scopes no longer cover the agent request.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reconnect GitHub' })).toBeTruthy();
+  });
+
+  it('shows pending feedback, prevents a second click and keeps a retryable failure in the active language', async () => {
+    const i18n = createTestI18n();
+
+    let finish!: (response: Response) => void;
+
+    const request = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    vi.stubGlobal('fetch', request);
+
+    try {
+      render(
+        <I18nextProvider i18n={i18n}>
+          <ReconnectionRequiredBanner payload={payload} />
+        </I18nextProvider>,
+      );
+
+      const action = screen.getByRole('button', { name: 'Reconnecter GitHub' });
+      act(() => {
+        action.click();
+        action.click();
+      });
+      expect(screen.getByRole('status').textContent).toBe('Démarrage de la reconnexion…');
+
+      const pending = screen.getByRole('button', { name: 'Démarrage de la reconnexion…' }) as HTMLButtonElement;
+      expect(pending.disabled).toBe(true);
+      fireEvent.click(pending);
+      expect(request).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish(new Response(null, { status: 503 }));
+      });
+      expect(screen.getByRole('alert').textContent).toBe('Impossible de démarrer la reconnexion. Réessayez.');
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+      expect(screen.getByRole('alert').textContent).toBe('The reconnection could not be started. Try again.');
+      expect((screen.getByRole('button', { name: 'Reconnect GitHub' }) as HTMLButtonElement).disabled).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('masks raw popup failures and localizes a successful account label', () => {

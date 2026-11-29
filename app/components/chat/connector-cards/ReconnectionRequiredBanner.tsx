@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '~/components/ui/Button';
 import type { ReconnectionRequiredMessage, ReconnectionRequiredReason } from '~/lib/chat/connector-messages';
@@ -46,10 +46,17 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
   const language = i18n.resolvedLanguage ?? i18n.language;
   const copy = getChatResidualsCopy(language);
   const { state, launch } = useConnectorPopup();
-  const [networkError, setNetworkError] = useState<string | null>(null);
+  const [requestState, setRequestState] = useState<'idle' | 'starting' | 'failed'>('idle');
+
+  const requestPending = useRef(false);
 
   const startReconnect = useCallback(async () => {
-    setNetworkError(null);
+    if (requestPending.current) {
+      return;
+    }
+
+    requestPending.current = true;
+    setRequestState('starting');
 
     try {
       const response = await fetch(`/api/integrations/oauth/${payload.provider}/connect`, {
@@ -59,7 +66,7 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
       });
 
       if (!response.ok) {
-        setNetworkError(copy['chatResiduals.reconnection.startFailed']);
+        setRequestState('failed');
 
         return;
       }
@@ -71,11 +78,12 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
         typeof result.provider !== 'string' ||
         result.provider !== payload.provider
       ) {
-        setNetworkError(copy['chatResiduals.reconnection.startFailed']);
+        setRequestState('failed');
 
         return;
       }
 
+      setRequestState('idle');
       launch({ authorizationUrl: result.authorizationUrl, provider: result.provider });
     } catch {
       /*
@@ -83,9 +91,11 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
        * stays 'idle' and the button silently reverts. Surface the error
        * inline so the builder gets feedback, mirroring ConnectionRequestCard.
        */
-      setNetworkError(copy['chatResiduals.reconnection.startFailed']);
+      setRequestState('failed');
+    } finally {
+      requestPending.current = false;
     }
-  }, [copy, launch, payload.provider, projectId]);
+  }, [launch, payload.provider, projectId]);
 
   if (state.phase === 'succeeded') {
     return (
@@ -116,21 +126,28 @@ export function ReconnectionRequiredBanner({ payload, projectId }: ReconnectionR
           <p className="mt-1 break-words text-xs text-bolt-elements-textSecondary">
             {reasonLabel(payload.reason, language)}
           </p>
+          <span role="status" className="sr-only">
+            {requestState === 'starting' ? copy['chatResiduals.reconnection.starting'] : ''}
+          </span>
           <Button
             type="button"
             onClick={startReconnect}
-            disabled={isLaunching}
+            disabled={requestState === 'starting' || isLaunching}
             className="mt-2 min-h-11 max-w-full whitespace-normal"
           >
-            {isLaunching
-              ? copy['chatResiduals.reconnection.waiting']
-              : formatChatResidualsCopy(copy['chatResiduals.reconnection.action'], {
-                  provider: payload.providerDisplayName,
-                })}
+            {requestState === 'starting'
+              ? copy['chatResiduals.reconnection.starting']
+              : isLaunching
+                ? copy['chatResiduals.reconnection.waiting']
+                : formatChatResidualsCopy(copy['chatResiduals.reconnection.action'], {
+                    provider: payload.providerDisplayName,
+                  })}
           </Button>
-          {networkError || state.phase === 'failed' ? (
+          {requestState === 'failed' || (requestState === 'idle' && state.phase === 'failed') ? (
             <p role="alert" className="mt-2 text-xs text-bolt-elements-icon-error">
-              {networkError ?? copy['chatResiduals.reconnection.authorizationFailed']}
+              {requestState === 'failed'
+                ? copy['chatResiduals.reconnection.startFailed']
+                : copy['chatResiduals.reconnection.authorizationFailed']}
             </p>
           ) : null}
         </div>
