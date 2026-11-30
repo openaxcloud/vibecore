@@ -85,3 +85,23 @@ it.each(['en', 'fr'])('shows provider credits without retry or plan-upgrade advi
   expect(screen.queryByRole('button', { name: /Try again|Réessayer/ })).toBeNull();
   expect(screen.queryByText('secret upstream detail')).toBeNull();
 });
+
+it.each(['fr', 'en'])('only offers retry for an explicitly unavailable first turn (%s)', (language) => {
+  const i18n = createI18nInstance(language);
+
+  const renderAlert = (errorType: 'interrupted' | 'unavailable') => (
+    <I18nextProvider i18n={i18n}>
+      <LlmErrorAlert alert={{ type: 'error', title: '', description: '', errorType }} clearAlert={vi.fn()} />
+    </I18nextProvider>
+  );
+
+  const { rerender } = render(renderAlert('interrupted'));
+  expect(screen.getByRole('alert').textContent).toMatch(/may still be working|travaille peut-être encore/);
+  expect(screen.queryByRole('button', { name: /Try again|Réessayer/ })).toBeNull();
+
+  rerender(renderAlert('unavailable'));
+  expect(screen.getByRole('alert').textContent).toMatch(
+    /idea is still in this project|idée est conservée dans ce projet/,
+  );
+  expect(screen.getByRole('button', { name: /Try again|Réessayer/ })).toBeTruthy();
+});

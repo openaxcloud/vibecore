@@ -91,8 +91,9 @@ export interface ProjectIdeMemory {
     archivedMessages?: Message[];
     clearMessages?: boolean;
 
-    /** A rejected provider credential requires user action before retrying this queued prompt. */
+    /** This queued prompt is waiting for an explicit retry. Older records only mark credential failures. */
     manualRetryPromptId?: string;
+    manualRetryReason?: 'authentication' | 'unavailable';
     pendingPrompt?: {
       id: string;
       prompt: string;

@@ -563,6 +563,9 @@ export const ChatImpl = memo(
 
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
+    const retryInFlight = useRef(false);
+    const unavailableGeneration = useRef<{ projectId: string; generation: PendingChatGeneration }>();
+
     const terminalRecovery = useChatTerminalRecovery({
       projectId,
       generation: () => generationDuFilRef.current,
@@ -914,6 +917,8 @@ export const ChatImpl = memo(
         annulerRattrapage();
         recoveredAssistantId.current = undefined;
         terminalRecovery.begin();
+        unavailableGeneration.current = undefined;
+        setLlmErrorAlert(undefined);
 
         // The SDK is already submitted; pre-request/template loading must not outlive its transport.
         setFakeLoading(false);
@@ -995,11 +1000,18 @@ export const ChatImpl = memo(
        * `[chat-fetch]` line follows, that pre-fetch throw is the cause — surfaced
        * loudly by the onError + serializability probes.
        */
-      fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         console.info(`[chat-fetch] → ${url} method=${init?.method ?? 'GET'} aborted=${init?.signal?.aborted ?? 'n/a'}`);
 
-        return window.fetch(input, init);
+        const response = await window.fetch(input, init);
+
+        if (response.status === 503 && pendingGenerationRef.current) {
+          // The SDK otherwise retains only the response text. An HTTP refusal is distinct from a lost stream.
+          throw Object.assign(new Error(await response.text()), { status: response.status });
+        }
+
+        return response;
       }) as typeof fetch,
       onError: (e) => {
         const pending = pendingGenerationRef.current;
@@ -1030,23 +1042,28 @@ export const ChatImpl = memo(
          */
         workbenchStore.abortAllActions();
 
-        const errorType = handleError(e, 'chat');
+        const initialFailure =
+          projectId && pending
+            ? 'status' in e && e.status === 503
+              ? 'unavailable'
+              : estUneCoupureReseau(e)
+                ? 'interrupted'
+                : undefined
+            : undefined;
 
-        /*
-         * Reopening the IDE cannot repair rejected credentials. Keep the prompt
-         * available for an explicit retry after the user changes their settings.
-         */
-        if (projectId && pending && errorType === 'authentication') {
-          void saveProjectIdeMemory(projectId, { chat: { manualRetryPromptId: pending.promptId } }).catch((error) => {
-            logger.warn('failed to persist manual retry for queued prompt', { projectId, error });
-          });
+        const errorType = handleError(e, 'chat', initialFailure);
+
+        if (projectId && pending && (errorType === 'unavailable' || errorType === 'authentication')) {
+          if (errorType === 'unavailable') {
+            unavailableGeneration.current = { projectId, generation: pending };
+          }
+
+          // Retain the user's idea, but reopening the project must not submit this failed turn again.
+          void saveProjectIdeMemory(projectId, {
+            chat: { manualRetryPromptId: pending.promptId, manualRetryReason: errorType },
+          }).catch((error) => logger.warn('failed to persist queued prompt retry', { projectId, error }));
         }
 
-        /*
-         * A failed generation must not consume the project's queued prompt — drop
-         * the in-flight marker but leave pendingPrompt in storage so the initial
-         * app generation retries on the next open instead of stranding an empty project.
-         */
         pendingGenerationRef.current = null;
         window.setTimeout(() => {
           const snapshot = latestMessagesRef.current;
@@ -1274,6 +1291,7 @@ export const ChatImpl = memo(
         latestMessagesRef.current = fil;
         stageProjectTurn();
         setMessages(fil);
+        setLlmErrorAlert((alert) => (alert?.errorType === 'interrupted' ? undefined : alert));
 
         /*
          * A recovered transport receipt does not reconcile pending prompts or applied files.
@@ -1514,7 +1532,11 @@ export const ChatImpl = memo(
     const lastAutoStreamRetryAtRef = useRef(0);
 
     const handleError = useCallback(
-      (error: any, context: 'chat' | 'template' | 'llmcall' = 'chat') => {
+      (
+        error: any,
+        context: 'chat' | 'template' | 'llmcall' = 'chat',
+        initialFailure?: 'unavailable' | 'interrupted',
+      ) => {
         logger.error(`${context} request failed`, error);
 
         stop();
@@ -1572,8 +1594,9 @@ export const ChatImpl = memo(
           errorType = 'rate_limit';
           title = copy['chatClient.error.title.rateLimit'];
         } else if (errorInfo.statusCode >= 500) {
-          errorType = 'network';
-          title = copy['chatClient.error.title.server'];
+          errorType = initialFailure ?? 'network';
+          title =
+            copy[errorType === 'interrupted' ? 'chatClient.error.title.interrupted' : 'chatClient.error.title.server'];
         }
 
         logStore.logError(`${context} request failed`, error, {
@@ -1648,14 +1671,28 @@ export const ChatImpl = memo(
      */
     useEffect(() => {
       const onRetry = () => {
+        if (isLoading || retryInFlight.current) {
+          return;
+        }
+
+        const unavailable = unavailableGeneration.current;
+
+        if (unavailable && unavailable.projectId === projectId) {
+          pendingGenerationRef.current = unavailable.generation;
+          unavailableGeneration.current = undefined;
+        }
+
         setLlmErrorAlert(undefined);
-        void reload();
+        retryInFlight.current = true;
+        void reload().finally(() => {
+          retryInFlight.current = false;
+        });
       };
 
       window.addEventListener('vibecore:llm-retry', onRetry);
 
       return () => window.removeEventListener('vibecore:llm-retry', onRetry);
-    }, [reload]);
+    }, [isLoading, projectId, reload]);
 
     /*
      * Retry with a DIFFERENT model from the LLM error alert. reload() re-sends the
@@ -1883,13 +1920,26 @@ export const ChatImpl = memo(
 
             const lastUserMessage = memory.chat.messages?.findLast((message) => message.role === 'user');
 
+            const unavailable = memory.chat.manualRetryReason === 'unavailable';
+
             if (lastUserMessage?.content === prompt) {
+              if (unavailable) {
+                unavailableGeneration.current = {
+                  projectId,
+                  generation: {
+                    promptId: pendingPrompt.id,
+                    pendingPrompt,
+                    baselineFileCount: countWorkspaceFiles(workbenchStore.files.get()),
+                  },
+                };
+              }
+
               setLlmErrorAlert({
                 type: 'error',
-                title: copy['chatClient.error.title.authentication'],
+                title: copy[unavailable ? 'chatClient.error.title.server' : 'chatClient.error.title.authentication'],
                 description: '',
                 provider: pendingPrompt.provider ?? provider.name,
-                errorType: 'authentication',
+                errorType: unavailable ? 'unavailable' : 'authentication',
               });
             }
 
