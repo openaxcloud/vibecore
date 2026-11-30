@@ -7,13 +7,23 @@ import { parse } from 'yaml';
 
 const root = join(__dirname, '../..');
 const action = parse(readFileSync(join(root, '.github/actions/preparer-pile-e2e/action.yml'), 'utf8'));
-const install = action.runs.steps.find((step: { name?: string }) => step.name === 'Install Playwright browsers');
+const workflow = parse(readFileSync(join(root, '.github/workflows/i18n-live-audit.yml'), 'utf8'));
+const auditInstall = workflow.jobs['live-audit'].steps.find(
+  (step: { name?: string }) => step.name === 'Install Playwright Chromium',
+);
+const defaultInstall = action.runs.steps.find((step: { name?: string }) => step.name === 'Install Playwright browsers');
 
 /*
  * Execute the actual action shell. Only external installers are replaced: no apt,
  * downloads, sudo or sleep run, and the action's branching/retry logic stays real.
  */
-function runInstaller(browsers: string, failures = 0, failWebkit = false, timeoutApt = false) {
+function runInstaller(
+  browsers: string,
+  failures = 0,
+  failWebkit = false,
+  timeoutApt = false,
+  install = defaultInstall,
+) {
   const directory = mkdtempSync(join(tmpdir(), 'vibecore-browser-deps-'));
   const calls = join(directory, 'calls');
   const counter = join(directory, 'counter');
@@ -146,5 +156,23 @@ describe('system dependencies follow the browsers actually tested', () => {
     const result = runInstaller('chromium,webkit', 0, true);
     expect(result.status).toBe(0);
     expect(result.output).toContain('::warning::installation de WebKit');
+  });
+});
+
+describe('French audit Chromium prerequisites', () => {
+  it('recovers from a transient apt error before installing Chromium', () => {
+    const result = runInstaller('chromium', 1, false, false, auditInstall);
+    expect(result.status).toBe(0);
+    expect(result.calls.filter((call) => call.startsWith('pnpm '))).toEqual([
+      'pnpm <exec> <playwright> <install-deps> <chromium>',
+      'pnpm <exec> <playwright> <install-deps> <chromium>',
+      'pnpm <exec> <playwright> <install> <chromium>',
+    ]);
+  });
+
+  it('propagates the hard timeout before cleanup or browser installation', () => {
+    const result = runInstaller('chromium', 0, false, true, auditInstall);
+    expect(result.status).toBe(124);
+    expect(result.calls).toEqual([]);
   });
 });

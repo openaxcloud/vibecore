@@ -1757,7 +1757,7 @@ test(
     const workspaceStatusButton = statusbar.getByRole('button', { name: /Running on|Building|Crashed|Stopped/ });
     await expect(workspaceStatusButton).toBeVisible();
     await workspaceStatusButton.click();
-    await expect(page.getByRole('tab', { name: /Webview/ }).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('tab', { name: /Preview/ }).first()).toBeVisible({ timeout: 15000 });
 
     const webviewToolbar = page.locator('.bolt-project-webview-toolbar').first();
     await expect(webviewToolbar).toBeVisible();

@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-626 entrées.
+627 entrées.
 
 ## Sans section
 
@@ -895,6 +895,10 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 ## Fiabilité E2E — transitions Workbench
 
 - [BUG-E2E-WORKBENCH-TRANSITION-20261112](docs/bugs/BUG-E2E-WORKBENCH-TRANSITION-20261112.md) — Le hit-test de toolbar observe un View encore en translation horizontale, malgré toBeVisible. Run 43161939282, main 27850e74, 1180 px : troisième Webview échoué — 📤 Dispatché : ☑ Diagnostic 12/11/2026 et revue indépendante ; source exacte 27850e74, artefacts existants uniquement. · 💻 Codé : ☐ main ; candidat local observationnel 5 s, identité DOM figée ; aucune action pointer/scroll, aucun retry ajo · ✅ Testé live : ☐ Navigateur/CI/production en attente. 10 unitaires, typecheck strict ciblé et lint des quatre fichiers TypeSc
+
+## Sans section
+
+- [BUG-IDE-PREVIEW-LABEL](docs/bugs/BUG-IDE-PREVIEW-LABEL.md) — 📤 Dispatché : Sur main 74b6d585, Chromium affiche « Webview » dans la navigation de l’IDE en français et en anglais à 390 et · 💻 Codé : La navigation et la recherche d’outils affichent « Aperçu » en français et « Preview » en anglais. Le panneau · ✅ Testé live : Sur le banc local, Chromium a confirmé les noms accessibles, la sélection par clic, la recherche par Ctrl+K et
 
 ## Résidus non tabulaires — reportés mot pour mot
 

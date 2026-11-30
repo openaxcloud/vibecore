@@ -2160,7 +2160,7 @@ createServer((request, response) => {
 
     for (const [itemId, label] of [
       ['overview', 'Overview'],
-      ['preview', 'Webview'],
+      ['preview', 'Preview'],
       ['deployments', 'Deployments'],
       ['object-storage', 'Object Storage'],
       ['locks', 'Locks'],

@@ -295,7 +295,7 @@ test.describe('desktop 1280px', () => {
 
       const palette = page.locator('.bolt-project-command-palette').filter({ visible: true });
       await expect(palette).toBeVisible();
-      await palette.getByRole('combobox').fill('Webview');
+      await palette.getByRole('combobox').fill('Preview');
       await palette.getByRole('option').first().click();
 
       const action = page.locator('.bolt-preview-toolbar-button[aria-pressed]').filter({ visible: true }).first();

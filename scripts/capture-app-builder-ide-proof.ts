@@ -343,7 +343,7 @@ async function repairGeneratedPreview(
 }
 
 async function waitForPreview(page: Page, evidenceRoot: string) {
-  const webviewButton = page.getByRole('button', { name: 'Webview' }).first();
+  const webviewButton = page.getByRole('button', { name: /^(Preview|Aperçu)$/ }).first();
 
   await expect(webviewButton).toBeVisible({ timeout: 60_000 });
   await webviewButton.click();
