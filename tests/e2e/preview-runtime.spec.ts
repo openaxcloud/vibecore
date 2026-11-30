@@ -301,11 +301,12 @@ test(
     });
     await test.step('Add synthetic contact inside Orbit', async () => {
       const app = page.frameLocator('iframe[title="preview"]:visible').locator('[data-gallery-app-id="react-saas"]');
-      await app.getByRole('button', { name: '+ Add lead' }).click();
-      await app.getByLabel('Contact', { exact: true }).fill('Synthetic Lead');
-      await app.getByLabel('Company', { exact: true }).fill('Runtime E2E');
-      await app.getByRole('button', { name: 'Save lead' }).click();
-      await expect(app.getByRole('row').filter({ hasText: 'Synthetic Lead' })).toContainText('Runtime E2E');
+      await test.step('orbit.open-form', () => app.getByRole('button', { name: '+ Add lead' }).click());
+      await test.step('orbit.fill-contact', () => app.getByLabel('Contact', { exact: true }).fill('Synthetic Lead'));
+      await test.step('orbit.fill-company', () => app.getByLabel('Company', { exact: true }).fill('Runtime E2E'));
+      await test.step('orbit.save-lead', () => app.getByRole('button', { name: 'Save lead' }).click());
+      await test.step('orbit.check-row', () =>
+        expect(app.getByRole('row').filter({ hasText: 'Synthetic Lead' })).toContainText('Runtime E2E'));
     });
   },
 );

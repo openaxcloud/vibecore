@@ -1,6 +1,14 @@
 import { writeFileSync } from 'node:fs';
 import type { FullResult, Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
 
+const contactSteps = new Set([
+  'orbit.open-form',
+  'orbit.fill-contact',
+  'orbit.fill-company',
+  'orbit.save-lead',
+  'orbit.check-row',
+]);
+
 export default class RuntimeBrowserProof implements Reporter {
   private passed = false;
   private readonly steps = new Map([
@@ -17,6 +25,9 @@ export default class RuntimeBrowserProof implements Reporter {
   ]);
 
   onStepEnd(_test: TestCase, _result: TestResult, step: TestStep) {
+    if (step.category === 'test.step' && contactSteps.has(step.title)) {
+      console.log(`${step.title}: ${step.error ? 'failed' : 'passed'}`);
+    }
     if (step.category === 'test.step' && this.steps.has(step.title)) {
       this.steps.set(step.title, step.error ? 'failed' : 'passed');
       console.log(`${step.title}: ${this.steps.get(step.title)}`);
