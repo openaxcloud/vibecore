@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import test from 'node:test';
+import { test } from 'vitest';
 
 test('browser wrapper preserves failures and reveals only approved stages', () => {
   const dir = mkdtempSync(join(tmpdir(), 'runtime-diagnostic-'));
