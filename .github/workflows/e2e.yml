@@ -367,17 +367,50 @@ jobs:
         id: canari_ios
         continue-on-error: true
         timeout-minutes: 15
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/webkit-canary-raw.json
+        run: pnpm exec playwright test tests/e2e --project=webkit-iphone --reporter=list,json
+
+      - name: Résultat du canari WebKit
+        if: always()
+        env:
+          OUTCOME: ${{ steps.canari_ios.outcome }}
         run: |
-          set +e
-          pnpm exec playwright test tests/e2e --project=webkit-iphone --reporter=list
-          code=$?
-          echo "webkit-iphone exit: $code"
-          if [ "$code" = "0" ]; then
-            echo "✅ Canari iOS (WebKit iPhone) : vert." >> "$GITHUB_STEP_SUMMARY"
+          raw="$RUNNER_TEMP/webkit-canary-raw.json"
+          report="$RUNNER_TEMP/webkit-canary.txt"
+          counts=$(jq -er '.stats | [.expected, .flaky, .unexpected, .skipped] |
+            select(all(.[]; type == "number" and . >= 0)) | @tsv' "$raw" 2>/dev/null) || counts=''
+          if [[ "$OUTCOME" == skipped ]]; then
+            result="Non exécuté (étape ignorée)"
+          elif [[ -z "$counts" ]]; then
+            result="Échec ou interruption (exécution des tests non vérifiable)"
           else
-            echo "❌ Canari iOS (WebKit iPhone) : ROUGE (sortie $code) — non bloquant, mais à regarder." >> "$GITHUB_STEP_SUMMARY"
+            read -r expected flaky unexpected skipped <<< "$counts"
+            if (( expected + flaky + unexpected == 0 )); then
+              result="Non exécuté (aucun test terminé hors exclusions)"
+            elif [[ "$OUTCOME" != success ]] || (( unexpected > 0 )); then
+              result="Échec"
+            else
+              result="Succès"
+            fi
           fi
-          exit 0
+          {
+            echo "Canari WebKit iPhone émulé — $result"
+            echo "État de l’étape Playwright : $OUTCOME"
+            if [[ -n "$counts" ]]; then
+              echo "Conformes : $expected ; instables : $flaky ; inattendus : $unexpected ; ignorés : $skipped"
+            fi
+          } | tee "$report" >> "$GITHUB_STEP_SUMMARY"
+          cat "$report"
+          rm -f "$raw"
+
+      - name: Conserver le résultat agrégé du canari
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: resultat-canari-webkit
+          path: ${{ runner.temp }}/webkit-canary.txt
+          retention-days: 7
 
       - name: Remove local dependencies
         if: always() && env.E2E_COMPOSE_PROJECT != ''
