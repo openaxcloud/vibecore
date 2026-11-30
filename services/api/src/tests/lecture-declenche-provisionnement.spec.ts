@@ -32,6 +32,9 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
   let manageurEnPanne = false;
   let observedWorkspace = { projectId: '', orgId: '', status: 'STOPPED', updatedAt: new Date().toISOString() };
   const observations: string[] = [];
+  let silentObservation: 'headers' | 'body' | undefined;
+  let observationAt = Number.NaN;
+  let startAt = Number.NaN;
   let retenirEchecs = false;
 
   const echecsEnAttente: Array<() => void> = [];
@@ -42,6 +45,7 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
     response.setHeader('content-type', 'application/json');
 
     if (chemin === '/workspaces/start') {
+      startAt = performance.now();
       demarragesRecus.push(chemin);
 
       if (manageurEnPanne) {
@@ -58,6 +62,17 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
 
       response.end(JSON.stringify({ status: 'RUNNING' }));
 
+      return;
+    }
+
+    if (silentObservation && chemin.startsWith('/v2/workspaces/')) {
+      observationAt = performance.now();
+      if (silentObservation === 'body') {
+        response.flushHeaders();
+      }
+      // Bound the fixture even if the client stops enforcing its own deadline.
+      const fallback = setTimeout(() => response.end('{}'), 8_000);
+      response.once('close', () => clearTimeout(fallback));
       return;
     }
 
@@ -97,6 +112,10 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
   return {
     demarragesRecus,
     observations,
+    silenceObservation(phase: 'headers' | 'body') {
+      silentObservation = phase;
+    },
+    fallbackMs: () => startAt - observationAt,
     setWorkspaceObservation(projectId: string, orgId: string, status: string, updatedAt: string) {
       observedWorkspace = { projectId, orgId, status, updatedAt };
     },
@@ -240,6 +259,20 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
       expect(start.json().status).toBe('starting');
       expect(runtime.demarragesRecus).toHaveLength(0);
     }
+  });
+
+  it.each(['headers', 'body'] as const)('bounds a silent observation (%s) before falling back', async (phase) => {
+    const runtime = await demarrerFauxRuntime();
+    const { app, demarrer } = await preparer('STARTING');
+    fermetures.push(() => runtime.close(), () => app.close());
+    runtime.silenceObservation(phase);
+
+    const response = await demarrer();
+    expect(response.statusCode).toBe(200);
+    expect(response.json().status).toBe('running');
+    expect(runtime.demarragesRecus).toHaveLength(1);
+    expect(runtime.fallbackMs()).toBeGreaterThan(0);
+    expect(runtime.fallbackMs()).toBeLessThan(5_000);
   });
 
   it('CONDITION 1 — une rafale de lectures ne déclenche pas une rafale de démarrages', async () => {

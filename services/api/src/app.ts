@@ -15999,7 +15999,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       status: string;
       updatedAt?: string;
       admission?: WorkspaceAdmission;
-    }>(`/v2/workspaces/${encodeURIComponent(workspace.id)}`).catch(() => undefined);
+    }>(`/v2/workspaces/${encodeURIComponent(workspace.id)}`, {
+      // Match the interactive health probe budget, including reading the response body.
+      signal: AbortSignal.timeout(2_500),
+    }).catch(() => undefined);
 
     if (
       !current ||
