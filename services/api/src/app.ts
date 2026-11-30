@@ -15986,6 +15986,37 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    */
   const DELAI_ENTRE_DEUX_DECLENCHEMENTS_MS = 15_000;
 
+  const legacyManagerIsStarting = async (workspace: WorkspaceRecord, organizationId?: string) => {
+    if (!organizationId || (workspace.status !== 'STARTING' && workspace.status !== 'PENDING')) {
+      return false;
+    }
+
+    // Only the versioned observation exposes the transition timestamp.
+    const current = await managerRequest<{
+      id: string;
+      projectId: string;
+      orgId: string;
+      status: string;
+      updatedAt?: string;
+      admission?: WorkspaceAdmission;
+    }>(`/v2/workspaces/${encodeURIComponent(workspace.id)}`).catch(() => undefined);
+
+    if (
+      !current ||
+      current.admission ||
+      current.id !== workspace.id ||
+      current.projectId !== workspace.projectId ||
+      current.orgId !== organizationId
+    ) {
+      return false;
+    }
+
+    const age = Date.now() - Date.parse(current.updatedAt ?? '');
+    return (
+      (current.status === 'STARTING' || current.status === 'PENDING') && age >= 0 && age < WORKSPACE_PROVISION_DEADLINE_MS
+    );
+  };
+
   const declencherDemarrageDepuisLecture = (request: any, workspaceId: string): void => {
     const journal = request?.log ?? app.log;
     const dernier = demarragesDeclenchesParLecture.get(workspaceId);
@@ -16010,6 +16041,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       const project = await store.getProject(record.projectId);
+
+      if (await legacyManagerIsStarting(record, project?.organizationId)) {
+        return;
+      }
 
       const { demarrageDemande } = await provisionWorkspaceOnDemand(request ?? {}, {
         workspaceId,
@@ -18565,6 +18600,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const workspaceRecord = reservation.workspace ?? (await ensureRuntimeWorkspaceRecord(workspaceId, project));
     authorized.workspaceId = workspaceRecord.id;
+
+    if (
+      existingWorkspace &&
+      !reservation.admission &&
+      (await legacyManagerIsStarting(workspaceRecord, authorized.organizationId))
+    ) {
+      return runtimeSession(authorized.workspaceId, 'starting', { provisioning: true });
+    }
 
     /*
      * BLOCKER #6: seed the lifecycle trail with STARTING now that the Workspace
