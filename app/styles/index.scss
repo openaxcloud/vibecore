@@ -30670,6 +30670,16 @@ body:has(.bolt-project-statusbar)
   letter-spacing: 0;
 }
 
+.vc-new-project-example.vc-new-project-first-example {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .vc-new-project-example.vc-new-project-first-example {
+    display: inline-flex;
+  }
+}
+
 .vc-new-project-keyboard-hint {
   display: none;
 }

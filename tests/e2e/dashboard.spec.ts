@@ -262,6 +262,49 @@ test('project creation exposes templates and import paths', async ({ page }) => 
    */
 });
 
+test('first idea on mobile stays editable and explains the wait after Create', async ({ page }) => {
+  await authenticate(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/projects/new?lang=en');
+
+  const prompt = page.getByLabel('Describe your idea');
+  const create = page.getByRole('button', { name: 'Create project', exact: true });
+  const example = page.getByRole('button', { name: /Try an example.*recipe book/i });
+  await expect(create).toBeDisabled();
+  await example.click();
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveValue('A recipe book for my family');
+  await prompt.fill('Organize family recipes');
+  await expect(create).toBeEnabled();
+
+  // Hold only this form submission so the pending state is observable without creating a project.
+  let release!: () => void;
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await page.route('**/projects/new**', async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.continue();
+
+      return;
+    }
+
+    await gate;
+    await route.fulfill({ status: 204 });
+  });
+
+  try {
+    await create.click();
+    await expect(create).toBeDisabled();
+    await expect(page.locator('#vc-new-project-prompt-status')).toHaveText('Preparing your project from your idea…');
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+});
+
 test('project creation light theme uses light containers and readable image previews', async ({ page }) => {
   await authenticate(page);
   await seedLightTheme(page);
