@@ -70,7 +70,7 @@ test('critical path: preview iframe loads imported app content', { tag: '@runtim
 
   await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('button', { name: /Workspace:\s*running/i })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: 'Webview' }).click();
+  await page.getByRole('button', { name: 'Preview' }).click();
 
   const previewIframe = page.locator('iframe[title="preview"]').first();
   await expect(previewIframe).toBeVisible({ timeout: 90_000 });

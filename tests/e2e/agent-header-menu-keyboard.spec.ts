@@ -100,9 +100,12 @@ for (const language of ['en', 'fr'] as const) {
       await close.tap();
       await expect(close).toBeHidden();
 
-      const webview = page.getByRole('button', { name: /^(Switch to Webview tab|Passer à l.onglet Webview)$/ });
+      const preview = page.getByRole('button', {
+        name: language === 'fr' ? 'Passer à l’onglet Aperçu' : 'Switch to Preview tab',
+        exact: true,
+      });
       const agent = page.getByRole('button', { name: /^(Switch to Agent tab|Passer à l.onglet Agent)$/ });
-      await webview.tap();
+      await preview.tap();
       await expect(page).toHaveURL(/panel=preview/);
       await agent.tap();
 
