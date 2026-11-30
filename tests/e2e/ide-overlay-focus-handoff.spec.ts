@@ -90,7 +90,7 @@ for (const width of [390, 820]) {
           await trigger.focus();
           await page.keyboard.press('Enter');
           await expect(menu).toBeVisible();
-          await menu.getByTestId('input-search-tabs').fill('Webview');
+          await menu.getByTestId('input-search-tabs').fill('Preview');
           await trigger.evaluate((node) => node.setAttribute('data-shell-menu-witness', 'old'));
 
           if (!keepOpen) {
@@ -104,7 +104,7 @@ for (const width of [390, 820]) {
 
           if (keepOpen) {
             await expect(menu).toBeVisible();
-            await expect(menu.getByTestId('input-search-tabs')).toHaveValue('Webview');
+            await expect(menu.getByTestId('input-search-tabs')).toHaveValue('Preview');
             await expect(menu.getByTestId('input-search-tabs')).toBeFocused();
             await page.keyboard.press('Escape');
             await expect(menu).toHaveCount(0);
