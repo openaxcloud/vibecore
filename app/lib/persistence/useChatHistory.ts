@@ -17,7 +17,7 @@ import {
   setSnapshot,
   type IChatMetadata,
 } from './db';
-import { getProjectIdeMemory, saveProjectIdeMemory } from './projectIdeMemory';
+import { getProjectIdeMemory, getProjectIdeMemorySync, saveProjectIdeMemory } from './projectIdeMemory';
 import { chargementMemoireProjetEnEchec, nouvelEssaiMemoireProjet } from './projectMemoryLoadFailure';
 import { completerFilSiVide } from './serveur-fil-projet';
 import type { Snapshot } from './types';
@@ -446,9 +446,7 @@ ${value.content}
   }, [essaiDemande, mixedId, projectId, db, navigate, searchParams, copy, safeError]);
 
   const takeSnapshot = useCallback(
-    async (chatIdx: string, files: FileMap, _chatId?: string | undefined, chatSummary?: string) => {
-      const id = chatId.get();
-
+    async (chatIdx: string, files: FileMap, id?: string, chatSummary?: string) => {
       if (!id || !db) {
         return;
       }
@@ -536,10 +534,21 @@ ${value.content}
       const { firstArtifact } = workbenchStore;
       messages = messages.filter((m) => !m.annotations?.includes('no-store'));
 
+      // Queued writes can finish after another project has populated the singleton chat stores.
+      const projectChat = projectId ? getProjectIdeMemorySync(projectId)?.chat : undefined;
+      const projectChatId = projectId ? (projectChat?.id ?? `project:${projectId}`) : undefined;
+
+      const readMetadata = () =>
+        projectId
+          ? (getProjectIdeMemorySync(projectId)?.chat?.metadata ??
+            (chatId.get() === projectChatId ? chatMetadata.get() : undefined))
+          : chatMetadata.get();
+      const readDescription = () =>
+        projectId && chatId.get() !== projectChatId ? projectChat?.description : description.get();
+
       if (messages.length === 0) {
         if (projectId) {
-          const finalChatId = chatId.get() ?? `project:${projectId}`;
-          chatId.set(finalChatId);
+          const finalChatId = projectChatId!;
 
           /*
            * VIDER AUSSI LA DEUXIÈME BANQUE.
@@ -557,9 +566,9 @@ ${value.content}
               finalChatId,
               [],
               urlId,
-              description.get() ?? copy['chatHistory.fallback.projectAssistant'],
+              readDescription() ?? copy['chatHistory.fallback.projectAssistant'],
               undefined,
-              chatMetadata.get(),
+              readMetadata(),
             ).catch((error) => {
               logSafeChatHistoryError(safeError('chatHistory.error.persistProjectMemory', error));
             });
@@ -569,8 +578,8 @@ ${value.content}
             chat: {
               id: finalChatId,
               urlId,
-              description: description.get() ?? copy['chatHistory.fallback.projectAssistant'],
-              metadata: chatMetadata.get(),
+              description: readDescription() ?? copy['chatHistory.fallback.projectAssistant'],
+              metadata: readMetadata(),
               messages: [],
               clearMessages: true,
               archivedMessages,
@@ -611,30 +620,26 @@ ${value.content}
         }
       }
 
-      /*
-       * Assign the chat id for a brand-new standalone chat BEFORE taking the
-       * first snapshot. takeSnapshot keys on chatId.get() and returns early when
-       * it's undefined, so taking the snapshot first silently dropped the very
-       * first turn's workbench files (lost on reload).
-       */
-      if (initialMessages.length === 0 && !chatId.get()) {
-        const nextId = projectId ? `project:${projectId}` : await getNextId(db!);
-
+      // Assign a standalone chat its ID before its first snapshot.
+      if (!projectId && initialMessages.length === 0 && !chatId.get()) {
+        const nextId = await getNextId(db!);
         chatId.set(nextId);
 
-        if (!projectId && !urlId) {
+        if (!urlId) {
           navigateChat(nextId);
         }
       }
 
-      takeSnapshot(messages[messages.length - 1].id, workbenchStore.files.get(), _urlId, chatSummary);
+      const finalChatId = projectChatId ?? chatId.get();
 
-      if (!description.get() && firstArtifact?.title) {
-        description.set(firstArtifact?.title);
+      // Workbench files and the displayed title belong to the current editor.
+      if (!projectId || chatId.get() === finalChatId) {
+        takeSnapshot(messages[messages.length - 1].id, workbenchStore.files.get(), finalChatId, chatSummary);
+
+        if (!readDescription() && firstArtifact?.title) {
+          description.set(firstArtifact.title);
+        }
       }
-
-      // Ensure chatId.get() is used for the final setMessages call
-      const finalChatId = chatId.get();
 
       if (!finalChatId) {
         const message = safeError('chatHistory.error.missingChatId');
@@ -650,9 +655,9 @@ ${value.content}
           finalChatId, // Use the potentially updated chatId
           [...archivedMessages, ...messages],
           _urlId, // freshly-computed urlId; outer `urlId` state is still stale this render
-          description.get(),
+          readDescription(),
           undefined,
-          chatMetadata.get(),
+          readMetadata(),
         );
       }
 
@@ -661,8 +666,8 @@ ${value.content}
           chat: {
             id: finalChatId,
             urlId: _urlId,
-            description: description.get(),
-            metadata: chatMetadata.get(),
+            description: readDescription(),
+            metadata: readMetadata(),
             messages: [...archivedMessages, ...messages],
 
             /*
