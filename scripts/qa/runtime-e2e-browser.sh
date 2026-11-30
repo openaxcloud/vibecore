@@ -20,6 +20,9 @@ orbit_status=0
 timeout --kill-after=5s 390s pnpm exec playwright test tests/e2e/preview-runtime.spec.ts --project=chromium --grep "$spec" --retries=0 --reporter=./scripts/qa/runtime-browser-proof.ts || orbit_status=$?
 readme_status=0
 timeout --kill-after=5s 270s pnpm exec playwright test --config=tests/private-runtime-readme/playwright.config.ts --project=chromium --reporter=./tests/private-runtime-readme/proof-reporter.ts > /tmp/vibecore-readme-proof.log 2>&1 || readme_status=$?
+if (( readme_status )); then
+  node tests/private-runtime-readme/diagnostics.mjs < /tmp/vibecore-readme-proof.log || true
+fi
 echo "Chromium proof exit codes: Orbit=$orbit_status README=$readme_status"
 publication_status=0
 if "$scheduled_publication"; then
