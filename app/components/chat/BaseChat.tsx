@@ -24332,9 +24332,9 @@ function ProjectDeploymentsPanel({
                   ) : null}
                   <DeploymentHistoryDetails deployment={deployment} />
                   <div className="bolt-project-deploy-actions">
-                    {deployment.url ? (
+                    {deployment.status === 'READY' && deployment.url ? (
                       <a href={deployment.url} target="_blank" rel="noreferrer">
-                        {t('chat.copy.open_cf9b7706')}
+                        {t('publication.viewApp')}
                       </a>
                     ) : null}
                     <ProjectDeploymentAction
