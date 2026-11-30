@@ -632,7 +632,7 @@ export const ChatImpl = memo(
     }, [astCopy, copy, description, projectId, projectIdeMode]);
 
     const syncProjectAiTranscript = useCallback(
-      async (nextMessages: Message[], generation = generationDuFilRef.current) => {
+      async (nextMessages: Message[], generation = generationDuFilRef.current, terminal = false) => {
         if (!projectIdeMode || !projectId || nextMessages.length === 0) {
           return;
         }
@@ -660,6 +660,8 @@ export const ChatImpl = memo(
             return;
           }
 
+          const body = JSON.stringify({ messages: transcript });
+
           const response = await fetch(
             `/api/projects/${encodeURIComponent(projectId)}/ai/conversations/${encodeURIComponent(
               conversationId,
@@ -667,7 +669,8 @@ export const ChatImpl = memo(
             {
               method: 'PUT',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ messages: transcript }),
+              body,
+              keepalive: terminal && new Blob([body]).size <= 60_000,
             },
           );
 
@@ -711,6 +714,11 @@ export const ChatImpl = memo(
         void saveProjectIdeMemory(projectId, { chat: { messages: turn } }).catch((error) => {
           logger.warn('Failed to persist project turn', { projectId, error });
         });
+
+        if (finished) {
+          // Navigation can end the document before the debounced full-history save resolves.
+          void syncProjectAiTranscript(turn, generationDuFilRef.current, true);
+        }
       }
     };
 
