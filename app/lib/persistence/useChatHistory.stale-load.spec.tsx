@@ -11,8 +11,10 @@ const mocks = vi.hoisted(() => {
     loaderData: {} as { id?: string; projectId?: string },
     completerFilSiVide: vi.fn(),
     getProjectIdeMemory: vi.fn(),
+    getProjectIdeMemorySync: vi.fn(),
     saveProjectIdeMemory: vi.fn(),
-    setMessages: vi.fn(async () => undefined),
+    setSnapshot: vi.fn(async (..._args: unknown[]) => undefined),
+    setMessages: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
     openDatabase: vi.fn(async () => ({ name: 'fil-serveur-spec-db' })),
     noop: vi.fn(),
   };
@@ -42,10 +44,11 @@ vi.mock('~/lib/persistence/db', () => ({
   duplicateChat: vi.fn(),
   createChatFromMessages: vi.fn(),
   getSnapshot: vi.fn(async () => undefined),
-  setSnapshot: vi.fn(async () => undefined),
+  setSnapshot: mocks.setSnapshot,
 }));
 
 vi.mock('~/lib/persistence/projectIdeMemory', () => ({
+  getProjectIdeMemorySync: mocks.getProjectIdeMemorySync,
   getProjectIdeMemory: (...a: unknown[]) => mocks.getProjectIdeMemory(...a),
   saveProjectIdeMemory: (...a: unknown[]) => mocks.saveProjectIdeMemory(...a),
 }));
@@ -189,4 +192,64 @@ describe('isolated actual history hook navigation race', () => {
     expect(chatId.get()).toBe('project:B');
     expect(mocks.noop).not.toHaveBeenCalled();
   });
+
+  it.each(['before', 'during'] as const)(
+    'a project change %s the IndexedDB save preserves the owner of the turn',
+    async (timing) => {
+      const memory = {
+        chat: {
+          id: 'branch-A',
+          metadata: { aiConversationId: 'conversation-A' },
+          messages: [{ id: 'hello', role: 'user', content: 'A only' }],
+        },
+      };
+      mocks.loaderData = { projectId: 'A' };
+      mocks.getProjectIdeMemory.mockResolvedValue(memory);
+      mocks.getProjectIdeMemorySync.mockImplementation((id) => (id === 'A' ? memory : undefined));
+
+      const view = renderHook(() => useChatHistory());
+      await waitFor(() => expect(view.result.current.ready).toBe(true));
+
+      const save = view.result.current.storeMessageHistory;
+
+      let resume!: () => void;
+      mocks.setMessages.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resume = resolve;
+          }),
+      );
+
+      const switchToB = () => {
+        view.unmount();
+        chatId.set('project:B');
+        chatMetadata.set({ aiConversationId: 'conversation-B' });
+      };
+
+      if (timing === 'before') {
+        switchToB();
+      }
+
+      const messages = [{ id: 'answer-A', role: 'assistant' as const, content: 'Finished A' }];
+      const pending = save(messages);
+      await waitFor(() => expect(resume).toBeTypeOf('function'));
+
+      if (timing === 'during') {
+        switchToB();
+      }
+
+      if (timing === 'before') {
+        expect(mocks.setSnapshot).not.toHaveBeenCalled();
+      } else {
+        expect(mocks.setSnapshot).toHaveBeenCalledWith(expect.anything(), 'branch-A', expect.anything());
+      }
+
+      resume();
+      await pending;
+      expect(mocks.saveProjectIdeMemory).toHaveBeenCalledWith('A', {
+        chat: expect.objectContaining({ id: 'branch-A', metadata: memory.chat.metadata, messages }),
+      });
+      expect(chatId.get()).toBe('project:B');
+    },
+  );
 });

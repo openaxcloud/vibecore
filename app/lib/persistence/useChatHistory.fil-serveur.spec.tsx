@@ -63,6 +63,7 @@ vi.mock('./db', () => ({
 }));
 
 vi.mock('./projectIdeMemory', () => ({
+  getProjectIdeMemorySync: () => undefined,
   getProjectIdeMemory: (...a: unknown[]) => mocks.getProjectIdeMemory(...a),
   saveProjectIdeMemory: (...a: unknown[]) => mocks.saveProjectIdeMemory(...a),
 }));
