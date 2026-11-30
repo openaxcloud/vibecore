@@ -2,11 +2,11 @@
  * i18n catalog for the mobile / tablet IDE tab sheet (data in
  * `app/lib/mobile-ide-tabs.ts`). The data holds these keys as `title`/`description`
  * and the consumers (BaseChat mobile Tools sheet + Workbench) resolve them with
- * `t()`. EN mirrors the original literals byte-for-byte so English is unchanged.
+ * `t()`.
  *
  * NOT translated (frozen / technical, kept identical): the Terminal tab label
  * `SHELL_TERMINAL_LABEL = 'Shell (Terminal)'` (Workbench i18n spec enforces it),
- * `Git`, `Webview`, `Ports`, `Secrets`, `Extensions` — established product/tab
+ * `Git`, `Ports`, `Secrets`, `Extensions` — established product/tab
  * vocabulary consistent with the rest of the FR UI.
  */
 
@@ -58,7 +58,7 @@ export const mobileIdeTabsEn = {
   'mobileIdeTabs.extensions.description': 'Marketplace',
   'mobileIdeTabs.collaborators.title': 'Collaborators',
   'mobileIdeTabs.collaborators.description': 'Team access',
-  'mobileIdeTabs.preview.title': 'Webview',
+  'mobileIdeTabs.preview.title': 'Preview',
   'mobileIdeTabs.preview.description': 'Preview your App',
   'mobileIdeTabs.logs.title': 'Logs',
   'mobileIdeTabs.logs.description': 'Runtime logs',
@@ -130,7 +130,7 @@ export const mobileIdeTabsFr: Record<keyof typeof mobileIdeTabsEn, string> = {
   'mobileIdeTabs.extensions.description': 'Place de marché',
   'mobileIdeTabs.collaborators.title': 'Collaborateurs',
   'mobileIdeTabs.collaborators.description': 'Accès de l’équipe',
-  'mobileIdeTabs.preview.title': 'Webview',
+  'mobileIdeTabs.preview.title': 'Aperçu',
   'mobileIdeTabs.preview.description': 'Prévisualisez votre application',
   'mobileIdeTabs.logs.title': 'Journaux',
   'mobileIdeTabs.logs.description': 'Journaux d’exécution',

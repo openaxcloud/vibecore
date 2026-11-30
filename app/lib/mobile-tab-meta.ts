@@ -22,7 +22,7 @@ import { PANEL_ICONS } from '~/components/project-ide/panel-meta';
  *   registre (même si la valeur actuelle y est identique).
  */
 export const ECODE_MOBILE_TAB_META_BASE: Record<string, { id: string; name: string; icon: string }> = {
-  preview: { id: 'preview', name: 'Webview', icon: PANEL_ICONS.preview },
+  preview: { id: 'preview', name: 'Preview', icon: PANEL_ICONS.preview },
   agent: { id: 'agent', name: 'Agent', icon: 'agent' },
 
   /*

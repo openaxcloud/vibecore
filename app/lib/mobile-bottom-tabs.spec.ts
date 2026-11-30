@@ -18,7 +18,7 @@ import { countHiddenMobileBottomTabs, selectVisibleMobileBottomTabs } from './mo
  * strip is for.
  */
 const tabs = [
-  { id: 'preview', name: 'Webview' },
+  { id: 'preview', name: 'Preview' },
   { id: 'agent', name: 'AI Agent' },
   { id: 'deployments', name: 'Deployments' },
   { id: 'settings', name: 'Settings' },
@@ -149,7 +149,7 @@ describe('ordre des onglets fixes', () => {
   it('rend les fixes dans l’ordre canonique, pas dans celui de la liste ouverte', () => {
     // L'Agent est en fin de liste : c'est l'état réel après ensureMobileOpenTab.
     const open = [
-      { id: 'preview', name: 'Webview' },
+      { id: 'preview', name: 'Preview' },
       { id: 'deployments', name: 'Deployments' },
       { id: 'agent', name: 'AI Agent' },
       { id: 'security', name: 'Security' },
@@ -167,7 +167,7 @@ describe('ordre des onglets fixes', () => {
     const open = [
       { id: 'deployments', name: 'Deployments' },
       { id: 'agent', name: 'AI Agent' },
-      { id: 'preview', name: 'Webview' },
+      { id: 'preview', name: 'Preview' },
       { id: 'skills', name: 'Skills' },
     ];
 
