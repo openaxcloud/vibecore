@@ -900,6 +900,7 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async createProject(input: {
+    id?: string;
     organizationId: string;
     name: string;
     slug: string;
@@ -925,6 +926,7 @@ export class PrismaApiStore implements ApiStore {
         return mapProject(
           await this.prisma.project.create({
             data: {
+              id: input.id,
               organizationId: input.organizationId,
               name: input.name,
               slug,

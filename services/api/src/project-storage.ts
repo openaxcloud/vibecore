@@ -105,6 +105,7 @@ export interface GitProvider {
   importRepository(input: {
     repositoryUrl: string;
     branch?: string;
+    projectId?: string;
   }): Promise<{ files: ProjectFile[]; defaultBranch: string; remoteUrl: string }>;
   status(
     projectId: string,
@@ -1209,7 +1210,7 @@ export class GitCliProvider implements GitProvider {
     return raw ? commandStdout(result) : commandStdout(result).trim();
   }
 
-  async importRepository(input: { repositoryUrl: string; branch?: string }) {
+  async importRepository(input: { repositoryUrl: string; branch?: string; projectId?: string }) {
     const projectId = `import-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
     return withProjectLock(projectId, async () => {
@@ -1266,6 +1267,7 @@ export class GitCliProvider implements GitProvider {
             'protocol.file.allow=never',
             'clone',
             '--depth=1',
+            '--template=',
             ...(input.branch ? ['--branch', input.branch] : []),
             input.repositoryUrl,
             target,
@@ -1287,18 +1289,72 @@ export class GitCliProvider implements GitProvider {
         const defaultBranch =
           input.branch ??
           commandStdout(
-            await execFile('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: target, env: this.gitEnv() }),
+            await execFile('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: target, env: this.gitEnv() }),
           ).trim();
 
-        return { files, defaultBranch, remoteUrl: input.repositoryUrl };
+        const remote = new URL(url.href);
+        remote.username = '';
+        remote.password = '';
+        remote.search = '';
+        remote.hash = '';
+
+        if (input.projectId) {
+          if (!SAFE_PROJECT_ID.test(input.projectId)) {
+            throw new Error(appPublicEnglish('INVALID_PROJECT_PATH'));
+          }
+
+          const dest = safeProjectPath(input.projectId);
+          await mkdir(dest);
+
+          try {
+            const run = async (cwd: string, args: string[]) =>
+              commandStdout(await execFile('git', args, { cwd, env: this.gitEnv() })).trim();
+            const head = await run(target, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch((error) => {
+              if (error.code === 1) {
+                return undefined;
+              }
+
+              throw error;
+            });
+
+            const format = await run(target, ['rev-parse', '--show-object-format']);
+            await run(dest, ['init', '--template=', '--initial-branch', defaultBranch, '--object-format', format]);
+
+            // The depth-one network clone generated these objects. Build all refs, index and config locally.
+            const freshGit = join(dest, '.git');
+            const objects = join(target, '.git', 'objects');
+
+            for (const entry of await readdir(objects, { withFileTypes: true })) {
+              if (entry.isDirectory() && (entry.name === 'pack' || /^[0-9a-f]{2}$/.test(entry.name))) {
+                await rename(join(objects, entry.name), join(freshGit, 'objects', entry.name));
+              }
+            }
+
+            const boundary = join(target, '.git', 'shallow');
+
+            if (await pathExists(boundary)) {
+              await rename(boundary, join(freshGit, 'shallow'));
+            }
+
+            await run(dest, ['remote', 'add', '-t', defaultBranch, 'origin', remote.href]);
+
+            if (head) {
+              await run(dest, ['update-ref', 'HEAD', head]);
+              await run(dest, ['update-ref', 'refs/remotes/origin/' + defaultBranch, head]);
+              await run(dest, ['read-tree', head]);
+            }
+
+            await run(dest, ['config', 'branch.' + defaultBranch + '.remote', 'origin']);
+            await run(dest, ['config', 'branch.' + defaultBranch + '.merge', 'refs/heads/' + defaultBranch]);
+          } catch (error) {
+            await rm(dest, { recursive: true, force: true });
+            throw error;
+          }
+        }
+
+        return { files, defaultBranch, remoteUrl: remote.href };
       } finally {
-        /*
-         * The throwaway clone (including its full .git history) has been read into
-         * `files`; the caller copies those into the real project dir, so remove the
-         * temp dir here. Without this, every GitHub import permanently leaked a repo
-         * copy on the shared API pod's disk until /tmp filled and writes failed for
-         * all tenants (cross-tenant availability).
-         */
+        // Release the temporary checkout on both success and failure.
         await rm(target, { recursive: true, force: true }).catch(() => {});
       }
     });

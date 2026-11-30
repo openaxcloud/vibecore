@@ -23809,13 +23809,44 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     | { echec: EchecDImport; imported?: undefined }
     | { echec?: undefined; imported: Awaited<ReturnType<GitProvider['importRepository']>> };
 
+  async function publishImportedProject(
+    request: FastifyRequest,
+    id: string,
+    importedFiles: ProjectFile[],
+    input: Parameters<ApiStore['createProject']>[0],
+  ) {
+    try {
+      const files = await projectStorage.writeFiles(id, importedFiles);
+
+      const project = await store.withSerializedMutation(`projects:${input.organizationId}`, async () => {
+        await ensureQuota(request, input.organizationId, 'projects.count');
+
+        return store.createProject({ ...input, id });
+      });
+
+      return { project, files };
+    } catch (error) {
+      // A database acknowledgement may be lost after creation. Keep any published project's storage.
+      if (!(await store.getProject(id))) {
+        await supprimerFichiersDuProjet(id);
+      }
+
+      throw error;
+    }
+  }
+
   async function clonerLeDepotPourImport(
     request: FastifyRequest,
     body: { repositoryUrl: string; branch?: string },
+    projectId: string,
   ): Promise<CloneDImport> {
     try {
       return {
-        imported: await gitProvider.importRepository({ repositoryUrl: body.repositoryUrl, branch: body.branch }),
+        imported: await gitProvider.importRepository({
+          repositoryUrl: body.repositoryUrl,
+          branch: body.branch,
+          projectId,
+        }),
       };
     } catch (error) {
       const echec = classerEchecDImport(error);
@@ -23841,7 +23872,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     await ensureQuota(request, orgId, 'projects.count');
 
-    const clone = await clonerLeDepotPourImport(request, body);
+    const projectId = randomUUID();
+    const clone = await clonerLeDepotPourImport(request, body, projectId);
 
     if (clone.echec) {
       return reply
@@ -23853,7 +23885,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const name =
       body.name ??
-      body.repositoryUrl
+      imported.remoteUrl
         .split('/')
         .pop()
         ?.replace(/\.git$/, '') ??
@@ -23863,34 +23895,28 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * Re-check quota + create atomically (the slow clone is intentionally OUTSIDE
      * the advisory-lock transaction).
      */
-    const project = await store.withSerializedMutation(`projects:${orgId}`, async () => {
-      await ensureQuota(request, orgId, 'projects.count');
-
-      return store.createProject({
-        organizationId: orgId,
-        name,
-        slug: body.slug ?? slugify(name),
-        sourceType: 'github',
-        gitRepositoryUrl: imported.remoteUrl,
-        gitDefaultBranch: imported.defaultBranch,
-      });
+    const { project, files } = await publishImportedProject(request, projectId, imported.files, {
+      organizationId: orgId,
+      name,
+      slug: body.slug ?? slugify(name),
+      sourceType: 'github',
+      gitRepositoryUrl: imported.remoteUrl,
+      gitDefaultBranch: imported.defaultBranch,
     });
-
-    const files = await projectStorage.writeFiles(project.id, imported.files);
     await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
       projectId: project.id,
       actorUserId: request.currentUser!.id,
       action: 'project.import_github',
-      metadata: { repositoryUrl: body.repositoryUrl },
+      metadata: { repositoryUrl: imported.remoteUrl },
     });
     await audit(request, store, {
       organizationId: orgId,
       action: 'project.import_github',
       resourceType: 'project',
       resourceId: project.id,
-      metadata: { repositoryUrl: body.repositoryUrl },
+      metadata: { repositoryUrl: imported.remoteUrl },
     });
 
     return reply.code(201).send({ project, files: publicFiles(files) });
@@ -23914,7 +23940,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     await requireOrganizationNotSuspended(store, orgId);
     await ensureQuota(request, orgId, 'projects.count');
 
-    const clone = await clonerLeDepotPourImport(request, body);
+    const projectId = randomUUID();
+    const clone = await clonerLeDepotPourImport(request, body, projectId);
 
     if (clone.echec) {
       return reply
@@ -23926,40 +23953,34 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const name =
       body.name ??
-      body.repositoryUrl
+      imported.remoteUrl
         .split('/')
         .pop()
         ?.replace(/\.git$/, '') ??
       'Imported project';
 
-    const project = await store.withSerializedMutation(`projects:${orgId}`, async () => {
-      await ensureQuota(request, orgId, 'projects.count');
-
-      return store.createProject({
-        organizationId: orgId,
-        name,
-        slug: body.slug ?? slugify(name),
-        sourceType: provider,
-        gitRepositoryUrl: imported.remoteUrl,
-        gitDefaultBranch: imported.defaultBranch,
-      });
+    const { project, files } = await publishImportedProject(request, projectId, imported.files, {
+      organizationId: orgId,
+      name,
+      slug: body.slug ?? slugify(name),
+      sourceType: provider,
+      gitRepositoryUrl: imported.remoteUrl,
+      gitDefaultBranch: imported.defaultBranch,
     });
-
-    const files = await projectStorage.writeFiles(project.id, imported.files);
     await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
       projectId: project.id,
       actorUserId: request.currentUser!.id,
       action: `project.import_${provider}`,
-      metadata: { repositoryUrl: body.repositoryUrl },
+      metadata: { repositoryUrl: imported.remoteUrl },
     });
     await audit(request, store, {
       organizationId: orgId,
       action: `project.import_${provider}`,
       resourceType: 'project',
       resourceId: project.id,
-      metadata: { repositoryUrl: body.repositoryUrl },
+      metadata: { repositoryUrl: imported.remoteUrl },
     });
 
     return reply.code(201).send({ project, files: publicFiles(files) });
