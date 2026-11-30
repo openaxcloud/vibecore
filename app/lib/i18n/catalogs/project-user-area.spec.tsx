@@ -98,7 +98,7 @@ describe('project creation and deployment catalogs', () => {
     const english = flattenStrings(projectUserAreaEn);
     const french = flattenStrings(projectUserAreaFr);
 
-    expect(english.size).toBe(246);
+    expect(english.size).toBe(248);
     expect([...french.keys()].sort()).toEqual([...english.keys()].sort());
 
     for (const [key, englishValue] of english) {
@@ -114,6 +114,17 @@ describe('project creation and deployment catalogs', () => {
         creationEn.artifacts[artifact].prompts.length,
       );
     }
+  });
+
+  it('provides the editable first idea and creation status in both languages', () => {
+    expect(getProjectCreationCopy('en').prompt).toMatchObject({
+      firstExample: 'A recipe book for my family',
+      preparing: 'Preparing your project from your idea…',
+    });
+    expect(getProjectCreationCopy('fr').prompt).toMatchObject({
+      firstExample: 'Un carnet de recettes pour ma famille',
+      preparing: 'Préparation de votre projet à partir de votre idée…',
+    });
   });
 
   it('uses French variants and falls back safely to English for unsupported locales', () => {
