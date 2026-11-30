@@ -8,6 +8,8 @@
  *
  * The engine is pure by construction, so nothing here touches the network.
  */
+import { spawnSync } from 'node:child_process';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -46,6 +48,47 @@ function greenJobs(runs) {
     }),
   );
 }
+
+describe('CLI observing a green run before its named job conclusion is visible', () => {
+  it.each([
+    ['success', 90, 0, 'PASS'],
+    ['failure', 90, 2, 'REFUSE'],
+    [null, 0, 2, 'REFUSE'],
+  ])('next conclusion %s, budget %i seconds', (next, budget, exit, verdict) => {
+    const runs = greenRuns();
+    const lists = Object.fromEntries(greenJobs(runs));
+    const e2e = runs.find((run) => run.path === '.github/workflows/e2e.yml');
+    const preload = String.raw`
+      const runs = ${JSON.stringify(runs)}, lists = ${JSON.stringify(lists)};
+      let round = 0;
+      globalThis.setTimeout = (callback) => queueMicrotask(callback);
+      globalThis.fetch = async (url) => {
+        const path = new URL(url).pathname;
+        let body;
+        if (path.endsWith('/runs')) {
+          round++;
+          if (round > 2) throw Error('unexpected extra poll');
+          body = {workflow_runs: runs};
+        } else {
+          const [, id, jobs] = path.match(/\/runs\/(\d+)(\/jobs)?$/);
+          const run = runs.find(r => r.id === Number(id));
+          body = jobs ? {jobs: lists[id]} : run;
+          if (jobs && run.id === ${e2e.id}) {
+            body = {jobs: [{name:'Playwright local stack', conclusion:round === 1 ? null : ${JSON.stringify(next)}}]};
+          }
+        }
+        return {ok:true, json:async () => body};
+      };
+    `;
+    const result = spawnSync(process.execPath, [
+      '--import', 'data:text/javascript,' + encodeURIComponent(preload),
+      'scripts/release-gate/verify-required-checks.mjs', '--sha', SHA, '--timeout-seconds', String(budget),
+    ], { encoding: 'utf8', timeout: 5000, env: {} });
+    expect(result.status, result.stderr).toBe(exit);
+    expect(result.stdout).toContain('VERDICT: ' + verdict);
+    expect(result.stdout).toContain(budget ? 're-checking' : 'gate deadline');
+  });
+});
 
 describe('release gate — shipped policy', () => {
   it('authorises a commit whose every required workflow and job is green', () => {

@@ -213,10 +213,13 @@ export function evaluateRequiredChecks({ policy, targetSha, workflowRuns, jobsBy
     }
     const byName = new Map(jobs.map((j) => [j.name, j]));
     const jobProblems = [];
+    const pendingJobs = [];
     for (const jobName of wf.requiredJobs ?? []) {
       const job = byName.get(jobName);
       if (!job) {
         jobProblems.push(`required job '${jobName}' is absent from the run`);
+      } else if (job.conclusion === null) {
+        pendingJobs.push(jobName);
       } else if (job.conclusion !== 'success') {
         jobProblems.push(`required job '${jobName}' concluded '${job.conclusion}'`);
       }
@@ -225,6 +228,14 @@ export function evaluateRequiredChecks({ policy, targetSha, workflowRuns, jobsBy
       const detail = jobProblems.join('; ');
       workflows.push({ ...base, state: 'REFUSE', detail });
       refusals.push(`${label}: ${detail}`);
+      continue;
+    }
+
+    // The runs and jobs endpoints can publish their conclusions at different times.
+    if (pendingJobs.length > 0) {
+      const detail = `awaiting conclusion for required job(s): ${pendingJobs.join(', ')}`;
+      workflows.push({ ...base, state: 'PENDING', detail });
+      waiting.push(`${label}: ${detail}`);
       continue;
     }
 
