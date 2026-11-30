@@ -1471,6 +1471,7 @@ export interface ApiStore {
   listMembers(organizationId: string): Promise<MembershipRecord[]>;
   removeMember(organizationId: string, userId: string): Promise<MembershipRecord | undefined>;
   createProject(input: {
+    id?: string;
     organizationId: string;
     name: string;
     slug: string;
