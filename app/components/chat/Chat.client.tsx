@@ -1143,7 +1143,9 @@ export const ChatImpl = memo(
         logger.debug('Finished streaming');
       },
       initialMessages,
-      initialInput: Cookies.get(PROMPT_COOKIE_KEY) || '',
+
+      // BaseChat restores project drafts from per-tab, project-scoped storage.
+      initialInput: projectId ? '' : Cookies.get(PROMPT_COOKIE_KEY) || '',
     });
 
     /*
@@ -2407,7 +2409,10 @@ export const ChatImpl = memo(
       }
 
       setInput('');
-      Cookies.remove(PROMPT_COOKIE_KEY);
+
+      if (!projectId) {
+        Cookies.remove(PROMPT_COOKIE_KEY);
+      }
 
       setUploadedFiles([]);
       setImageDataList([]);
@@ -2576,7 +2581,10 @@ export const ChatImpl = memo(
         providerList={activeProviders}
         handleInputChange={(e) => {
           onTextareaChange(e);
-          debouncedCachePrompt(e);
+
+          if (!projectId) {
+            debouncedCachePrompt(e);
+          }
         }}
         handleStop={abort}
         description={description}
