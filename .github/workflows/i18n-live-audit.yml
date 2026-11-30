@@ -116,6 +116,8 @@ jobs:
 
       - name: Select signed Ubuntu archives for Chromium prerequisites
         id: browser_apt
+        env:
+          BROWSER_APT_RETRY_STALLS: '1'
         if: runner.arch == 'X64'
         shell: bash
         run: |
@@ -141,7 +143,15 @@ jobs:
           # Aucune sortie d'erreur n'est masquée (règle 13) — c'est la commande
           # dont on lit le résultat.
           for attempt in 1 2 3; do
-            if pnpm exec playwright install-deps chromium; then break; fi
+            if timeout --kill-after=15s 6m pnpm exec playwright install-deps chromium; then
+              break
+            else
+              apt_status=$?
+            fi
+            if [ "$apt_status" -eq 124 ] || [ "$apt_status" -eq 137 ]; then
+              echo "::error::Playwright apt timed out (attempt $attempt/3, exit $apt_status); no browser tests ran on this shard."
+              exit "$apt_status"
+            fi
             echo "::warning::apt en échec (tentative $attempt/3) — purge de l'index puis reprise."
             if [ "$attempt" = "3" ]; then exit 1; fi
             sudo rm -rf /var/lib/apt/lists/*
