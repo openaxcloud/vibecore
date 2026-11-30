@@ -772,6 +772,8 @@ export default function NewProjectPage() {
     initialModelsPayload.initialPrompt || initialModelsPayload.ideeRelayee?.idea || '',
   );
 
+  const promptInput = useRef<HTMLTextAreaElement>(null);
+
   function editPrompt(value: string) {
     setPrompt(value);
 
@@ -1201,6 +1203,7 @@ export default function NewProjectPage() {
 
           <div className="vc-new-project-composer">
             <textarea
+              ref={promptInput}
               name="prompt"
               value={prompt}
               onChange={(event) => editPrompt(event.currentTarget.value)}
@@ -1286,7 +1289,9 @@ export default function NewProjectPage() {
             aria-live="polite"
             data-state={promptHasBlockingError ? 'error' : promptValidation.warnings.length ? 'warn' : 'ok'}
           >
-            {promptWordCount === 0 ? (
+            {isSubmitting ? (
+              copy.prompt.preparing
+            ) : promptWordCount === 0 ? (
               <>
                 {copy.prompt.unlock}
                 <span className="vc-new-project-keyboard-hint">
@@ -1310,7 +1315,7 @@ export default function NewProjectPage() {
                 },
               )
             )}
-            {promptWordCount >= 3 && promptCostEstimate.tokens > 0 ? (
+            {!isSubmitting && promptWordCount >= 3 && promptCostEstimate.tokens > 0 ? (
               <span
                 className="vc-new-project-prompt-estimate"
                 title={
@@ -1351,6 +1356,19 @@ export default function NewProjectPage() {
               </span>
             ))}
           </p>
+
+          {!prompt && !advancedOpen && (
+            <button
+              type="button"
+              className="vc-new-project-example vc-new-project-first-example"
+              onClick={() => {
+                editPrompt(copy.prompt.firstExample);
+                promptInput.current?.focus();
+              }}
+            >
+              {copy.advanced.tryExample} · {copy.prompt.firstExample}
+            </button>
+          )}
 
           <button
             type="button"
