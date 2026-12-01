@@ -142,6 +142,11 @@ it.each([
 
     const config = join(directory, 'apt.conf');
     writeFileSync(config, `Dir::Etc "${apt}";\nDir::State::lists "${directory}/lists";\n`);
+    // Model the extra indexes enabled on the hosted Noble runner.
+    writeFileSync(
+      join(apt, 'apt.conf.d/50fixture-indexes'),
+      'Acquire::Languages "en";\nAcquire::IndexTargets::deb::CNF::MetaKey "$(COMPONENT)/cnf/Commands-$(NATIVE_ARCHITECTURE)";\n',
+    );
     mkdirSync(join(directory, 'lists/partial'), { recursive: true });
 
     const shell = (script: string, env: Record<string, string> = {}) =>
@@ -163,6 +168,8 @@ it.each([
       return { status: result.stdout.includes('packages.microsoft.com') ? 403 : 200, uris: result.stdout };
     };
     expect(update().status).toBe(403);
+    expect(update().uris).toContain('/i18n/Translation-en');
+    expect(update().uris).toContain('/cnf/Commands-');
 
     const script = '.github/scripts/select-browser-noble-apt.sh';
     expect(steps[prepare].run).toContain('bash ' + script);
@@ -193,6 +200,12 @@ it.each([
     expect(aptSettings).toContain('APT::Update::Error-Mode "any";');
     const during = update();
     expect(during.status).toBe(200);
+    expect(during.uris).not.toMatch(/i18n\/Translation|cnf\/Commands/);
+    for (const suite of ['noble', 'noble-updates', 'noble-security']) {
+      for (const component of ['main', 'universe']) {
+        expect(during.uris).toContain(`/dists/${suite}/${component}/binary-amd64/Packages`);
+      }
+    }
     expect([...new Set([...during.uris.matchAll(/'https:\/\/([^/]+)/g)].map((m) => m[1]))].sort()).toEqual([
       'archive.ubuntu.com',
       'security.ubuntu.com',
@@ -207,7 +220,7 @@ it.each([
 
     for (const line of sources) {
       expect(line).toMatch(
-        /^deb \[arch=amd64 signed-by=\/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg\] https:\/\/[^ ]+ noble(?:-updates|-security)? main universe$/,
+        /^deb \[arch=amd64 target=Packages signed-by=\/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg\] https:\/\/[^ ]+ noble(?:-updates|-security)? main universe$/,
       );
     }
     const retryScript = '.github/scripts/retry-browser-noble-apt.sh';
