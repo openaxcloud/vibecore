@@ -1144,6 +1144,10 @@ export class WorkbenchStore {
         this.#markFilesHydrated(projectId);
         this.#snapshotFileViewEpoch++;
 
+        if (expectedWorkspaceId && runtimeSynced === true) {
+          workspaceEvents.emit('snapshot:restored', { projectId, workspaceId: expectedWorkspaceId });
+        }
+
         return 'refreshed' as const;
       } catch {
         return isCurrent() ? ('unavailable' as const) : ('superseded' as const);
