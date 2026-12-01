@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-628 entrées.
+629 entrées.
 
 ## Sans section
 
@@ -900,6 +900,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 
 - [BUG-IDE-PREVIEW-LABEL](docs/bugs/BUG-IDE-PREVIEW-LABEL.md) — 📤 Dispatché : Sur main 74b6d585, Chromium affiche « Webview » dans la navigation de l’IDE en français et en anglais à 390 et · 💻 Codé : La navigation et la recherche d’outils affichent « Aperçu » en français et « Preview » en anglais. Le panneau · ✅ Testé live : Sur le banc local, Chromium a confirmé les noms accessibles, la sélection par clic, la recherche par Ctrl+K et
 - [BUG-PUBLISH-HISTORY-OPEN-BEFORE-READY](docs/bugs/BUG-PUBLISH-HISTORY-OPEN-BEFORE-READY.md) — 📤 Dispatché : Sur 75da10e9, la vue Gérer propose « Ouvert » lorsqu’une compilation possède déjà une URL. Un fournisseur peut · 💻 Codé : L’action d’ouverture de chaque ligne de l’historique exige un statut READY et une URL. Elle reprend le libellé · ✅ Testé live : Sur banc local avec des états de fournisseur synthétiques, Chromium affiche l’action uniquement pour READY et
+- [BUG-EDITOR-PEER-SNAPSHOT-REFRESH](docs/bugs/BUG-EDITOR-PEER-SNAPSHOT-REFRESH.md) — 📤 Dispatché : Sur 7428dd56, deux onglets du même espace de travail affichent index.html. Après la sauvegarde de Draft-A, l’u · 💻 Codé : La restauration synchronisée signale sa réussite sur le canal du projet et de l’espace de travail. L’éditeur d · ✅ Testé live : Vérification en production en attente.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

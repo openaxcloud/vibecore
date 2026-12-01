@@ -11,6 +11,7 @@ import { WorkbenchStore } from './workbench';
 import { publicationSaveTarget } from '~/components/deploy/publication-save-target';
 import { prefetchInitialProjectArchive } from '~/lib/ide/initial-project-archive';
 import { PublicationSaveError } from '~/lib/publication-save-error';
+import { workspaceEvents } from '~/lib/runtime/workspace-events';
 
 const { runtimeAdapterMock, runtimeFiles } = vi.hoisted(() => {
   const runtimeFiles = new Map<string, string>();
@@ -608,12 +609,15 @@ describe('project storage hydration after returning to the IDE', () => {
       stubArchive(() => archive());
       await store.loadProjectStorageFiles();
 
+      const notify = vi.spyOn(workspaceEvents, 'emit');
       const restoration = store.prepareSnapshotFileRefresh(projectId, 'current-runtime')!;
       const base64 = await archiveBytes('restored content');
       await expect(restoration.refresh(base64, 'current-runtime', false)).resolves.toBe('runtime-pending');
+      expect(notify).not.toHaveBeenCalledWith('snapshot:restored', expect.anything());
       expect(store.files.get()[path]).toMatchObject({ content: 'saved document' });
       await expect(restoration.refresh(base64, 'current-runtime', true)).resolves.toBe('refreshed');
       expect(store.files.get()[path]).toMatchObject({ content: 'restored content' });
+      expect(notify).toHaveBeenCalledWith('snapshot:restored', { projectId, workspaceId: 'current-runtime' });
       restoration.release();
     });
 

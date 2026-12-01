@@ -32,7 +32,7 @@ fi
 # Each short proof gets its own result before the longer independent suite starts.
 if (( orbit_status || readme_status )); then exit 1; fi
 echo 'Starting remaining Chromium @runtime tests'
-pnpm exec playwright test tests/e2e --project=chromium --grep @runtime --grep-invert "$spec" > /tmp/vibecore-browser-suite.log 2>&1
+pnpm exec playwright test tests/e2e --project=chromium --grep @runtime --grep-invert "$spec" --reporter=list,./scripts/qa/runtime-suite-progress.ts > /tmp/vibecore-browser-suite.log 2>&1
 echo 'Starting IDE panel audit'
 pnpm run ide:panel-audit > /tmp/vibecore-panel.log 2>&1
 echo 'Starting IDE panel audit validation'

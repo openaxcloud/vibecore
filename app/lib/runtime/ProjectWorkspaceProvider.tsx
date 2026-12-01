@@ -98,14 +98,24 @@ export function ProjectWorkspaceProvider({
       }
     });
 
+    const unsubscribeRestore = workspaceEvents.on('snapshot:restored', (scope) => {
+      if (scope.projectId === projectId && scope.workspaceId === workspaceId) {
+        channel.postMessage({ type: 'snapshot:restored' });
+      }
+    });
+
     channel.onmessage = ({ data }) => {
-      if (typeof data === 'string' && data === workbenchStore.selectedFile.get()) {
+      if (
+        data?.type === 'snapshot:restored' ||
+        (typeof data === 'string' && data === workbenchStore.selectedFile.get())
+      ) {
         void workbenchStore.refreshSelectedFile();
       }
     };
 
     return () => {
       unsubscribe();
+      unsubscribeRestore();
       channel.close();
     };
   }, [projectId, workspaceId, runtime]);
