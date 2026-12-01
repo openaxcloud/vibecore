@@ -16,7 +16,8 @@ export const projectUserAreaEn = {
       metaTitle: 'Create project - E-Code',
       shell: {
         title: 'Create project',
-        description: 'Describe your idea. E-Code creates a real workspace and opens the IDE.',
+        description:
+          'Describe what you want to build. In the editor, you can follow the agent’s progress, try your app in the preview, and publish it when it’s ready.',
       },
       heroTitle: 'What do you want to build?',
       formAria: 'Create project form',
@@ -392,7 +393,8 @@ export const projectUserAreaFr = {
       metaTitle: 'Créer un projet - E-Code',
       shell: {
         title: 'Créer un projet',
-        description: 'Décrivez votre idée. E-Code crée un véritable espace de travail et ouvre l’IDE.',
+        description:
+          'Décrivez ce que vous voulez créer. Dans l’éditeur, vous pourrez suivre le travail de l’agent, essayer votre application dans l’aperçu et la publier quand elle sera prête.',
       },
       heroTitle: 'Que souhaitez-vous créer ?',
       formAria: 'Formulaire de création de projet',
