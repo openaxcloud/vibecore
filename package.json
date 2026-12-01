@@ -343,6 +343,7 @@
   "packageManager": "pnpm@9.14.4",
   "pnpm": {
     "overrides": {
+      "cross-spawn@>=7.0.0 <7.1.0": "7.1.0",
       "@grpc/grpc-js": "^1.14.4",
       "shell-quote": "1.11.0",
       "@modelcontextprotocol/sdk": "^1.32.0",
