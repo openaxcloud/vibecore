@@ -86,7 +86,7 @@ export const marketingExactLandingForumEn = {
       titleLineTwo: 'production apps',
       titleLineThree: 'in minutes',
       description:
-        'The only platform combining AI agents, cloud infrastructure and enterprise security to bring Fortune 500 development velocity to every team.',
+        'Describe your app idea. Follow the agent’s progress, try your app in the preview, and publish it when it’s ready.',
       placeholder: 'Describe your app idea in any language…',
       buildNow: 'Build now',
       building: 'Opening the builder…',
@@ -250,7 +250,7 @@ export const marketingExactLandingForumFr = {
       titleLineTwo: 'des applications de production',
       titleLineThree: 'en quelques minutes',
       description:
-        'La seule plateforme qui réunit agents IA, infrastructure cloud et sécurité d’entreprise pour offrir à chaque équipe la vélocité des entreprises du Fortune 500.',
+        'Décrivez votre idée d’application. Suivez le travail de l’agent, essayez votre application dans l’aperçu et publiez-la quand elle est prête.',
       placeholder: 'Décrivez votre idée d’application dans la langue de votre choix…',
       buildNow: 'Créer maintenant',
       building: 'Ouverture de l’outil de création…',
