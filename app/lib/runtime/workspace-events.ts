@@ -1,4 +1,5 @@
 export type WorkspaceEventMap = {
+  'snapshot:restored': { projectId: string; workspaceId: string };
   'file:applied': {
     filePath: string;
     source: 'agent' | 'user' | 'system';
