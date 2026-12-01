@@ -263,6 +263,7 @@ test('cancel and rollback require confirmation; Escape and Cancel send nothing',
       {
         id: 'qa-building',
         status: 'BUILDING',
+        url: 'https://building.example.test',
         provider: 'static',
         environment: 'preview',
         createdAt: '2026-10-25T00:00:00Z',
@@ -274,7 +275,8 @@ test('cancel and rollback require confirmation; Escape and Cancel send nothing',
         provider: 'server',
         environment: 'preview',
         createdAt: '2026-10-24T00:00:00Z',
-        productionUrl: 'https://fixture.invalid',
+        url: 'https://ready.example.test',
+        productionUrl: 'https://ready.example.test',
         logs: [],
       },
     ];
@@ -282,6 +284,15 @@ test('cancel and rollback require confirmation; Escape and Cancel send nothing',
   });
 
   const host = await openManage(page, projectId);
+
+  const card = (status: string) =>
+    host.locator('.bolt-project-deploy-card').filter({ has: page.locator(`[data-status="${status}"]`) });
+  await expect(card('BUILDING')).toBeVisible();
+  await expect(card('BUILDING').locator('a[href="https://building.example.test"]')).toHaveCount(0);
+  await expect(card('READY').getByRole('link', { name: /^(View app|Ouvrir l’application)$/ })).toHaveAttribute(
+    'href',
+    'https://ready.example.test',
+  );
 
   const cancel = host.locator(
     'form:has(input[name="intent"][value="cancel"]):has(input[name="deploymentId"][value="qa-building"]) button',

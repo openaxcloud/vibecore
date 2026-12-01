@@ -210,6 +210,7 @@ describe('ce qui arme et désarme le rattrapage', () => {
 
   it("pas une erreur rendue par le serveur : il n'y a rien à attendre", () => {
     expect(estUneCoupureReseau(new Error('{"code":"PROVIDER_ERROR"}'))).toBe(false);
+    expect(estUneCoupureReseau(Object.assign(new Error('Upstream network error'), { status: 503 }))).toBe(false);
   });
 
   it('abandonne après quinze minutes', () => {

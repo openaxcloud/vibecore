@@ -187,12 +187,8 @@ it.each([
       encoding: 'utf8',
     });
 
-    if (installer === 'Install Playwright browsers') {
-      expect(aptSettings).toContain('Acquire::https::Timeout "30";');
-      expect(aptSettings).toContain('Acquire::Retries "1";');
-    } else {
-      expect(readFileSync(paths.config, 'utf8')).not.toContain('Acquire::');
-    }
+    expect(aptSettings).toContain('Acquire::https::Timeout "30";');
+    expect(aptSettings).toContain('Acquire::Retries "1";');
 
     expect(aptSettings).toContain('APT::Update::Error-Mode "any";');
     const during = update();

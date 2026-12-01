@@ -62,7 +62,7 @@ export const test = base.extend<{ fileTabDiagnostics: { mark: (phase: string) =>
 
                 // Only the synthetic fixture's known labels may enter the attachment.
                 ariaLabel:
-                  /^(?:(?:Pinned tab: )?\/(?:audit\.txt|other\.txt|README\.md)(?:, unsaved changes)?|Editor|Pinned tab: Webview)$/.test(
+                  /^(?:(?:Pinned tab: )?\/(?:audit\.txt|other\.txt|README\.md)(?:, unsaved changes)?|Editor|Pinned tab: Preview)$/.test(
                     label,
                   )
                     ? label

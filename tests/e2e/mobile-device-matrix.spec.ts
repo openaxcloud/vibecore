@@ -87,7 +87,7 @@ const compactIdePanels = [
 
 const compactToolsPaletteItems = [
   { id: 'overview', label: 'Overview' },
-  { id: 'preview', label: 'Webview' },
+  { id: 'preview', label: 'Preview' },
   { id: 'deployments', label: 'Publish' },
   { id: 'git', label: 'Git' },
   { id: 'packages', label: 'Packages' },
@@ -375,7 +375,7 @@ async function assertCompactShellForProfile(
     await expect(page.getByTestId('mobile-bottom-navigation'), `${profile.name} bottom navigation`).toBeVisible({
       timeout: 45_000,
     });
-    await expect(page.getByTestId('tab-preview'), `${profile.name} Webview tab`).toBeVisible();
+    await expect(page.getByTestId('tab-preview'), `${profile.name} Preview tab`).toBeVisible();
     await expect(page.getByTestId('tab-agent'), `${profile.name} AI Agent tab`).toBeVisible();
     await expect(page.getByTestId('tab-deployments'), `${profile.name} Deployments tab`).toBeVisible();
 

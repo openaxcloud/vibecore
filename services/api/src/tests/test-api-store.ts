@@ -688,6 +688,7 @@ export class TestApiStore implements ApiStore {
   }
 
   async createProject(input: {
+    id?: string;
     organizationId: string;
     name: string;
     slug: string;
@@ -700,7 +701,7 @@ export class TestApiStore implements ApiStore {
     const createdAt = now();
 
     const project: ProjectRecord = {
-      id: id('project'),
+      id: input.id ?? id('project'),
       organizationId: input.organizationId,
       name: input.name,
       slug: input.slug || slugify(input.name),

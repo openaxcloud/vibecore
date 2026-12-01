@@ -133,7 +133,7 @@ test('project preview boots a real app and renders inside the webview', { tag: '
 
   await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
   await expectWorkspaceRunning(page, 180_000);
-  await page.getByRole('button', { name: 'Switch to Webview tab', exact: true }).click();
+  await page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click();
 
   await expectPreviewIframe(page, 180_000);
   await expect(page.frameLocator('iframe[title="preview"]').locator('#app')).toContainText(
@@ -189,7 +189,7 @@ test(
 
     await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
     await expectWorkspaceRunning(page, 180_000);
-    await page.getByRole('button', { name: 'Switch to Webview tab', exact: true }).click();
+    await page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click();
 
     await expectPreviewIframe(page, 180_000);
     await expect(
@@ -369,7 +369,7 @@ test(
     await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
     await expectWorkspaceRunning(page, 180_000);
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
-    await page.getByRole('button', { name: 'Switch to Webview tab', exact: true }).click();
+    await page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click();
     await expectPreviewIframe(page, 180_000);
 
     const toolbar = page.locator('.bolt-project-webview-toolbar').first();
