@@ -57,6 +57,7 @@ exec "$@"
     for (const command of ['pnpm', 'sudo', 'sleep']) {
       writeFileSync(join(directory, command), stub, { mode: 0o755 });
     }
+    writeFileSync(join(directory, 'browser.list.canonical'), '');
     writeFileSync(calls, '');
 
     const env: Record<string, string | undefined> = {

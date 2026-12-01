@@ -189,7 +189,7 @@ runs:
     env:
       BROWSER_APT_CONFIG: ${{ steps.browser_apt.outputs.config }}
       BROWSER_APT_SOURCES: ${{ steps.browser_apt.outputs.sources }}
-    run: sudo rm -f -- "$BROWSER_APT_CONFIG" "$BROWSER_APT_SOURCES"
+    run: sudo rm -f -- "$BROWSER_APT_CONFIG" "$BROWSER_APT_SOURCES" "${BROWSER_APT_SOURCES}.mirrors" "${BROWSER_APT_SOURCES}.canonical"
 
   - name: Validate AI provider mode for E2E
     shell: bash

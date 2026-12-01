@@ -208,19 +208,22 @@ it.each([
     }
     expect([...new Set([...during.uris.matchAll(/'https:\/\/([^/]+)/g)].map((m) => m[1]))].sort()).toEqual([
       'archive.ubuntu.com',
-      'security.ubuntu.com',
     ]);
 
     for (const suite of ['noble', 'noble-updates', 'noble-security']) {
       expect(during.uris).toContain('/dists/' + suite + '/InRelease');
     }
 
+    expect(readFileSync(paths.sources + '.mirrors', 'utf8')).toBe(
+      'https://security.ubuntu.com/ubuntu\tpriority:1\nhttps://archive.ubuntu.com/ubuntu\tpriority:2\n',
+    );
     const sources = readFileSync(paths.sources, 'utf8').trim().split('\n');
     expect(sources).toHaveLength(3);
+    expect(sources[2]).toContain('mirror+file:' + paths.sources + '.mirrors noble-security main universe');
 
     for (const line of sources) {
       expect(line).toMatch(
-        /^deb \[arch=amd64 target=Packages signed-by=\/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg\] https:\/\/[^ ]+ noble(?:-updates|-security)? main universe$/,
+        /^deb \[arch=amd64 target=Packages signed-by=\/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg\] (?:https:\/\/[^ ]+|mirror\+file:[^ ]+) noble(?:-updates|-security)? main universe$/,
       );
     }
     const retryScript = '.github/scripts/retry-browser-noble-apt.sh';
@@ -239,7 +242,14 @@ it.each([
     );
     const mirrorUris = update().uris;
     for (const suite of ['noble', 'noble-updates', 'noble-security']) {
-      expect(mirrorUris).toContain('https://mirror.math.princeton.edu/pub/ubuntu/dists/' + suite + '/InRelease');
+      expect(mirrorUris).toContain(
+        (suite === 'noble-security'
+          ? 'mirror+file:' + paths.sources + '.mirrors'
+          : 'https://mirror.math.princeton.edu/pub/ubuntu') +
+          '/dists/' +
+          suite +
+          '/InRelease',
+      );
     }
     retry(2);
     expect(update().uris).toBe(during.uris);
