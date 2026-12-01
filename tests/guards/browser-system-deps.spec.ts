@@ -21,7 +21,7 @@ function runInstaller(
   browsers: string,
   failures = 0,
   failWebkit = false,
-  timeoutApt = false,
+  timeoutApt: false | 124 | 137 = false,
   install = defaultInstall,
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'vibecore-browser-deps-'));
@@ -47,7 +47,7 @@ fi
       join(directory, 'timeout'),
       `#!/usr/bin/env bash
 [ "$1" = --kill-after=15s ] && [ "$2" = 6m ] || exit 96
-if [ "$QA_TIMEOUT_APT" = 1 ]; then exit 124; fi
+if [ "$QA_TIMEOUT_APT" != 0 ]; then exit "$QA_TIMEOUT_APT"; fi
 shift 2
 exec "$@"
 `,
@@ -57,6 +57,7 @@ exec "$@"
     for (const command of ['pnpm', 'sudo', 'sleep']) {
       writeFileSync(join(directory, command), stub, { mode: 0o755 });
     }
+    writeFileSync(join(directory, 'browser.list.canonical'), '');
     writeFileSync(calls, '');
 
     const env: Record<string, string | undefined> = {
@@ -65,7 +66,7 @@ exec "$@"
       QA_CALLS: calls,
       QA_COUNTER: counter,
       QA_FAILURES: String(failures),
-      QA_TIMEOUT_APT: timeoutApt ? '1' : '0',
+      QA_TIMEOUT_APT: String(timeoutApt || 0),
       QA_FAIL_WEBKIT: failWebkit ? '1' : '0',
     };
 
@@ -145,9 +146,9 @@ describe('system dependencies follow the browsers actually tested', () => {
     );
   });
 
-  it('fails the shard on a hard timeout without racing apt cleanup or starting a browser', () => {
-    const result = runInstaller('chromium', 0, false, true);
-    expect(result.status).toBe(124);
+  it.each([124, 137] as const)('preserves hard timeout %i without cleanup or browser start', (code) => {
+    const result = runInstaller('chromium', 0, false, code);
+    expect(result.status).toBe(code);
     expect(result.calls).toEqual([]);
     expect(result.output).toContain('no browser tests ran on this shard');
   });
@@ -171,7 +172,7 @@ describe('French audit Chromium prerequisites', () => {
   });
 
   it('propagates the hard timeout before cleanup or browser installation', () => {
-    const result = runInstaller('chromium', 0, false, true, auditInstall);
+    const result = runInstaller('chromium', 0, false, 124, auditInstall);
     expect(result.status).toBe(124);
     expect(result.calls).toEqual([]);
   });
