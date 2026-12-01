@@ -70,6 +70,48 @@ test('a rejected provider key leaves the initial prompt available without replay
   await expect(page.getByText(prompt, { exact: true }).filter({ visible: true })).toHaveCount(1);
 });
 
+test('an unavailable first turn waits for one explicit retry in the same conversation', async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+
+  const { project, initial, state } = await createQueuedProject(request, page, baseURL!);
+  const requests: { conversationId: string; messages: { id: string; role: string }[] }[] = [];
+  await page.route('**/api/chat', async (route) => {
+    requests.push(route.request().postDataJSON());
+
+    if (requests.length === 1) {
+      await route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } });
+      return;
+    }
+
+    const frame = (prefix: string, data: unknown) => prefix + ':' + JSON.stringify(data) + '\n';
+    await route.fulfill({
+      headers: { 'content-type': 'text/plain', 'x-vercel-ai-data-stream': 'v1' },
+      body: frame('0', 'Synthetic assistant reply') + frame('d', { finishReason: 'stop' }),
+    });
+  });
+  await page.goto(`/projects/${project.id}/ide`);
+
+  const retry = page.getByRole('alert').getByRole('button', { name: 'Try again' }).filter({ visible: true }).first();
+  await expect(retry).toBeVisible({ timeout: 30000 });
+  await expect.poll(async () => (await state()).manualRetryPromptId).toBe(initial.id);
+  await page.reload();
+  await expect(retry).toBeVisible({ timeout: 30000 });
+  expect(requests).toHaveLength(1);
+  await retry.click();
+  await expect(page.getByText('Synthetic assistant reply', { exact: true }).first()).toBeVisible();
+  expect(requests).toHaveLength(2);
+
+  const users = (index: number) => requests[index].messages.filter((message) => message.role === 'user');
+  expect(users(0)).toHaveLength(1);
+  expect(users(1)).toEqual(users(0));
+  expect(requests[0].conversationId).toBeTruthy();
+  expect(requests[1].conversationId).toBe(requests[0].conversationId);
+});
+
 test('stopping a queued turn keeps its prompt and reopening never dispatches it again', async ({
   page,
   request,

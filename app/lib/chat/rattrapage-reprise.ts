@@ -234,6 +234,10 @@ export async function planDeRattrapage(
  * flux et devient une `Error` ordinaire.
  */
 export function estUneCoupureReseau(erreur: unknown): boolean {
+  if (erreur instanceof Error && 'status' in erreur && typeof erreur.status === 'number' && erreur.status >= 400) {
+    return false;
+  }
+
   if (erreur instanceof TypeError) {
     return true;
   }

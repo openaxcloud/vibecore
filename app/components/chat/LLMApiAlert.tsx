@@ -27,6 +27,7 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
   const { i18n } = useTranslation();
   const copy = getChatClientCopy(i18n.resolvedLanguage ?? i18n.language);
   const { provider, errorType } = alert;
+  const canRetry = errorType !== 'quota' && errorType !== 'provider_credits' && errorType !== 'interrupted';
   const providerLabel = provider?.trim() || copy['chatClient.error.provider'];
 
   const retryWithModel = (option: LlmRetryModelOption | undefined) => {
@@ -60,6 +61,10 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
 
   const getErrorMessage = () => {
     switch (errorType) {
+      case 'unavailable':
+        return copy['chatClient.error.firstIdeaUnavailable'];
+      case 'interrupted':
+        return copy['chatClient.error.firstIdeaInterrupted'];
       case 'provider_credits':
         return copy['chatClient.error.providerCredits'];
       case 'authentication':
@@ -89,6 +94,9 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
         return copy['chatClient.error.title.rateLimit'];
       case 'quota':
         return copy['chatClient.error.title.quota'];
+      case 'interrupted':
+        return copy['chatClient.error.title.interrupted'];
+      case 'unavailable':
       case 'network':
         return copy['chatClient.error.title.server'];
       default:
@@ -152,7 +160,7 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
                  * via a window event that Chat.client listens for (reload()), so no
                  * callback threading through BaseChat.
                  */}
-                {errorType !== 'quota' && errorType !== 'provider_credits' && (
+                {canRetry && (
                   <button
                     onClick={() => {
                       clearAlert();
@@ -172,7 +180,7 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
                     {copy['chatClient.error.retry']}
                   </button>
                 )}
-                {errorType !== 'quota' && errorType !== 'provider_credits' && alternativeModels.length > 0 && (
+                {canRetry && alternativeModels.length > 0 && (
                   <select
                     aria-label={copy['chatClient.error.retryWith.aria']}
                     defaultValue=""
