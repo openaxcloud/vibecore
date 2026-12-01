@@ -38,7 +38,8 @@ describe('<ProjectAgentRunStatus />', () => {
     renderRunStatus();
 
     expect(screen.getByTestId('project-agent-run-status')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toContain('Agent running');
+    expect(screen.getByRole('status').textContent).toContain('AI is working');
+    expect(screen.getByRole('status').textContent).toContain('Follow the reply here.');
     expect(screen.getByRole('button', { name: 'Stop Claude' })).toBeTruthy();
   });
 

@@ -148,8 +148,8 @@ describe('workspace miscellaneous surfaces i18n', () => {
     expect(onDock).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('separator', { name: 'Redimensionner le panneau flottant' })).toBeTruthy();
 
-    expect(screen.getByRole('status').textContent).toContain('Agent en cours d’exécution');
-    expect(screen.getByRole('status').textContent).toContain('espace de travail');
+    expect(screen.getByRole('status').textContent).toContain('L’IA travaille');
+    expect(screen.getByRole('status').textContent).toContain('Suivez sa réponse ici.');
 
     const stopButton = screen.getByRole('button', { name: stopLabel });
     expect(stopButton.getAttribute('title')).toBe(`${stopLabel} — appuyez sur Échap`);
@@ -163,7 +163,7 @@ describe('workspace miscellaneous surfaces i18n', () => {
 
     expect(screen.getByRole('dialog', { name: `Floating pane: ${title}` })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Dock pane' }).textContent).toContain('Dock');
-    expect(screen.getByRole('status').textContent).toContain('Agent running');
+    expect(screen.getByRole('status').textContent).toContain('AI is working');
     expect(screen.getByRole('button', { name: stopLabel }).getAttribute('title')).toBe(`${stopLabel} — press Escape`);
   });
 
