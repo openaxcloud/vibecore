@@ -1758,6 +1758,44 @@ createServer((request, response) => {
     await expect(document).toBeFocused();
   });
 
+  test('checkpoint name survives the IDE shell handoff and resets after creation', async ({ page }) => {
+    const projectId = await createTestProject(page, 'Checkpoint draft');
+
+    let releaseMemory!: () => void;
+
+    const memoryGate = new Promise<void>((resolve) => {
+      releaseMemory = resolve;
+    });
+    await page.route(`**/api/projects/${projectId}/ide-state`, async (route) => {
+      if (route.request().method() === 'GET') {
+        await memoryGate;
+      }
+
+      await route.continue();
+    });
+
+    const field = page.getByPlaceholder('Manual checkpoint');
+    const create = page.getByRole('button', { name: /New checkpoint/ });
+
+    try {
+      await page.goto(`/projects/${projectId}/ide?panel=snapshots`, { waitUntil: 'domcontentloaded' });
+      await field.fill('Before handoff');
+
+      const original = await field.elementHandle();
+      expect(original).not.toBeNull();
+      releaseMemory();
+      await expect.poll(() => original!.evaluate((input) => !input.isConnected)).toBe(true);
+      await expect(field).toHaveValue('Before handoff');
+      await create.click();
+      await expect(page.getByRole('button', { name: 'Restore checkpoint Before handoff' })).toBeVisible();
+      await expect(field).toHaveValue('');
+      await create.click();
+      await expect(page.getByRole('button', { name: 'Restore checkpoint Manual checkpoint' })).toBeVisible();
+    } finally {
+      releaseMemory();
+    }
+  });
+
   test('Search preserves focus through a delayed mobile shell handoff and Back', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'chromium', 'single isolated 390px regression');
     test.setTimeout(120_000);

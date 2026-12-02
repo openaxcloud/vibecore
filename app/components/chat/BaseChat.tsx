@@ -15010,6 +15010,42 @@ function CollaborationDraftForm({
   );
 }
 
+function CheckpointCreateForm({
+  projectId,
+  paneId,
+  busy,
+  onSubmit,
+}: {
+  projectId?: string;
+  paneId?: string;
+  busy: boolean;
+  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void | boolean | Promise<void | boolean>;
+}) {
+  const { t } = useTranslation();
+  const draft = useIdeSettingsFormDraft(projectId ?? '', paneId, { 'snapshots.label': '' });
+
+  async function create(event: React.FormEvent<HTMLFormElement>) {
+    const clearSubmittedLabel = draft.captureSubmission('snapshots.label');
+
+    if (await onSubmit(event)) {
+      clearSubmittedLabel();
+    }
+  }
+
+  return (
+    <form onSubmit={create} className="bolt-project-snapshots-create">
+      <input name="intent" value="create" type="hidden" />
+      <PanelInput
+        name="label"
+        placeholder={t('chat.copy.manualCheckpoint_b29f671a')}
+        value={draft.values['snapshots.label']}
+        onChange={(event) => draft.setField('snapshots.label', event.currentTarget.value)}
+      />
+      <PanelButton disabled={busy}>{t('chat.copy.newCheckpoint_3480863c')}</PanelButton>
+    </form>
+  );
+}
+
 function ProjectIdePanelContent({
   paneId,
   panel,
@@ -15112,11 +15148,7 @@ function ProjectIdePanelContent({
             <h3>{t('chat.copy.checkpoints_a2b3a59a')}</h3>
             <p>{t('chat.copy.restoreAKnownGoodProjectState_ae594c01')}</p>
           </div>
-          <form onSubmit={onSubmit} className="bolt-project-snapshots-create">
-            <input name="intent" value="create" type="hidden" />
-            <PanelInput name="label" placeholder={t('chat.copy.manualCheckpoint_b29f671a')} />
-            <PanelButton disabled={busy}>{t('chat.copy.newCheckpoint_3480863c')}</PanelButton>
-          </form>
+          <CheckpointCreateForm projectId={projectId} paneId={paneId} busy={busy} onSubmit={onSubmit} />
         </div>
         {snapshots.length ? (
           <div className="bolt-project-snapshots-timeline">
