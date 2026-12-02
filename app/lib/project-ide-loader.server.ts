@@ -15,6 +15,7 @@ export type ProjectWorkspaceSummary = {
 };
 
 export type ProjectLoaderData = {
+  viewerId?: string;
   projectId: string;
   project: {
     id: string;
@@ -210,7 +211,10 @@ export async function loadProjectIdeData(
   const requestedWorkspaceId = url.searchParams.get('workspace') ?? url.searchParams.get('workspaceId') ?? undefined;
 
   try {
-    const result = await apiRequest<{ project: ProjectLoaderData['project'] }>(request, `/projects/${projectId}`);
+    const result = await apiRequest<{ viewerId?: string; project: ProjectLoaderData['project'] }>(
+      request,
+      `/projects/${projectId}`,
+    );
 
     const [collaboratorsResult, dashboardResult, organizationsResult, workspacesResult, panneauxPrecharges] =
       await Promise.all([
@@ -270,6 +274,7 @@ export async function loadProjectIdeData(
       {
         projectId,
         project: result.project,
+        viewerId: result.viewerId,
         workspace: dashboardResult.workspace ?? null,
         organization,
         git: dashboardResult.git ?? {},

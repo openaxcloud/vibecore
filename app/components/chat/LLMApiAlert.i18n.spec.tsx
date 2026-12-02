@@ -105,3 +105,40 @@ it.each(['fr', 'en'])('only offers retry for an explicitly unavailable first tur
   );
   expect(screen.getByRole('button', { name: /Try again|Réessayer/ })).toBeTruthy();
 });
+
+it('selects the failed prompt and explains manual copy if clipboard access is denied', async () => {
+  const writeText = vi.fn().mockRejectedValue(new DOMException('Denied', 'NotAllowedError'));
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+  try {
+    const prompt = 'Synthetic recovery draft';
+    render(
+      <I18nextProvider i18n={createI18nInstance('fr')}>
+        <LlmErrorAlert
+          alert={{
+            type: 'error',
+            title: '',
+            description: '',
+            failedPrompt: { projectId: 'p', messageId: 'm', text: prompt },
+          }}
+          clearAlert={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copier la consigne' }));
+    expect((await screen.findByRole('status')).textContent).toContain('Utilisez la commande Copier');
+
+    const field = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(field.value.slice(field.selectionStart, field.selectionEnd) === prompt).toBe(true);
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0][0] === prompt).toBe(true);
+  } finally {
+    if (original) {
+      Object.defineProperty(navigator, 'clipboard', original);
+    } else {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  }
+});

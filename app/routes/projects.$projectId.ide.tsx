@@ -146,6 +146,7 @@ export default function ProjectIdeRoute() {
 
   const {
     projectId,
+    viewerId,
     project,
     workspace,
     organization,
@@ -238,6 +239,8 @@ export default function ProjectIdeRoute() {
                             >
                               <Suspense fallback={optimisticShell}>
                                 <ProjectIdeChat
+                                  key={JSON.stringify([projectId, viewerId])}
+                                  viewerId={viewerId}
                                   forceWorkbench
                                   projectIdeMode
                                   projectId={projectId}

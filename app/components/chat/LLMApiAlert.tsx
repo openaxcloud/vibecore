@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatChatClientCopy, getChatClientCopy } from '~/lib/i18n/catalogs/chat-client';
@@ -29,6 +29,7 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
   const copy = getChatClientCopy(i18n.resolvedLanguage ?? i18n.language);
   const { provider, errorType, failedPrompt } = alert;
   const recoveryField = useRef<HTMLTextAreaElement>(null);
+  const [manualCopyFor, setManualCopyFor] = useState<string>();
   const canRetry = errorType !== 'quota' && errorType !== 'provider_credits' && errorType !== 'interrupted';
   const providerLabel = provider?.trim() || copy['chatClient.error.provider'];
 
@@ -157,14 +158,23 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
                   <button
                     type="button"
                     className="min-h-11 px-3 underline"
-                    onClick={() => {
+                    onClick={async () => {
                       recoveryField.current?.focus();
                       recoveryField.current?.select();
-                      void navigator.clipboard?.writeText(failedPrompt.text).catch(() => undefined);
+
+                      try {
+                        await navigator.clipboard.writeText(failedPrompt.text);
+                        setManualCopyFor(undefined);
+                      } catch {
+                        setManualCopyFor(failedPrompt.messageId);
+                      }
                     }}
                   >
                     {copy['chatClient.error.copyPrompt']}
                   </button>
+                  {manualCopyFor === failedPrompt.messageId && (
+                    <p role="status">{copy['chatClient.error.manualCopy']}</p>
+                  )}
                 </div>
               )}
             </motion.div>

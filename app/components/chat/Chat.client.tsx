@@ -190,12 +190,14 @@ export function Chat({
   forceWorkbench = false,
   projectIdeMode = false,
   projectId,
+  viewerId,
   projectUrl,
   initialIdePanels,
 }: {
   forceWorkbench?: boolean;
   projectIdeMode?: boolean;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
 }) {
@@ -223,6 +225,7 @@ export function Chat({
 
   return (
     <ChatImpl
+      viewerId={viewerId}
       forceWorkbench={forceWorkbench}
       projectIdeMode={projectIdeMode}
       projectId={projectId}
@@ -279,6 +282,7 @@ interface ChatProps {
   forceWorkbench?: boolean;
   projectIdeMode?: boolean;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
   initialMessages: Message[];
@@ -293,6 +297,7 @@ export const ChatImpl = memo(
     forceWorkbench = false,
     projectIdeMode = false,
     projectId,
+    viewerId,
     projectUrl,
     initialIdePanels,
     description,
@@ -565,6 +570,13 @@ export const ChatImpl = memo(
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
     const submittedPrompt = useRef<LlmErrorAlertType['failedPrompt']>();
+    useEffect(
+      () => () => {
+        submittedPrompt.current = undefined;
+      },
+      [projectId, viewerId],
+    );
+
     const retryInFlight = useRef(false);
     const unavailableGeneration = useRef<{ projectId: string; generation: PendingChatGeneration }>();
 
@@ -692,9 +704,22 @@ export const ChatImpl = memo(
           if (submitted && !submitted.saved && submitted.projectId === projectId) {
             const index = transcript.findIndex((item) => item.clientId === submitted.messageId && item.role === 'user');
 
+            if (index < 0 || !viewerId) {
+              return;
+            }
+
+            const receipt = await response.json();
+            const stored = receipt.messages?.[index];
+            const result = receipt.syncResults?.[index];
+
             if (
-              index >= 0 &&
-              (await response.json()).syncResults?.[index]?.stale === false &&
+              receipt.viewerId === viewerId &&
+              receipt.conversation?.projectId === projectId &&
+              receipt.conversation?.id === conversationId &&
+              result?.stale === false &&
+              stored?.id === result.id &&
+              stored?.role === 'user' &&
+              stored.content === transcript[index].content &&
               submittedPrompt.current === submitted
             ) {
               const acknowledged = { ...submitted, saved: true };
@@ -708,7 +733,7 @@ export const ChatImpl = memo(
           logStore.logError('Failed to sync project AI transcript', error);
         }
       },
-      [astCopy, ensureProjectAiConversation, projectId, projectIdeMode],
+      [astCopy, ensureProjectAiConversation, projectId, projectIdeMode, viewerId],
     );
 
     /*

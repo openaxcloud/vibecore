@@ -117,6 +117,7 @@ for (const storageRefused of [false, true]) {
     page,
     request,
     baseURL,
+    browserName,
   }) => {
     test.setTimeout(120_000);
 
@@ -180,7 +181,15 @@ for (const storageRefused of [false, true]) {
     if (storageRefused) {
       const alert = page.getByRole('alert').filter({ visible: true }).first();
       await expect(alert).toContainText('Copy your prompt before reloading.');
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')) },
+        });
+      });
       await alert.getByRole('button', { name: 'Copy prompt' }).click();
+
+      await expect(alert.getByRole('status')).toContainText('Use the Copy command on the selected text');
 
       const selection = await alert
         .getByRole('textbox')
@@ -189,6 +198,13 @@ for (const storageRefused of [false, true]) {
       expect(requests).toBe(2);
 
       return;
+    }
+
+    if (browserName === 'chromium') {
+      await page.getByRole('button', { name: 'Copy prompt' }).click();
+      await composer.focus();
+      await composer.press('ControlOrMeta+v');
+      await expect.poll(async () => (await composer.inputValue()) === followUp).toBe(true);
     }
 
     await expect(page.getByText('Your prompt was saved to this project.', { exact: true })).toBeVisible();
