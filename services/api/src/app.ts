@@ -24129,6 +24129,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     };
   });
   app.get('/projects/:projectId', async (request) => ({
+    viewerId: request.currentUser!.id,
     project: await requireProject(request, store, parse(projectParams, request.params).projectId, 'projects:read'),
   }));
   app.get('/projects/:projectId/dashboard', async (request) => {
@@ -29854,6 +29855,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return {
       conversation,
+      viewerId: request.currentUser!.id,
       syncResults,
       messages: messages.map((message) => ({
         ...message,

@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatChatClientCopy, getChatClientCopy } from '~/lib/i18n/catalogs/chat-client';
@@ -26,7 +27,9 @@ interface Props {
 export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [] }: Props) {
   const { i18n } = useTranslation();
   const copy = getChatClientCopy(i18n.resolvedLanguage ?? i18n.language);
-  const { provider, errorType } = alert;
+  const { provider, errorType, failedPrompt } = alert;
+  const recoveryField = useRef<HTMLTextAreaElement>(null);
+  const [manualCopyFor, setManualCopyFor] = useState<string>();
   const canRetry = errorType !== 'quota' && errorType !== 'provider_credits' && errorType !== 'interrupted';
   const providerLabel = provider?.trim() || copy['chatClient.error.provider'];
 
@@ -143,6 +146,37 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
               className="mt-2 text-sm text-bolt-elements-textSecondary"
             >
               <p className="break-words">{getErrorMessage()}</p>
+              {failedPrompt && (
+                <div>
+                  <p>{copy[failedPrompt.saved ? 'chatClient.error.savedPrompt' : 'chatClient.error.unsavedPrompt']}</p>
+                  <textarea
+                    ref={recoveryField}
+                    readOnly
+                    value={failedPrompt.text}
+                    aria-label={copy['chatClient.error.copyPrompt']}
+                  />
+                  <button
+                    type="button"
+                    className="min-h-11 px-3 underline"
+                    onClick={async () => {
+                      recoveryField.current?.focus();
+                      recoveryField.current?.select();
+
+                      try {
+                        await navigator.clipboard.writeText(failedPrompt.text);
+                        setManualCopyFor(undefined);
+                      } catch {
+                        setManualCopyFor(failedPrompt.messageId);
+                      }
+                    }}
+                  >
+                    {copy['chatClient.error.copyPrompt']}
+                  </button>
+                  {manualCopyFor === failedPrompt.messageId && (
+                    <p role="status">{copy['chatClient.error.manualCopy']}</p>
+                  )}
+                </div>
+              )}
             </motion.div>
 
             <motion.div

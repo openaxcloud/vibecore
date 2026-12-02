@@ -105,6 +105,7 @@ export interface DeployAlert {
 }
 
 export interface LlmErrorAlertType {
+  failedPrompt?: { projectId: string; messageId: string; text: string; saved?: boolean };
   type: 'error' | 'warning';
   title: string;
   description: string;

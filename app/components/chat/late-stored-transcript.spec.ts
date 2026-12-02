@@ -94,13 +94,13 @@ describe('Chat.client — « Effacer l’historique » coupe TOUS les retours ta
 
   it('la synchronisation refuse une génération passée AVANT de demander une conversation', () => {
     const debut = source.indexOf('const syncProjectAiTranscript = useCallback(');
-    const fin = source.indexOf('[astCopy, ensureProjectAiConversation, projectId, projectIdeMode],', debut);
+    const fin = source.indexOf('\n    );', debut);
 
     expect(debut).toBeGreaterThan(-1);
     expect(fin).toBeGreaterThan(debut);
 
     const bloc = source.slice(debut, fin);
-    const garde = bloc.indexOf('if (generation !== generationDuFilRef.current) {');
+    const garde = bloc.search(/if \(generation !== generationDuFilRef\.current\) \{\s*return;/);
     const creation = bloc.indexOf('await ensureProjectAiConversation()');
 
     expect(garde, 'la garde de génération doit exister dans la synchronisation').toBeGreaterThan(-1);

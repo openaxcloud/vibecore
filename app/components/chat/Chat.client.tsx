@@ -3,7 +3,8 @@ import { useChat } from '@ai-sdk/react';
 import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
 import { useStore } from '@nanostores/react';
 import { useSearchParams } from 'react-router';
-import type { Message } from 'ai';
+import { generateId, type Message } from 'ai';
+import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
@@ -179,6 +180,10 @@ function initialProjectModelSelection() {
   return projectModelSelectionFromParams(new URLSearchParams(window.location.search)) ?? metadataSelection;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 type ProjectAiConversationResponse = {
   conversation?: {
     id?: string;
@@ -189,12 +194,14 @@ export function Chat({
   forceWorkbench = false,
   projectIdeMode = false,
   projectId,
+  viewerId,
   projectUrl,
   initialIdePanels,
 }: {
   forceWorkbench?: boolean;
   projectIdeMode?: boolean;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
 }) {
@@ -222,6 +229,7 @@ export function Chat({
 
   return (
     <ChatImpl
+      viewerId={viewerId}
       forceWorkbench={forceWorkbench}
       projectIdeMode={projectIdeMode}
       projectId={projectId}
@@ -278,6 +286,7 @@ interface ChatProps {
   forceWorkbench?: boolean;
   projectIdeMode?: boolean;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
   initialMessages: Message[];
@@ -292,6 +301,7 @@ export const ChatImpl = memo(
     forceWorkbench = false,
     projectIdeMode = false,
     projectId,
+    viewerId,
     projectUrl,
     initialIdePanels,
     description,
@@ -563,6 +573,14 @@ export const ChatImpl = memo(
 
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
+    const submittedPrompt = useRef<LlmErrorAlertType['failedPrompt']>();
+    useEffect(
+      () => () => {
+        submittedPrompt.current = undefined;
+      },
+      [projectId, viewerId],
+    );
+
     const retryInFlight = useRef(false);
     const unavailableGeneration = useRef<{ projectId: string; generation: PendingChatGeneration }>();
 
@@ -684,11 +702,55 @@ export const ChatImpl = memo(
               }),
             );
           }
+
+          const submitted = submittedPrompt.current;
+
+          if (submitted && !submitted.saved && submitted.projectId === projectId) {
+            const index = transcript.findIndex((item) => item.clientId === submitted.messageId && item.role === 'user');
+
+            if (index < 0 || !viewerId) {
+              return;
+            }
+
+            const receipt = await response.json();
+
+            if (
+              !isRecord(receipt) ||
+              !isRecord(receipt.conversation) ||
+              !Array.isArray(receipt.messages) ||
+              !Array.isArray(receipt.syncResults)
+            ) {
+              return;
+            }
+
+            const stored: unknown = receipt.messages[index];
+            const result: unknown = receipt.syncResults[index];
+
+            if (
+              receipt.viewerId === viewerId &&
+              receipt.conversation.projectId === projectId &&
+              receipt.conversation.id === conversationId &&
+              isRecord(result) &&
+              result.stale === false &&
+              isRecord(stored) &&
+              typeof stored.id === 'string' &&
+              stored.id === result.id &&
+              stored.role === 'user' &&
+              stored.content === transcript[index].content &&
+              submittedPrompt.current === submitted
+            ) {
+              const acknowledged = { ...submitted, saved: true };
+              submittedPrompt.current = acknowledged;
+              setLlmErrorAlert((alert) =>
+                alert?.failedPrompt === submitted ? { ...alert, failedPrompt: acknowledged } : alert,
+              );
+            }
+          }
         } catch (error) {
           logStore.logError('Failed to sync project AI transcript', error);
         }
       },
-      [astCopy, ensureProjectAiConversation, projectId, projectIdeMode],
+      [astCopy, ensureProjectAiConversation, projectId, projectIdeMode, viewerId],
     );
 
     /*
@@ -939,6 +1001,11 @@ export const ChatImpl = memo(
         const tier = agentPower?.buildTier ?? 'power';
         const explicitModelChoice = lireChoix()[tier];
         const explicitRunId = [...requestMessages].reverse().find((message) => message.role === 'user')?.id;
+
+        if (submittedPrompt.current && explicitRunId !== submittedPrompt.current.messageId) {
+          submittedPrompt.current = undefined;
+        }
+
         lastRequestWasExplicitRef.current = Boolean(explicitModelChoice);
 
         return ensureJsonSafeBody(
@@ -1652,12 +1719,16 @@ export const ChatImpl = memo(
           description: errorCode.startsWith('EXPLICIT_RUN_') ? errorInfo.message : '',
           provider: provider.name,
           errorType,
+          failedPrompt:
+            context === 'chat' && submittedPrompt.current?.projectId === projectId
+              ? submittedPrompt.current
+              : undefined,
         });
         setData([]);
 
         return errorType;
       },
-      [copy, provider.name, stop, reload],
+      [copy, provider.name, stop, reload, projectId],
     );
 
     const clearApiErrorAlert = useCallback(() => {
@@ -2425,6 +2496,11 @@ export const ChatImpl = memo(
         setMessages(messages.slice(0, -1));
       }
 
+      const messageId = generateId();
+      submittedPrompt.current = projectId
+        ? { projectId, text: stripInternalAgentScaffolding(messageContent), messageId }
+        : undefined;
+
       const modifiedFiles = workbenchStore.getModifiedFiles();
 
       chatStore.setKey('aborted', false);
@@ -2441,6 +2517,7 @@ export const ChatImpl = memo(
         );
         await envoyer(
           {
+            id: messageId,
             role: 'user',
             content: messageText,
             parts: createMessageParts(messageText, imageDataList),
@@ -2458,6 +2535,7 @@ export const ChatImpl = memo(
         console.info(`[send] branch=append (plain) → POST /api/chat, messages=${messages.length}`);
         await envoyer(
           {
+            id: messageId,
             role: 'user',
             content: messageText,
             parts: createMessageParts(messageText, imageDataList),
@@ -2683,7 +2761,9 @@ export const ChatImpl = memo(
         clearSupabaseAlert={() => workbenchStore.clearSupabaseAlert()}
         deployAlert={deployAlert}
         clearDeployAlert={() => workbenchStore.clearDeployAlert()}
-        llmErrorAlert={llmErrorAlert}
+        llmErrorAlert={
+          llmErrorAlert?.failedPrompt && llmErrorAlert.failedPrompt.projectId !== projectId ? undefined : llmErrorAlert
+        }
         clearLlmErrorAlert={clearApiErrorAlert}
         data={chatData}
         chatMode={chatMode}
