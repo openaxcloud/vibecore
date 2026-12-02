@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile, mkdtemp, writeFile, symlink, rm } from 'node:fs/promises';
 import { test } from 'vitest';
 import { summarizeRuntimeLog, tailLimit, collectRuntimeDiagnostics } from './runtime-e2e-diagnostics.js';
 import { checkRuntimeServices } from './runtime-e2e-preflight.js';
+
+test('preview diagnostics retain sanitized step evidence through retry and interruption', () => {
+  execFileSync(process.execPath, ['--test', 'scripts/qa/runtime-suite-progress.contract.mjs']);
+});
 
 const healthy = (async () => new Response(JSON.stringify({ status: 'ok' }))) as typeof fetch;
 test('checks both local services without mutating or following redirects', async () => {
