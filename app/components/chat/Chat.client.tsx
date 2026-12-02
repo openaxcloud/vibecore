@@ -180,6 +180,10 @@ function initialProjectModelSelection() {
   return projectModelSelectionFromParams(new URLSearchParams(window.location.search)) ?? metadataSelection;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 type ProjectAiConversationResponse = {
   conversation?: {
     id?: string;
@@ -709,16 +713,29 @@ export const ChatImpl = memo(
             }
 
             const receipt = await response.json();
-            const stored = receipt.messages?.[index];
-            const result = receipt.syncResults?.[index];
+
+            if (
+              !isRecord(receipt) ||
+              !isRecord(receipt.conversation) ||
+              !Array.isArray(receipt.messages) ||
+              !Array.isArray(receipt.syncResults)
+            ) {
+              return;
+            }
+
+            const stored: unknown = receipt.messages[index];
+            const result: unknown = receipt.syncResults[index];
 
             if (
               receipt.viewerId === viewerId &&
-              receipt.conversation?.projectId === projectId &&
-              receipt.conversation?.id === conversationId &&
-              result?.stale === false &&
-              stored?.id === result.id &&
-              stored?.role === 'user' &&
+              receipt.conversation.projectId === projectId &&
+              receipt.conversation.id === conversationId &&
+              isRecord(result) &&
+              result.stale === false &&
+              isRecord(stored) &&
+              typeof stored.id === 'string' &&
+              stored.id === result.id &&
+              stored.role === 'user' &&
               stored.content === transcript[index].content &&
               submittedPrompt.current === submitted
             ) {
