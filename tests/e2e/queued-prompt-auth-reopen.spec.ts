@@ -112,55 +112,94 @@ test('an unavailable first turn waits for one explicit retry in the same convers
   expect(requests[1].conversationId).toBe(requests[0].conversationId);
 });
 
-test('stopping a queued turn keeps its prompt and reopening never dispatches it again', async ({
-  page,
-  request,
-  baseURL,
-}) => {
-  test.setTimeout(120_000);
+for (const storageRefused of [false, true]) {
+  test(`a failed follow-up after Stop remains recoverable (writes refused: ${storageRefused})`, async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
 
-  const { project, prompt, initial, state } = await createQueuedProject(request, page, baseURL!);
+    const { project, prompt, initial, state } = await createQueuedProject(request, page, baseURL!);
 
-  let requests = 0;
-  await page.route('**/api/chat', () => {
-    // Hold the synthetic response open until the user stops it.
-    requests += 1;
-  });
-  await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
-  await expect.poll(() => requests, { timeout: 60_000 }).toBe(1);
-
-  const progress = page.getByTestId('project-agent-run-status');
-  await expect(progress.getByRole('status')).toBeVisible();
-  await progress.getByRole('button').click();
-  await expect(progress).toBeHidden();
-  await expect
-    .poll(async () => (await state()).consumedPrompt)
-    .toMatchObject({
-      id: initial.id,
-      prompt,
-      reason: 'cancelled',
+    let requests = 0;
+    await page.route('**/api/chat', () => {
+      // Hold the synthetic response open until the user stops it.
+      requests += 1;
     });
-  expect((await state()).pendingPrompt).toBeNull();
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByText(prompt, { exact: true }).filter({ visible: true })).toHaveCount(1, { timeout: 30_000 });
+    await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => requests, { timeout: 60_000 }).toBe(1);
 
-  const followUp = 'Describe the synthetic fixture in one sentence';
-  await page.unroute('**/api/chat');
-  await page.route('**/api/chat', (route) => {
-    requests += 1;
-    return route.fulfill({ status: 401, json: { message: 'Synthetic rejected provider key', statusCode: 401 } });
+    const stop = page.getByRole('button', { name: 'Stop generation', exact: true }).filter({ visible: true }).first();
+    await stop.click();
+    await expect(stop).toBeHidden();
+    await expect
+      .poll(async () => (await state()).consumedPrompt)
+      .toMatchObject({
+        id: initial.id,
+        prompt,
+        reason: 'cancelled',
+      });
+    expect((await state()).pendingPrompt).toBeNull();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(prompt, { exact: true }).filter({ visible: true })).toHaveCount(1, { timeout: 30_000 });
+
+    const followUp = 'Describe the synthetic fixture in one sentence';
+    await page.unroute('**/api/chat');
+    await page.route('**/api/chat', (route) => {
+      requests += 1;
+      return route.fulfill({ status: 401, json: { message: 'Synthetic rejected provider key', statusCode: 401 } });
+    });
+
+    const composer = page.locator('.bolt-project-chatbox textarea:visible').first();
+
+    if (storageRefused) {
+      await page.evaluate(() => {
+        const write = Storage.prototype.setItem;
+
+        Storage.prototype.setItem = function (key, value) {
+          if (this === localStorage && key.startsWith('vibecore.projectIdeMemory:')) {
+            throw new DOMException('Synthetic storage refusal', 'QuotaExceededError');
+          }
+
+          return write.call(this, key, value);
+        };
+      });
+      await page.route(/\/(?:ide-state|transcript)$/, (route) =>
+        route.request().method() === 'PUT'
+          ? route.fulfill({ status: 503, json: { error: 'Synthetic save refusal' } })
+          : route.fallback(),
+      );
+    }
+
+    await composer.fill(followUp);
+    await composer.press('Enter');
+    await expect(page.getByText('Authentication error', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeVisible();
+
+    if (storageRefused) {
+      const alert = page.getByRole('alert').filter({ visible: true }).first();
+      await expect(alert).toContainText('Copy your prompt before reloading.');
+      await alert.getByRole('button', { name: 'Copy prompt' }).click();
+
+      const selection = await alert
+        .getByRole('textbox')
+        .evaluate((element: HTMLTextAreaElement) => element.value.slice(element.selectionStart, element.selectionEnd));
+      expect(selection === followUp).toBe(true);
+      expect(requests).toBe(2);
+
+      return;
+    }
+
+    await expect(page.getByText('Your prompt was saved to this project.', { exact: true })).toBeVisible();
+    expect(requests).toBe(2);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(followUp, { exact: true }).filter({ visible: true })).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    expect(requests).toBe(2);
   });
-
-  const composer = page.locator('.bolt-project-chatbox textarea');
-  await composer.fill(followUp);
-  await composer.press('Enter');
-  await expect(page.getByText('Authentication error', { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeVisible();
-  expect(requests).toBe(2);
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByText(followUp, { exact: true }).filter({ visible: true })).toHaveCount(1, { timeout: 30_000 });
-  expect(requests).toBe(2);
-});
+}
 
 test('a streamed file proposal persists only the completed contents', async ({ page, request, baseURL }) => {
   test.setTimeout(90_000);

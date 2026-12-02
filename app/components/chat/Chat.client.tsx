@@ -3,7 +3,8 @@ import { useChat } from '@ai-sdk/react';
 import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
 import { useStore } from '@nanostores/react';
 import { useSearchParams } from 'react-router';
-import type { Message } from 'ai';
+import { generateId, type Message } from 'ai';
+import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
@@ -563,6 +564,7 @@ export const ChatImpl = memo(
 
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
+    const submittedPrompt = useRef<LlmErrorAlertType['failedPrompt']>();
     const retryInFlight = useRef(false);
     const unavailableGeneration = useRef<{ projectId: string; generation: PendingChatGeneration }>();
 
@@ -683,6 +685,24 @@ export const ChatImpl = memo(
                 status: response.status,
               }),
             );
+          }
+
+          const submitted = submittedPrompt.current;
+
+          if (submitted && !submitted.saved && submitted.projectId === projectId) {
+            const index = transcript.findIndex((item) => item.clientId === submitted.messageId && item.role === 'user');
+
+            if (
+              index >= 0 &&
+              (await response.json()).syncResults?.[index]?.stale === false &&
+              submittedPrompt.current === submitted
+            ) {
+              const acknowledged = { ...submitted, saved: true };
+              submittedPrompt.current = acknowledged;
+              setLlmErrorAlert((alert) =>
+                alert?.failedPrompt === submitted ? { ...alert, failedPrompt: acknowledged } : alert,
+              );
+            }
           }
         } catch (error) {
           logStore.logError('Failed to sync project AI transcript', error);
@@ -939,6 +959,11 @@ export const ChatImpl = memo(
         const tier = agentPower?.buildTier ?? 'power';
         const explicitModelChoice = lireChoix()[tier];
         const explicitRunId = [...requestMessages].reverse().find((message) => message.role === 'user')?.id;
+
+        if (submittedPrompt.current && explicitRunId !== submittedPrompt.current.messageId) {
+          submittedPrompt.current = undefined;
+        }
+
         lastRequestWasExplicitRef.current = Boolean(explicitModelChoice);
 
         return ensureJsonSafeBody(
@@ -1652,12 +1677,16 @@ export const ChatImpl = memo(
           description: errorCode.startsWith('EXPLICIT_RUN_') ? errorInfo.message : '',
           provider: provider.name,
           errorType,
+          failedPrompt:
+            context === 'chat' && submittedPrompt.current?.projectId === projectId
+              ? submittedPrompt.current
+              : undefined,
         });
         setData([]);
 
         return errorType;
       },
-      [copy, provider.name, stop, reload],
+      [copy, provider.name, stop, reload, projectId],
     );
 
     const clearApiErrorAlert = useCallback(() => {
@@ -2425,6 +2454,11 @@ export const ChatImpl = memo(
         setMessages(messages.slice(0, -1));
       }
 
+      const messageId = generateId();
+      submittedPrompt.current = projectId
+        ? { projectId, text: stripInternalAgentScaffolding(messageContent), messageId }
+        : undefined;
+
       const modifiedFiles = workbenchStore.getModifiedFiles();
 
       chatStore.setKey('aborted', false);
@@ -2441,6 +2475,7 @@ export const ChatImpl = memo(
         );
         await envoyer(
           {
+            id: messageId,
             role: 'user',
             content: messageText,
             parts: createMessageParts(messageText, imageDataList),
@@ -2458,6 +2493,7 @@ export const ChatImpl = memo(
         console.info(`[send] branch=append (plain) → POST /api/chat, messages=${messages.length}`);
         await envoyer(
           {
+            id: messageId,
             role: 'user',
             content: messageText,
             parts: createMessageParts(messageText, imageDataList),
@@ -2683,7 +2719,9 @@ export const ChatImpl = memo(
         clearSupabaseAlert={() => workbenchStore.clearSupabaseAlert()}
         deployAlert={deployAlert}
         clearDeployAlert={() => workbenchStore.clearDeployAlert()}
-        llmErrorAlert={llmErrorAlert}
+        llmErrorAlert={
+          llmErrorAlert?.failedPrompt && llmErrorAlert.failedPrompt.projectId !== projectId ? undefined : llmErrorAlert
+        }
         clearLlmErrorAlert={clearApiErrorAlert}
         data={chatData}
         chatMode={chatMode}

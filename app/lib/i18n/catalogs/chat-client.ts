@@ -31,6 +31,9 @@ export const chatClientEn = {
     'Your idea is still here. The AI may still be working. When you reconnect, we’ll check for its reply.',
   'chatClient.error.firstIdeaUnavailable':
     'The AI could not respond. Your idea is still in this project. You can try again.',
+  'chatClient.error.unsavedPrompt': 'Copy your prompt before reloading. Saving has not been confirmed.',
+  'chatClient.error.savedPrompt': 'Your prompt was saved to this project.',
+  'chatClient.error.copyPrompt': 'Copy prompt',
   'chatClient.error.provider': 'AI provider',
   'chatClient.error.authentication': 'Authentication with {provider} failed. Check your API key.',
   'chatClient.error.rateLimit': 'The rate limit for {provider} was reached. Wait a moment, then try again.',
@@ -80,6 +83,9 @@ export const chatClientFr: ChatClientCopy = {
     'Votre idée est conservée. L’IA travaille peut-être encore. À la reconnexion, nous vérifierons si sa réponse est arrivée.',
   'chatClient.error.firstIdeaUnavailable':
     'L’IA n’a pas pu répondre. Votre idée est conservée dans ce projet. Vous pouvez réessayer.',
+  'chatClient.error.unsavedPrompt': 'Copiez votre consigne avant de recharger. Sa sauvegarde reste à confirmer.',
+  'chatClient.error.savedPrompt': 'Votre consigne a été sauvegardée dans ce projet.',
+  'chatClient.error.copyPrompt': 'Copier la consigne',
   'chatClient.error.provider': 'fournisseur d’IA',
   'chatClient.error.authentication': 'L’authentification auprès de {provider} a échoué. Vérifiez votre clé API.',
   'chatClient.error.rateLimit':
