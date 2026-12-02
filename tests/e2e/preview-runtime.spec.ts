@@ -343,107 +343,121 @@ test(
     test.skip(isMobile, 'Preview toolbar window menu is part of the desktop/tablet IDE shell.');
     test.setTimeout(240_000);
 
-    const auth = await authenticate(page);
+    const auth = await test.step('Register synthetic user', () => authenticate(page));
     const apiBaseUrl = process.env.SAAS_API_URL ?? process.env.API_BASE_URL ?? 'http://127.0.0.1:3001';
 
-    const createProject = await page.request.post(`${apiBaseUrl}/orgs/${auth.organization.id}/projects`, {
-      headers: { authorization: `Bearer ${auth.token}` },
-      data: { name: 'Preview window options project' },
+    const projectId = await test.step('Create project', async () => {
+      const createProject = await page.request.post(`${apiBaseUrl}/orgs/${auth.organization.id}/projects`, {
+        headers: { authorization: `Bearer ${auth.token}` },
+        data: { name: 'Preview window options project' },
+      });
+
+      expect(createProject.ok(), await createProject.text()).toBeTruthy();
+
+      return (await createProject.json()).project.id as string;
     });
 
-    expect(createProject.ok(), await createProject.text()).toBeTruthy();
+    await test.step('Import ZIP', async () => {
+      const zipBase64 = await createZipBase64({
+        'index.html': '<!doctype html><html><body><main id="app">Window options smoke</main></body></html>',
+      });
 
-    const projectId = (await createProject.json()).project.id as string;
+      const importFiles = await page.request.post(`${apiBaseUrl}/projects/${projectId}/files/import/zip`, {
+        headers: { authorization: `Bearer ${auth.token}` },
+        data: { zipBase64, replaceExisting: true },
+      });
 
-    const zipBase64 = await createZipBase64({
-      'index.html': '<!doctype html><html><body><main id="app">Window options smoke</main></body></html>',
+      expect(importFiles.ok(), await importFiles.text()).toBeTruthy();
     });
 
-    const importFiles = await page.request.post(`${apiBaseUrl}/projects/${projectId}/files/import/zip`, {
-      headers: { authorization: `Bearer ${auth.token}` },
-      data: { zipBase64, replaceExisting: true },
+    await test.step('Open IDE', async () => {
+      await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
     });
 
-    expect(importFiles.ok(), await importFiles.text()).toBeTruthy();
-
-    await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
-    await expectWorkspaceRunning(page, 180_000);
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
-    await page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click();
-    await expectPreviewIframe(page, 180_000);
-
-    const toolbar = page.locator('.bolt-project-webview-toolbar').first();
-    await expect(toolbar.getByRole('combobox', { name: 'Preview device' })).toBeVisible();
-    await toolbar.getByRole('button', { name: 'Preview window options' }).click();
-
-    const menu = page.locator('.bolt-preview-window-menu').first();
-    await expect(menu).toBeVisible();
-    await expect(menu.getByText('Responsive presets')).toBeVisible();
-    await expect(menu.getByRole('button', { name: /Show device frame/ })).toHaveAttribute('aria-pressed', 'true');
-    await expect(menu.getByRole('button', { name: /Landscape mode/ })).toHaveAttribute('aria-pressed', 'false');
-
-    const metrics = await menu.evaluate((element) => {
-      const style = window.getComputedStyle(element);
-      const previewFrame = document.querySelector('.bolt-project-webview-frame') as HTMLElement;
-      const previewViewport = document.querySelector('.bolt-project-webview-viewport') as HTMLElement;
-      const frameStyle = window.getComputedStyle(previewFrame);
-      const viewportStyle = window.getComputedStyle(previewViewport);
-      const label = element.querySelector('.bolt-preview-window-menu-label') as HTMLElement;
-      const labelStyle = window.getComputedStyle(label);
-      const showFrame = element.querySelector('.bolt-preview-window-menu-toggle') as HTMLElement;
-      const showFrameText = showFrame.querySelector('span:first-child') as HTMLElement;
-      const switchElement = showFrame.querySelector('.bolt-preview-window-switch') as HTMLElement;
-      const firstPreset = element.querySelector('.bolt-preview-window-size') as HTMLElement;
-      const firstPresetStyle = window.getComputedStyle(firstPreset);
-      const presetText = firstPreset.querySelector('div')!.getBoundingClientRect();
-      const presetRect = firstPreset.getBoundingClientRect();
-      const switchRect = switchElement.getBoundingClientRect();
-      const textRect = showFrameText.getBoundingClientRect();
-
-      return {
-        background: style.backgroundColor,
-        color: style.color,
-        borderColor: style.borderColor,
-        labelTextAlign: labelStyle.textAlign,
-        labelPaddingLeft: labelStyle.paddingLeft,
-        labelBackground: labelStyle.backgroundColor,
-        labelColor: labelStyle.color,
-        frameBackground: frameStyle.backgroundColor,
-        viewportBackground: viewportStyle.backgroundColor,
-        viewportBorderColor: viewportStyle.borderColor,
-        switchWidth: Math.round(switchRect.width),
-        switchHeight: Math.round(switchRect.height),
-        textSwitchGap: Math.round(switchRect.left - textRect.right),
-        presetDisplay: firstPresetStyle.display,
-        presetGridColumns: firstPresetStyle.gridTemplateColumns,
-        presetTextLeft: Math.round(presetText.left - presetRect.left),
-        presetBackground: firstPresetStyle.backgroundColor,
-      };
+    await test.step('Wait for running workspace', async () => {
+      await expectWorkspaceRunning(page, 180_000);
     });
 
-    expect(metrics).toMatchObject({
-      background: 'rgb(255, 255, 255)',
-      color: 'rgb(17, 24, 39)',
-      borderColor: 'rgb(154, 168, 187)',
-      labelTextAlign: 'start',
-      labelPaddingLeft: '12px',
-      labelBackground: 'rgb(255, 255, 255)',
-      labelColor: 'rgb(71, 85, 105)',
-      frameBackground: 'rgb(246, 248, 251)',
-      viewportBackground: 'rgb(255, 255, 255)',
-      viewportBorderColor: 'rgb(154, 168, 187)',
-      switchWidth: 34,
-      switchHeight: 18,
-      presetDisplay: 'grid',
-      presetBackground: 'rgba(0, 0, 0, 0)',
+    await test.step('Open preview iframe', async () => {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+      await page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click();
+      await expectPreviewIframe(page, 180_000);
     });
-    expect(metrics.textSwitchGap).toBeGreaterThanOrEqual(8);
-    expect(metrics.presetGridColumns).toContain('18px');
-    expect(metrics.presetTextLeft).toBeGreaterThanOrEqual(26);
 
-    await menu.getByRole('button', { name: /Show device frame/ }).click();
-    await expect(menu.getByRole('button', { name: /Show device frame/ })).toHaveAttribute('aria-pressed', 'false');
-    await menu.getByRole('button', { name: /Landscape mode/ }).click();
-    await expect(menu.getByRole('button', { name: /Landscape mode/ })).toHaveAttribute('aria-pressed', 'true');
+    await test.step('Check preview window menu', async () => {
+      const toolbar = page.locator('.bolt-project-webview-toolbar').first();
+      await expect(toolbar.getByRole('combobox', { name: 'Preview device' })).toBeVisible();
+      await toolbar.getByRole('button', { name: 'Preview window options' }).click();
+
+      const menu = page.locator('.bolt-preview-window-menu').first();
+      await expect(menu).toBeVisible();
+      await expect(menu.getByText('Responsive presets')).toBeVisible();
+      await expect(menu.getByRole('button', { name: /Show device frame/ })).toHaveAttribute('aria-pressed', 'true');
+      await expect(menu.getByRole('button', { name: /Landscape mode/ })).toHaveAttribute('aria-pressed', 'false');
+
+      const metrics = await menu.evaluate((element) => {
+        const style = window.getComputedStyle(element);
+        const previewFrame = document.querySelector('.bolt-project-webview-frame') as HTMLElement;
+        const previewViewport = document.querySelector('.bolt-project-webview-viewport') as HTMLElement;
+        const frameStyle = window.getComputedStyle(previewFrame);
+        const viewportStyle = window.getComputedStyle(previewViewport);
+        const label = element.querySelector('.bolt-preview-window-menu-label') as HTMLElement;
+        const labelStyle = window.getComputedStyle(label);
+        const showFrame = element.querySelector('.bolt-preview-window-menu-toggle') as HTMLElement;
+        const showFrameText = showFrame.querySelector('span:first-child') as HTMLElement;
+        const switchElement = showFrame.querySelector('.bolt-preview-window-switch') as HTMLElement;
+        const firstPreset = element.querySelector('.bolt-preview-window-size') as HTMLElement;
+        const firstPresetStyle = window.getComputedStyle(firstPreset);
+        const presetText = firstPreset.querySelector('div')!.getBoundingClientRect();
+        const presetRect = firstPreset.getBoundingClientRect();
+        const switchRect = switchElement.getBoundingClientRect();
+        const textRect = showFrameText.getBoundingClientRect();
+
+        return {
+          background: style.backgroundColor,
+          color: style.color,
+          borderColor: style.borderColor,
+          labelTextAlign: labelStyle.textAlign,
+          labelPaddingLeft: labelStyle.paddingLeft,
+          labelBackground: labelStyle.backgroundColor,
+          labelColor: labelStyle.color,
+          frameBackground: frameStyle.backgroundColor,
+          viewportBackground: viewportStyle.backgroundColor,
+          viewportBorderColor: viewportStyle.borderColor,
+          switchWidth: Math.round(switchRect.width),
+          switchHeight: Math.round(switchRect.height),
+          textSwitchGap: Math.round(switchRect.left - textRect.right),
+          presetDisplay: firstPresetStyle.display,
+          presetGridColumns: firstPresetStyle.gridTemplateColumns,
+          presetTextLeft: Math.round(presetText.left - presetRect.left),
+          presetBackground: firstPresetStyle.backgroundColor,
+        };
+      });
+
+      expect(metrics).toMatchObject({
+        background: 'rgb(255, 255, 255)',
+        color: 'rgb(17, 24, 39)',
+        borderColor: 'rgb(154, 168, 187)',
+        labelTextAlign: 'start',
+        labelPaddingLeft: '12px',
+        labelBackground: 'rgb(255, 255, 255)',
+        labelColor: 'rgb(71, 85, 105)',
+        frameBackground: 'rgb(246, 248, 251)',
+        viewportBackground: 'rgb(255, 255, 255)',
+        viewportBorderColor: 'rgb(154, 168, 187)',
+        switchWidth: 34,
+        switchHeight: 18,
+        presetDisplay: 'grid',
+        presetBackground: 'rgba(0, 0, 0, 0)',
+      });
+      expect(metrics.textSwitchGap).toBeGreaterThanOrEqual(8);
+      expect(metrics.presetGridColumns).toContain('18px');
+      expect(metrics.presetTextLeft).toBeGreaterThanOrEqual(26);
+
+      await menu.getByRole('button', { name: /Show device frame/ }).click();
+      await expect(menu.getByRole('button', { name: /Show device frame/ })).toHaveAttribute('aria-pressed', 'false');
+      await menu.getByRole('button', { name: /Landscape mode/ }).click();
+      await expect(menu.getByRole('button', { name: /Landscape mode/ })).toHaveAttribute('aria-pressed', 'true');
+    });
   },
 );
