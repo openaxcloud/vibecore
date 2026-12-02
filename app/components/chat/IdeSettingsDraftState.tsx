@@ -41,6 +41,7 @@ type SettingsFormField =
   | 'collaboration.comment'
   | 'collaboration.filePath'
   | 'collaboration.line'
+  | 'snapshots.label'
   | 'security.profile'
   | 'profile.name'
   | 'profile.email'
