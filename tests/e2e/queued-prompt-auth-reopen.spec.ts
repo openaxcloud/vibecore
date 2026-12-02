@@ -201,7 +201,15 @@ for (const storageRefused of [false, true]) {
     }
 
     if (browserName === 'chromium') {
+      await page
+        .context()
+        .grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL!).origin });
+      await page.evaluate(() => navigator.clipboard.writeText(''));
+
       await page.getByRole('button', { name: 'Copy prompt' }).click();
+      await expect
+        .poll(() => page.evaluate(async (text) => (await navigator.clipboard.readText()) === text, followUp))
+        .toBe(true);
       await composer.focus();
       await composer.press('ControlOrMeta+v');
       await expect.poll(async () => (await composer.inputValue()) === followUp).toBe(true);
