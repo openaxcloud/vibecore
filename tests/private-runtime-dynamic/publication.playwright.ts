@@ -7,10 +7,15 @@ import { expect, test } from '@playwright/test';
 import JSZip from 'jszip';
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks.js';
 import { checkLocalPublication } from './anonymous';
-import { checkCalculation, emittedOrigin, waitForWorkspaceCalculation } from './probe';
+import { checkCalculation, observeSavedBytes, emittedOrigin, waitForWorkspaceCalculation } from './probe';
 
 const web = 'http://127.0.0.1:5173',
   api = 'http://127.0.0.1:3001';
+let receipt: Promise<void> | undefined;
+test.afterEach(async () => {
+  await receipt;
+});
+
 test('publish the saved server rule and compute anonymously', async ({ page }) => {
   test.setTimeout(300_000);
   const ns = process.env.PRIVATE_RUNTIME_RECIPE_ID ?? '';
@@ -161,7 +166,71 @@ test('publish the saved server rule and compute anonymously', async ({ page }) =
   ]);
   expect(ack.status()).toBe(204);
   expect(await ack.headerValue('x-vc-file-persistence')).toBe('manifest');
-  await checkCalculation(inspector, preview.origin, b.version, b.factor);
+  const previewCheck = checkCalculation(inspector, preview.origin, b.version, b.factor);
+  const inAgent = async (...args: string[]) =>
+    (
+      await exec(
+        'kubectl',
+        [
+          '--kubeconfig',
+          config,
+          '--context',
+          `kind-${ns}`,
+          '-n',
+          ns,
+          'exec',
+          'workspace-' + workspace,
+          '-c',
+          'workspace-agent',
+          '--',
+          ...args,
+        ],
+        { timeout: 15000, maxBuffer: 8192 },
+      )
+    ).stdout;
+  const options = { headers, timeout: 15000, maxRedirects: 0 };
+  const port = preview.hostname.match(/-(\d+)\.localhost$/)![1];
+  receipt = Promise.all([
+    previewCheck.then(
+      () => true,
+      () => false,
+    ),
+    observeSavedBytes(async () => {
+      const r = await page.request.get(projectApi + '/ide-state', options);
+      if (r.status() !== 200) throw Error();
+      const entries = (await r.json()).ideState.state.files.entries.filter(
+        (e: { path: string }) => e.path === 'rule.json',
+      );
+      return entries.length === 1 && entries[0].content === savedBytes;
+    }),
+    observeSavedBytes(async () => {
+      const r = await page.request.get(writeUrl.replace(/write$/, 'read?path=rule.json'), options);
+      if (r.status() !== 200) throw Error();
+      const f = await r.json();
+      return Buffer.from(f.content, f.encoding ?? 'utf8').equals(Buffer.from(savedBytes));
+    }),
+    observeSavedBytes(async () => (await inAgent('cat', '/workspace/rule.json')) === savedBytes),
+    observeSavedBytes(async () => {
+      const text = await inAgent(
+        'node',
+        '-e',
+        "fetch(process.argv[1], { redirect: 'error' }).then(async r => { if (r.status !== 200) throw Error(); console.log(await r.text()); })",
+        `http://127.0.0.1:${port}/compute?a=2&b=5`,
+      );
+      const value = JSON.parse(text);
+      return value.version === b.version && value.result === 2 * b.factor + 5;
+    }),
+  ])
+    .then(([previewMatched, manifest, runtimeFile, volume, calculator]) => {
+      writeFileSync(
+        'private-runtime-evidence/saved-preview.json',
+        JSON.stringify({ previewMatched, manifest, runtimeFile, volume, calculator }),
+      );
+    })
+    .catch(() => {
+      console.warn('Saved preview receipt unavailable');
+    });
+  await previewCheck;
   await page.locator('.bolt-project-publish-button').click();
   await page.getByTestId('publication-republier').click();
   const form = page.locator('form').filter({ has: page.locator('input[name=provider]') });

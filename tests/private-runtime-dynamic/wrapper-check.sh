@@ -38,10 +38,16 @@ run() {
  : >calls
  mkdir -p private-runtime-evidence
  rm -f private-runtime-evidence/dynamic-publication-status.json
+ if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+   echo '{"previewMatched":true}' >private-runtime-evidence/saved-preview.json
+ fi
  # Simulate a stale green receipt from before the current invocation.
  echo '{"savedVersion":true}' >private-runtime-evidence/dynamic-publication.json
  local result=0
  bash "$repo/scripts/qa/runtime-e2e-browser.sh" >/dev/null || result=$?
+ if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+   [[ ! -e private-runtime-evidence/saved-preview.json ]] || return 1
+ fi
  local state=absent
  if test -f private-runtime-evidence/dynamic-publication-status.json; then state=$(node -p "require('./private-runtime-evidence/dynamic-publication-status.json').state"); fi
  if [[ "$FAIL_LANE" == publication && "$RC" == 29 ]]; then

@@ -14,9 +14,11 @@ if (!/^[a-f0-9]{40}$/.test(commit ?? '')) throw Error('Missing recipe commit');
 if (process.argv[2] === 'init') {
   fs.mkdirSync(dir, { recursive: true });
   fs.rmSync(receipt, { force: true });
+  fs.rmSync(path.join(dir, 'saved-preview.json'), { force: true });
   record('not_started', null);
 } else if (process.argv[2] === 'run') {
   fs.rmSync(receipt, { force: true });
+  fs.rmSync(path.join(dir, 'saved-preview.json'), { force: true });
   record('running', null);
   const result = spawnSync(
     'timeout',
