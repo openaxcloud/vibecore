@@ -456,19 +456,25 @@ export function ProjectWorkspaceProvider({
         });
 
         if ('watchLogs' in runtime && typeof runtime.watchLogs === 'function') {
-          stopLogs = await runtime.watchLogs((event: CommandEvent) => {
-            if (isCurrent()) {
-              workbenchStore.appendWorkspaceLog(event);
-            }
-          });
-
-          // watchLogs opens a socket; if cleanup raced this await, tear it down now.
-          if (!isCurrent()) {
-            stopLogs?.();
-            stopLogs = undefined;
-
-            return;
-          }
+          // The optional log stream can still be connecting after the workspace is ready.
+          void runtime
+            .watchLogs((event: CommandEvent) => {
+              if (isCurrent()) {
+                workbenchStore.appendWorkspaceLog(event);
+              }
+            })
+            .then((stop: () => void) => {
+              if (isCurrent()) {
+                stopLogs = stop;
+              } else {
+                stop();
+              }
+            })
+            .catch((error: unknown) => {
+              if (isCurrent()) {
+                console.error('Workspace log subscription failed:', error);
+              }
+            });
         }
 
         /*
