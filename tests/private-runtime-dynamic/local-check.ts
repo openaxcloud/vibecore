@@ -7,7 +7,7 @@ import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
-import { checkCalculation, emittedOrigin } from './probe';
+import { checkCalculation, observeSavedBytes, emittedOrigin } from './probe';
 
 const directory = await mkdtemp(join(tmpdir(), 'dynamic-fixture-'));
 const filepath = join(directory, 'rule.json');
@@ -32,11 +32,20 @@ try {
   try {
     const page = await browser.newPage();
     await checkCalculation(page, origin, 'A', 3);
+    const stalePreview = checkCalculation(page, origin, 'B', 7);
+    const matchingProbe = observeSavedBytes(async () => true);
+    await assert.rejects(stalePreview, /toEqual/);
+    assert.equal(await matchingProbe, 'match');
     await writeFile(filepath, JSON.stringify({ version: 'B', factor: 7 }));
     const context = await browser.newContext();
     assert.deepEqual(await context.cookies(), []);
     const fresh = await context.newPage();
+    const unavailableProbe = observeSavedBytes(async () => {
+      throw Error('fixture');
+    });
     await checkCalculation(fresh, origin, 'B', 7);
+    assert.equal(await unavailableProbe, 'unavailable');
+    assert.equal(await observeSavedBytes(async () => false), 'mismatch');
     await checkLocalPublication('https://d-localfixture.localhost', 'B', 7, Number(port));
     await assert.rejects(checkCalculation(fresh, origin, 'A', 3));
     await assert.rejects(checkCalculation(fresh, origin, 'B', 3));

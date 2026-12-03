@@ -49,3 +49,11 @@ export async function waitForWorkspaceCalculation(
   if (!preview) throw Error('Workspace preview calculation did not pass');
   return preview;
 }
+
+export async function observeSavedBytes(read: () => Promise<boolean>): Promise<'match' | 'mismatch' | 'unavailable'> {
+  try {
+    return (await read()) ? 'match' : 'mismatch';
+  } catch {
+    return 'unavailable';
+  }
+}
