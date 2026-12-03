@@ -83,6 +83,16 @@ function report(
     new MessageEvent('message', { source, origin, data: { type, message: 'Unexpected token in App.tsx' } }),
   );
 }
+it('closes the visible log region through its labelled close button', async () => {
+  const { view } = await mountPreview();
+  const region = view.getByRole('region', { name: 'idePanels.preview.logsLabel' });
+  const close = view.getByRole('button', { name: 'idePanels.preview.hideLogs' });
+  expect(region.contains(close)).toBe(true);
+  expect(close.classList.contains('bolt-preview-logs-close')).toBe(true);
+  fireEvent.click(close);
+  expect(view.queryByRole('region', { name: 'idePanels.preview.logsLabel' })).toBeNull();
+});
+
 it('labels document load without claiming a functional application', () => {
   expect(idePanelsEn['idePanels.preview.rendered']).toBe('Preview page loaded.');
   expect(idePanelsFr['idePanels.preview.rendered']).toBe('Page d’aperçu chargée.');

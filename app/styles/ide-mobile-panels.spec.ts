@@ -971,11 +971,9 @@ describe('23. capture iPhone 07/09 08:19 : Webview — URL en grande police, jou
     );
   });
 
-  it('les journaux de la Webview ont une croix qui les referme, visible sur téléphone', () => {
-    const preview = readFileSync(join(__dirname, '..', 'components', 'workbench', 'Preview.tsx'), 'utf8');
+  it('la croix des journaux de la Webview est libellée et visible sur téléphone', () => {
     const catalogue = readFileSync(join(__dirname, '..', 'lib', 'i18n', 'catalogs', 'ide-panels.ts'), 'utf8');
 
-    expect(preview).toMatch(/className="bolt-preview-logs-close"[\s\S]{0,200}onClick=\{\(\) => setLogsOpen\(false\)\}/);
     expect(catalogue).toContain("'idePanels.preview.hideLogs': 'Masquer les journaux'");
     expect(
       bloc('.bolt-responsive-ide-mobile .bolt-preview-logs-panel header > button.bolt-preview-logs-close'),
