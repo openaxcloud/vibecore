@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { act, render, waitFor } from '@testing-library/react';
 import type { RuntimeAdapter } from '@vibecore/runtime-contract';
-import { StrictMode } from 'react';
 import { atom } from 'nanostores';
+import { StrictMode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { ProjectWorkspaceProvider } from './ProjectWorkspaceProvider';
-import { workbenchStore } from '~/lib/stores/workbench';
 import { writeSeedMarker } from './workspace-seed-marker';
+import { workbenchStore } from '~/lib/stores/workbench';
 
 vi.mock('~/lib/webcontainer', () => ({ webcontainerRuntimeAdapter: {} }));
 vi.mock('~/lib/stores/workbench', () => ({
@@ -36,7 +36,9 @@ it('finishes workspace startup while the log subscription is pending and release
   const workspaceId = 'synthetic-workspace';
   writeSeedMarker(workspaceId, 'revision', Date.now());
   vi.stubGlobal('fetch', async () => Response.json({ revision: 'revision', data: { ports: [] } }));
+
   let connected!: (stop: () => void) => void;
+
   const watchLogs = vi.fn(
     () =>
       new Promise<() => void>((resolve) => {
@@ -56,17 +58,21 @@ it('finishes workspace startup while the log subscription is pending and release
   const view = render(
     <ProjectWorkspaceProvider projectId="synthetic-project" workspaceId={workspaceId} adapter={adapter} />,
   );
+
   try {
     await waitFor(() => expect(watchLogs).toHaveBeenCalledOnce());
     expect(workbenchStore.workspaceStatus.get()?.status).toBe('running');
     expect(workbenchStore.workspaceLoading.get()).toBe(false);
   } finally {
     view.unmount();
+
     const stop = vi.fn();
+
     if (connected) {
       await act(async () => connected(stop));
       expect(stop).toHaveBeenCalledOnce();
     }
+
     vi.unstubAllGlobals();
     localStorage.clear();
   }
@@ -75,21 +81,28 @@ it('finishes workspace startup while the log subscription is pending and release
 it('isolates a failed log subscription and keeps the next startup error visible', async () => {
   writeSeedMarker('healthy', 'revision', Date.now());
   vi.stubGlobal('fetch', async () => Response.json({ revision: 'revision', data: { ports: [] } }));
+
   const failure = new Error('synthetic logs unavailable');
   const reporter = vi.spyOn(console, 'error').mockImplementation(() => {});
+
   const adapter = {
     mode: 'remote-kubernetes',
     boot: async () => {},
     startWorkspace: async ({ id }: { id: string }) => {
-      if (id === 'broken') throw new Error('synthetic provision failure');
+      if (id === 'broken') {
+        throw new Error('synthetic provision failure');
+      }
+
       return { id, status: 'running', reused: true };
     },
     watchLogs: async () => {
       throw failure;
     },
   } as unknown as RuntimeAdapter;
+
   const project = (id: string) => <ProjectWorkspaceProvider projectId={id} workspaceId={id} adapter={adapter} />;
   const view = render(<StrictMode>{project('healthy')}</StrictMode>);
+
   try {
     await waitFor(() => expect(reporter).toHaveBeenCalledWith('Workspace log subscription failed:', failure));
     expect(workbenchStore.workspaceError.get()).toBeUndefined();
@@ -108,10 +121,15 @@ it('isolates a failed log subscription and keeps the next startup error visible'
 
 it('stops a late previous-project subscription and only delivers events for the new project', async () => {
   const projects = ['first', 'second'];
-  for (const id of projects) writeSeedMarker(id, 'revision', Date.now());
+
+  for (const id of projects) {
+    writeSeedMarker(id, 'revision', Date.now());
+  }
   vi.stubGlobal('fetch', async () => Response.json({ revision: 'revision', data: { ports: [] } }));
+
   const listeners: Array<(event: { type: string; data: string }) => void> = [];
   const connections: Array<(stop: () => void) => void> = [];
+
   const adapter = {
     mode: 'remote-kubernetes',
     boot: async () => {},
@@ -126,8 +144,10 @@ it('stops a late previous-project subscription and only delivers events for the 
       <ProjectWorkspaceProvider projectId={id} workspaceId={id} adapter={adapter} />
     </StrictMode>
   );
+
   const view = render(project('first'));
   const stops = [vi.fn(), vi.fn()];
+
   try {
     await waitFor(() => expect(connections).toHaveLength(1));
     view.rerender(project('second'));

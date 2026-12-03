@@ -459,14 +459,21 @@ export function ProjectWorkspaceProvider({
           // The optional log stream can still be connecting after the workspace is ready.
           void runtime
             .watchLogs((event: CommandEvent) => {
-              if (isCurrent()) workbenchStore.appendWorkspaceLog(event);
+              if (isCurrent()) {
+                workbenchStore.appendWorkspaceLog(event);
+              }
             })
             .then((stop) => {
-              if (isCurrent()) stopLogs = stop;
-              else stop();
+              if (isCurrent()) {
+                stopLogs = stop;
+              } else {
+                stop();
+              }
             })
             .catch((error) => {
-              if (isCurrent()) console.error('Workspace log subscription failed:', error);
+              if (isCurrent()) {
+                console.error('Workspace log subscription failed:', error);
+              }
             });
         }
 
