@@ -3461,8 +3461,14 @@ export const Preview = memo(
                 onClick={() => {
                   setLogsOpen(false);
 
-                  const opener = logsOpenerRef.current;
-                  (opener?.isConnected && opener.getClientRects().length ? opener : logsButtonRef.current)?.focus();
+                  const target = [logsOpenerRef.current, logsButtonRef.current].find(
+                    (button) =>
+                      button?.isConnected &&
+                      !button.disabled &&
+                      button.getClientRects().length > 0 &&
+                      getComputedStyle(button).visibility === 'visible',
+                  );
+                  target?.focus({ preventScroll: true });
                 }}
               >
                 <span className="i-ph:x" aria-hidden />

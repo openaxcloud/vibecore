@@ -97,7 +97,30 @@ for (const width of [1440, 768]) {
         await close.press('Enter');
         await expect(close).toBeHidden();
         await expect(opener).toBeFocused();
-        await file.press('Enter');
+        await expect(opener).toBeVisible();
+        await opener.click();
+        await close.click();
+        await expect(close).toBeHidden();
+        await expect(opener).toBeFocused();
+        await opener.click();
+        await expect(close).toBeVisible();
+
+        await opener.evaluate((button) => {
+          button.addEventListener(
+            'focus',
+            () => {
+              document.body.dataset.previewRefocused = 'true';
+            },
+            { once: true },
+          );
+        });
+        await file.click();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.type(' return-marker');
+        await expect(editor).toContainText('return-marker');
+        expect(await page.locator('body').getAttribute('data-preview-refocused')).toBeNull();
+        await page.keyboard.press('Control+z');
       }
 
       await expect.poll(() => editor.innerText()).toBe(contents);
