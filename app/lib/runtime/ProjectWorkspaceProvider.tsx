@@ -463,14 +463,14 @@ export function ProjectWorkspaceProvider({
                 workbenchStore.appendWorkspaceLog(event);
               }
             })
-            .then((stop) => {
+            .then((stop: () => void) => {
               if (isCurrent()) {
                 stopLogs = stop;
               } else {
                 stop();
               }
             })
-            .catch((error) => {
+            .catch((error: unknown) => {
               if (isCurrent()) {
                 console.error('Workspace log subscription failed:', error);
               }
