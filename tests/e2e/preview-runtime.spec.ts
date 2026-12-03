@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import JSZip from 'jszip';
+import { observeWorkspaceStartup } from './helpers/workspace-startup-evidence';
 
 async function waitForRateLimitReset(responseText: string, fallbackMs = 10_000) {
   const seconds = Number(responseText.match(/retry in (\d+) seconds/i)?.[1]);
@@ -370,13 +371,18 @@ test(
       expect(importFiles.ok(), await importFiles.text()).toBeTruthy();
     });
 
-    await test.step('Open IDE', async () => {
-      await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
-    });
+    const stopObserving = observeWorkspaceStartup(page, test.info().retry, apiBaseUrl);
+    try {
+      await test.step('Open IDE', async () => {
+        await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
+      });
 
-    await test.step('Wait for running workspace', async () => {
-      await expectWorkspaceRunning(page, 180_000);
-    });
+      await test.step('Wait for running workspace', async () => {
+        await expectWorkspaceRunning(page, 180_000);
+      });
+    } finally {
+      stopObserving();
+    }
 
     await test.step('Open preview iframe', async () => {
       await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
