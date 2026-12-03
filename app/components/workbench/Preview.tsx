@@ -17,7 +17,17 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEventHandler,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { Inspector, type ElementInfo } from './Inspector';
@@ -743,6 +753,7 @@ export const Preview = memo(
     const iframeRef = useRef<HTMLIFrameElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const logsButtonRef = useRef<HTMLButtonElement>(null);
+    const logsOpenerRef = useRef<HTMLButtonElement | null>(null);
     const windowMenuRef = useRef<HTMLDivElement>(null);
     const windowMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -1116,11 +1127,15 @@ export const Preview = memo(
         });
     }, [t]);
 
-    const openPreviewLogs = useCallback(() => {
-      setActiveLogTab('server');
-      setLogsOpen(true);
-      onOpenLogsRight?.();
-    }, [onOpenLogsRight]);
+    const openPreviewLogs = useCallback<MouseEventHandler<HTMLButtonElement>>(
+      (event) => {
+        logsOpenerRef.current = event.currentTarget;
+        setActiveLogTab('server');
+        setLogsOpen(true);
+        onOpenLogsRight?.();
+      },
+      [onOpenLogsRight],
+    );
 
     const copyPreviewUrl = useCallback(async () => {
       if (!visiblePreviewUrl) {
@@ -2963,6 +2978,7 @@ export const Preview = memo(
               ref={logsButtonRef}
               icon="i-ph:terminal-window"
               onClick={() => {
+                logsOpenerRef.current = logsButtonRef.current;
                 setActiveLogTab('webview');
                 setLogsOpen((open) => !open);
               }}
@@ -3442,7 +3458,12 @@ export const Preview = memo(
                 className="bolt-preview-logs-close"
                 aria-label={t('idePanels.preview.hideLogs')}
                 title={t('idePanels.preview.hideLogs')}
-                onClick={() => setLogsOpen(false)}
+                onClick={() => {
+                  setLogsOpen(false);
+
+                  const opener = logsOpenerRef.current;
+                  (opener?.isConnected && opener.getClientRects().length ? opener : logsButtonRef.current)?.focus();
+                }}
               >
                 <span className="i-ph:x" aria-hidden />
               </button>
@@ -3730,7 +3751,7 @@ export function PreviewSplashSequence({
   isBusy: boolean;
   logs?: string[];
   onRelancer?: () => void;
-  onViewLogs?: () => void;
+  onViewLogs?: MouseEventHandler<HTMLButtonElement>;
   progress: number;
   steps: Array<{ id: PreviewBootStepId; label: string; description: string }>;
 }) {
@@ -3892,7 +3913,7 @@ export function PreviewLoadingOverlay({
   currentTask: string;
   logs: string[];
   onRelancer?: () => void;
-  onViewLogs?: () => void;
+  onViewLogs?: MouseEventHandler<HTMLButtonElement>;
   progress: number;
   steps: Array<{ id: PreviewBootStepId; label: string; description: string }>;
 }) {
