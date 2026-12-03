@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { BaseChat } from './BaseChat';
 import {
   composerHandoffScope,
+  handOffEmptyComposerFocus,
   setPendingComposerInput,
   setPendingComposerMode,
   useComposerHandoffLayoutEffect,
@@ -51,10 +52,13 @@ export function PendingComposerShell({
    */
   useComposerHandoffLayoutEffect(
     () => () => {
-      const live = fieldRef.current?.value ?? '';
+      const field = fieldRef.current;
+      const live = field?.value ?? '';
 
       if (live.length > 0) {
         setPendingComposerInput(scope, live);
+      } else if (field && document.activeElement === field) {
+        handOffEmptyComposerFocus(scope);
       }
     },
     [scope],

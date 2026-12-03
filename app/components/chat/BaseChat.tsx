@@ -2701,6 +2701,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname),
       );
 
+      if (handedOver === '') {
+        textareaRef?.current?.focus({ preventScroll: true });
+        return;
+      }
+
       if (!handedOver || (input?.length ?? 0) > 0) {
         return;
       }

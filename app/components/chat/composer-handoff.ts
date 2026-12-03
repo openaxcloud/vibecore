@@ -48,6 +48,17 @@ export function setPendingComposerInput(scope: string, value: string): void {
   pending = value.length > 0 ? { scope, value } : null;
 }
 
+// An empty field has no draft, but its focus still belongs to its replacement in this React commit.
+export function handOffEmptyComposerFocus(scope: string): void {
+  const handoff = { scope, value: '' };
+  pending = handoff;
+  queueMicrotask(() => {
+    if (pending === handoff) {
+      pending = null;
+    }
+  });
+}
+
 /**
  * Rend la frappe en attente de CETTE portée et la consomme. Une valeur d'une
  * autre portée est laissée en place : elle appartient à un autre composeur, et

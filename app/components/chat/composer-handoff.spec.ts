@@ -3,6 +3,7 @@ import {
   clearPendingComposerInput,
   clearPendingComposerMode,
   composerHandoffScope,
+  handOffEmptyComposerFocus,
   peekPendingComposerInput,
   setPendingComposerInput,
   setPendingComposerMode,
@@ -37,6 +38,17 @@ describe('passe-plat du composeur', () => {
     setPendingComposerInput('project:p1', '');
 
     expect(peekPendingComposerInput()).toBeNull();
+    expect(takePendingComposerInput('project:p1')).toBeNull();
+  });
+
+  it('transmet le focus vide au même projet pendant le remplacement seulement', async () => {
+    handOffEmptyComposerFocus('project:p1');
+    expect(takePendingComposerInput('project:p2')).toBeNull();
+    expect(takePendingComposerInput('project:p1')).toBe('');
+    expect(takePendingComposerInput('project:p1')).toBeNull();
+
+    handOffEmptyComposerFocus('project:p1');
+    await Promise.resolve();
     expect(takePendingComposerInput('project:p1')).toBeNull();
   });
 
