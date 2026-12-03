@@ -49,6 +49,46 @@ function reply(route: Route) {
 
 for (const width of [390, 1440]) {
   for (const language of ['en', 'fr']) {
+    test(`first prompt example — ${width}px ${language}`, async ({ page, baseURL }) => {
+      const french = language === 'fr';
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+      const project = await createProject(page, baseURL!, language);
+      await page.route('**/api/chat', reply);
+      await openProject(page, project.id);
+
+      if (width === 390) {
+        await page.getByTestId('mobile-bottom-navigation').getByTestId('tab-agent').click();
+      }
+
+      const composer = page
+        .getByRole('textbox', { name: french ? 'Prompt de l’agent' : 'Agent prompt', exact: true })
+        .filter({ visible: true })
+        .first();
+      await expect(composer).toBeEditable();
+      await composer.click();
+      await expect(composer).toBeFocused();
+      await page.screenshot({ path: test.info().outputPath('empty-project.png') });
+      await expect(composer).toHaveAttribute(
+        'placeholder',
+        french ? 'Crée un menu pour mon café' : 'Create a café menu',
+      );
+      expect(
+        await composer.evaluate(
+          (el) =>
+            el.matches(':placeholder-shown') &&
+            el.scrollWidth <= el.clientWidth + 1 &&
+            el.scrollHeight <= el.clientHeight + 1,
+        ),
+      ).toBe(true);
+      await composer.fill('A local synthetic idea');
+      await page.locator('.bolt-composer-send-button:visible').first().click();
+      await expect(composer).toHaveAttribute(
+        'placeholder',
+        french ? 'Construire, corriger, refactoriser…' : 'Build, fix or refactor — describe it…',
+      );
+    });
+
     test(`first typed project prompt reports a service refusal — ${width}px ${language}`, async ({ page, baseURL }) => {
       const mobile = width === 390;
       const french = language === 'fr';

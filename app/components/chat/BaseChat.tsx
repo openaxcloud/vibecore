@@ -8438,10 +8438,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 placeholder={
                   projectIdeMode
                     ? `${t(
-                        (
-                          PROJECT_AGENT_EXECUTION_MODES.find((mode) => mode.id === projectAgentExecutionMode) ??
-                          PROJECT_AGENT_EXECUTION_MODES[2]
-                        ).placeholder,
+                        projectAgentExecutionMode === 'agent' && !messages?.length
+                          ? 'chat.firstPrompt.example'
+                          : (
+                              PROJECT_AGENT_EXECUTION_MODES.find((mode) => mode.id === projectAgentExecutionMode) ??
+                              PROJECT_AGENT_EXECUTION_MODES[2]
+                            ).placeholder,
                       )}${projectPlanFirst ? ` ${t('chat.copy.planFirstSuffix')}` : ''}`
                     : undefined
                 }

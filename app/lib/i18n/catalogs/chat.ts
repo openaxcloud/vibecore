@@ -1130,6 +1130,7 @@ export const chatEn = {
   'chat.copy.deploymentContextDetected_4ffe7eeb': 'Deployment context detected',
   'chat.copy.describeAScopedEditEG_0d84e847': 'Describe a scoped edit…',
   'chat.copy.describeTheSystemToDesignGoals_b6fcef66': 'Describe the system to design…',
+  'chat.firstPrompt.example': 'Create a café menu',
   'chat.copy.describeWhatYouWantTheAgent_283b294d': 'Build, fix or refactor — describe it…',
   'chat.copy.describeWhatYouWantToBuild_998d9a1a':
     'Describe what you want to build, fix or refactor. Use Plan first when you want approval before edits.',
@@ -2752,6 +2753,7 @@ export const chatFr = {
   'chat.copy.deploymentContextDetected_4ffe7eeb': 'Contexte de déploiement détecté',
   'chat.copy.describeAScopedEditEG_0d84e847': 'Décrivez une modification ciblée…',
   'chat.copy.describeTheSystemToDesignGoals_b6fcef66': 'Décrivez le système à concevoir…',
+  'chat.firstPrompt.example': 'Crée un menu pour mon café',
   'chat.copy.describeWhatYouWantTheAgent_283b294d': 'Construire, corriger, refactoriser…',
   'chat.copy.describeWhatYouWantToBuild_998d9a1a':
     'Décrivez ce que vous souhaitez créer, réparer ou refactoriser. Utilisez Plan en premier lorsque vous souhaitez une approbation avant les modifications.',
