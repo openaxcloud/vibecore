@@ -1109,14 +1109,14 @@ export const ChatImpl = memo(
          */
         workbenchStore.abortAllActions();
 
+        const firstProjectTurn = Boolean(projectId && (pending || submittedPrompt.current?.firstInProject));
+
         const initialFailure =
-          projectId && pending
-            ? 'status' in e && e.status === 503
+          firstProjectTurn && estUneCoupureReseau(e)
+            ? 'interrupted'
+            : projectId && pending && 'status' in e && e.status === 503
               ? 'unavailable'
-              : estUneCoupureReseau(e)
-                ? 'interrupted'
-                : undefined
-            : undefined;
+              : undefined;
 
         const errorType = handleError(e, 'chat', initialFailure);
 
