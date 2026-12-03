@@ -11403,6 +11403,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               <button
                 type="button"
                 className="bolt-project-statusbar-pill bolt-project-statusbar-workspace"
+                data-workspace-id={projectRuntimeState.workspace?.id}
                 onClick={() => openBottomTerminal(quotaWarning || billingUpgradePrompt ? 'problems' : 'terminal')}
                 title={quotaWarning || workspaceStatusTitle}
                 aria-label={quotaWarning || workspaceStatusTitle || t('chat.copy.openWorkspaceTerminal_b039db9a')}
