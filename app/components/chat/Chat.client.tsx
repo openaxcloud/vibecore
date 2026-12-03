@@ -573,7 +573,7 @@ export const ChatImpl = memo(
 
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
-    const submittedPrompt = useRef<LlmErrorAlertType['failedPrompt']>();
+    const submittedPrompt = useRef<NonNullable<LlmErrorAlertType['failedPrompt']> & { firstInProject: boolean }>();
     useEffect(
       () => () => {
         submittedPrompt.current = undefined;
@@ -1073,7 +1073,7 @@ export const ChatImpl = memo(
 
         const response = await window.fetch(input, init);
 
-        if (response.status === 503 && pendingGenerationRef.current) {
+        if (response.status === 503 && (pendingGenerationRef.current || submittedPrompt.current?.firstInProject)) {
           // The SDK otherwise retains only the response text. An HTTP refusal is distinct from a lost stream.
           throw Object.assign(new Error(await response.text()), { status: response.status });
         }
@@ -1109,14 +1109,14 @@ export const ChatImpl = memo(
          */
         workbenchStore.abortAllActions();
 
+        const firstProjectTurn = Boolean(projectId && (pending || submittedPrompt.current?.firstInProject));
+
         const initialFailure =
-          projectId && pending
-            ? 'status' in e && e.status === 503
+          firstProjectTurn && estUneCoupureReseau(e)
+            ? 'interrupted'
+            : projectId && pending && 'status' in e && e.status === 503
               ? 'unavailable'
-              : estUneCoupureReseau(e)
-                ? 'interrupted'
-                : undefined
-            : undefined;
+              : undefined;
 
         const errorType = handleError(e, 'chat', initialFailure);
 
@@ -1698,6 +1698,7 @@ export const ChatImpl = memo(
           (errorType === 'network' || errorType === 'rate_limit') &&
           errorInfo.isRetryable !== false &&
           context === 'chat' &&
+          !(error.status === 503 && submittedPrompt.current?.firstInProject) &&
           !lastRequestWasExplicitRef.current &&
           !coupureReseau;
 
@@ -2498,7 +2499,12 @@ export const ChatImpl = memo(
 
       const messageId = generateId();
       submittedPrompt.current = projectId
-        ? { projectId, text: stripInternalAgentScaffolding(messageContent), messageId }
+        ? {
+            projectId,
+            text: stripInternalAgentScaffolding(messageContent),
+            messageId,
+            firstInProject: !messages.some((message) => message.role === 'user'),
+          }
         : undefined;
 
       const modifiedFiles = workbenchStore.getModifiedFiles();
