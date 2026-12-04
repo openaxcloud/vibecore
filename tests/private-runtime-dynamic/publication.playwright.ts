@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page, type Browser } from '@playwright/test';
 import JSZip from 'jszip';
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks.js';
 import { checkLocalPublication } from './anonymous';
 import { checkCalculation, observeSavedBytes, emittedOrigin, waitForWorkspaceCalculation } from './probe';
+import { verifyReopenedRule } from './reopen-saved-rule';
 
 const web = 'http://127.0.0.1:5173',
   api = 'http://127.0.0.1:3001';
@@ -17,6 +18,14 @@ test.afterEach(async () => {
 });
 
 test('publish the saved server rule and compute anonymously', async ({ page }) => {
+  await runRecipe(page);
+});
+
+test('reopen saved rule in a fresh authenticated editor', async ({ page, browser }) => {
+  await runRecipe(page, browser);
+});
+
+async function runRecipe(page: Page, reopenBrowser?: Browser) {
   test.setTimeout(300_000);
   const ns = process.env.PRIVATE_RUNTIME_RECIPE_ID ?? '';
   assertRecipeClusterName(ns);
@@ -77,8 +86,9 @@ test('publish the saved server rule and compute anonymously', async ({ page }) =
   const version = randomUUID(),
     a = { version: version + '-a', factor: 3 },
     b = { version: version + '-b', factor: 7 };
+  const account = { email: version + '@local.test', password: 'OnlyLocal!' + version };
   const authResponse = await page.request.post(api + '/auth/register', {
-    data: { email: version + '@local.test', password: 'OnlyLocal!' + version, name: 'Dynamic fixture' },
+    data: { ...account, name: 'Dynamic fixture' },
   });
   expect(authResponse.ok()).toBe(true);
   const auth = await authResponse.json(),
@@ -166,6 +176,11 @@ test('publish the saved server rule and compute anonymously', async ({ page }) =
   ]);
   expect(ack.status()).toBe(204);
   expect(await ack.headerValue('x-vc-file-persistence')).toBe('manifest');
+  if (reopenBrowser) {
+    await test.step('Authenticated reopen of saved rule in a fresh browser context', () =>
+      verifyReopenedRule(reopenBrowser, project, account, savedBytes));
+    return;
+  }
   const previewCheck = checkCalculation(inspector, preview.origin, b.version, b.factor);
   const inAgent = async (...args: string[]) =>
     (
@@ -289,4 +304,4 @@ test('publish the saved server rule and compute anonymously', async ({ page }) =
       network: 'local',
     }),
   );
-});
+}
