@@ -481,22 +481,45 @@ test('leaving the IDE protects a pending Monaco edit and allows leaving a clean 
   await file.click();
   const lines = page.locator('.monaco-editor .view-lines:visible');
   await expect(lines).toContainText('Keyboard fixture');
-  await lines.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobile = page.locator('.cm-content[contenteditable=true]:visible');
+  await expect(mobile).toContainText('Keyboard fixture');
+  const back = page.getByTestId('button-back');
+  const clickWithPendingEdit = async () => {
+    // EditorPanel mounts this toolbar group only while the active file is dirty.
+    const marker = '.vc-editor-header-save-button';
+    await expect(page.locator(marker).filter({ visible: true })).toBeVisible();
+    const pendingAtClick = back.evaluate(
+      (button, selector) =>
+        new Promise<boolean>((resolve) => {
+          button.addEventListener('click', () => resolve(Boolean(document.querySelector(selector))), {
+            capture: true,
+            once: true,
+          });
+        }),
+      marker,
+    );
+    await back.click();
+    expect(await pendingAtClick).toBe(true);
+  };
+  await mobile.click();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.insertText('Pending editor draft');
-  await expect(lines).toHaveText('Pending editor draft');
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  const back = page.getByTestId('button-back');
-  await back.click();
+  await expect(mobile).toHaveText('Pending editor draft');
+  await clickWithPendingEdit();
   const warning = page.getByRole('dialog', { name: 'Leave the editor?' });
   await expect(warning).toBeVisible();
   await warning.getByRole('button', { name: 'Cancel' }).click();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(lines).toHaveText('Pending editor draft');
 
+  await lines.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.insertText(' in Monaco');
+  await expect(lines).toHaveText('Pending editor draft in Monaco');
   await page.setViewportSize({ width: 390, height: 844 });
-  await back.click();
+  await expect(mobile).toHaveText('Pending editor draft in Monaco');
+  await clickWithPendingEdit();
   await warning.getByRole('button', { name: 'Leave without saving' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:[?#]|$)/);
 

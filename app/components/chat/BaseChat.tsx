@@ -408,8 +408,8 @@ const PROJECT_IDE_STATE_RESTORE_FALLBACK_MS = 6_000;
 const PROJECT_KEYBINDINGS = defaultProjectKeybindings;
 type ProjectThemePreference = Theme | 'system';
 
-function UnsavedEditorGuard({ t }: { t: TFunction }) {
-  const blocker = useUnsavedChangesGuard(true);
+function UnsavedEditorGuard({ dirty, t }: { dirty: boolean; t: TFunction }) {
+  const blocker = useUnsavedChangesGuard(dirty);
 
   return (
     <ConfirmationDialog
@@ -10354,7 +10354,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         data-mobile-agent-context={showMobileChrome && isMobileAgentActive ? 'true' : 'false'}
         {...(useMobileIde ? mobileSwipeHandlers : {})}
       >
-        {projectIdeMode && unsavedFiles.size > 0 && <UnsavedEditorGuard t={t} />}
         {!projectIdeMode && <ClientOnly>{() => <Menu />}</ClientOnly>}
         {/* DO NOT MODIFY — mobile Terminal tab frozen per Avi (ref IMG_9149). Header structure
             (back · activity · "Shell (Terminal)" · + · ⋮) is the reference; exclude from responsive/
@@ -11703,7 +11702,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       </div>
     );
 
-    return <Tooltip.Provider delayDuration={500}>{baseChat}</Tooltip.Provider>;
+    return (
+      <Tooltip.Provider delayDuration={500}>
+        {baseChat}
+        {projectIdeMode && <UnsavedEditorGuard dirty={unsavedFiles.size > 0} t={t} />}
+      </Tooltip.Provider>
+    );
   },
 );
 
