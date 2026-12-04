@@ -49,6 +49,53 @@ function reply(route: Route) {
 
 for (const width of [390, 1440]) {
   for (const language of ['en', 'fr']) {
+    test(`Run shortcut guidance from the Agent draft — ${width}px ${language}`, async ({ page, baseURL }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+
+      const project = await createProject(page, baseURL!, language);
+      await openProject(page, project.id);
+
+      if (width === 390) {
+        await page.getByTestId('mobile-bottom-navigation').getByTestId('tab-agent').press('Enter');
+      }
+
+      const french = language === 'fr';
+
+      const composer = page
+        .getByRole('textbox', { name: french ? 'Prompt de l’agent' : 'Agent prompt', exact: true })
+        .filter({ visible: true })
+        .first();
+
+      const label = french ? 'Exécuter l’application' : 'Run app';
+      const hint = page.locator('small').filter({ hasText: label });
+      await composer.fill('Menu local');
+
+      if (width === 390) {
+        await expect(hint).toHaveCount(0);
+        return;
+      }
+
+      await expect(hint).toBeInViewport();
+      await expect(composer).toHaveAccessibleDescription(await hint.innerText());
+      await expect(hint).toContainText(french ? 'Entrée' : 'Enter');
+
+      let sends = 0;
+      await page.route('**/api/chat', (route) => {
+        sends++;
+
+        return route.abort();
+      });
+      await composer.press('Control+Enter');
+      await expect(
+        page
+          .getByRole('button', { name: french ? 'Afficher les journaux' : 'View logs', exact: true })
+          .filter({ visible: true })
+          .first(),
+      ).toBeVisible();
+      await expect(composer).toHaveValue('Menu local');
+      expect(sends).toBe(0);
+    });
+
     test(`first prompt example — ${width}px ${language}`, async ({ page, baseURL }) => {
       const french = language === 'fr';
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });

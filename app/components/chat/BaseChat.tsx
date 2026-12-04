@@ -7062,6 +7062,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [language, projectKeybindingOverrides, t],
     );
 
+    const runBinding = projectKeybindings.find((binding) => binding.action === 'workspace.run');
+
+    const composerRunHint =
+      projectIdeMode && !useMobileIde && runBinding
+        ? `${t('baseChatAst.command.runApp')} · ${formatKeybindingCombo(runBinding.combo).replace('↵', t('userArea.command.enter'))}`
+        : undefined;
+
     useKeybindings({
       /*
        * SCR-006 — `Cmd+K` doit ouvrir la recherche AUSSI sur les coques mobile
@@ -8378,6 +8385,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 />
               )}
               <ChatBox
+                runShortcutHint={composerRunHint}
                 isModelSettingsCollapsed={isModelSettingsCollapsed}
                 setIsModelSettingsCollapsed={setIsModelSettingsCollapsed}
                 provider={provider}

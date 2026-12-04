@@ -97,6 +97,7 @@ interface ChatBoxProps {
   selectedElement?: ElementInfo | null;
   setSelectedElement?: ((element: ElementInfo | null) => void) | undefined;
   projectIdeMode?: boolean;
+  runShortcutHint?: string;
   planFirstEnabled?: boolean;
   onPlanFirstChange?: (next: boolean) => void;
 
@@ -131,6 +132,7 @@ interface ChatBoxProps {
 }
 
 export const ChatBox: React.FC<ChatBoxProps> = (props) => {
+  const runHintId = React.useId();
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const copy = getChatBoxCopy(language);
@@ -776,6 +778,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
           {/* BUG-VOICE-INPUT-001 : pendant la dictée, le placeholder dit ce qui se passe et comment arrêter. */}
           <textarea
             ref={props.textareaRef}
+            aria-describedby={props.runShortcutHint ? runHintId : undefined}
             rows={props.projectIdeMode ? 1 : undefined}
             aria-label={props.projectIdeMode ? copy['chatBox.prompt.agentAria'] : copy['chatBox.prompt.chatAria']}
             className={classNames(
@@ -881,6 +884,11 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             </ClientOnly>
           ) : null}
         </div>
+        {props.runShortcutHint && (
+          <small id={runHintId} className={styles.RunShortcutHint}>
+            {props.runShortcutHint}
+          </small>
+        )}
         <div className="bolt-chatbox-toolbar" data-vc-composer-toolbar>
           <div className="bolt-chatbox-toolbar-primary">
             {props.projectIdeMode ? (
