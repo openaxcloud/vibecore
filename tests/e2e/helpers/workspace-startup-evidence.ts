@@ -1,6 +1,21 @@
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import type { Page, Response } from '@playwright/test';
 
+import { workspaceManagerMessage } from '../../../services/workspace-manager/src/public-i18n';
+
+const reasons = new Map<string, string>();
+for (const key of [
+  'workspacePodFailed',
+  'workspaceUnschedulable',
+  'workspaceOomKilled',
+  'workspaceCrashLoop',
+  'workspaceContainerFailed',
+  'workspaceStartFailed',
+  'workspaceAdmissionUnconfirmed',
+] as const) {
+  for (const locale of ['en', 'fr'] as const) reasons.set(workspaceManagerMessage(key, locale), key);
+}
+
 const states = new Set(['pending', 'booting', 'starting', 'running', 'failed', 'stopped', 'stopping', 'error']);
 function state(value: unknown) {
   const label = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -16,7 +31,8 @@ export function observeWorkspaceStartup(
   const file = directory + '/workspace-startup-' + retry + '.json';
   const startedAt = new Date().toISOString();
   const unknown = { apiStatus: 0, workspace: 'unknown', manager: 'unknown' };
-  const replies = new Map<string, typeof unknown>();
+  const replies = new Map<string, { latest: typeof unknown; firstFailure?: { order: number; reason: string } }>();
+  let sequence = 0;
   let active = true;
   let sampling = false;
 
@@ -29,14 +45,26 @@ export function observeWorkspaceStartup(
 
     const id = decodeURIComponent(match[1]);
     const result = { ...unknown, apiStatus: response.status() };
+    const order = ++sequence;
+    const entry = replies.get(id) ?? { latest: result };
+    entry.latest = result;
     replies.delete(id);
-    replies.set(id, result);
+    replies.set(id, entry);
     if (replies.size > 8) replies.delete(replies.keys().next().value!);
     if (!response.ok()) return;
     const body = await response.json();
     if (body?.id !== id) return;
     result.workspace = state(body.status);
-    if (body.metadata?.managerWorkspace?.id === id) result.manager = state(body.metadata.managerWorkspace.status);
+    const manager = body.metadata?.managerWorkspace;
+    if (manager?.id !== id) return;
+    result.manager = state(manager.status);
+    if (
+      result.workspace === 'failed' &&
+      result.manager === 'failed' &&
+      (!entry.firstFailure || order < entry.firstFailure.order)
+    ) {
+      entry.firstFailure = { order, reason: reasons.get(manager.error) ?? 'unknown' };
+    }
   }
   const onResponse = (response: Response) => void remember(response).catch(() => {});
   async function sample() {
@@ -52,12 +80,14 @@ export function observeWorkspaceStartup(
             }
           : null,
       );
+      const entry = badge?.id ? replies.get(badge.id) : undefined;
       const observation = {
         startedAt,
         observedAt: new Date().toISOString(),
         visible: !!badge,
         badge: state(badge?.label),
-        ...(badge?.id ? (replies.get(badge.id) ?? unknown) : unknown),
+        ...(entry?.latest ?? unknown),
+        ...(entry?.firstFailure ? { firstFailureReason: entry.firstFailure.reason } : {}),
       };
       if (!active) return;
       await mkdir(directory, { recursive: true });
