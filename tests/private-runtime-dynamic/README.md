@@ -20,3 +20,13 @@ pnpm exec playwright test --config=tests/private-runtime-dynamic/playwright.conf
 ```
 
 Le premier contrôle utilise un serveur Node local, modifie son fichier de règle et vérifie B par HTTPS ainsi que le rejet de A. La voie Kubernetes complète est réservée à la recette planifiée.
+
+### Relecture authentifiée facultative
+
+Sur le banc privé de la recette déjà démarré, avec ses variables de namespace et son kubeconfig isolé, lancer séparément :
+
+```sh
+pnpm exec playwright test --config=tests/private-runtime-dynamic/reopen.config.ts
+```
+
+Le projet Playwright `authenticated-reopen` crée son propre projet synthétique et suit le même parcours jusqu’au PUT de B acquitté `204 manifest`. Il se connecte avec le compte de ce projet, dans un contexte Chromium vierge, rouvre son identifiant et compare les octets UTF-8 de tout `rule.json` dans Monaco. Il se termine avant les étapes et les reçus de publication. La configuration nocturne ordinaire conserve son propre test et son contrôle anonyme sur réseau local.
