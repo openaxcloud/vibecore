@@ -236,20 +236,38 @@ test('publish the saved server rule and compute anonymously', async ({ page }) =
   const form = page.locator('form').filter({ has: page.locator('input[name=provider]') });
   await form.locator('details > summary').first().click();
   await form.locator('input[name=deployModeOverride][value=server]').check();
-  await form.getByRole('button', { name: /^(Publish|Publier)$/ }).click();
+  type Deployment = { id: string; projectId: string; provider: string; status: string; url: string };
+  const listDeployments = async (): Promise<Deployment[]> => {
+    const res = await page.request.get(projectApi + '/deployments', { headers });
+    expect(res.ok()).toBe(true);
+    return (await res.json()).deployments;
+  };
+  const existingIds = new Set((await listDeployments()).map((row) => row.id));
+  const [submitted] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url() === web + '/api/projects/' + project + '/ide-panel/deployments',
+    ),
+    form.getByRole('button', { name: /^(Publish|Publier)$/ }).click(),
+  ]);
+  expect(submitted.ok()).toBe(true);
+  expect((await submitted.json()).ok).toBe(true);
   let id = '',
     origin = '',
     status = '';
   await expect
     .poll(
       async () => {
-        const res = await page.request.get(projectApi + '/deployments', { headers });
-        expect(res.ok()).toBe(true);
-        const row = (await res.json()).deployments.find((item: { provider: string }) => item.provider === 'server');
-        status = row?.status ?? '';
+        const candidates = (await listDeployments()).filter(
+          (item) => item.projectId === project && item.provider === 'server' && !existingIds.has(item.id),
+        );
+        if (!candidates.length) return false;
+        expect(candidates, 'one new server deployment for the submitted project').toHaveLength(1);
+        const [row] = candidates;
+        if (id) expect(row.id).toBe(id);
+        id = row.id;
+        status = row.status;
         if (['FAILED', 'CANCELED'].includes(status)) return true;
         if (status !== 'READY') return false;
-        id = row.id;
         origin = emittedOrigin(row.url, id);
         return true;
       },
