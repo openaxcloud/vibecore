@@ -55,3 +55,57 @@ test('startup evidence follows the displayed workspace and tolerates an unavaila
     stopBlocked();
   }
 });
+
+for (const [message, expected] of [
+  ['Workspace pod could not be scheduled — no capacity available', 'workspaceUnschedulable'],
+  ['Le conteneur de l’espace de travail n’a pas pu démarrer.', 'workspaceContainerFailed'],
+  ['private-node-output', 'unknown'],
+]) {
+  test('first correlated manager failure: ' + expected, async ({ page }, info) => {
+    const origin = 'http://fixture.test';
+    const id = 'displayed-private';
+    let managerId = 'other-private';
+    let error = 'Workspace pod failed to start';
+    let requests = 0;
+    await page.route(origin + '/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') {
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<button class="bolt-project-statusbar-workspace" data-workspace-id="displayed-private"><strong>Error</strong></button>',
+        });
+      }
+      requests++;
+      return route.fulfill({
+        json: {
+          id: path.split('/')[4],
+          status: 'FAILED',
+          metadata: { managerWorkspace: { id: managerId, status: 'FAILED', error } },
+        },
+      });
+    });
+    await page.goto(origin);
+    const stop = observeWorkspaceStartup(page, 0, origin, info.outputDir);
+    const read = () => readFile(info.outputPath('workspace-startup-0.json'), 'utf8');
+    const status = (key: string) =>
+      page.evaluate(async (key) => {
+        await (await fetch('/api/runtime/workspaces/' + key + '/status')).json();
+      }, key);
+    try {
+      await status(managerId);
+      await status(id);
+      await expect.poll(async () => JSON.parse(await read().catch(() => '{}')).workspace).toBe('failed');
+      expect(JSON.parse(await read())).not.toHaveProperty('firstFailureReason');
+      managerId = id;
+      error = message;
+      await status(id);
+      error = 'Workspace pod is crash-looping (CrashLoopBackOff)';
+      await status(id);
+      await expect.poll(async () => JSON.parse(await read()).firstFailureReason).toBe(expected);
+      expect(await read()).not.toMatch(/private|Workspace pod|CrashLoopBackOff|Le conteneur/);
+      expect(requests).toBe(4);
+    } finally {
+      stop();
+    }
+  });
+}
