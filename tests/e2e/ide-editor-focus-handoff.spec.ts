@@ -470,3 +470,38 @@ test('Files editor preserves its selection through desktop, mobile and desktop',
     contentType: 'application/json',
   });
 });
+
+test('leaving the IDE protects a pending Monaco edit and allows leaving a clean editor', async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const projectId = await createProject(page, baseURL!);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/projects/${projectId}/ide?panel=files`, { waitUntil: 'domcontentloaded' });
+
+  const file = page.getByText('README.md', { exact: true }).and(page.locator('.bolt-file-tree-name:visible'));
+  await file.click();
+  const lines = page.locator('.monaco-editor .view-lines:visible');
+  await expect(lines).toContainText('Keyboard fixture');
+  await lines.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText('Pending editor draft');
+  await expect(lines).toHaveText('Pending editor draft');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const back = page.getByTestId('button-back');
+  await back.click();
+  const warning = page.getByRole('dialog', { name: 'Leave the editor?' });
+  await expect(warning).toBeVisible();
+  await warning.getByRole('button', { name: 'Cancel' }).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(lines).toHaveText('Pending editor draft');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await back.click();
+  await warning.getByRole('button', { name: 'Leave without saving' }).click();
+  await expect(page).toHaveURL(/\/dashboard(?:[?#]|$)/);
+
+  await page.goto(`/projects/${projectId}/ide?panel=files`, { waitUntil: 'domcontentloaded' });
+  await back.click();
+  await expect(page).toHaveURL(/\/dashboard(?:[?#]|$)/);
+  await expect(warning).toHaveCount(0);
+});

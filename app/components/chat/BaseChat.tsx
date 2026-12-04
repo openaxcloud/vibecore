@@ -216,6 +216,7 @@ import { DatabaseHeading } from '~/components/database/DatabaseHeading';
 import { DatabaseWorkbench } from '~/components/database/DatabaseWorkbench';
 import { initialesPersonne, libellePersonne } from '~/utils/person-label';
 import { Menu } from '~/components/sidebar/Menu.client';
+import { useUnsavedChangesGuard } from '~/lib/use-unsaved-guard';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { EmptyState } from '~/components/ui/EmptyState';
 import { FilterChip } from '~/components/ui/FilterChip';
@@ -406,6 +407,22 @@ const PROJECT_IDE_GUIDED_TOUR_STORAGE_KEY = 'vibecore-project-ide-guided-tour-v1
 const PROJECT_IDE_STATE_RESTORE_FALLBACK_MS = 6_000;
 const PROJECT_KEYBINDINGS = defaultProjectKeybindings;
 type ProjectThemePreference = Theme | 'system';
+
+function UnsavedEditorGuard({ t }: { t: TFunction }) {
+  const blocker = useUnsavedChangesGuard(true);
+
+  return (
+    <ConfirmationDialog
+      isOpen={blocker.state === 'blocked'}
+      onClose={() => blocker.reset?.()}
+      onConfirm={() => blocker.proceed?.()}
+      title={t('baseChatAst.editor.leaveTitle')}
+      description={t('baseChatAst.editor.leaveDescription')}
+      confirmLabel={t('baseChatAst.editor.leaveConfirm')}
+      variant="destructive"
+    />
+  );
+}
 
 function chatKey<const Key extends string>(key: Key): Key {
   return key;
@@ -10337,6 +10354,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         data-mobile-agent-context={showMobileChrome && isMobileAgentActive ? 'true' : 'false'}
         {...(useMobileIde ? mobileSwipeHandlers : {})}
       >
+        {projectIdeMode && unsavedFiles.size > 0 && <UnsavedEditorGuard t={t} />}
         {!projectIdeMode && <ClientOnly>{() => <Menu />}</ClientOnly>}
         {/* DO NOT MODIFY — mobile Terminal tab frozen per Avi (ref IMG_9149). Header structure
             (back · activity · "Shell (Terminal)" · + · ⋮) is the reference; exclude from responsive/
