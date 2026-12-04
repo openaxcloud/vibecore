@@ -295,7 +295,9 @@ test('Files row keeps native keyboard activation across startup shell replacemen
   await page.setViewportSize({ width: 1280, height: 900 });
 
   const projectId = await createProject(page, baseURL!);
+
   let release!: () => void;
+
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -473,22 +475,28 @@ test('Files editor preserves its selection through desktop, mobile and desktop',
 
 test('leaving the IDE protects a pending Monaco edit and allows leaving a clean editor', async ({ page, baseURL }) => {
   test.setTimeout(90_000);
+
   const projectId = await createProject(page, baseURL!);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/projects/${projectId}/ide?panel=files`, { waitUntil: 'domcontentloaded' });
 
   const file = page.getByText('README.md', { exact: true }).and(page.locator('.bolt-file-tree-name:visible'));
   await file.click();
+
   const lines = page.locator('.monaco-editor .view-lines:visible');
   await expect(lines).toContainText('Keyboard fixture');
   await page.setViewportSize({ width: 390, height: 844 });
+
   const mobile = page.locator('.cm-content[contenteditable=true]:visible');
   await expect(mobile).toContainText('Keyboard fixture');
+
   const back = page.getByTestId('button-back');
+
   const clickWithPendingEdit = async () => {
     // EditorPanel mounts this toolbar group only while the active file is dirty.
     const marker = '.vc-editor-header-save-button';
     await expect(page.locator(marker).filter({ visible: true })).toBeVisible();
+
     const pendingAtClick = back.evaluate(
       (button, selector) =>
         new Promise<boolean>((resolve) => {
@@ -507,6 +515,7 @@ test('leaving the IDE protects a pending Monaco edit and allows leaving a clean 
   await page.keyboard.insertText('Pending editor draft');
   await expect(mobile).toHaveText('Pending editor draft');
   await clickWithPendingEdit();
+
   const warning = page.getByRole('dialog', { name: 'Leave the editor?' });
   await expect(warning).toBeVisible();
   await warning.getByRole('button', { name: 'Cancel' }).click();
