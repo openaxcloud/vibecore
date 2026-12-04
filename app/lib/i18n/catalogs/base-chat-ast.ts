@@ -32,6 +32,9 @@ export const baseChatAstEn = {
   'baseChatAst.conversation.checkpoint': 'Project conversation checkpoint',
   'baseChatAst.conversation.currentChat': 'Current conversation',
   'baseChatAst.clipboard.copyFailed': 'The content could not be copied. Try again.',
+  'baseChatAst.editor.leaveTitle': 'Leave the editor?',
+  'baseChatAst.editor.leaveDescription': 'Your unsaved file changes will be lost.',
+  'baseChatAst.editor.leaveConfirm': 'Leave without saving',
   'baseChatAst.editor.saveFailed': 'The file could not be saved. Review the Problems panel and try again.',
   'baseChatAst.editor.saveConflict':
     '{file} changed elsewhere since you opened it, so your edit was not saved. Overwrite it with your version?',
@@ -784,6 +787,9 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.conversation.checkpoint': 'Point de contrôle de la conversation du projet',
   'baseChatAst.conversation.currentChat': 'Conversation actuelle',
   'baseChatAst.clipboard.copyFailed': 'Impossible de copier le contenu. Réessayez.',
+  'baseChatAst.editor.leaveTitle': 'Quitter l’éditeur ?',
+  'baseChatAst.editor.leaveDescription': 'Vos modifications non enregistrées seront perdues.',
+  'baseChatAst.editor.leaveConfirm': 'Quitter sans enregistrer',
   'baseChatAst.editor.saveFailed':
     'Impossible d’enregistrer le fichier. Consultez le panneau Problèmes, puis réessayez.',
   'baseChatAst.editor.saveConflict':
