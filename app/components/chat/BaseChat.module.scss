@@ -45,3 +45,13 @@
   fill: url(#shine-gradient);
   mix-blend-mode: overlay;
 }
+
+.RunShortcutHint {
+  display: none;
+  padding-inline: 12px;
+  color: var(--bolt-elements-textSecondary);
+}
+
+:global(.bolt-chatbox-input-shell):focus-within .RunShortcutHint {
+  display: block;
+}
