@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Browser } from '@playwright/test';
+import { expect, type Browser, type Page } from '@playwright/test';
 
 export async function verifyReopenedRule(
   browser: Browser,
   project: string,
   account: { email: string; password: string },
   expected: string,
+  afterVerification?: (page: Page) => Promise<void>,
 ) {
   const web = 'http://127.0.0.1:5173';
   const api = 'http://127.0.0.1:3001';
@@ -58,6 +59,7 @@ export async function verifyReopenedRule(
       Buffer.from(copied).equals(Buffer.from(expected)),
       'Reopened Monaco contains the exact saved UTF-8 bytes',
     ).toBe(true);
+    await afterVerification?.(page);
   } finally {
     await context.close();
   }

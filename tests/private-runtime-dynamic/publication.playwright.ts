@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 import { promisify } from 'node:util';
@@ -25,7 +25,11 @@ test('reopen saved rule in a fresh authenticated editor', async ({ page, browser
   await runRecipe(page, browser);
 });
 
-async function runRecipe(page: Page, reopenBrowser?: Browser) {
+test('reopen and republish the same saved server project', async ({ page, browser }) => {
+  await runRecipe(page, browser, true);
+});
+
+async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen = false) {
   test.setTimeout(300_000);
   const ns = process.env.PRIVATE_RUNTIME_RECIPE_ID ?? '';
   assertRecipeClusterName(ns);
@@ -177,8 +181,33 @@ async function runRecipe(page: Page, reopenBrowser?: Browser) {
   expect(ack.status()).toBe(204);
   expect(await ack.headerValue('x-vc-file-persistence')).toBe('manifest');
   if (reopenBrowser) {
-    await test.step('Authenticated reopen of saved rule in a fresh browser context', () =>
-      verifyReopenedRule(reopenBrowser, project, account, savedBytes));
+    if (publishAfterReopen) {
+      await page.context().close();
+      const savedSha256 = createHash('sha256').update(savedBytes).digest('hex');
+      await verifyReopenedRule(reopenBrowser, project, account, savedBytes, async (reopened) => {
+        await test.info().attach('authenticated-reopen', {
+          contentType: 'application/json',
+          body: JSON.stringify({ project, version: b.version, savedSha256, exactSavedBytes: true }),
+        });
+        const deployment =
+          await test.step('Republish from the reopened editor and verify B anonymously on loopback', () =>
+            publishAndVerify(reopened, project, projectApi, headers, b, verifyService));
+        await test.info().attach('local-republication', {
+          contentType: 'application/json',
+          body: JSON.stringify({
+            project,
+            version: b.version,
+            savedSha256,
+            deployment,
+            network: 'local',
+            anonymousResponses: 2,
+          }),
+        });
+      });
+    } else {
+      await test.step('Authenticated reopen of saved rule in a fresh browser context', () =>
+        verifyReopenedRule(reopenBrowser, project, account, savedBytes));
+    }
     return;
   }
   const previewCheck = checkCalculation(inspector, preview.origin, b.version, b.factor);
@@ -246,6 +275,29 @@ async function runRecipe(page: Page, reopenBrowser?: Browser) {
       console.warn('Saved preview receipt unavailable');
     });
   await previewCheck;
+  await publishAndVerify(page, project, projectApi, headers, b, verifyService);
+  writeFileSync(
+    'private-runtime-evidence/dynamic-publication.json',
+    JSON.stringify({
+      commit: process.env.GITHUB_SHA,
+      savedVersion: true,
+      podEndpointReady: true,
+      anonymousResponses: 2,
+      httpStatus: 200,
+      exactCalculation: true,
+      network: 'local',
+    }),
+  );
+}
+
+async function publishAndVerify(
+  page: Page,
+  project: string,
+  projectApi: string,
+  headers: { authorization: string },
+  b: { version: string; factor: number },
+  verifyService: (name: string) => Promise<void>,
+) {
   await page.locator('.bolt-project-publish-button').click();
   await page.getByTestId('publication-republier').click();
   const form = page.locator('form').filter({ has: page.locator('input[name=provider]') });
@@ -292,16 +344,5 @@ async function runRecipe(page: Page, reopenBrowser?: Browser) {
   expect(status).toBe('READY');
   await verifyService('app-' + id);
   await checkLocalPublication(origin, b.version, b.factor);
-  writeFileSync(
-    'private-runtime-evidence/dynamic-publication.json',
-    JSON.stringify({
-      commit: process.env.GITHUB_SHA,
-      savedVersion: true,
-      podEndpointReady: true,
-      anonymousResponses: 2,
-      httpStatus: 200,
-      exactCalculation: true,
-      network: 'local',
-    }),
-  );
+  return id;
 }
