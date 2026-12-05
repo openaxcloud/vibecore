@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { assertRecipeClusterName, assertRecipeKubeconfig, assertRecipeEvent } from './checks.js';
-import { podEvidence, type EvidencePod } from './evidence.js';
+import { podEvidence, summarizeWorkspaceScheduling, type EvidencePod } from './evidence.js';
 import { summarizeRuntimeLog } from '../qa/runtime-e2e-diagnostics.js';
 import { dependencyImages, recipeManifests } from './manifests.js';
 
@@ -473,6 +473,7 @@ async function main() {
       }
 
       const pods = JSON.parse(await kubectl(['get', 'pods', '-A', '-o', 'json'])) as { items: EvidencePod[] };
+      console.log(JSON.stringify({ workspaceScheduling: summarizeWorkspaceScheduling(pods.items, name) }));
       if (browser && stage === 'chromium-project-creation-and-execution') {
         // Read only fixed paths inside this run's workspace pods. Never export project files or process arguments.
         const inspect = `
