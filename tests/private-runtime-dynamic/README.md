@@ -30,3 +30,7 @@ pnpm exec playwright test --config=tests/private-runtime-dynamic/reopen.config.t
 ```
 
 Le projet Playwright `authenticated-reopen` crée son propre projet synthétique et suit le même parcours jusqu’au PUT de B acquitté `204 manifest`. Il se connecte avec le compte de ce projet, dans un contexte Chromium vierge, rouvre son identifiant et compare les octets UTF-8 de tout `rule.json` dans Monaco. Il se termine avant les étapes et les reçus de publication. La configuration nocturne ordinaire conserve son propre test et son contrôle anonyme sur réseau local.
+
+### Réouverture puis republication du même projet (facultatif)
+
+Sur le même type de banc privé déjà disponible, la configuration séparée `tests/private-runtime-dynamic/reopen-republish.config.ts` sélectionne un seul parcours. Après le PUT de B acquitté `204 manifest`, le scénario ferme le contexte auteur, se reconnecte avec le même compte synthétique et compare les octets du fichier dans Monaco. Il soumet la republication depuis cet éditeur rouvert. Les deux pièces jointes Playwright distinguent la relecture authentifiée et la vérification anonyme du nouveau déploiement, avec le même projet et la même version. La seconde est émise après deux calculs conformes sur le relais HTTPS local. Aucune des deux configurations existantes ne sélectionne ce scénario.
