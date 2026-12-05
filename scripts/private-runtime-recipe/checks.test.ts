@@ -14,7 +14,7 @@ import {
   verifyPrivatePreview,
   verifyRuntimeSnapshotRefused,
 } from './checks.js';
-import { podEvidence } from './evidence.js';
+import { podEvidence, summarizeWorkspaceScheduling } from './evidence.js';
 import { recipeManifests } from './manifests.js';
 
 const name = 'vc-private-0123456789abcdef';
@@ -259,4 +259,44 @@ test('only the scheduled publication bench wires the worker and namespaced serve
       assert.ok(!spec.includes('envFrom') && !spec.includes('WORKSPACE_AGENT_TOKEN_SECRET'));
     }
   }
+});
+
+test('workspace scheduling counts only in-scope pods, once per matching category', () => {
+  const marker = 'private-marker';
+  const pod = (message?: string, status = 'False', reason = 'Unschedulable', type = 'PodScheduled') => ({
+    metadata: { name: 'workspace-ws-' + marker, namespace: name, labels: { tenant: marker } },
+    status: { conditions: [{ type, status, reason, message }] },
+  });
+  const mixed = pod('0/3 nodes are available: 2 Insufficient cpu, 1 Insufficient cpu, 1 Insufficient memory.');
+  const storage = pod(
+    '1 pod has unbound immediate PersistentVolumeClaims, 1 node(s) had volume node affinity conflict.',
+  );
+  const placement = pod(
+    "1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint {" +
+      marker +
+      ': }, 1 Too many pods.',
+  );
+  const outside = pod('Insufficient memory');
+  outside.metadata.namespace = 'other';
+  const controller = pod('Insufficient memory');
+  controller.metadata.name = 'manager';
+  const pods = [
+    mixed,
+    storage,
+    placement,
+    pod(marker),
+    pod(),
+    pod(marker, 'True'),
+    pod(marker, 'False', 'Other'),
+    pod(marker, 'False', 'Unschedulable', 'Ready'),
+    outside,
+    controller,
+  ];
+  const summary = summarizeWorkspaceScheduling(pods, name);
+  assert.deepEqual(summary, {
+    workspacePods: 8,
+    unschedulablePods: 5,
+    categories: { cpu: 1, memory: 1, podLimit: 1, volume: 1, affinity: 1, taint: 1, unknown: 2 },
+  });
+  assert.ok(!JSON.stringify(summary).includes(marker));
 });
