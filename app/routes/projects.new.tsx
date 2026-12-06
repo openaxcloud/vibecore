@@ -25,7 +25,17 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ClientActionFunctionArgs, MetaFunction } from 'react-router';
-import { Form, Link, useActionData, useLoaderData, useNavigation, useRouteError, useSubmit } from 'react-router';
+import {
+  Form,
+  Link,
+  useActionData,
+  useLoaderData,
+  useLocation,
+  useNavigation,
+  useRevalidator,
+  useRouteError,
+  useSubmit,
+} from 'react-router';
 import { AppShell, TemplateGallery } from '~/components/dashboard/SaaSLayout';
 import { readPersistedModelId } from '~/components/marketing/ecode-exact/resolve-preferred-model';
 import { ToggleGroup, ToggleGroupItem } from '~/components/ui';
@@ -42,6 +52,7 @@ import {
   type EnterpriseActionArgs,
   type EnterpriseLoaderArgs,
 } from '~/lib/enterprise-api.server';
+import { firstIdea, observeFirstIdeaLogout } from '~/lib/first-idea';
 import { localizeModelInfo, localizeProviderInfo, resolveModelApiLanguage } from '~/lib/i18n/catalogs/model-api';
 import {
   formatProjectCopyPlural,
@@ -425,6 +436,8 @@ type IdeeRelayeeParLeServeur = { idea: string; mode?: string; model?: string; pr
 export async function loader({ request, context }: EnterpriseLoaderArgs) {
   await requireFirstOrganization(request);
 
+  const identity = await apiRequest<{ user: { id: string } }>(request, '/auth/me').catch(() => null);
+
   const language = resolveModelApiLanguage(resolveRequestLocale(request).language);
 
   /*
@@ -497,9 +510,15 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
   }
 
   return json<
-    ModelsPayload & { initialPrompt: string; registrationDraft: boolean; ideeRelayee: IdeeRelayeeParLeServeur | null }
+    ModelsPayload & {
+      userId: string | null;
+      initialPrompt: string;
+      registrationDraft: boolean;
+      ideeRelayee: IdeeRelayeeParLeServeur | null;
+    }
   >(
     {
+      userId: identity?.user?.id ?? null,
       modelList: visibleModelList,
       providers: visibleProviders,
       defaultProvider: localizeProviderInfo(
@@ -735,9 +754,8 @@ export async function action({ request, context }: EnterpriseActionArgs) {
 }
 
 export async function clientAction({ request, serverAction }: ClientActionFunctionArgs) {
-  if (new URL(request.url).searchParams.get('draft') !== 'registration') {
-    return serverAction<typeof action>();
-  }
+  const submittedDraft = firstIdea.current;
+  const registration = new URL(request.url).searchParams.get('draft') === 'registration';
 
   try {
     return await serverAction<typeof action>();
@@ -746,6 +764,14 @@ export async function clientAction({ request, serverAction }: ClientActionFuncti
     const location = result instanceof Response ? result.headers.get('Location') : null;
 
     if (location && /^\/(?:@[^/?#]+\/[^/?#]+|projects\/[^/?#]+\/ide)(?:[?#]|$)/.test(location)) {
+      if (!registration) {
+        if (firstIdea.current === submittedDraft) {
+          firstIdea.current = null;
+        }
+
+        throw result;
+      }
+
       try {
         sessionStorage.removeItem(REGISTRATION_DRAFT_KEY);
       } catch {
@@ -758,6 +784,29 @@ export async function clientAction({ request, serverAction }: ClientActionFuncti
 }
 
 export default function NewProjectPage() {
+  const { key } = useLocation();
+  const { userId } = useLoaderData<typeof loader>();
+
+  const { revalidate } = useRevalidator();
+  const [discarding, setDiscarding] = useState(false);
+
+  useEffect(
+    () =>
+      observeFirstIdeaLogout(() => {
+        setDiscarding(true);
+        void revalidate().finally(() => setDiscarding(false));
+      }),
+    [revalidate],
+  );
+
+  if (discarding) {
+    return null;
+  }
+
+  return <NewProjectForm key={JSON.stringify([userId, key])} entry={key} />;
+}
+
+function NewProjectForm({ entry }: { entry: string }) {
   const { i18n } = useTranslation();
   const language = resolveProjectUserAreaLanguage(i18n.resolvedLanguage ?? i18n.language);
   const copy = getProjectCreationCopy(language);
@@ -768,13 +817,29 @@ export default function NewProjectPage() {
   const isSubmitting = navigation.state === 'submitting';
 
   // L'idée arrivée d'un autre domaine est posée dans le composeur dès le rendu serveur, sans envoi automatique.
+  const owner = initialModelsPayload.registrationDraft ? null : initialModelsPayload.userId;
+  const draft = firstIdea.current;
+  const restored = owner && draft?.userId === owner && draft.entry === entry ? draft.text : undefined;
+
+  useEffect(() => {
+    const current = firstIdea.current;
+
+    if (current && (current.userId !== owner || current.entry !== entry)) {
+      firstIdea.current = null;
+    }
+  }, [owner, entry]);
+
   const [prompt, setPrompt] = useState(
-    initialModelsPayload.initialPrompt || initialModelsPayload.ideeRelayee?.idea || '',
+    restored ?? (initialModelsPayload.initialPrompt || initialModelsPayload.ideeRelayee?.idea || ''),
   );
 
   const promptInput = useRef<HTMLTextAreaElement>(null);
 
   function editPrompt(value: string) {
+    if (owner) {
+      firstIdea.current = value ? { userId: owner, entry, text: value } : null;
+    }
+
     setPrompt(value);
 
     if (initialModelsPayload.registrationDraft) {
