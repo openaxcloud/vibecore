@@ -36,6 +36,9 @@ export default class RuntimeBrowserProof implements Reporter {
 
   onStdOut(chunk: string | Buffer) {
     const message = chunk.toString().trim();
+    if (/^ORBIT_SAVE (before|failed) (unavailable|frames=\d{1,2} buttons=(\d{1,2}|unknown) visible=(true|false|unknown) enabled=(true|false|unknown) inner=(target|other|outside|unknown) outer=(target|other|outside|unknown))$/.test(message)) {
+      console.log(message);
+    }
     if (/^PREVIEW_FRAMES \[(?:"(?:blank|local-preview|other-origin|relative)"(?:,|(?=\])))*\]$/.test(message)) {
       console.log(message);
     }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { clickOrbitSave } from './helpers/orbit-save';
 import JSZip from 'jszip';
 import { observeWorkspaceStartup } from './helpers/workspace-startup-evidence';
 
@@ -305,7 +306,7 @@ test(
       await test.step('orbit.open-form', () => app.getByRole('button', { name: '+ Add lead' }).click());
       await test.step('orbit.fill-contact', () => app.getByLabel('Contact', { exact: true }).fill('Synthetic Lead'));
       await test.step('orbit.fill-company', () => app.getByLabel('Company', { exact: true }).fill('Runtime E2E'));
-      await test.step('orbit.save-lead', () => app.getByRole('button', { name: 'Save lead' }).click());
+      await test.step('orbit.save-lead', () => clickOrbitSave(page, app.getByRole('button', { name: 'Save lead' })));
       await test.step('orbit.check-row', () =>
         expect(app.getByRole('row').filter({ hasText: 'Synthetic Lead' })).toContainText('Runtime E2E'));
     });
