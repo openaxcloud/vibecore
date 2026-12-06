@@ -31661,6 +31661,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     };
   });
 
+  const isCreditPackCheckout = (type: string, object: any) =>
+    type === 'checkout.session.completed' && object?.mode === 'payment' && typeof object.metadata?.creditPackSku === 'string';
+
   /*
    * Core Stripe webhook processing, shared by the live webhook route (below)
    * and the admin replay endpoints (/admin/stripe/webhook-failures/*). The
@@ -31670,7 +31673,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    * store (persisted verbatim from a previously signature-verified delivery),
    * not from the network, and the replay endpoints are platform-admin gated.
    */
-  const processStripeWebhookEvent = async (
+  const applyStripeWebhookEvent = async (
     request: any,
     event: any,
   ): Promise<{ code: number; body: Record<string, unknown> }> => {
@@ -31709,11 +31712,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * Credit-pack receipts must be consulted before generic event deduplication:
      * a prior process may have stopped after recording the event but before granting.
      */
-    if (
-      event.type === 'checkout.session.completed' &&
-      object.mode === 'payment' &&
-      typeof object.metadata?.creditPackSku === 'string'
-    ) {
+    if (isCreditPackCheckout(event.type, object)) {
       if (!organizationId || !(await store.getOrganization(organizationId))) {
         return { code: 200, body: { received: true, orphaned: true } };
       }
@@ -32165,6 +32164,22 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       await store.deleteStripeEvent(event.id).catch(() => {});
       throw error;
     }
+  };
+
+  const processStripeWebhookEvent = (request: any, event: any) => {
+    const object = event.data?.object;
+    const checkout = event.type === 'checkout.session.completed' && !isCreditPackCheckout(event.type, object);
+    const lifecycle = ['customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'];
+    const subscriptionId = checkout ? object?.subscription : object?.id;
+
+    // The stale-event check and first insert must observe the preceding delivery's committed state.
+    if ((checkout || lifecycle.includes(event.type)) && typeof subscriptionId === 'string' && subscriptionId) {
+      return store.withSerializedMutation(`stripe-subscription:${subscriptionId}`, () =>
+        applyStripeWebhookEvent(request, event),
+      );
+    }
+
+    return applyStripeWebhookEvent(request, event);
   };
 
   app.post('/billing/stripe/webhook', async (request, reply) => {
