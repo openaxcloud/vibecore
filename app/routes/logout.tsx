@@ -1,5 +1,26 @@
-import { redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from 'react-router';
+import {
+  redirect,
+  type ActionFunctionArgs,
+  type ClientActionFunctionArgs,
+  type LoaderFunctionArgs,
+} from 'react-router';
 import { apiRequest, clearSessionCookie } from '~/lib/enterprise-api.server';
+
+import { firstIdea, notifyFirstIdeaLogout } from '~/lib/first-idea';
+
+export async function clientAction({ serverAction }: ClientActionFunctionArgs) {
+  firstIdea.current = null;
+
+  try {
+    return await serverAction<typeof action>();
+  } catch (result) {
+    if (result instanceof Response && result.headers.get('Location') === '/login') {
+      notifyFirstIdeaLogout();
+    }
+
+    throw result;
+  }
+}
 
 export async function action({ request }: ActionFunctionArgs) {
   try {
