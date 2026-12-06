@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import JSZip from 'jszip';
 
@@ -78,4 +79,54 @@ test('critical path: preview iframe loads imported app content', { tag: '@runtim
     'Critical preview iframe loaded',
     { timeout: 90_000 },
   );
+});
+
+test('ZIP form and IDE project menu preserve file paths and exact bytes', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium', 'Covers the desktop project menu.');
+  await authenticate(page);
+
+  const files = {
+    'notes/été.txt': Buffer.from('Été à Montréal.\r\n', 'utf8'),
+    'pixel.png': Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVQI12P8z8DAwMDAxMDAwMDAAAANHQEDK+mmyAAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+    'vide.txt': Buffer.alloc(0),
+  };
+  const input = new JSZip();
+
+  for (const [path, bytes] of Object.entries(files)) {
+    input.file(path, bytes);
+  }
+
+  await page.goto('/import-zip?lang=en');
+  await page.locator('input[type=file][name=archive]').setInputFiles({
+    name: 'fixture.zip',
+    mimeType: 'application/zip',
+    buffer: await input.generateAsync({ type: 'nodebuffer' }),
+  });
+  await page.getByLabel('Project name').fill('ZIP round trip');
+
+  const submit = page.getByRole('button', { name: 'Import the zip archive' });
+  await expect(submit).toBeEnabled();
+  await submit.press('Enter');
+
+  const menu = page.getByLabel(/^Project menu for ZIP round trip/);
+  await expect(menu).toBeVisible();
+  await menu.press('Enter');
+
+  const exportLink = page.getByRole('link', { name: 'Export', exact: true });
+  await expect(exportLink).toBeVisible();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), exportLink.press('Enter')]);
+  const destination = testInfo.outputPath('project.zip');
+  await download.saveAs(destination);
+
+  const output = await JSZip.loadAsync(await readFile(destination));
+  const paths = Object.keys(output.files).filter((path) => !output.files[path].dir);
+  expect(paths.sort()).toEqual(Object.keys(files).sort());
+
+  for (const [path, bytes] of Object.entries(files)) {
+    expect(await output.file(path)!.async('nodebuffer'), path).toEqual(bytes);
+  }
 });
