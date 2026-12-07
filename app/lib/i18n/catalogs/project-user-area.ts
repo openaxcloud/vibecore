@@ -298,7 +298,7 @@ export const projectUserAreaEn = {
         overridden: '(overridden)',
         serverDescription:
           'Runs your app as a managed HTTP service on a durable runtime. Build and start command are auto-detected; your project secrets (including the database URL) are injected automatically.',
-        staticDescription: 'Builds your app and serves the output as a fast static site at a public URL.',
+        staticDescription: 'Builds your app and serves the output as a static site.',
         environment: 'Environment',
         customDomain: 'Custom domain',
         machineSize: 'Machine size',
@@ -315,6 +315,8 @@ export const projectUserAreaEn = {
         modeStatic: 'Static — built output, no server',
         publishing: 'Publishing…',
         submit: 'Publish',
+        submitHint:
+          'Publish starts deployment to the selected environment. Once the app is online, you can share its link. Who can open it depends on the access settings.',
       },
       environments: {
         preview: 'Preview',
@@ -681,8 +683,7 @@ export const projectUserAreaFr = {
         overridden: '(remplacé manuellement)',
         serverDescription:
           'Exécute votre application comme un service HTTP géré dans un environnement d’exécution persistant. Les commandes de compilation et de démarrage sont détectées automatiquement ; les secrets du projet, y compris l’URL de la base de données, sont injectés automatiquement.',
-        staticDescription:
-          'Compile votre application et publie le résultat sous forme de site statique rapide accessible à une URL publique.',
+        staticDescription: 'Compile votre application et publie le résultat sous forme de site statique.',
         environment: 'Environnement',
         customDomain: 'Domaine personnalisé',
         machineSize: 'Taille de la machine',
@@ -699,6 +700,8 @@ export const projectUserAreaFr = {
         modeStatic: 'Statique — résultat compilé, sans serveur',
         publishing: 'Publication…',
         submit: 'Publier',
+        submitHint:
+          'Publier lance le déploiement dans l’environnement choisi. Une fois l’application en ligne, vous pouvez partager son lien. Qui peut l’ouvrir dépend des réglages d’accès.',
       },
       environments: {
         preview: 'Aperçu',
