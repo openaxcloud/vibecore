@@ -2,8 +2,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { expect, it } from 'vitest';
-import { createI18nInstance } from '~/lib/i18n/runtime';
 import LandingLanguages from './LandingLanguages';
+import { createI18nInstance } from '~/lib/i18n/runtime';
 
 it.each([
   ['en', 'The managed Rust runtime is unavailable.'],
@@ -14,6 +14,7 @@ it.each([
       <LandingLanguages />
     </I18nextProvider>,
   );
+
   const page = new DOMParser().parseFromString(html, 'text/html');
   const tile = page.querySelector('[role="group"][aria-label="Rust"]');
   const note = page.getElementById(tile?.getAttribute('aria-describedby') ?? '');

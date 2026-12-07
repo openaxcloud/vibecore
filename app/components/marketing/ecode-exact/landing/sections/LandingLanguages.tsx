@@ -51,6 +51,7 @@ export default function LandingLanguages() {
   const language = i18n.resolvedLanguage ?? i18n.language;
   const copy = getMarketingLandingRemainingCopy(language);
   const rustNoteId = useId();
+
   const rustNote = getMarketingExactAccountLanguagesCopy(language).exactLanguages.languages.items.find(
     (item) => item.id === 'rust',
   )?.note;
