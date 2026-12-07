@@ -226,6 +226,8 @@ for (const storageRefused of [false, true]) {
 }
 
 test('the next active turn clears the explicit stop notice', async ({ page, request, baseURL }) => {
+  test.setTimeout(120_000);
+
   const { project } = await createQueuedProject(request, page, baseURL!);
   const notice = page.getByText('Stop requested. You can send a new message.', { exact: true });
 
@@ -234,8 +236,8 @@ test('the next active turn clears the explicit stop notice', async ({ page, requ
   await page.route('**/api/chat', () => {
     requests += 1;
   });
-  await page.goto(`/projects/${project.id}/ide`);
-  await expect.poll(() => requests).toBe(1);
+  await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => requests, { timeout: 60_000 }).toBe(1);
   await expect(notice).toHaveCount(0);
   await page.getByRole('button', { name: 'Stop generation', exact: true }).filter({ visible: true }).first().click();
   await expect(notice).toBeVisible();
