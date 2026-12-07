@@ -1,5 +1,5 @@
 import { Ban, CheckCircle2, Loader2, Rocket } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFetcher, useRevalidator } from 'react-router';
@@ -78,6 +78,7 @@ export function DeployPublishCard({
   onSubmit: (data: FormData) => void | Promise<void>;
 }) {
   const { copy, language } = useProjectDeploymentsLocale();
+  const publishHintId = useId();
   const detectFetcher = useFetcher<{ detected: DeployDetect }>();
   const rateCardFetcher = useFetcher<{ rateCard: DeployRateCard | null }>();
   const scopeKey = JSON.stringify([projectId, workspaceId]);
@@ -295,7 +296,10 @@ export function DeployPublishCard({
           </div>
         </details>
 
-        <Button type="submit" disabled={!canPublish} className="gap-2">
+        <p id={publishHintId} className="text-sm text-bolt-elements-textSecondary">
+          {copy.publish.submitHint}
+        </p>
+        <Button type="submit" disabled={!canPublish} className="gap-2" aria-describedby={publishHintId}>
           <Rocket className="h-4 w-4" aria-hidden />
           {busy || building ? copy.publish.publishing : copy.publish.submit}
         </Button>
