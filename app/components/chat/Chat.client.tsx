@@ -323,6 +323,9 @@ export const ChatImpl = memo(
     const [imageDataList, setImageDataList] = useState<string[]>([]);
     const [searchParams, setSearchParams] = useSearchParams();
     const [fakeLoading, setFakeLoading] = useState(false);
+    const stopNoticeId = `chat-generation-stopped:${projectId ?? 'local'}`;
+
+    useEffect(() => () => toast.dismiss(stopNoticeId), [stopNoticeId]);
 
     /*
      * Souscrit, pas lu au vol : `chatMetadata.get()` ne déclenche aucun rendu,
@@ -2303,6 +2306,8 @@ export const ChatImpl = memo(
         return;
       }
 
+      toast.dismiss(stopNoticeId);
+
       if (sendDecision === 'reset-and-send') {
         stop();
         setFakeLoading(false);
@@ -2728,7 +2733,10 @@ export const ChatImpl = memo(
             debouncedCachePrompt(e);
           }
         }}
-        handleStop={abort}
+        handleStop={() => {
+          abort();
+          toast.info(copy['chatClient.generation.userStopped'], { toastId: stopNoticeId });
+        }}
         description={description}
         importChat={importChat}
         exportChat={exportChat}

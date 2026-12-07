@@ -225,6 +225,28 @@ for (const storageRefused of [false, true]) {
   });
 }
 
+test('the next active turn clears the explicit stop notice', async ({ page, request, baseURL }) => {
+  const { project } = await createQueuedProject(request, page, baseURL!);
+  const notice = page.getByText('Stop requested. You can send a new message.', { exact: true });
+
+  let requests = 0;
+
+  await page.route('**/api/chat', () => {
+    requests += 1;
+  });
+  await page.goto(`/projects/${project.id}/ide`);
+  await expect.poll(() => requests).toBe(1);
+  await expect(notice).toHaveCount(0);
+  await page.getByRole('button', { name: 'Stop generation', exact: true }).filter({ visible: true }).first().click();
+  await expect(notice).toBeVisible();
+
+  const composer = page.locator('.bolt-project-chatbox textarea:visible').first();
+  await composer.fill('Continue the synthetic example.');
+  await composer.press('Enter');
+  await expect.poll(() => requests).toBe(2);
+  await expect(notice).toBeHidden({ timeout: 2000 });
+});
+
 test('a streamed file proposal persists only the completed contents', async ({ page, request, baseURL }) => {
   test.setTimeout(90_000);
 
