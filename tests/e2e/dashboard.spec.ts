@@ -2415,3 +2415,109 @@ test('command palette entries navigate to real product routes', async ({ page })
    */
   await expect(page.getByRole('heading', { name: 'Import a Git repository' })).toBeVisible({ timeout: 30_000 });
 });
+
+test('first idea follows its history entry and clears on logout @first-idea-history', async ({ page, context }) => {
+  test.skip(!['webkit-emulated', 'chromium-mobile-local'].includes(test.info().project.name), 'Opt-in loopback recipe');
+
+  await context.addInitScript(() => {
+    localStorage.setItem('ecode:user-area-tour:v1', JSON.stringify({ version: 1, status: 'dismissed', step: 0 }));
+  });
+
+  const unexpected: string[] = [];
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+      return route.abort();
+    }
+
+    if (url.pathname === '/api/models' || url.pathname.startsWith('/api/models/')) {
+      return route.fulfill({ status: 503, body: '' });
+    }
+
+    if (route.request().method() === 'POST' && /^\/(?:projects\/new(?:\.data)?|api\/chat)\/?$/.test(url.pathname)) {
+      unexpected.push(url.pathname);
+      return route.abort();
+    }
+
+    return route.continue();
+  });
+
+  await authenticate(page);
+  await page.goto('/dashboard?lang=en');
+
+  const start = page.locator('a[href="/projects/new"]:visible').first();
+  await start.click();
+
+  const field = page.getByRole('textbox', { name: 'Describe your idea' });
+  const idea = 'A small menu\nWith three desserts';
+  const entry = () => page.evaluate(() => window.history.state.key as string);
+
+  await field.tap();
+  await expect(field).toBeFocused();
+  await page.keyboard.insertText(idea);
+  await expect(field).toHaveValue(idea);
+  await page.setViewportSize({ width: 390, height: 500 });
+
+  const create = page.getByRole('button', { name: 'Create project', exact: true });
+
+  await expect(field).toBeFocused();
+  await expect(create).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  const original = await entry();
+  expect(original).toBeTruthy();
+  await page.locator('a.vc-new-project-attach[href="/import"]').tap();
+  await expect(page).toHaveURL(/\/import$/);
+  await page.goBack();
+  await expect(field).toHaveValue(idea);
+  expect(await entry()).toBe(original);
+  await field.tap();
+  await expect(field).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('!');
+  await expect(field).toHaveValue(idea + '!');
+
+  await page.goBack();
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect(field).toHaveValue('');
+  expect(await entry()).not.toBe(original);
+  await field.tap();
+  await page.keyboard.insertText('Second menu');
+  await expect(field).toHaveValue('Second menu');
+
+  const account = await context.newPage();
+  await account.goto('/dashboard?lang=en');
+  await account.getByRole('button', { name: 'Open navigation menu' }).tap();
+
+  const menu = account.locator('.vc-sidebar-drawer-panel').getByRole('button', { name: 'Account menu' });
+  const popover = account.locator('.vc-sidebar-popover:visible');
+  const settings = popover.getByRole('link', { name: 'Account settings' });
+  const theme = popover.getByRole('button', { name: /Theme/ });
+  const signOut = popover.getByRole('button', { name: 'Sign out', exact: true });
+
+  await menu.tap();
+  await expect(settings).toBeVisible();
+
+  for (let step = 0; step < 3 && !(await settings.evaluate((link) => link === document.activeElement)); step++) {
+    await account.keyboard.press('Tab');
+  }
+
+  await expect(settings).toBeFocused();
+  await account.keyboard.press('Tab');
+  await expect(theme).toBeFocused();
+  await account.keyboard.press('Tab');
+  await expect(signOut).toBeFocused();
+  await account.keyboard.press('Shift+Tab');
+  await expect(theme).toBeFocused();
+  await account.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  await menu.tap();
+  await signOut.tap();
+  await expect(account).toHaveURL(/\/login(?:[?#]|$)/);
+  await expect(page).toHaveURL(/\/login(?:[?#]|$)/);
+  await expect(field).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});

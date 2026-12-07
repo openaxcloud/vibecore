@@ -1397,14 +1397,22 @@ function MobileSidebarDrawer({ open, onClose }: { open: boolean; onClose: () => 
           <SidebarBody collapsed={false} mobile />
         </div>
         <div className="vc-sidebar-drawer-footer shrink-0 border-t border-bolt-elements-borderColor px-3 pt-3">
-          <SidebarFooter collapsed={false} embedded />
+          <SidebarFooter collapsed={false} embedded portalContainer={panelRef.current?.parentElement} />
         </div>
       </aside>
     </div>
   );
 }
 
-function SidebarFooter({ collapsed, embedded = false }: { collapsed: boolean; embedded?: boolean }) {
+function SidebarFooter({
+  collapsed,
+  embedded = false,
+  portalContainer,
+}: {
+  collapsed: boolean;
+  embedded?: boolean;
+  portalContainer?: HTMLElement | null;
+}) {
   const { t } = useTranslation();
   const profile = useStore(profileStore);
   const sessionUser = useStore(sessionUserStore);
@@ -1465,9 +1473,10 @@ function SidebarFooter({ collapsed, embedded = false }: { collapsed: boolean; em
             {collapsed ? <span className="vc-collapsed-nav-label">{t('userArea.shell.accountMenu')}</span> : null}
           </button>
         </Popover.Trigger>
-        <Popover.Portal>
+        <Popover.Portal container={portalContainer}>
           <Popover.Content
             side={collapsed ? 'right' : 'top'}
+            onEscapeKeyDown={embedded ? (event) => event.stopPropagation() : undefined}
             align={collapsed ? 'end' : 'start'}
             sideOffset={8}
             collisionPadding={12}
