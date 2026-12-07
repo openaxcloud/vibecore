@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   SiPython,
@@ -15,6 +16,7 @@ import {
   SiDocker,
   SiKubernetes,
 } from 'react-icons/si';
+import { getMarketingExactAccountLanguagesCopy } from '~/lib/i18n/catalogs/marketing-exact-account-languages';
 import { getMarketingLandingRemainingCopy } from '~/lib/i18n/catalogs/marketing-landing-remaining';
 
 const languages = [
@@ -46,7 +48,13 @@ const languages = [
 
 export default function LandingLanguages() {
   const { i18n } = useTranslation();
-  const copy = getMarketingLandingRemainingCopy(i18n.resolvedLanguage ?? i18n.language);
+  const language = i18n.resolvedLanguage ?? i18n.language;
+  const copy = getMarketingLandingRemainingCopy(language);
+  const rustNoteId = useId();
+
+  const rustNote = getMarketingExactAccountLanguagesCopy(language).exactLanguages.languages.items.find(
+    (item) => item.id === 'rust',
+  )?.note;
 
   return (
     <section className="py-20 bg-[var(--ecode-background)]" data-testid="section-languages">
@@ -66,6 +74,9 @@ export default function LandingLanguages() {
             return (
               <div
                 key={index}
+                {...(lang.name === 'Rust' && rustNote
+                  ? { role: 'group', 'aria-label': lang.name, 'aria-describedby': rustNoteId }
+                  : {})}
                 className="group flex flex-col items-center gap-2 animate-fade-in"
                 style={{ animationDelay: `${index * 50}ms` }}
               >
@@ -77,6 +88,11 @@ export default function LandingLanguages() {
             );
           })}
         </div>
+        {rustNote && (
+          <p id={rustNoteId} className="mt-6 text-center text-sm text-[var(--ecode-text-muted)]">
+            {rustNote}
+          </p>
+        )}
       </div>
     </section>
   );
