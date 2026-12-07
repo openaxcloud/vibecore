@@ -8,6 +8,7 @@ export const chatClientEn = {
   'chatClient.history.loadFailed': 'Could not load your conversation history. Try again.',
   'chatClient.generation.stalled': 'The generation stalled and was stopped. Send your message again.',
   'chatClient.generation.stopped': 'The current generation was stopped. Send your message again.',
+  'chatClient.generation.userStopped': 'Stop requested. You can send a new message.',
   'chatClient.generation.powerNudge':
     'Still iterating? Power mode handles complex tasks in fewer turns. Select it from the mode menu.',
   'chatClient.attachment.readFailed': 'Could not read “{name}”. Your message will be sent without this attachment.',
@@ -60,6 +61,7 @@ export const chatClientFr: ChatClientCopy = {
   'chatClient.history.loadFailed': 'Impossible de charger l’historique de votre conversation. Réessayez.',
   'chatClient.generation.stalled': 'La génération ne répondait plus et a été arrêtée. Renvoyez votre message.',
   'chatClient.generation.stopped': 'La génération en cours a été arrêtée. Renvoyez votre message.',
+  'chatClient.generation.userStopped': 'Arrêt demandé. Vous pouvez envoyer une nouvelle consigne.',
   'chatClient.generation.powerNudge':
     'Vous avancez toujours par itérations ? Le mode Power traite les tâches complexes en moins d’étapes. Sélectionnez-le dans le menu des modes.',
   'chatClient.attachment.readFailed':
