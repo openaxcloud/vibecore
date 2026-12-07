@@ -1,5 +1,6 @@
 import { redirect, type LoaderFunctionArgs } from 'react-router';
 import { apiBaseUrl, cookieSecure, safeReturnTo, sessionCookie } from '~/lib/enterprise-api.server';
+import { REGISTRATION_DRAFT_DESTINATION } from '~/utils/idee-relayee';
 
 const oauthStateCookie = 'vc_oauth_state';
 const oauthLinkCookie = 'vc_oauth_link';
@@ -47,9 +48,14 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
       throw failRedirect(providerError + (detail ? `: ${detail}` : ''));
     }
 
+    // Keep the review destination on retry. The idea itself stays in this tab.
+    const retryDraft =
+      providerError === 'access_denied' &&
+      safeReturnTo(readCookie(request, oauthReturnCookie)) === REGISTRATION_DRAFT_DESTINATION;
     throw redirect(
       `/login?oauth=${provider}&error=${encodeURIComponent(providerError)}` +
-        (detail ? `&detail=${encodeURIComponent(detail)}` : ''),
+        (detail ? `&detail=${encodeURIComponent(detail)}` : '') +
+        (retryDraft ? `&returnTo=${encodeURIComponent(REGISTRATION_DRAFT_DESTINATION)}` : ''),
       { headers: clearAuthCookies() },
     );
   }
