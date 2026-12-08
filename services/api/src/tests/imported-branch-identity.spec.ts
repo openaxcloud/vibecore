@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -17,8 +17,11 @@ it('preserves the shallow branch tip and clean origin so a normal push is a fast
   try {
     await mkdir(bin);
     git(root, 'init', '-q', '-b', 'topic', seed);
+    await mkdir(join(seed, 'bin'));
+    await writeFile(join(seed, 'bin', 'greeting'), '#!/bin/sh\necho hello\n', { mode: 0o755 });
     await writeFile(join(seed, 'proof'), 'before');
-    git(seed, 'add', 'proof');
+    await symlink('greeting', join(seed, 'bin', 'greeting-link'));
+    git(seed, 'add', 'proof', 'bin');
     git(seed, '-c', 'user.name=Fixture', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'initial');
 
     const tip = git(seed, 'rev-parse', 'HEAD');
@@ -37,6 +40,8 @@ for arg in "$@"; do
   if [ "$arg" = clone ]; then
     for dest in "$@"; do :; done
     "$FIXTURE_GIT" clone --quiet --no-local --depth=1 --branch topic "$FIXTURE_BARE" "$dest"
+    chmod 4755 "$dest/bin/greeting"
+    chmod 755 "$dest/proof"
     "$FIXTURE_GIT" -C "$dest" config fixture.private local-only
     mkdir -p "$dest/.git/hooks"
     touch "$dest/.git/hooks/fixture-marker" "$dest/.git/objects/info/fixture-marker"
@@ -60,7 +65,14 @@ exec "$FIXTURE_GIT" "$@"
     expect(git(project, 'remote', 'get-url', 'origin')).toBe(remote);
     expect(git(project, 'rev-parse', '--is-shallow-repository')).toBe('true');
     expect(git(project, 'rev-parse', '@{upstream}')).toBe(tip);
-    expect(git(project, 'status', '--porcelain')).toBe('');
+    expect((await stat(join(project, 'bin', 'greeting'))).mode & 0o100).toBe(0o100);
+    expect((await stat(join(project, 'bin', 'greeting'))).mode & 0o7000).toBe(0);
+    expect((await stat(join(project, 'proof'))).mode & 0o111).toBe(0);
+    expect(imported.files.map((file) => file.path)).not.toContain('bin/greeting-link');
+    await expect(stat(join(project, 'bin', 'greeting-link'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    // The existing import excludes symlinks even when tracked.
+    expect(git(project, 'status', '--porcelain')).toBe('D bin/greeting-link');
     expect(await readFile(join(project, '.git/config'), 'utf8')).not.toMatch(
       /fixture\.private|local-only|fixture=private/,
     );

@@ -36,7 +36,11 @@ async function pathExists(path: string) {
  */
 export type FileEncoding = 'utf8' | 'base64';
 
+// Internal import metadata: neither JSON input nor persisted manifests can set it.
+const trackedExecutable = Symbol('trackedExecutable');
+
 export interface ProjectFile {
+  [trackedExecutable]?: true;
   path: string;
   content: string;
   encoding?: FileEncoding;
@@ -862,7 +866,7 @@ export async function filesFromZip(
 export class LocalProjectStorage implements ProjectStorage {
   async writeFiles(
     projectId: string,
-    files: Array<{ path: string; content: string; encoding?: FileEncoding }>,
+    files: Array<Pick<ProjectFile, 'path' | 'content' | 'encoding' | typeof trackedExecutable>>,
     workspaceId?: string,
   ) {
     return withProjectLock(projectId, async () => {
@@ -870,7 +874,10 @@ export class LocalProjectStorage implements ProjectStorage {
         const target = await containedWorkspacePath(projectId, workspaceId, file.path);
         await mkdir(dirname(target), { recursive: true });
         await assertContainedRealPath(safeWorkspacePath(projectId, workspaceId), target);
-        await writeFile(target, decodeFileContent(file.content, file.encoding));
+
+        // Create marked files exclusively; a pre-existing entry (including a symlink) must fail.
+        const options = file[trackedExecutable] ? { flag: 'wx', mode: 0o777 } : undefined;
+        await writeFile(target, decodeFileContent(file.content, file.encoding), options);
       }
 
       return walkFiles(safeWorkspacePath(projectId, workspaceId));
@@ -1342,6 +1349,25 @@ export class GitCliProvider implements GitProvider {
               await run(dest, ['update-ref', 'HEAD', head]);
               await run(dest, ['update-ref', 'refs/remotes/origin/' + defaultBranch, head]);
               await run(dest, ['read-tree', head]);
+
+              // Only mark files already admitted by walkFiles and tracked as regular executables in HEAD.
+              const { stdout } = await execFile('git', ['ls-files', '--stage', '-z'], {
+                cwd: dest,
+                env: this.gitEnv(),
+                maxBuffer: 64 * 1024 * 1024,
+              });
+              const executables = new Set(
+                stdout
+                  .split('\0')
+                  .filter((entry) => entry.startsWith('100755 '))
+                  .map((entry) => entry.slice(entry.indexOf('\t') + 1)),
+              );
+
+              for (const file of files) {
+                if (executables.has(file.path)) {
+                  file[trackedExecutable] = true;
+                }
+              }
             }
 
             await run(dest, ['config', 'branch.' + defaultBranch + '.remote', 'origin']);
