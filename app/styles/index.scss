@@ -32343,7 +32343,7 @@ body:has(.bolt-project-statusbar)
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 1024px) {
   /*
    * Téléphone : une action par ligne, libellé entier. Mesuré le 06/09 :
    * « Améliorer project/README.md » coupé à 143px pour 239 nécessaires sur
@@ -32356,6 +32356,10 @@ body:has(.bolt-project-statusbar)
     overflow: visible;
     padding: 0;
     scroll-snap-type: none;
+
+    @media (min-width: 481px) {
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    }
   }
 
   .bolt-mobile-agent-start-actions button {
