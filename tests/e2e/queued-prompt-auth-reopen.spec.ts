@@ -603,3 +603,205 @@ for (const interveningSave of ['none', 'new bytes', 'same bytes', 'other path'] 
     }
   });
 }
+
+for (const language of ['fr', 'en'] as const) {
+  test(`late response after Stop preserves the next turn and draft (${language})`, async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+
+    const { project } = await createQueuedProject(request, page, baseURL!);
+    await page.context().addCookies([{ name: 'vibecore-lang', value: language, url: baseURL! }]);
+
+    const requests: import('@playwright/test').Route[] = [];
+    await page.route('**/api/models**', (route) => route.fulfill({ status: 503, body: 'Offline fixture' }));
+    await page.route('**/api/chat', (route) => {
+      requests.push(route);
+    });
+    await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => requests.length, { timeout: 60_000 }).toBe(1);
+
+    const stop = page
+      .getByRole('button', {
+        name: language === 'fr' ? 'Arrêter la génération' : 'Stop generation',
+        exact: true,
+      })
+      .filter({ visible: true })
+      .first();
+    const notice = page.getByText(
+      language === 'fr'
+        ? 'Arrêt demandé. Vous pouvez envoyer une nouvelle consigne.'
+        : 'Stop requested. You can send a new message.',
+      { exact: true },
+    );
+
+    const composer = page.locator('.bolt-project-chatbox textarea:visible').first();
+
+    await stop.click();
+    await expect(notice).toBeVisible();
+    await composer.fill('Synthetic next turn');
+    await composer.press('Enter');
+    await expect.poll(() => requests.length).toBe(2);
+    await expect(notice).toBeHidden();
+    await composer.fill('Synthetic unsent draft');
+
+    const reply = (content: string) => ({
+      headers: { 'content-type': 'text/plain', 'x-vercel-ai-data-stream': 'v1' },
+      body: '0:' + JSON.stringify(content) + '\nd:{"finishReason":"stop"}\n',
+    });
+    await requests[0].fulfill(reply('Synthetic stale answer'));
+    await expect(stop).toBeEnabled();
+    await expect(composer).toHaveValue('Synthetic unsent draft');
+    await expect(page.getByText('Synthetic stale answer', { exact: true })).toHaveCount(0);
+    await requests[1].fulfill(reply('Synthetic current answer'));
+    await expect(page.getByText('Synthetic current answer', { exact: true }).first()).toBeVisible();
+    await expect(stop).toBeHidden();
+
+    const send = page
+      .getByRole('button', {
+        name: language === 'fr' ? 'Envoyer le message' : 'Send message',
+        exact: true,
+      })
+      .filter({ visible: true })
+      .first();
+    await expect(send).toBeEnabled();
+    await expect(composer).toHaveValue('Synthetic unsent draft');
+    await expect(page.getByText('Synthetic stale answer', { exact: true })).toHaveCount(0);
+    expect(requests).toHaveLength(2);
+  });
+}
+
+async function openAttachmentComposer(request: APIRequestContext, page: Page, baseURL: string) {
+  const { project } = await createQueuedProject(request, page, baseURL);
+  const requests: import('@playwright/test').Route[] = [];
+  await page.route('**/api/models**', (route) => route.fulfill({ status: 503, body: 'Offline fixture' }));
+  await page.route('**/api/chat', (route) => {
+    requests.push(route);
+  });
+  await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => requests.length, { timeout: 60_000 }).toBe(1);
+
+  const finish = (i: number) =>
+    requests[i].fulfill({
+      headers: { 'content-type': 'text/plain', 'x-vercel-ai-data-stream': 'v1' },
+      body: `0:"Synthetic reply ${i}"\nd:{"finishReason":"stop"}\n`,
+    });
+  await finish(0);
+  await expect(page.getByText('Synthetic reply 0', { exact: true }).first()).toBeVisible();
+
+  const box = page.locator('.bolt-project-chatbox:visible').first();
+  const input = box.locator('textarea');
+
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const attach = async (name: string) => {
+    const chooser = page.waitForEvent('filechooser');
+    await box.getByRole('button', { name: 'Attach images' }).click();
+    await (await chooser).setFiles({ name, mimeType: 'image/png', buffer: image });
+    await expect(box.getByRole('img', { name, exact: true })).toBeVisible();
+  };
+  const attached = (i: number) =>
+    requests[i]
+      .request()
+      .postDataJSON()
+      .messages.filter((m: { role: string }) => m.role === 'user')
+      .at(-1)
+      .experimental_attachments.map((a: { name: string }) => a.name);
+
+  return { box, input, requests, finish, attach, attached };
+}
+
+test('images added during a reply belong only to the following draft', async ({ page, request, baseURL }) => {
+  test.setTimeout(120_000);
+
+  const { box, input, requests, finish, attach, attached } = await openAttachmentComposer(request, page, baseURL!);
+  await attach('first.png');
+  await input.fill('First image');
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(2);
+  expect(attached(1)).toEqual(['first.png']);
+  await attach('next.png');
+  await input.fill('Next image');
+
+  await finish(1);
+  await expect(page.getByText('Synthetic reply 1', { exact: true }).first()).toBeVisible();
+  await expect(box.getByRole('img', { name: 'next.png', exact: true })).toBeVisible();
+  await expect(box.getByRole('img', { name: 'first.png', exact: true })).toHaveCount(0);
+  await expect(input).toHaveValue('Next image');
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(3);
+  expect(attached(2)).toEqual(['next.png']);
+  await finish(2);
+  await expect(box.getByRole('img', { name: 'next.png', exact: true })).toHaveCount(0);
+});
+
+test('local preparation failure keeps the unsent attachment', async ({ page, request, baseURL }) => {
+  test.setTimeout(120_000);
+
+  const { box, input, requests, attach, attached, finish } = await openAttachmentComposer(request, page, baseURL!);
+  await attach('original.png');
+  await input.fill('Synthetic preparation failure');
+  await page.evaluate(() => {
+    const nativeRead = FileReader.prototype.readAsDataURL;
+
+    FileReader.prototype.readAsDataURL = function () {
+      FileReader.prototype.readAsDataURL = nativeRead;
+      console.info('synthetic file read refused');
+      throw new DOMException('Synthetic unreadable attachment', 'NotReadableError');
+    };
+  });
+
+  const failed = page.waitForEvent('console', (message) => message.text() === 'synthetic file read refused');
+  await input.press('Enter');
+  await failed;
+  expect(requests).toHaveLength(1);
+  await expect(box.getByRole('img', { name: 'original.png' })).toBeVisible();
+  await input.fill('Explicit retry');
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(2);
+  expect(attached(1)).toEqual(['original.png']);
+  await finish(1);
+});
+
+test('an image added during local file preparation survives Stop and the next send', async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+
+  const { box, input, requests, attach, attached, finish } = await openAttachmentComposer(request, page, baseURL!);
+  await attach('first.png');
+
+  const readHeld = page.waitForEvent('console', (message) => message.text() === 'synthetic file read held');
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+
+    FileReader.prototype.readAsDataURL = function (file) {
+      FileReader.prototype.readAsDataURL = read;
+      window.addEventListener('release-synthetic-read', () => read.call(this, file), { once: true });
+      console.info('synthetic file read held');
+    };
+  });
+  await input.fill('First image');
+  await input.press('Enter');
+  await readHeld;
+  expect(requests).toHaveLength(1);
+  await attach('second.png');
+  await input.fill('Next draft');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-synthetic-read')));
+  await expect.poll(() => requests.length).toBe(2);
+  expect(attached(1)).toEqual(['first.png']);
+  await box.getByRole('button', { name: 'Stop generation' }).click();
+  await expect(input).toHaveValue('Next draft');
+  await expect(box.getByRole('img', { name: 'second.png', exact: true })).toBeVisible();
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(3);
+  expect(attached(2)).toEqual(['second.png']);
+  await finish(2);
+  await expect(box.getByRole('img', { name: 'second.png', exact: true })).toHaveCount(0);
+});

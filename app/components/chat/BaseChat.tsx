@@ -104,6 +104,7 @@ import { AvisEcrituresEnAttente } from '~/components/chat/AvisEcrituresEnAttente
 import { getEcrituresEnAttenteCopy } from '~/lib/i18n/catalogs/ecritures-en-attente';
 import { demarrageRefusePourQuotaStore } from '~/lib/runtime/ecritures-en-attente';
 import {
+  MAX_IMAGE_ATTACHMENTS,
   PNG_HEADER_SCAN_BYTES,
   decideImageAttachment,
   planImageReencode,
@@ -2351,9 +2352,9 @@ interface BaseChatProps {
   importChat?: (description: string, messages: Message[]) => Promise<void>;
   exportChat?: () => void;
   uploadedFiles?: File[];
-  setUploadedFiles?: (files: File[]) => void;
+  setUploadedFiles?: React.Dispatch<React.SetStateAction<File[]>>;
   imageDataList?: string[];
-  setImageDataList?: (dataList: string[]) => void;
+  setImageDataList?: React.Dispatch<React.SetStateAction<string[]>>;
   actionAlert?: ActionAlert;
   clearAlert?: () => void;
   supabaseAlert?: SupabaseAlert;
@@ -7587,8 +7588,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         reader.onload = (event) => {
           const base64Image = event.target?.result as string;
-          setUploadedFiles?.([...uploadedFiles, processedFile]);
-          setImageDataList?.([...imageDataList, base64Image]);
+          setUploadedFiles?.((files) => (files.length < MAX_IMAGE_ATTACHMENTS ? [...files, processedFile] : files));
+          setImageDataList?.((images) => (images.length < MAX_IMAGE_ATTACHMENTS ? [...images, base64Image] : images));
         };
 
         reader.onerror = () => {

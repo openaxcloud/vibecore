@@ -318,6 +318,7 @@ export const ChatImpl = memo(
     const astCopy = getClientAstResidualCopy(language);
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const composerRevision = useRef(0);
     const [chatStarted, setChatStarted] = useState(initialMessages.length > 0);
     const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
     const [imageDataList, setImageDataList] = useState<string[]>([]);
@@ -2226,48 +2227,30 @@ export const ChatImpl = memo(
     };
 
     // Helper function to convert File[] to Attachment[] for AI SDK
-    const filesToAttachments = async (files: File[]): Promise<Attachment[] | undefined> => {
-      if (files.length === 0) {
-        return undefined;
-      }
+    const filesToAttachments = (files: File[]): Promise<Attachment[] | undefined> => {
+      const reads = files.map((file) => {
+        const reader = new FileReader();
 
-      const attachments = await Promise.all(
-        files.map(
-          (file) =>
-            new Promise<Attachment | undefined>((resolve) => {
-              const reader = new FileReader();
+        const result = new Promise<Attachment | undefined>((resolve) => {
+          reader.onloadend = () => resolve({ name: file.name, contentType: file.type, url: reader.result as string });
 
-              reader.onloadend = () => {
-                resolve({
-                  name: file.name,
-                  contentType: file.type,
-                  url: reader.result as string,
-                });
-              };
+          reader.onerror = () => {
+            toast.error(formatChatClientCopy(copy['chatClient.attachment.readFailed'], { name: file.name }));
+            resolve(undefined);
+          };
+        });
 
-              /*
-               * Without an onerror handler a failed read (file moved/deleted between
-               * selection and send, IO/permission error) would never settle this
-               * Promise, so Promise.all() — and the awaiting sendMessage() — would
-               * hang forever with a frozen composer. Resolve undefined and surface a
-               * toast so the send still proceeds with the readable attachments.
-               */
-              reader.onerror = () => {
-                toast.error(
-                  formatChatClientCopy(copy['chatClient.attachment.readFailed'], {
-                    name: file.name,
-                  }),
-                );
-                resolve(undefined);
-              };
-              reader.readAsDataURL(file);
-            }),
-        ),
-      );
+        // A synchronous failure to start reading must leave the unsent attachment in the composer.
+        reader.readAsDataURL(file);
 
-      const readable = attachments.filter((attachment): attachment is Attachment => attachment !== undefined);
+        return result;
+      });
 
-      return readable.length > 0 ? readable : undefined;
+      return Promise.all(reads).then((attachments) => {
+        const readable = attachments.filter((attachment): attachment is Attachment => attachment !== undefined);
+
+        return readable.length > 0 ? readable : undefined;
+      });
     };
 
     const sendMessage = async (_event: React.UIEvent, messageInput?: string) => {
@@ -2512,17 +2495,27 @@ export const ChatImpl = memo(
           }
         : undefined;
 
+      const sentRevision = ++composerRevision.current;
       const modifiedFiles = workbenchStore.getModifiedFiles();
+
+      const messageText =
+        modifiedFiles === undefined
+          ? finalMessageContent
+          : filesToArtifacts(modifiedFiles, `${Date.now()}`, language) + finalMessageContent;
+
+      const parts = createMessageParts(messageText, imageDataList);
+      const pendingAttachments = uploadedFiles.length > 0 ? filesToAttachments(uploadedFiles) : undefined;
+
+      // All file reads have started. Reserve this selection before the next draft can add files.
+      setUploadedFiles([]);
+      setImageDataList([]);
+      resetEnhancer();
 
       chatStore.setKey('aborted', false);
 
+      const attachmentOptions = pendingAttachments ? { experimental_attachments: await pendingAttachments } : undefined;
+
       if (modifiedFiles !== undefined) {
-        const userUpdateArtifact = filesToArtifacts(modifiedFiles, `${Date.now()}`, language);
-        const messageText = `${userUpdateArtifact}${finalMessageContent}`;
-
-        const attachmentOptions =
-          uploadedFiles.length > 0 ? { experimental_attachments: await filesToAttachments(uploadedFiles) } : undefined;
-
         console.info(
           `[send] branch=append (with modified-files artifact) → POST /api/chat, messages=${messages.length}`,
         );
@@ -2531,42 +2524,35 @@ export const ChatImpl = memo(
             id: messageId,
             role: 'user',
             content: messageText,
-            parts: createMessageParts(messageText, imageDataList),
+            parts,
           },
           attachmentOptions,
         );
 
         workbenchStore.resetAllFileModifications();
       } else {
-        const messageText = finalMessageContent;
-
-        const attachmentOptions =
-          uploadedFiles.length > 0 ? { experimental_attachments: await filesToAttachments(uploadedFiles) } : undefined;
-
         console.info(`[send] branch=append (plain) → POST /api/chat, messages=${messages.length}`);
         await envoyer(
           {
             id: messageId,
             role: 'user',
             content: messageText,
-            parts: createMessageParts(messageText, imageDataList),
+            parts,
           },
           attachmentOptions,
         );
       }
 
-      setInput('');
+      // append settles at the end of the stream. The user may already be drafting another message.
+      if (composerRevision.current === sentRevision) {
+        setInput('');
 
-      if (!projectId) {
-        Cookies.remove(PROMPT_COOKIE_KEY);
+        if (!projectId) {
+          Cookies.remove(PROMPT_COOKIE_KEY);
+        }
+
+        textareaRef.current?.blur();
       }
-
-      setUploadedFiles([]);
-      setImageDataList([]);
-
-      resetEnhancer();
-
-      textareaRef.current?.blur();
     };
 
     /**
@@ -2574,6 +2560,7 @@ export const ChatImpl = memo(
      * @param event - The change event from the textarea.
      */
     const onTextareaChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      composerRevision.current += 1;
       handleInputChange(event);
     };
 
