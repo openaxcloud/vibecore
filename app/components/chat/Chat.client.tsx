@@ -318,6 +318,7 @@ export const ChatImpl = memo(
     const astCopy = getClientAstResidualCopy(language);
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const composerRevision = useRef(0);
     const [chatStarted, setChatStarted] = useState(initialMessages.length > 0);
     const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
     const [imageDataList, setImageDataList] = useState<string[]>([]);
@@ -2512,6 +2513,7 @@ export const ChatImpl = memo(
           }
         : undefined;
 
+      const sentRevision = ++composerRevision.current;
       const modifiedFiles = workbenchStore.getModifiedFiles();
 
       chatStore.setKey('aborted', false);
@@ -2555,18 +2557,21 @@ export const ChatImpl = memo(
         );
       }
 
-      setInput('');
+      // append settles at the end of the stream. The user may already be drafting another message.
+      if (composerRevision.current === sentRevision) {
+        setInput('');
 
-      if (!projectId) {
-        Cookies.remove(PROMPT_COOKIE_KEY);
+        if (!projectId) {
+          Cookies.remove(PROMPT_COOKIE_KEY);
+        }
+
+        textareaRef.current?.blur();
       }
 
       setUploadedFiles([]);
       setImageDataList([]);
 
       resetEnhancer();
-
-      textareaRef.current?.blur();
     };
 
     /**
@@ -2574,6 +2579,7 @@ export const ChatImpl = memo(
      * @param event - The change event from the textarea.
      */
     const onTextareaChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      composerRevision.current += 1;
       handleInputChange(event);
     };
 

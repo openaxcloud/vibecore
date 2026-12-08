@@ -603,3 +603,72 @@ for (const interveningSave of ['none', 'new bytes', 'same bytes', 'other path'] 
     }
   });
 }
+
+for (const language of ['fr', 'en'] as const) {
+  test(`late response after Stop preserves the next turn and draft (${language})`, async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+
+    const { project } = await createQueuedProject(request, page, baseURL!);
+    await page.context().addCookies([{ name: 'vibecore-lang', value: language, url: baseURL! }]);
+
+    const requests: import('@playwright/test').Route[] = [];
+    await page.route('**/api/models**', (route) => route.fulfill({ status: 503, body: 'Offline fixture' }));
+    await page.route('**/api/chat', (route) => {
+      requests.push(route);
+    });
+    await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => requests.length, { timeout: 60_000 }).toBe(1);
+
+    const stop = page
+      .getByRole('button', {
+        name: language === 'fr' ? 'Arrêter la génération' : 'Stop generation',
+        exact: true,
+      })
+      .filter({ visible: true })
+      .first();
+    const notice = page.getByText(
+      language === 'fr'
+        ? 'Arrêt demandé. Vous pouvez envoyer une nouvelle consigne.'
+        : 'Stop requested. You can send a new message.',
+      { exact: true },
+    );
+
+    const composer = page.locator('.bolt-project-chatbox textarea:visible').first();
+
+    await stop.click();
+    await expect(notice).toBeVisible();
+    await composer.fill('Synthetic next turn');
+    await composer.press('Enter');
+    await expect.poll(() => requests.length).toBe(2);
+    await expect(notice).toBeHidden();
+    await composer.fill('Synthetic unsent draft');
+
+    const reply = (content: string) => ({
+      headers: { 'content-type': 'text/plain', 'x-vercel-ai-data-stream': 'v1' },
+      body: '0:' + JSON.stringify(content) + '\nd:{"finishReason":"stop"}\n',
+    });
+    await requests[0].fulfill(reply('Synthetic stale answer'));
+    await expect(stop).toBeEnabled();
+    await expect(composer).toHaveValue('Synthetic unsent draft');
+    await expect(page.getByText('Synthetic stale answer', { exact: true })).toHaveCount(0);
+    await requests[1].fulfill(reply('Synthetic current answer'));
+    await expect(page.getByText('Synthetic current answer', { exact: true }).first()).toBeVisible();
+    await expect(stop).toBeHidden();
+
+    const send = page
+      .getByRole('button', {
+        name: language === 'fr' ? 'Envoyer le message' : 'Send message',
+        exact: true,
+      })
+      .filter({ visible: true })
+      .first();
+    await expect(send).toBeEnabled();
+    await expect(composer).toHaveValue('Synthetic unsent draft');
+    await expect(page.getByText('Synthetic stale answer', { exact: true })).toHaveCount(0);
+    expect(requests).toHaveLength(2);
+  });
+}
