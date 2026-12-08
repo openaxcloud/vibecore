@@ -3,14 +3,18 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { summarizeRuntimeLog } from '../qa/runtime-e2e-diagnostics.js';
 import { assertRecipeClusterName, assertRecipeKubeconfig, assertRecipeEvent } from './checks.js';
 import { podEvidence, summarizeWorkspaceScheduling, type EvidencePod } from './evidence.js';
-import { summarizeRuntimeLog } from '../qa/runtime-e2e-diagnostics.js';
+import { permitsFailureMarker } from './failure-marker.js';
+import { failureCollector } from './failure-collector.js';
 import { dependencyImages, recipeManifests } from './manifests.js';
 
 // No target/namespace/credential inputs. Refuse reusable/self-hosted executors.
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
+
 const browser = process.argv.includes('--browser');
+
 if (browser && process.env.GITHUB_EVENT_NAME === 'schedule') {
   assert.equal(
     process.env.GITHUB_WORKFLOW_REF,
@@ -20,6 +24,7 @@ if (browser && process.env.GITHUB_EVENT_NAME === 'schedule') {
 } else {
   assertRecipeEvent(process.env.GITHUB_EVENT_NAME, process.env.GITHUB_REF);
 }
+
 assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
 assert.equal(process.env.RUNNER_OS, 'Linux');
 assert.ok(process.env.RUNNER_TEMP);
@@ -41,7 +46,15 @@ function childEnv(): NodeJS.ProcessEnv {
     DOCKER_HOST: 'unix:///var/run/docker.sock',
   };
 
-  for (const key of ['DOCKER_CONTEXT', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'KUBERNETES_MASTER']) {
+  for (const key of [
+    'VC_FAILURE_DIR',
+    'VC_FAILURE_SALT',
+    'DOCKER_CONTEXT',
+    'DOCKER_TLS',
+    'DOCKER_TLS_VERIFY',
+    'DOCKER_CERT_PATH',
+    'KUBERNETES_MASTER',
+  ]) {
     delete result[key];
   }
 
@@ -51,10 +64,19 @@ function childEnv(): NodeJS.ProcessEnv {
 async function run(
   command: string,
   args: string[],
-  options: { input?: string; stream?: boolean; timeout?: number; progressFile?: string } = {},
+  options: {
+    input?: string;
+    stream?: boolean;
+    timeout?: number;
+    progressFile?: string;
+    failureEnv?: { VC_FAILURE_DIR: string; VC_FAILURE_SALT: string };
+  } = {},
 ): Promise<string> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, { env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(command, args, {
+      env: { ...childEnv(), ...options.failureEnv },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
 
     let stdout = '';
     let outputBytes = 0;
@@ -141,6 +163,57 @@ async function assertLocalCluster() {
   assert.equal(label.trim(), state.name, 'Docker node is not owned by this recipe');
 }
 
+// Only the browser phase on the already verified disposable cluster can open this sampler.
+async function browserWithFailureSampling() {
+  const browserArgs = ['scripts/qa/runtime-e2e-browser.sh'];
+  const browserOptions = { timeout: 2_400_000, stream: true };
+
+  if (!permitsFailureMarker(process.env)) {
+    return run('bash', browserArgs, browserOptions);
+  }
+
+  await assertLocalCluster();
+
+  const salt = randomBytes(32).toString('hex');
+  const dir = mkdtempSync(join(state.directory, 'failure-'));
+  const poll = failureCollector(process.env,temp,dir,state.name,salt,()=>run(
+            'kubectl',
+            [
+              '--kubeconfig',
+              state.kubeconfig,
+              '--context',
+              'kind-' + state.name,
+              '-n',
+              state.name,
+              'get',
+              'pods',
+              '--request-timeout=1s',
+              '-o',
+              'json',
+            ],
+            { timeout: 1500 },
+          ));
+  let pending: Promise<void> | undefined;
+  const timer = setInterval(() => {
+    pending ??= poll()
+      .catch(() => undefined)
+      .finally(() => {
+        pending = undefined;
+      });
+  }, 200);
+
+  try {
+    return await run('bash', browserArgs, {
+      ...browserOptions,
+      failureEnv: { VC_FAILURE_DIR: dir, VC_FAILURE_SALT: salt },
+    });
+  } finally {
+    clearInterval(timer);
+    await pending;
+    await poll().catch(() => undefined);
+  }
+}
+
 async function cleanup() {
   forwards.forEach((child) => child.kill());
 
@@ -223,6 +296,7 @@ async function main() {
 
   try {
     const config = join(directory, 'kind.yaml');
+
     if (browser) {
       writeFileSync(
         config,
@@ -236,6 +310,7 @@ async function main() {
         ].join('\n'),
       );
     }
+
     await run(
       'kind',
       [
@@ -255,12 +330,14 @@ async function main() {
     );
     await assertLocalCluster();
     await kubectl(['get', 'storageclass', 'standard']);
+
     if (browser) {
       stage = 'configure-gvisor';
       await run('bash', ['scripts/qa/install-kind-runsc.sh', `${name}-control-plane`], { timeout: 300_000 });
       await kubectl(['apply', '-f', 'infra/kubernetes/workspaces-runtime/runtimeclass-gvisor.yaml']);
       await kubectl(['label', 'node', `${name}-control-plane`, 'vibecore.ai/node-pool=sandbox']);
     }
+
     stage = 'build-local-images';
     await docker(
       [
@@ -398,10 +475,12 @@ async function main() {
     }
     await forward('api', 3001);
     await forward('manager', 3010);
+
     if (browser) {
       await kubectl(['-n', name, 'rollout', 'status', 'deployment/preview-proxy', '--timeout=180s']);
       await forward('preview-proxy', 3020);
     }
+
     stage = 'real-api-manager-agent-validation';
     await assertLocalCluster();
     process.env.PRIVATE_RUNTIME_RECIPE_ID = name;
@@ -416,14 +495,17 @@ async function main() {
       await run('node_modules/.bin/tsx', ['scripts/qa/runtime-e2e-preflight.ts']);
       process.env.RUNTIME_E2E_BROWSER_PREFLIGHT = '1';
     }
+
     const result = await run('node_modules/.bin/tsx', ['scripts/validate-runtime-api-kubernetes.ts'], {
       timeout: 900_000,
       progressFile: join(evidence, 'validation-progress.txt'),
     });
+
     if (browser) {
       stage = 'chromium-project-creation-and-execution';
-      await run('bash', ['scripts/qa/runtime-e2e-browser.sh'], { timeout: 2_400_000, stream: true });
+      await browserWithFailureSampling();
     }
+
     writeFileSync(join(evidence, 'checks.txt'), result);
     writeFileSync(
       join(evidence, 'result.json'),
@@ -461,6 +543,7 @@ async function main() {
 
       if (browser) {
         const services = [];
+
         for (const service of ['api', 'manager', 'preview-proxy']) {
           try {
             const log = await kubectl(['-n', name, 'logs', `deployment/${service}`, '--limit-bytes=1048576']);
@@ -474,6 +557,7 @@ async function main() {
 
       const pods = JSON.parse(await kubectl(['get', 'pods', '-A', '-o', 'json'])) as { items: EvidencePod[] };
       console.log(JSON.stringify({ workspaceScheduling: summarizeWorkspaceScheduling(pods.items, name) }));
+
       if (browser && stage === 'chromium-project-creation-and-execution') {
         // Read only fixed paths inside this run's workspace pods. Never export project files or process arguments.
         const inspect = `
@@ -493,10 +577,14 @@ async function main() {
             serving5173: await portOpen(5173), serving3000: await portOpen(3000)
           })))();
         `;
+
         for (const pod of pods.items.filter(
           ({ metadata }) => metadata.namespace === name && /^workspace-ws-[a-z0-9-]+$/.test(metadata.name),
         )) {
-          if (pod.status?.phase !== 'Running') continue;
+          if (pod.status?.phase !== 'Running') {
+            continue;
+          }
+
           try {
             const flags = JSON.parse(
               await kubectl([
@@ -524,6 +612,7 @@ async function main() {
           }
         }
       }
+
       const statuses = pods.items.map(podEvidence);
       writeFileSync(join(evidence, 'pod-status.json'), JSON.stringify(statuses, null, 2));
       console.log(JSON.stringify({ podStatuses: statuses }));
