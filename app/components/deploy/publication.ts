@@ -20,6 +20,7 @@ export type EtatEtape = 'fait' | 'encours' | 'attente' | 'echec' | 'annule';
 export interface Deploiement {
   id?: string;
   provider?: string;
+  metadata?: { access?: { mode?: string } | null } | null;
   environment?: string;
   status?: StatutDeploiement;
   url?: string | null;

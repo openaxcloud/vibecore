@@ -134,6 +134,31 @@ function Carte({ titre, action, children }: { titre: string; action?: React.Reac
   );
 }
 
+function sharingKey(deployments: readonly Deploiement[], url: string) {
+  const matching = deployments.filter((item) => item.url?.trim() === url);
+  const newest = matching[0]?.createdAt;
+
+  /*
+   * The API orders by createdAt DESC without a tie-breaker. Equal (or missing)
+   * creation times cannot establish which configuration supersedes the others.
+   */
+  const candidates = matching.filter((item) => !newest || !item.createdAt || item.createdAt === newest);
+
+  const modes = candidates.map((item) =>
+    item.status === 'READY' && item.provider === 'static' ? item.metadata?.access?.mode : undefined,
+  );
+
+  if (modes.includes('password')) {
+    return modes.every((mode) => mode === 'password')
+      ? 'publication.sharingPassword'
+      : 'publication.sharingMaybePassword';
+  }
+
+  return modes.length && modes.every((mode) => mode === 'public')
+    ? 'publication.sharingPublic'
+    : 'publication.sharingUnknown';
+}
+
 export const PublicationReplit = memo(
   ({
     deployments,
@@ -555,32 +580,29 @@ export const PublicationReplit = memo(
             >
               {domaines.length > 0 ? (
                 <ul className="bolt-publication-domaines" data-testid="publication-domaines">
-                  {domaines.map((domaine) => (
-                    <li key={domaine}>
-                      <span>{domaine}</span>
-                      <button
-                        type="button"
-                        aria-label={copy['publication.copyDomain']}
-                        onClick={() => void copier(domaine)}
-                      >
-                        <span className={copie === domaine ? 'i-ph:check' : 'i-ph:copy'} aria-hidden />
-                      </button>
-                    </li>
-                  ))}
+                  {domaines.map((domaine) => {
+                    const label = copy[sharingKey(deployments, domaine)];
+
+                    return (
+                      <li key={domaine}>
+                        <div className="grid min-w-0 flex-1">
+                          <span>{domaine}</span>
+                          <small>{label}</small>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={copy['publication.copyDomain']}
+                          onClick={() => void copier(domaine)}
+                        >
+                          <span className={copie === domaine ? 'i-ph:check' : 'i-ph:copy'} aria-hidden />
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="bolt-publication-vide">{copy['publication.noDomain']}</p>
               )}
-            </Carte>
-
-            <Carte titre={copy['publication.sharing']}>
-              <div className="bolt-publication-partage">
-                <span className="i-ph:globe" aria-hidden />
-                <div>
-                  <strong>{copy['publication.sharingPublic']}</strong>
-                  <p>{copy['publication.sharingPublicDetail']}</p>
-                </div>
-              </div>
             </Carte>
 
             <Carte titre={copy['publication.infrastructure']}>
