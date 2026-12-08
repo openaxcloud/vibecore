@@ -673,10 +673,8 @@ for (const language of ['fr', 'en'] as const) {
   });
 }
 
-test('images added during a reply belong only to the following draft', async ({ page, request, baseURL }) => {
-  test.setTimeout(120_000);
-
-  const { project } = await createQueuedProject(request, page, baseURL!);
+async function openAttachmentComposer(request: APIRequestContext, page: Page, baseURL: string) {
+  const { project } = await createQueuedProject(request, page, baseURL);
   const requests: import('@playwright/test').Route[] = [];
   await page.route('**/api/models**', (route) => route.fulfill({ status: 503, body: 'Offline fixture' }));
   await page.route('**/api/chat', (route) => {
@@ -713,6 +711,14 @@ test('images added during a reply belong only to the following draft', async ({ 
       .messages.filter((m: { role: string }) => m.role === 'user')
       .at(-1)
       .experimental_attachments.map((a: { name: string }) => a.name);
+
+  return { box, input, requests, finish, attach, attached };
+}
+
+test('images added during a reply belong only to the following draft', async ({ page, request, baseURL }) => {
+  test.setTimeout(120_000);
+
+  const { box, input, requests, finish, attach, attached } = await openAttachmentComposer(request, page, baseURL!);
   await attach('first.png');
   await input.fill('First image');
   await input.press('Enter');
@@ -731,4 +737,71 @@ test('images added during a reply belong only to the following draft', async ({ 
   expect(attached(2)).toEqual(['next.png']);
   await finish(2);
   await expect(box.getByRole('img', { name: 'next.png', exact: true })).toHaveCount(0);
+});
+
+test('local preparation failure keeps the unsent attachment', async ({ page, request, baseURL }) => {
+  test.setTimeout(120_000);
+
+  const { box, input, requests, attach, attached, finish } = await openAttachmentComposer(request, page, baseURL!);
+  await attach('original.png');
+  await input.fill('Synthetic preparation failure');
+  await page.evaluate(() => {
+    const nativeRead = FileReader.prototype.readAsDataURL;
+
+    FileReader.prototype.readAsDataURL = function () {
+      FileReader.prototype.readAsDataURL = nativeRead;
+      console.info('synthetic file read refused');
+      throw new DOMException('Synthetic unreadable attachment', 'NotReadableError');
+    };
+  });
+
+  const failed = page.waitForEvent('console', (message) => message.text() === 'synthetic file read refused');
+  await input.press('Enter');
+  await failed;
+  expect(requests).toHaveLength(1);
+  await expect(box.getByRole('img', { name: 'original.png' })).toBeVisible();
+  await input.fill('Explicit retry');
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(2);
+  expect(attached(1)).toEqual(['original.png']);
+  await finish(1);
+});
+
+test('an image added during local file preparation survives Stop and the next send', async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+
+  const { box, input, requests, attach, attached, finish } = await openAttachmentComposer(request, page, baseURL!);
+  await attach('first.png');
+
+  const readHeld = page.waitForEvent('console', (message) => message.text() === 'synthetic file read held');
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+
+    FileReader.prototype.readAsDataURL = function (file) {
+      FileReader.prototype.readAsDataURL = read;
+      window.addEventListener('release-synthetic-read', () => read.call(this, file), { once: true });
+      console.info('synthetic file read held');
+    };
+  });
+  await input.fill('First image');
+  await input.press('Enter');
+  await readHeld;
+  expect(requests).toHaveLength(1);
+  await attach('second.png');
+  await input.fill('Next draft');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-synthetic-read')));
+  await expect.poll(() => requests.length).toBe(2);
+  expect(attached(1)).toEqual(['first.png']);
+  await box.getByRole('button', { name: 'Stop generation' }).click();
+  await expect(input).toHaveValue('Next draft');
+  await expect(box.getByRole('img', { name: 'second.png', exact: true })).toBeVisible();
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(3);
+  expect(attached(2)).toEqual(['second.png']);
+  await finish(2);
+  await expect(box.getByRole('img', { name: 'second.png', exact: true })).toHaveCount(0);
 });
