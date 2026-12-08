@@ -237,6 +237,7 @@ export function recipeManifests(
                   environment: {
                     REDIS_URL: common.REDIS_URL,
                     API_BASE_URL: common.API_BASE_URL,
+                    WORKSPACE_MANAGER_URL: common.WORKSPACE_MANAGER_URL,
                     DEPLOY_WORKER_CONCURRENCY: '1',
                   },
                 }),
