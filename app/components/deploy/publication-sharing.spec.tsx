@@ -51,3 +51,28 @@ it.each([
     ...['BUILDING', 'FAILED'].map((status) => `https://example.invalid/${status}` + unknownLabel),
   ]);
 });
+
+it.each([
+  ['READY', 'password', '2026-01-02', false, 'Password protection configured'],
+  ['FAILED', 'public', '2026-01-02', false, 'Check access'],
+  ['QUEUED', 'public', '2026-01-02', false, 'Check access'],
+  ['READY', 'password', '2026-01-01', false, 'Check access: password protection may apply'],
+  ['READY', 'password', '2026-01-01', true, 'Check access: password protection may apply'],
+  ['FAILED', 'public', '2026-01-01', true, 'Check access'],
+] as const)('reused address: %s/%s on %s, public first %s', (status, mode, date, publicFirst, expected) => {
+  const url = 'https://reused.invalid';
+
+  const older = {
+    url,
+    provider: 'static',
+    status: 'READY',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    metadata: { access: { mode: 'public' } },
+  };
+
+  const other = { ...older, status, createdAt: date + 'T00:00:00.000Z', metadata: { access: { mode } } };
+  const deployments = publicFirst ? [older, other] : [other, older];
+  const { getByTestId } = render(<PublicationReplit deployments={deployments} language="en" ilYA={() => ''} />);
+
+  expect(within(getByTestId('publication-domaines')).getByRole('listitem').textContent).toBe(url + expected);
+});

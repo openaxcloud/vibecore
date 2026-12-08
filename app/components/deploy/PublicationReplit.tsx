@@ -134,6 +134,31 @@ function Carte({ titre, action, children }: { titre: string; action?: React.Reac
   );
 }
 
+function sharingKey(deployments: readonly Deploiement[], url: string) {
+  const matching = deployments.filter((item) => item.url?.trim() === url);
+  const newest = matching[0]?.createdAt;
+
+  /*
+   * The API orders by createdAt DESC without a tie-breaker. Equal (or missing)
+   * creation times cannot establish which configuration supersedes the others.
+   */
+  const candidates = matching.filter((item) => !newest || !item.createdAt || item.createdAt === newest);
+
+  const modes = candidates.map((item) =>
+    item.status === 'READY' && item.provider === 'static' ? item.metadata?.access?.mode : undefined,
+  );
+
+  if (modes.includes('password')) {
+    return modes.every((mode) => mode === 'password')
+      ? 'publication.sharingPassword'
+      : 'publication.sharingMaybePassword';
+  }
+
+  return modes.length && modes.every((mode) => mode === 'public')
+    ? 'publication.sharingPublic'
+    : 'publication.sharingUnknown';
+}
+
 export const PublicationReplit = memo(
   ({
     deployments,
@@ -556,19 +581,7 @@ export const PublicationReplit = memo(
               {domaines.length > 0 ? (
                 <ul className="bolt-publication-domaines" data-testid="publication-domaines">
                   {domaines.map((domaine) => {
-                    const publication = deployments.find((item) => item.url?.trim() === domaine);
-
-                    const access = publication?.metadata?.access;
-
-                    let label = copy['publication.sharingUnknown'];
-
-                    if (publication?.provider === 'static' && publication.status === 'READY') {
-                      if (access?.mode === 'password') {
-                        label = copy['publication.sharingPassword'];
-                      } else if (access?.mode === 'public') {
-                        label = copy['publication.sharingPublic'];
-                      }
-                    }
+                    const label = copy[sharingKey(deployments, domaine)];
 
                     return (
                       <li key={domaine}>
