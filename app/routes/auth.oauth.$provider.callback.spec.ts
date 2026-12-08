@@ -62,6 +62,18 @@ describe('oauth callback loader', () => {
     expect(response.headers.get('set-cookie')).toContain('vc_oauth_state=;');
   });
 
+  it.each([
+    ['vc_oauth_return=%2Fprojects%2Fnew%3Fdraft%3Dregistration', '&returnTo=%2Fprojects%2Fnew%3Fdraft%3Dregistration'],
+    [undefined, ''],
+  ])('preserves only the registration review destination on a declined sign-in', async (cookie, suffix) => {
+    const response = await runLoader('/auth/oauth/google/callback?error=access_denied', { provider: 'google' }, cookie);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/login?oauth=google&error=access_denied' + suffix);
+    expect(response.headers.get('set-cookie')).toContain('vc_oauth_return=;');
+    expect(response.headers.get('set-cookie')).not.toContain('vc_session=');
+  });
+
   it('propagates the provider error even when error_description is absent', async () => {
     const response = await runLoader('/auth/oauth/google/callback?error=admin_policy_enforced', {
       provider: 'google',
