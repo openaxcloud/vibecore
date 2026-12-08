@@ -251,6 +251,8 @@ test('only the scheduled publication bench wires the worker and namespaced serve
     assert.equal(serialized.includes('"apiGroups":["apps"],"resources":["deployments"]'), enabled);
     if (worker) {
       const spec = JSON.stringify(worker);
+      assert.ok(spec.includes(JSON.stringify({ name: 'WORKSPACE_MANAGER_URL', value: 'http://manager:3010' })),
+        'the workspace.gc handler requires the in-bench manager URL');
       assert.ok(
         spec.includes('redis://redis:6379') &&
           spec.includes('http://api:3001') &&
