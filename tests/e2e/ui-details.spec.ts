@@ -2360,3 +2360,41 @@ test('aucun libellé du panneau Agent sous le plancher de l’échelle', async (
   expect(tailles.mesures, 'aucun libellé monté : le test ne prouverait rien').toBeGreaterThanOrEqual(3);
   expect(tailles.petits, tailles.petits.join(' ; ')).toEqual([]);
 });
+
+for (const [language, labels] of [
+  ['fr', ["Exécuter l'aperçu", 'Améliorer project/README.md', 'Ajouter une fonctionnalité']],
+  ['en', ['Get preview running', 'Improve project/README.md', 'Add a feature']],
+] as const) {
+  test(`initial agent actions keep their full labels and touch targets (${language})`, async ({ page }) => {
+    await page.route(/^https?:/, (route) => route.abort());
+    await page.setContent(`
+      <html lang="${language}"><head><style>${await readCompiledIdeStyles()}</style></head>
+      <body><main class="bolt-project-ide-shell"><div class="bolt-mobile-agent-start-actions">
+        ${labels.map((label) => `<button><span aria-hidden="true"></span><span>${label}</span></button>`).join('')}
+      </div></main></body></html>
+    `);
+
+    for (const width of [390, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+
+      for (const name of labels) {
+        const button = page.getByRole('button', { name, exact: true });
+        await expect(button).toBeVisible();
+
+        const dimensions = await button.evaluate((el) => {
+          const label = el.lastElementChild as HTMLElement;
+          const target = el.getBoundingClientRect();
+          const text = label.getBoundingClientRect();
+
+          return {
+            height: target.height,
+            fits: label.scrollWidth <= label.clientWidth + 1 && text.top >= target.top && text.bottom <= target.bottom,
+          };
+        });
+
+        expect(dimensions.height).toBeGreaterThanOrEqual(44);
+        expect(dimensions.fits).toBe(true);
+      }
+    }
+  });
+}
