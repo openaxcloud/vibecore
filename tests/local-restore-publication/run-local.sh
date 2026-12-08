@@ -2,9 +2,14 @@
 # Requires a disposable checkout, installed dependencies, Chromium, and cached Docker images.
 set -euo pipefail
 if [[ ${1:-} != --isolated-env ]]; then
-  exec env -i PATH="$PATH" HOME=/nonexistent PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-/usr/bin/chromium}" bash "$0" --isolated-env
+  exec env -i PATH="$PATH" HOME=/nonexistent PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-/usr/bin/chromium}" bash "$0" --isolated-env "$@"
 fi
 cd "$(dirname "$0")/../.."
+case ${2:-} in
+  '') check=check.ts ;;
+  --editor-reopen) check=editor-reopen.ts ;;
+  *) echo "Unexpected recipe option" >&2; exit 2 ;;
+esac
 bench=$(mktemp -d)
 export HOME="$bench/home"
 mkdir "$HOME"
@@ -59,4 +64,4 @@ start web env HOST=127.0.0.1 PORT=6937 NODE_ENV=production node_modules/.bin/rea
 for url in "$SAAS_API_URL/health" "$PLAYWRIGHT_BASE_URL/" http://127.0.0.1:4939/health http://127.0.0.1:4938/health; do
   timeout 90 bash -c 'until curl -fsS "$1" >/dev/null 2>&1; do sleep 1; done' _ "$url"
 done
-PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-/usr/bin/chromium}" node_modules/.bin/tsx tests/local-restore-publication/check.ts
+PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-/usr/bin/chromium}" node_modules/.bin/tsx "tests/local-restore-publication/$check"
