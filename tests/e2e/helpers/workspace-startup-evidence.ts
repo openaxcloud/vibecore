@@ -1,9 +1,12 @@
+import { createHmac } from 'node:crypto';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { permitsFailureMarker, writeMarker } from '../../../scripts/private-runtime-recipe/failure-marker.js';
 import type { Page, Response } from '@playwright/test';
 
-import { workspaceManagerMessage } from '../../../services/workspace-manager/src/public-i18n';
+import { workspaceManagerMessage } from '../../../services/workspace-manager/src/public-i18n.js';
 
 const reasons = new Map<string, string>();
+
 for (const key of [
   'workspacePodFailed',
   'workspaceUnschedulable',
@@ -13,10 +16,13 @@ for (const key of [
   'workspaceStartFailed',
   'workspaceAdmissionUnconfirmed',
 ] as const) {
-  for (const locale of ['en', 'fr'] as const) reasons.set(workspaceManagerMessage(key, locale), key);
+  for (const locale of ['en', 'fr'] as const) {
+    reasons.set(workspaceManagerMessage(key, locale), key);
+  }
 }
 
 const states = new Set(['pending', 'booting', 'starting', 'running', 'failed', 'stopped', 'stopping', 'error']);
+
 function state(value: unknown) {
   const label = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return states.has(label) ? label : 'unknown';
@@ -32,16 +38,27 @@ export function observeWorkspaceStartup(
   const startedAt = new Date().toISOString();
   const unknown = { apiStatus: 0, workspace: 'unknown', manager: 'unknown' };
   const replies = new Map<string, { latest: typeof unknown; firstFailure?: { order: number; reason: string } }>();
+
   let sequence = 0;
   let active = true;
   let sampling = false;
+  let notified = false;
 
   async function remember(response: Response) {
     const url = new URL(response.url());
     const match = /^\/api\/runtime\/workspaces\/([^/]+)\/status$/.exec(url.pathname);
-    if (!match || (url.origin !== new URL(apiBaseUrl).origin && url.origin !== new URL(page.url()).origin)) return;
-    if (response.request().method() !== 'GET' || response.fromServiceWorker() || response.frame() !== page.mainFrame())
+
+    if (!match || (url.origin !== new URL(apiBaseUrl).origin && url.origin !== new URL(page.url()).origin)) {
       return;
+    }
+
+    if (
+      response.request().method() !== 'GET' ||
+      response.fromServiceWorker() ||
+      response.frame() !== page.mainFrame()
+    ) {
+      return;
+    }
 
     const id = decodeURIComponent(match[1]);
     const result = { ...unknown, apiStatus: response.status() };
@@ -50,28 +67,81 @@ export function observeWorkspaceStartup(
     entry.latest = result;
     replies.delete(id);
     replies.set(id, entry);
-    if (replies.size > 8) replies.delete(replies.keys().next().value!);
-    if (!response.ok()) return;
+
+    if (replies.size > 8) {
+      replies.delete(replies.keys().next().value!);
+    }
+
+    if (!response.ok()) {
+      return;
+    }
+
     const body = await response.json();
-    if (body?.id !== id) return;
+
+    if (body?.id !== id) {
+      return;
+    }
+
     result.workspace = state(body.status);
+
     const manager = body.metadata?.managerWorkspace;
-    if (manager?.id !== id) return;
+
+    if (manager?.id !== id) {
+      return;
+    }
+
     result.manager = state(manager.status);
+
     if (
       result.workspace === 'failed' &&
       result.manager === 'failed' &&
       (!entry.firstFailure || order < entry.firstFailure.order)
     ) {
       entry.firstFailure = { order, reason: reasons.get(manager.error) ?? 'unknown' };
+
+      const at = Date.now();
+      const salt = process.env.VC_FAILURE_SALT;
+      const dir = process.env.VC_FAILURE_DIR;
+
+      if (
+        !permitsFailureMarker(process.env) || !process.env.RUNNER_TEMP ||
+        !active ||
+        notified ||
+        !salt ||
+        !dir ||
+        !/^[a-f0-9]{64}$/.test(salt) ||
+        new URL(page.url()).hostname !== '127.0.0.1' ||
+        new URL(apiBaseUrl).hostname !== '127.0.0.1'
+      ) {
+        return;
+      }
+
+      const shown = await page
+        .locator('.bolt-project-statusbar-workspace:visible')
+        .evaluateAll((nodes) => (nodes.length === 1 ? nodes[0].getAttribute('data-workspace-id') : null));
+
+      if (!active || notified || shown !== id || entry.firstFailure.order !== order) {
+        return;
+      }
+
+      notified = true;
+
+      await writeMarker(process.env.RUNNER_TEMP,dir,retry,at,createHmac('sha256',salt).update(id).digest('hex'));
     }
   }
-  const onResponse = (response: Response) => void remember(response).catch(() => {});
+
+  const onResponse = (response: Response) => remember(response).catch(() => undefined);
+
   async function sample() {
-    if (sampling || !active) return;
+    if (sampling || !active) {
+      return;
+    }
+
     sampling = true;
+
     try {
       const badges = page.locator('.bolt-project-statusbar-workspace:visible');
+
       const badge = await badges.evaluateAll((nodes) =>
         nodes.length === 1
           ? {
@@ -80,7 +150,9 @@ export function observeWorkspaceStartup(
             }
           : null,
       );
+
       const entry = badge?.id ? replies.get(badge.id) : undefined;
+
       const observation = {
         startedAt,
         observedAt: new Date().toISOString(),
@@ -89,7 +161,11 @@ export function observeWorkspaceStartup(
         ...(entry?.latest ?? unknown),
         ...(entry?.firstFailure ? { firstFailureReason: entry.firstFailure.reason } : {}),
       };
-      if (!active) return;
+
+      if (!active) {
+        return;
+      }
+
       await mkdir(directory, { recursive: true });
       await writeFile(file + '.tmp', JSON.stringify(observation));
       await rename(file + '.tmp', file);
@@ -101,7 +177,9 @@ export function observeWorkspaceStartup(
   }
   page.on('response', onResponse);
   void sample();
+
   const timer = setInterval(() => void sample(), 1000);
+
   return () => {
     active = false;
     clearInterval(timer);
