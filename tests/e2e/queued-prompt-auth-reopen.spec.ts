@@ -672,3 +672,63 @@ for (const language of ['fr', 'en'] as const) {
     expect(requests).toHaveLength(2);
   });
 }
+
+test('images added during a reply belong only to the following draft', async ({ page, request, baseURL }) => {
+  test.setTimeout(120_000);
+
+  const { project } = await createQueuedProject(request, page, baseURL!);
+  const requests: import('@playwright/test').Route[] = [];
+  await page.route('**/api/models**', (route) => route.fulfill({ status: 503, body: 'Offline fixture' }));
+  await page.route('**/api/chat', (route) => {
+    requests.push(route);
+  });
+  await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => requests.length, { timeout: 60_000 }).toBe(1);
+
+  const finish = (i: number) =>
+    requests[i].fulfill({
+      headers: { 'content-type': 'text/plain', 'x-vercel-ai-data-stream': 'v1' },
+      body: `0:"Synthetic reply ${i}"\nd:{"finishReason":"stop"}\n`,
+    });
+  await finish(0);
+  await expect(page.getByText('Synthetic reply 0', { exact: true }).first()).toBeVisible();
+
+  const box = page.locator('.bolt-project-chatbox:visible').first();
+  const input = box.locator('textarea');
+
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const attach = async (name: string) => {
+    const chooser = page.waitForEvent('filechooser');
+    await box.getByRole('button', { name: 'Attach images' }).click();
+    await (await chooser).setFiles({ name, mimeType: 'image/png', buffer: image });
+    await expect(box.getByRole('img', { name, exact: true })).toBeVisible();
+  };
+  const attached = (i: number) =>
+    requests[i]
+      .request()
+      .postDataJSON()
+      .messages.filter((m: { role: string }) => m.role === 'user')
+      .at(-1)
+      .experimental_attachments.map((a: { name: string }) => a.name);
+  await attach('first.png');
+  await input.fill('First image');
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(2);
+  expect(attached(1)).toEqual(['first.png']);
+  await attach('next.png');
+  await input.fill('Next image');
+
+  await finish(1);
+  await expect(page.getByText('Synthetic reply 1', { exact: true }).first()).toBeVisible();
+  await expect(box.getByRole('img', { name: 'next.png', exact: true })).toBeVisible();
+  await expect(box.getByRole('img', { name: 'first.png', exact: true })).toHaveCount(0);
+  await expect(input).toHaveValue('Next image');
+  await input.press('Enter');
+  await expect.poll(() => requests.length).toBe(3);
+  expect(attached(2)).toEqual(['next.png']);
+  await finish(2);
+  await expect(box.getByRole('img', { name: 'next.png', exact: true })).toHaveCount(0);
+});

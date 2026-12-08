@@ -2514,6 +2514,12 @@ export const ChatImpl = memo(
         : undefined;
 
       const sentRevision = ++composerRevision.current;
+
+      // This send owns the captured files. The next draft starts with an empty attachment tray.
+      setUploadedFiles([]);
+      setImageDataList([]);
+      resetEnhancer();
+
       const modifiedFiles = workbenchStore.getModifiedFiles();
 
       chatStore.setKey('aborted', false);
@@ -2567,11 +2573,6 @@ export const ChatImpl = memo(
 
         textareaRef.current?.blur();
       }
-
-      setUploadedFiles([]);
-      setImageDataList([]);
-
-      resetEnhancer();
     };
 
     /**
