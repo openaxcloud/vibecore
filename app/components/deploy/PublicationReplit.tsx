@@ -555,32 +555,41 @@ export const PublicationReplit = memo(
             >
               {domaines.length > 0 ? (
                 <ul className="bolt-publication-domaines" data-testid="publication-domaines">
-                  {domaines.map((domaine) => (
-                    <li key={domaine}>
-                      <span>{domaine}</span>
-                      <button
-                        type="button"
-                        aria-label={copy['publication.copyDomain']}
-                        onClick={() => void copier(domaine)}
-                      >
-                        <span className={copie === domaine ? 'i-ph:check' : 'i-ph:copy'} aria-hidden />
-                      </button>
-                    </li>
-                  ))}
+                  {domaines.map((domaine) => {
+                    const publication = deployments.find((item) => item.url?.trim() === domaine);
+
+                    const access = publication?.metadata?.access;
+
+                    let label = copy['publication.sharingUnknown'];
+
+                    if (publication?.provider === 'static' && publication.status === 'READY') {
+                      if (access?.mode === 'password') {
+                        label = copy['publication.sharingPassword'];
+                      } else if (access?.mode === 'public') {
+                        label = copy['publication.sharingPublic'];
+                      }
+                    }
+
+                    return (
+                      <li key={domaine}>
+                        <div className="grid min-w-0 flex-1">
+                          <span>{domaine}</span>
+                          <small>{label}</small>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={copy['publication.copyDomain']}
+                          onClick={() => void copier(domaine)}
+                        >
+                          <span className={copie === domaine ? 'i-ph:check' : 'i-ph:copy'} aria-hidden />
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="bolt-publication-vide">{copy['publication.noDomain']}</p>
               )}
-            </Carte>
-
-            <Carte titre={copy['publication.sharing']}>
-              <div className="bolt-publication-partage">
-                <span className="i-ph:globe" aria-hidden />
-                <div>
-                  <strong>{copy['publication.sharingPublic']}</strong>
-                  <p>{copy['publication.sharingPublicDetail']}</p>
-                </div>
-              </div>
             </Carte>
 
             <Carte titre={copy['publication.infrastructure']}>
