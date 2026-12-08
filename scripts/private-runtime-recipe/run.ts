@@ -164,14 +164,7 @@ async function assertLocalCluster() {
 }
 
 // Only the browser phase on the already verified disposable cluster can open this sampler.
-async function browserWithFailureSampling() {
-  const browserArgs = ['scripts/qa/runtime-e2e-browser.sh'];
-  const browserOptions = { timeout: 2_400_000, stream: true };
-
-  if (!permitsFailureMarker(process.env)) {
-    return run('bash', browserArgs, browserOptions);
-  }
-
+async function startFailureSampling() {
   await assertLocalCluster();
 
   const salt = randomBytes(32).toString('hex');
@@ -202,16 +195,14 @@ async function browserWithFailureSampling() {
       });
   }, 200);
 
-  try {
-    return await run('bash', browserArgs, {
-      ...browserOptions,
-      failureEnv: { VC_FAILURE_DIR: dir, VC_FAILURE_SALT: salt },
-    });
-  } finally {
-    clearInterval(timer);
-    await pending;
-    await poll().catch(() => undefined);
-  }
+  return {
+    failureEnv: { VC_FAILURE_DIR: dir, VC_FAILURE_SALT: salt },
+    async stop() {
+      clearInterval(timer);
+      await pending;
+      await poll().catch(() => undefined);
+    },
+  };
 }
 
 async function cleanup() {
@@ -503,7 +494,16 @@ async function main() {
 
     if (browser) {
       stage = 'chromium-project-creation-and-execution';
-      await browserWithFailureSampling();
+      const sampler = permitsFailureMarker(process.env) ? await startFailureSampling() : undefined;
+      try {
+        await run('bash', ['scripts/qa/runtime-e2e-browser.sh'], {
+          timeout: 2_400_000,
+          stream: true,
+          failureEnv: sampler?.failureEnv,
+        });
+      } finally {
+        await sampler?.stop();
+      }
     }
 
     writeFileSync(join(evidence, 'checks.txt'), result);
