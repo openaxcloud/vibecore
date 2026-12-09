@@ -5,9 +5,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, test, type Page, type Browser } from '@playwright/test';
 import JSZip from 'jszip';
-import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks.js';
+import { assertRecipeClusterName } from '../../scripts/private-runtime-recipe/checks.js';
 import { checkLocalPublication } from './anonymous';
 import { checkCalculation, observeSavedBytes, emittedOrigin, waitForWorkspaceCalculation } from './probe';
+import { verifyLocalTarget } from './preview-republish-preflight';
 import { verifyReopenedRule } from './reopen-saved-rule';
 
 const web = 'http://127.0.0.1:5173',
@@ -49,13 +50,7 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
         })
       ).stdout,
     );
-  assertRecipeKubeconfig(
-    JSON.parse(
-      (await exec('kubectl', ['--kubeconfig', config, 'config', 'view', '--raw', '-o', 'json'], { timeout: 10000 }))
-        .stdout,
-    ),
-    ns,
-  );
+  verifyLocalTarget(process.env);
   if (mode === 'preview-republish') {
     // The dedicated local API must be reachable before creating a fixture.
     const namespace = await kube('get', 'namespace', ns);
