@@ -32,7 +32,9 @@ fi
 # Each short proof gets its own result before the longer independent suite starts.
 if (( orbit_status || readme_status )); then exit 1; fi
 echo 'Starting remaining Chromium @runtime tests'
-RUNTIME_PROGRESS_FD3=1 node node_modules/@playwright/test/cli.js test tests/e2e --project=chromium --grep @runtime --grep-invert "$spec" --reporter=list,./scripts/qa/runtime-suite-progress.ts 3>&1 > /tmp/vibecore-browser-suite.log 2>&1
+# pnpm supplies the project PATH but closes extra descriptors. Open fd 3 in its child.
+pnpm exec sh -c 'RUNTIME_PROGRESS_FD3=1 exec playwright "$@" 3>&1 > /tmp/vibecore-browser-suite.log 2>&1' sh \
+  test tests/e2e --project=chromium --grep @runtime --grep-invert "$spec" --reporter=list,./scripts/qa/runtime-suite-progress.ts
 echo 'Starting IDE panel audit'
 pnpm run ide:panel-audit > /tmp/vibecore-panel.log 2>&1
 echo 'Starting IDE panel audit validation'

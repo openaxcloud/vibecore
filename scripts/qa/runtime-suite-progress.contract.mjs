@@ -16,6 +16,7 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
   let closed;
   let boundaries = '';
   try {
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'runtime-receipt-fixture', private: true }));
     symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
     mkdirSync(path.join(dir, 'tests/e2e'), { recursive: true });
     writeFileSync(
@@ -35,9 +36,13 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
     `,
     );
     child = spawn(
-      process.execPath,
+      'pnpm',
       [
-        path.join(root, 'node_modules/@playwright/test/cli.js'),
+        'exec',
+        'sh',
+        '-c',
+        'RUNTIME_PROGRESS_FD3=1 exec playwright "$@" 3>&1 > suite.log 2>&1',
+        'sh',
         'test',
         '--workers=1',
         '--retries=1',
@@ -46,11 +51,10 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
       {
         cwd: dir,
         detached: true,
-        env: { ...process.env, RUNTIME_PROGRESS_FD3: '1' },
-        stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+        stdio: ['ignore', 'pipe', 'ignore'],
       },
     );
-    child.stdio[3].on('data', (chunk) => {
+    child.stdout.on('data', (chunk) => {
       boundaries += chunk;
     });
     closed = new Promise((resolve) => child.once('close', resolve));
