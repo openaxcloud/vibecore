@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Page, type Browser } from '@playwright/test';
 import JSZip from 'jszip';
 import { assertRecipeClusterName } from '../../scripts/private-runtime-recipe/checks.js';
+import { verifiedDeploymentWorkspace } from './deployment-workspace';
 import { checkLocalPublication } from './anonymous';
 import { checkCalculation, observeSavedBytes, emittedOrigin, waitForWorkspaceCalculation } from './probe';
 import { verifyLocalTarget } from '../../scripts/private-runtime-recipe/preview-republish-preflight';
@@ -145,12 +146,13 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
   await verifyService('workspace-' + workspace);
   let firstDeployment: string | undefined;
   if (mode === 'preview-republish') {
-    firstDeployment = await test.step('Publish A and read A without an account on loopback', () =>
-      publishAndVerify(page, project, projectApi, headers, a, verifyService));
+    const first = await test.step('Publish A and read A without an account on loopback', () =>
+      publishAndVerify(page, project, projectApi, headers, a, verifyService, { workspace }));
+    firstDeployment = first.id;
     expect(firstDeployment).toBeTruthy();
     await test.info().attach('local-first-publication', {
       contentType: 'application/json',
-      body: JSON.stringify({ project, deployment: firstDeployment, version: a.version, anonymousResponses: 2 }),
+      body: JSON.stringify({ project, deployment: firstDeployment, workspaceId: first.workspaceId, version: a.version, anonymousResponses: 2 }),
     });
   }
   await page.goto(ide + 'files');
@@ -220,9 +222,10 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
           contentType: 'application/json',
           body: JSON.stringify({ project, version: b.version, savedSha256, exactSavedBytes: true }),
         });
-        const deployment =
+        const release =
           await test.step('Republish from the reopened editor and verify B anonymously on loopback', () =>
-            publishAndVerify(reopened, project, projectApi, headers, b, verifyService, firstDeployment));
+            publishAndVerify(reopened, project, projectApi, headers, b, verifyService, firstDeployment ? { workspace, previousDeployment: firstDeployment } : undefined));
+        const deployment = release.id;
         if (firstDeployment) expect(deployment).not.toBe(firstDeployment);
         await test.info().attach('local-republication', {
           contentType: 'application/json',
@@ -232,6 +235,7 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
             savedSha256,
             deployment,
             previousDeployment: firstDeployment,
+            workspaceId: release.workspaceId,
             network: 'local',
             anonymousResponses: 2,
           }),
@@ -330,8 +334,9 @@ async function publishAndVerify(
   headers: { authorization: string },
   b: { version: string; factor: number },
   verifyService: (name: string) => Promise<void>,
-  previousDeployment?: string,
+  target?: { workspace: string; previousDeployment?: string },
 ) {
+  const previousDeployment = target?.previousDeployment;
   await page.locator('.bolt-project-publish-button').click();
   const submit = async () => {
     await page.getByTestId('publication-republier').click();
@@ -341,7 +346,7 @@ async function publishAndVerify(
     await form.locator('input[name=deployModeOverride][value=server]').check();
     await form.getByRole('button', { name: /^(Publish|Publier)$/ }).click();
   };
-  type Deployment = { id: string; projectId: string; provider: string; status: string; url: string };
+  type Deployment = { id: string; workspaceId?: string | null; projectId: string; provider: string; status: string; url: string };
   const listDeployments = async (): Promise<Deployment[]> => {
     const res = await page.request.get(projectApi + '/deployments', { headers });
     expect(res.ok()).toBe(true);
@@ -366,6 +371,7 @@ async function publishAndVerify(
   }
   expect(submitted.ok()).toBe(true);
   expect((await submitted.json()).ok).toBe(true);
+  let reportedWorkspace: string | null | undefined;
   let id = '',
     origin = '',
     status = '';
@@ -383,6 +389,7 @@ async function publishAndVerify(
         status = row.status;
         if (['FAILED', 'CANCELED'].includes(status)) return true;
         if (status !== 'READY') return false;
+        reportedWorkspace = row.workspaceId;
         origin = emittedOrigin(row.url, id);
         return true;
       },
@@ -390,7 +397,8 @@ async function publishAndVerify(
     )
     .toBe(true);
   expect(status).toBe('READY');
+  const workspaceId = target ? verifiedDeploymentWorkspace(reportedWorkspace, target.workspace) : undefined;
   await verifyService('app-' + id);
   await checkLocalPublication(origin, b.version, b.factor);
-  return id;
+  return { id, workspaceId };
 }

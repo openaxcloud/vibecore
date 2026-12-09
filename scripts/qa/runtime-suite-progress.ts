@@ -66,11 +66,28 @@ export default class RuntimeSuiteProgress implements Reporter {
     renameSync(receipt + '.tmp', receipt);
   }
 
+  private boundary(test: TestCase, result: TestResult, state: 'started' | TestResult['status']) {
+    if (process.env.RUNTIME_PROGRESS_FD3 !== '1') return;
+    const event = {
+      at: Date.now(),
+      source: location(test),
+      retry: result.retry,
+      state,
+      durationMs: state === 'started' ? null : result.duration,
+    };
+    try {
+      writeFileSync(3, JSON.stringify({ remainingChromium: event }) + '\n');
+    } catch {
+      // Losing the diagnostic stream cannot change the test result.
+    }
+  }
+
   onBegin() {
     this.record('collect-complete');
   }
 
   onTestBegin(test: TestCase, result: TestResult) {
+    this.boundary(test, result, 'started');
     if (isPreviewMenu(test)) this.lastStep = null;
     this.record('started', test, result.retry);
   }
@@ -101,6 +118,7 @@ export default class RuntimeSuiteProgress implements Reporter {
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
+    this.boundary(test, result, result.status);
     if (
       isPreviewMenu(test) &&
       (result.status === 'failed' || result.status === 'timedOut' || result.status === 'interrupted')

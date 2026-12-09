@@ -14,7 +14,9 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
   const dir = mkdtempSync(path.join(tmpdir(), 'runtime-receipt-'));
   let child;
   let closed;
+  let boundaries = '';
   try {
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'runtime-receipt-fixture', private: true }));
     symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
     mkdirSync(path.join(dir, 'tests/e2e'), { recursive: true });
     writeFileSync(
@@ -22,6 +24,8 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
       `
       import { test } from '@playwright/test';
       test('preview window options stay readable and interactive in light theme', async ({}, info) => {
+        console.log('PRIVATE product stdout');
+        console.error('PRIVATE product stderr');
         await test.step('Register synthetic user', async () => {
           if (!info.retry) throw new Error('PRIVATE fixture content');
         });
@@ -32,16 +36,27 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
     `,
     );
     child = spawn(
-      process.execPath,
+      'pnpm',
       [
-        path.join(root, 'node_modules/@playwright/test/cli.js'),
+        'exec',
+        'sh',
+        '-c',
+        'RUNTIME_PROGRESS_FD3=1 exec playwright "$@" 3>&1 > suite.log 2>&1',
+        'sh',
         'test',
         '--workers=1',
         '--retries=1',
         '--reporter=' + reporter,
       ],
-      { cwd: dir, detached: true, stdio: 'ignore' },
+      {
+        cwd: dir,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
     );
+    child.stdout.on('data', (chunk) => {
+      boundaries += chunk;
+    });
     closed = new Promise((resolve) => child.once('close', resolve));
     const file = path.join(dir, 'runtime-diagnostics/remaining-chromium.json');
     const deadline = Date.now() + 20000;
@@ -69,6 +84,31 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
     });
     assert.ok(!JSON.stringify(receipt).includes('PRIVATE'));
     assert.equal(receipt.state, 'started');
+    const events = boundaries
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).remainingChromium);
+    assert.deepEqual(
+      events.map((e) => [e.retry, e.state]),
+      [
+        [0, 'started'],
+        [0, 'failed'],
+        [1, 'started'],
+      ],
+    );
+    assert.ok(events.every((e) => e.source.file === 'tests/e2e/preview-runtime.spec.ts' && Number.isInteger(e.at)));
+    assert.deepEqual(
+      events.map((e) => Object.keys(e).sort()),
+      events.map(() => ['at', 'durationMs', 'retry', 'source', 'state']),
+    );
+    assert.deepEqual(
+      events.map((e) => Object.keys(e.source).sort()),
+      events.map(() => ['file', 'line']),
+    );
+    assert.equal(events[0].durationMs, null);
+    assert.ok(Number.isFinite(events[1].durationMs) && events[1].durationMs >= 0);
+    assert.equal(events[2].durationMs, null);
+    assert.ok(!boundaries.includes('PRIVATE'));
   } finally {
     if (child && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, 'SIGKILL');
     if (closed) await closed;
