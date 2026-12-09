@@ -1820,6 +1820,7 @@ export interface ApiStore {
     metadata?: Record<string, unknown>;
   }): Promise<ProjectActivityRecord>;
   listProjectActivity(projectId: string, options?: ProjectActivityListOptions): Promise<ProjectActivityRecord[]>;
+  getFirstProjectIdea(projectId: string): Promise<unknown>;
   getProjectIdeState(projectId: string): Promise<ProjectIdeStateRecord | undefined>;
   upsertProjectIdeState(input: {
     projectId: string;

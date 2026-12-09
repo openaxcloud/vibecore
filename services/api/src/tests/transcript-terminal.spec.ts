@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApiApp, type ApiAppOptions } from '../app.js';
 import type { EmailProvider } from '../email.js';
@@ -60,6 +61,52 @@ describe('persisted terminal receipts', () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
+  it('restores only the form-bound user row after the queued prompt has been cleared', async () => {
+    const store = new TestApiStore();
+    const app = await buildTestApiApp({ store });
+
+    try {
+      const { token, organizationId } = await registerUser(app, 'first-idea@local.test');
+      const { projectId, conversationId } = await createConversation(app, token, organizationId);
+      const url = `/projects/${projectId}/ai/conversations/${conversationId}`;
+      const headers = { authorization: `Bearer ${token}` };
+      const prefix = '[Language: English]\n\n<vibecore_project_brief>Generated</vibecore_project_brief>\n\n';
+      const content = prefix + '[Language: English]\n\n<vibecore_project_brief>Literal</vibecore_project_brief>';
+      const messages = ['created', 'typed'].map((clientId) => ({ clientId, role: 'user', content }));
+      const write = await app.inject({ method: 'PUT', url: url + '/transcript', headers, payload: { messages } });
+      expect(write.statusCode).toBe(200);
+      const read = async () => (await app.inject({ method: 'GET', url: url + '/messages', headers })).json().messages;
+      const ids = write.json().messages.map((m: { id: string }) => m.id);
+      const previous = await read();
+      expect(previous.every((m: { firstIdeaProvenance?: unknown }) => m.firstIdeaProvenance === undefined)).toBe(true);
+      const firstProjectIdea = {
+        messageId: 'created',
+        offset: prefix.length,
+        contentSha256: createHash('sha256').update(`${prefix.length}:${content}`).digest('hex'),
+      };
+      const bind = async (binding: typeof firstProjectIdea) =>
+        app.inject({
+          method: 'PUT',
+          url: `/projects/${projectId}/ide-state`,
+          headers,
+          payload: { state: { chat: { firstProjectIdea: binding, pendingPrompt: null, consumedPrompt: null } } },
+        });
+      expect((await bind(firstProjectIdea)).statusCode).toBe(200);
+      const restored = await read();
+      expect(restored.find((m: { id: string }) => m.id === ids[0])).toMatchObject({
+        firstIdeaProvenance: { ...firstProjectIdea, messageId: ids[0] },
+        content,
+      });
+      expect(restored.find((m: { id: string }) => m.id === ids[1])).not.toHaveProperty('firstIdeaProvenance');
+      vi.spyOn(store, 'getFirstProjectIdea').mockRejectedValueOnce(new Error('synthetic read failure'));
+      expect(await read()).toEqual(previous);
+      expect((await bind({ ...firstProjectIdea, contentSha256: '0'.repeat(64) })).statusCode).toBe(200);
+      expect(await read()).toEqual(previous);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('round trips only validated content-bound receipts, preserves equal bytes and rejects stale snapshots', async () => {
     const store = new TestApiStore();
     const app = await buildTestApiApp({ store });

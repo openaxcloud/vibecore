@@ -16,6 +16,7 @@ import {
   statistiquesDuTour,
   type PointDeRestauration,
 } from './fin-de-tour';
+import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { getChatResidualsCopy } from '~/lib/i18n/catalogs/chat-residuals';
 import { forkChat } from '~/lib/persistence/db';
 import { db, chatId } from '~/lib/persistence/useChatHistory';
@@ -26,7 +27,9 @@ interface MessagesProps {
   id?: string;
   className?: string;
   isStreaming?: boolean;
-  messages?: Array<Message & { contentIsParsed?: boolean; originalSource?: string }>;
+  messages?: Array<
+    Message & { contentIsParsed?: boolean; originalSource?: string; firstIdeaProvenance?: FirstIdeaProvenance }
+  >;
   append?: (message: Message) => void;
   chatMode?: 'discuss' | 'build';
   setChatMode?: (mode: 'discuss' | 'build') => void;
@@ -169,6 +172,7 @@ export const Messages = forwardRef<HTMLDivElement, MessagesProps>(
                   <div className="grid grid-col-1 w-full">
                     {isUserMessage ? (
                       <UserMessage
+                        firstIdeaProvenance={message.firstIdeaProvenance}
                         content={content}
                         parts={parts}
                         messageId={messageId}
