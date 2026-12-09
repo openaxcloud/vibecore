@@ -79,12 +79,6 @@ describe('exact account inactivity and languages marketing catalogs', () => {
   it('formats locale-aware counts and preserves interpolation values', () => {
     expect(formatMarketingExactAccountLanguagesInteger(12_345, 'fr')).toMatch(/^12[\s\u202f]345$/u);
     expect(
-      interpolateMarketingExactAccountLanguagesCopy(
-        marketingExactAccountLanguagesFr.exactLanguages.languages.actionAria,
-        { language: 'TypeScript' },
-      ),
-    ).toBe('Commencer à créer avec TypeScript');
-    expect(
       interpolateMarketingExactAccountLanguagesCopy(marketingExactAccountLanguagesFr.exactLanguages.hero.badge, {
         count: '12',
       }),
@@ -118,8 +112,6 @@ describe('exact account inactivity and languages marketing catalogs', () => {
     expect(markup).toContain('Frameworks et environnements d’exécution');
     expect(markup).toContain('Un espace de travail, toutes vos technologies');
     expect(markup).toContain('Choisissez un langage et commencez à créer');
-    expect(markup).toContain('aria-label="Commencer à créer avec Python"');
-    expect(markup).toContain('aria-label="Commencer à créer avec C++"');
     expect(markup).not.toContain('Programming languages on E-Code');
     expect(markup).not.toContain('Language catalog');
     expect(markup).not.toContain('One workspace, every stack');
@@ -141,6 +133,37 @@ describe('exact account inactivity and languages marketing catalogs', () => {
 
     for (const name of ['javascript', 'python', 'go']) {
       expect(page.querySelector(`a[data-testid="link-start-${name}"]`)?.getAttribute('href')).toBe('/');
+    }
+  });
+
+  it.each([
+    ['en', 'Open project creation home', 'no template or language selected'],
+    ['fr', 'Ouvrir l’accueil de création', 'sans présélection de modèle ni de langage'],
+  ] as const)('names every active language link after its destination (%s)', (language, label, explanation) => {
+    const fixture = document.createElement('div');
+    fixture.innerHTML = renderPage(<Languages />, language);
+    document.body.append(fixture);
+
+    try {
+      const links = Array.from(fixture.querySelectorAll<HTMLAnchorElement>('a[data-testid^="link-start-"]'));
+      const names = ['python', 'javascript', 'typescript', 'go', 'java', 'c#', 'ruby', 'php', 'swift', 'kotlin', 'c++'];
+
+      expect(links.map((link) => link.dataset.testid)).toEqual(names.map((name) => 'link-start-' + name));
+      for (const link of links) {
+        expect(link.getAttribute('href')).toBe('/');
+        expect(link.textContent).toBe(label);
+        expect(link.hasAttribute('aria-label')).toBe(false);
+        expect(link.tabIndex).toBe(0);
+        link.focus();
+        expect(document.activeElement).toBe(link);
+      }
+      for (const name of ['python', 'go']) {
+        expect(fixture.querySelector(`[data-testid="link-start-${name}"]`)?.parentElement?.textContent).toContain(
+          explanation,
+        );
+      }
+    } finally {
+      fixture.remove();
     }
   });
 
@@ -166,8 +189,7 @@ describe('exact account inactivity and languages marketing catalogs', () => {
           !pair.path.endsWith('.kind') &&
           !pair.path.endsWith('.name') &&
           !pair.path.endsWith('.address') &&
-          pair.path !== 'hero.badge' &&
-          pair.path !== 'languages.actionAria',
+          pair.path !== 'hero.badge',
       );
 
       for (const pair of visiblePairs) {
