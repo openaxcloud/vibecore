@@ -26,10 +26,14 @@ test('reopen saved rule in a fresh authenticated editor', async ({ page, browser
 });
 
 test('reopen and republish the same saved server project', async ({ page, browser }) => {
-  await runRecipe(page, browser, true);
+  await runRecipe(page, browser, 'republish');
 });
 
-async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen = false) {
+test('preview saved B then reopen and publish that same project locally', async ({ page, browser }) => {
+  await runRecipe(page, browser, 'preview-republish');
+});
+
+async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish' | 'preview-republish') {
   test.setTimeout(300_000);
   const ns = process.env.PRIVATE_RUNTIME_RECIPE_ID ?? '';
   assertRecipeClusterName(ns);
@@ -52,6 +56,13 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen
     ),
     ns,
   );
+  if (mode === 'preview-republish') {
+    // The dedicated local API must be reachable before creating a fixture.
+    const namespace = await kube('get', 'namespace', ns);
+    expect(namespace.metadata.name).toBe(ns);
+    expect(namespace.status.phase).toBe('Active');
+  }
+
   async function verifyService(name: string) {
     const service = await kube('get', 'service', name);
     const selector = Object.entries(service.spec.selector ?? {})
@@ -137,6 +148,16 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen
   const preview = await waitForWorkspaceCalculation(inspector, frame, a.version, a.factor);
   const workspace = preview.hostname.replace(/-\d+\.localhost$/, '');
   await verifyService('workspace-' + workspace);
+  let firstDeployment: string | undefined;
+  if (mode === 'preview-republish') {
+    firstDeployment = await test.step('Publish A and read A without an account on loopback', () =>
+      publishAndVerify(page, project, projectApi, headers, a, verifyService));
+    expect(firstDeployment).toBeTruthy();
+    await test.info().attach('local-first-publication', {
+      contentType: 'application/json',
+      body: JSON.stringify({ project, deployment: firstDeployment, version: a.version, anonymousResponses: 2 }),
+    });
+  }
   await page.goto(ide + 'files');
   await page
     .locator('.bolt-file-tree-name:visible')
@@ -181,7 +202,22 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen
   expect(ack.status()).toBe(204);
   expect(await ack.headerValue('x-vc-file-persistence')).toBe('manifest');
   if (reopenBrowser) {
-    if (publishAfterReopen) {
+    if (mode) {
+      if (mode === 'preview-republish') {
+        await test.step('Match the workspace and saved manifest to the original preview', async () => {
+          const service = await kube('get', 'service', 'workspace-' + workspace);
+          expect(service.spec.selector['vibecore.ai/project-id']).toBe(project);
+          expect(service.spec.selector['vibecore.ai/workspace-id']).toBe(workspace);
+          const response = await page.request.get(projectApi + '/ide-state', { headers, maxRedirects: 0 });
+          expect(response.status()).toBe(200);
+          const entries = (await response.json()).ideState.state.files.entries.filter(
+            (entry: { path: string }) => entry.path === 'rule.json',
+          );
+          expect(entries).toHaveLength(1);
+          expect(Buffer.from(entries[0].content, entries[0].encoding ?? 'utf8')).toEqual(Buffer.from(savedBytes));
+          await checkCalculation(inspector, preview.origin, b.version, b.factor);
+        });
+      }
       await page.context().close();
       const savedSha256 = createHash('sha256').update(savedBytes).digest('hex');
       await verifyReopenedRule(reopenBrowser, project, account, savedBytes, async (reopened) => {
@@ -191,7 +227,8 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen
         });
         const deployment =
           await test.step('Republish from the reopened editor and verify B anonymously on loopback', () =>
-            publishAndVerify(reopened, project, projectApi, headers, b, verifyService));
+            publishAndVerify(reopened, project, projectApi, headers, b, verifyService, firstDeployment));
+        if (firstDeployment) expect(deployment).not.toBe(firstDeployment);
         await test.info().attach('local-republication', {
           contentType: 'application/json',
           body: JSON.stringify({
@@ -199,6 +236,7 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen
             version: b.version,
             savedSha256,
             deployment,
+            previousDeployment: firstDeployment,
             network: 'local',
             anonymousResponses: 2,
           }),
@@ -297,12 +335,17 @@ async function publishAndVerify(
   headers: { authorization: string },
   b: { version: string; factor: number },
   verifyService: (name: string) => Promise<void>,
+  previousDeployment?: string,
 ) {
   await page.locator('.bolt-project-publish-button').click();
-  await page.getByTestId('publication-republier').click();
-  const form = page.locator('form').filter({ has: page.locator('input[name=provider]') });
-  await form.locator('details > summary').first().click();
-  await form.locator('input[name=deployModeOverride][value=server]').check();
+  const submit = async () => {
+    await page.getByTestId('publication-republier').click();
+    if (previousDeployment) return; // Overview submits redeploy directly when a release exists.
+    const form = page.locator('form').filter({ has: page.locator('input[name=provider]') });
+    await form.locator('details > summary').first().click();
+    await form.locator('input[name=deployModeOverride][value=server]').check();
+    await form.getByRole('button', { name: /^(Publish|Publier)$/ }).click();
+  };
   type Deployment = { id: string; projectId: string; provider: string; status: string; url: string };
   const listDeployments = async (): Promise<Deployment[]> => {
     const res = await page.request.get(projectApi + '/deployments', { headers });
@@ -310,12 +353,22 @@ async function publishAndVerify(
     return (await res.json()).deployments;
   };
   const existingIds = new Set((await listDeployments()).map((row) => row.id));
+  if (previousDeployment) expect([...existingIds]).toEqual([previousDeployment]);
   const [submitted] = await Promise.all([
     page.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url() === web + '/api/projects/' + project + '/ide-panel/deployments',
     ),
-    form.getByRole('button', { name: /^(Publish|Publier)$/ }).click(),
+    submit(),
   ]);
+  if (previousDeployment) {
+    const request = submitted.request();
+    const body = new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { 'content-type': request.headers()['content-type'] },
+    });
+    const form = await body.formData();
+    expect(form.get('intent')).toBe('redeploy');
+    expect(form.get('deploymentId')).toBe(previousDeployment);
+  }
   expect(submitted.ok()).toBe(true);
   expect((await submitted.json()).ok).toBe(true);
   let id = '',
