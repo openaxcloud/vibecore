@@ -43,7 +43,6 @@ interface MarketingExactAccountLanguagesCopy {
     languages: {
       title: string;
       action: string;
-      actionAria: string;
       items: readonly { id: ProgrammingLanguageId; name: string; note: string }[];
     };
     frameworks: {
@@ -148,13 +147,20 @@ export const marketingExactAccountLanguagesEn = {
     },
     languages: {
       title: 'Language catalog',
-      action: 'Start building',
-      actionAria: 'Start building with {language}',
+      action: 'Open project creation home',
       items: [
-        { id: 'python', name: 'Python', note: 'Python 3.12 is included in the managed runtime catalog.' },
+        {
+          id: 'python',
+          name: 'Python',
+          note: 'Python 3.12 is included in the managed runtime catalog. The link opens the project creation home page with no template or language selected.',
+        },
         { id: 'javascript', name: 'JavaScript', note: 'Node.js 22 is included in the managed runtime catalog.' },
         { id: 'typescript', name: 'TypeScript', note: 'Type-safe apps with first-class tooling built in.' },
-        { id: 'go', name: 'Go', note: 'Go is included in the managed runtime catalog.' },
+        {
+          id: 'go',
+          name: 'Go',
+          note: 'Go is included in the managed runtime catalog. The link opens the project creation home page with no template or language selected.',
+        },
         { id: 'rust', name: 'Rust', note: 'The managed Rust runtime is unavailable.' },
         { id: 'java', name: 'Java', note: 'Enterprise apps and APIs on a managed JVM.' },
         { id: 'csharp', name: 'C#', note: 'Build .NET services and tools in the cloud.' },
@@ -299,13 +305,12 @@ export const marketingExactAccountLanguagesFr = {
     },
     languages: {
       title: 'Catalogue des langages',
-      action: 'Commencer à créer',
-      actionAria: 'Commencer à créer avec {language}',
+      action: 'Ouvrir l’accueil de création',
       items: [
         {
           id: 'python',
           name: 'Python',
-          note: 'Python 3.12 figure au catalogue des environnements gérés.',
+          note: 'Python 3.12 figure au catalogue des environnements gérés. Le lien ouvre l’accueil de création sans présélection de modèle ni de langage.',
         },
         {
           id: 'javascript',
@@ -317,7 +322,11 @@ export const marketingExactAccountLanguagesFr = {
           name: 'TypeScript',
           note: 'Applications typées avec des outils de premier ordre déjà intégrés.',
         },
-        { id: 'go', name: 'Go', note: 'Go figure au catalogue des environnements gérés.' },
+        {
+          id: 'go',
+          name: 'Go',
+          note: 'Go figure au catalogue des environnements gérés. Le lien ouvre l’accueil de création sans présélection de modèle ni de langage.',
+        },
         { id: 'rust', name: 'Rust', note: 'L’environnement d’exécution Rust géré est indisponible.' },
         { id: 'java', name: 'Java', note: 'Applications d’entreprise et API sur une JVM administrée.' },
         { id: 'csharp', name: 'C#', note: 'Créez des services et des outils .NET dans le cloud.' },
