@@ -1335,6 +1335,23 @@ jobs:
               --argjson sbomExit "${sbom_exit}" \
               '{service: $service, ref: $ref, scannerExit: $scannerExit, reportValid: $reportValid, sbomExit: $sbomExit}' \
               > "sbom/${service}.scan-status.json"
+            # Presentation only: all gate decisions above are final for this image.
+            case "${service}" in
+              web|admin|api|worker|aiGateway|workspaceManager|previewProxy|screenshotter|workspaceAgent)
+                scan=no-valid-report
+                if [ "${report_valid}" = true ]; then
+                  scan="$(jq -er --argjson code "${critical_exit}" '
+                    [.Results[] | .Vulnerabilities[]?] |
+                    if length == 0 then (if $code == 0 then "clear" else "scan-error" end)
+                    elif $code == 1 and all(.Severity == "CRITICAL" and (.VulnerabilityID | type == "string" and length > 0))
+                    then "blocking-finding" else "inconsistent" end
+                  ' "sbom/${service}.critical.json" 2>/dev/null)" || scan=unknown
+                fi
+                sbom=ok
+                if [ "${sbom_exit}" -ne 0 ]; then sbom=error; fi
+                printf '::notice::%s scan=%s sbom=%s\n' "${service}" "${scan}" "${sbom}" || true
+                ;;
+            esac
             echo "::endgroup::"
           done < <(jq -r '.[] | "\(.service) \(.image) \(.digest)"' /tmp/services.json)
 
