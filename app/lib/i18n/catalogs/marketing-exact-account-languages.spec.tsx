@@ -149,6 +149,7 @@ describe('exact account inactivity and languages marketing catalogs', () => {
       const names = ['python', 'javascript', 'typescript', 'go', 'java', 'c#', 'ruby', 'php', 'swift', 'kotlin', 'c++'];
 
       expect(links.map((link) => link.dataset.testid)).toEqual(names.map((name) => 'link-start-' + name));
+
       for (const link of links) {
         expect(link.getAttribute('href')).toBe('/');
         expect(link.textContent).toBe(label);
@@ -157,6 +158,7 @@ describe('exact account inactivity and languages marketing catalogs', () => {
         link.focus();
         expect(document.activeElement).toBe(link);
       }
+
       for (const name of ['python', 'go']) {
         expect(fixture.querySelector(`[data-testid="link-start-${name}"]`)?.parentElement?.textContent).toContain(
           explanation,
