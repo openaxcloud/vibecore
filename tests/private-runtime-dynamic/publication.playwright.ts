@@ -8,7 +8,7 @@ import JSZip from 'jszip';
 import { assertRecipeClusterName } from '../../scripts/private-runtime-recipe/checks.js';
 import { checkLocalPublication } from './anonymous';
 import { checkCalculation, observeSavedBytes, emittedOrigin, waitForWorkspaceCalculation } from './probe';
-import { verifyLocalTarget } from './preview-republish-preflight';
+import { verifyLocalTarget } from '../../scripts/private-runtime-recipe/preview-republish-preflight';
 import { verifyReopenedRule } from './reopen-saved-rule';
 
 const web = 'http://127.0.0.1:5173',
