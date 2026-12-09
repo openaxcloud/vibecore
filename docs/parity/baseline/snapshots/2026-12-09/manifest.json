@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 2,
+  "collectedAt": "2026-12-09T05:27:19.250Z",
+  "cadence": "daily",
+  "cadenceNote": "Replit changelog publishes on ARBITRARY weekdays (llms.txt index includes Sunday 2025-11-16 and Wednesday 2025-11-26). Friday-keyed automation is forbidden.",
+  "families": [
+    "docs",
+    "launch-channel",
+    "product-route"
+  ],
+  "watchTerms": [
+    "Community Profiles",
+    "Community Profile",
+    "Claim your profile",
+    "Buildathons",
+    "Submit your App"
+  ],
+  "watchHits": {
+    "Submit your App": [
+      "llms-full-txt"
+    ]
+  },
+  "sources": {
+    "llms-txt": {
+      "url": "https://docs.replit.com/llms.txt",
+      "family": "docs",
+      "sourceType": "docs",
+      "status": "OK",
+      "rendered": false,
+      "httpStatus": 200,
+      "file": "llms.txt",
+      "sha256": "1c4e832dff7aae18c208ceaed99bbc15187e2ac1bf9fca0817a4a7606cf0fa8a",
+      "bytes": 67460,
+      "eventDate": "UNKNOWN",
+      "detectionDate": "2026-12-09T05:27:19.250Z",
+      "linkCount": 262,
+      "watchTerms": []
+    },
+    "llms-full-txt": {
+      "url": "https://docs.replit.com/llms-full.txt",
+      "family": "docs",
+      "sourceType": "docs",
+      "status": "OK",
+      "rendered": false,
+      "httpStatus": 200,
+      "file": "llms-full.txt",
+      "sha256": "e3f0e89bf5c0b6b72798622456f57350ceda2e4a4ceabb865eaf0b6c713f4c68",
+      "bytes": 2453419,
+      "eventDate": "UNKNOWN",
+      "detectionDate": "2026-12-09T05:27:19.250Z",
+      "linkCount": 0,
+      "watchTerms": [
+        "Submit your App"
+      ]
+    },
+    "sitemap-xml": {
+      "url": "https://docs.replit.com/sitemap.xml",
+      "family": "docs",
+      "sourceType": "docs",
+      "status": "OK",
+      "rendered": false,
+      "httpStatus": 200,
+      "file": "sitemap.xml",
+      "sha256": "c4738fa9d94a435e1417d126023f5bf9d9d6218f68b1f42fb0c24a81fd97a6da",
+      "bytes": 2056595,
+      "eventDate": "UNKNOWN",
+      "detectionDate": "2026-12-09T05:27:19.250Z",
+      "linkCount": 2743,
+      "watchTerms": []
+    },
+    "changelog-index": {
+      "url": "https://docs.replit.com/updates",
+      "family": "launch-channel",
+      "sourceType": "launch-channel",
+      "status": "OK",
+      "rendered": false,
+      "httpStatus": 200,
+      "file": "changelog-index.html",
+      "sha256": "f09dbf13bcc5b2c68763404cf1285d231fb29828b4f8efdd937437d610fbe224",
+      "bytes": 204298,
+      "eventDate": "UNKNOWN",
+      "detectionDate": "2026-12-09T05:27:19.250Z",
+      "linkCount": 13,
+      "watchTerms": []
+    },
+    "product-blog": {
+      "url": "https://blog.replit.com/",
+      "family": "launch-channel",
+      "sourceType": "launch-channel",
+      "status": "OK",
+      "rendered": false,
+      "httpStatus": 200,
+      "file": "product-blog.html",
+      "sha256": "6af95291b3305054dd1a55a0da880e87c35bca74930ebe735509470da4a2a191",
+      "bytes": 273933,
+      "eventDate": "UNKNOWN",
+      "detectionDate": "2026-12-09T05:27:19.250Z",
+      "linkCount": 22,
+      "watchTerms": []
+    },
+    "status": {
+      "url": "https://status.replit.com/",
+      "family": "status",
+      "status": "FAILED",
+      "httpStatus": 403,
+      "error": null
+    },
+    "trust-safety": {
+      "url": "https://docs.replit.com/legal-and-security-info/misuse-and-trust-safety-policies",
+      "family": "trust-safety",
+      "status": "FAILED",
+      "httpStatus": 404,
+      "error": null
+    },
+    "security": {
+      "url": "https://docs.replit.com/legal-and-security-info/security",
+      "family": "security",
+      "sourceType": "security",
+      "status": "OK",
+      "rendered": false,
+      "httpStatus": 200,
+      "file": "security.html",
+      "sha256": "2c31f7badf6e8fa740fc15cfb50eca166d3a9f8f63c2336d7bbebfdbafb90665",
+      "bytes": 146134,
+      "eventDate": "UNKNOWN",
+      "detectionDate": "2026-12-09T05:27:19.250Z",
+      "linkCount": 13,
+      "watchTerms": []
+    },
+    "legal-terms": {
+      "url": "https://replit.com/site/terms",
+      "family": "legal",
+      "sourceType": "legal",
+      "status": "OK",
+      "rendered": false,
+      "httpStatus": 200,
+      "file": "legal-terms.html",
+      "sha256": "330338ba412b1188b03e7850e0c153455e122e632606caae38892ee926c56787",
+      "bytes": 99746,
+      "eventDate": "UNKNOWN",
+      "detectionDate": "2026-12-09T05:27:19.250Z",
+      "linkCount": 24,
+      "watchTerms": []
+    },
+    "pricing": {
+      "url": "https://replit.com/pricing",
+      "family": "product-route",
+      "status": "RENDER_UNAVAILABLE",
+      "httpStatus": 0,
+      "error": "playwright not installed (rendered families need a browser)"
+    },
+    "gallery": {
+      "url": "https://replit.com/gallery",
+      "family": "product-route",
+      "status": "RENDER_UNAVAILABLE",
+      "httpStatus": 0,
+      "error": "playwright not installed (rendered families need a browser)"
+    },
+    "community": {
+      "url": "https://replit.com/community",
+      "family": "product-route",
+      "status": "RENDER_UNAVAILABLE",
+      "httpStatus": 0,
+      "error": "playwright not installed (rendered families need a browser)"
+    }
+  }
+}
