@@ -1,5 +1,5 @@
 import { generateKeyPairSync, createHash, createHmac, createSign } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { buildApiApp, type ApiAppOptions } from '../app.js';
 import type { EmailMessage, EmailProvider } from '../email.js';
+import { LocalProjectStorage } from '../project-storage.js';
 import type { GitProvider, ProjectFile, ProjectStorage, StoredArchive } from '../project-storage.js';
 import { TestApiStore } from './test-api-store.js';
 
@@ -4383,6 +4384,83 @@ describe('SaaS API', () => {
     expect(replaced.json().files.map((file: { path: string }) => file.path)).toEqual(['README.md']);
 
     await app.close();
+  });
+
+  it('retains the old tree if the autosave manifest write fails after ZIP publication', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-manifest-'));
+    vi.stubEnv('PROJECT_STORAGE_DIR', root);
+    const store = new TestApiStore();
+    const app = await buildTestApiApp({ store, projectStorage: new LocalProjectStorage() });
+
+    try {
+      const auth = await register(app, { email: 'archive@example.com', organizationName: 'ZIP fixture' });
+      const headers = { authorization: `Bearer ${auth.token}` };
+      const created = await app.inject({
+        method: 'POST', url: `/orgs/${auth.organization.id}/projects`, headers, payload: { name: 'Archive' },
+      });
+      expect(created.statusCode).toBe(201);
+      const id = created.json().project.id;
+
+      async function save(text: string) {
+        const zipBase64 = await new JSZip().file('notes.txt', text).generateAsync({ type: 'base64' });
+        return app.inject({ method: 'POST', url: `/projects/${id}/files/import/zip`, headers,
+          payload: { zipBase64, replaceExisting: true } });
+      }
+
+      expect((await save('original')).statusCode).toBe(200);
+      const manifest = structuredClone(await store.getProjectIdeState(id));
+      const activity = vi.spyOn(store, 'recordProjectActivity');
+      vi.spyOn(store, 'upsertProjectIdeState').mockRejectedValueOnce(new Error('synthetic persistence failure'));
+      expect((await save('updated')).statusCode).toBe(500);
+      expect(await store.getProjectIdeState(id)).toEqual(manifest);
+      expect(activity).not.toHaveBeenCalled();
+      const old = join(root, '_objects', 'zip-replacements', id, 'old', 'notes.txt');
+      expect(await readFile(old, 'utf8')).toBe('original');
+      const listed = await app.inject({ method: 'GET', url: `/projects/${id}/files`, headers });
+      expect(listed.statusCode).toBe(409);
+      expect((await save('retry')).statusCode).toBe(409);
+      expect(await readFile(old, 'utf8')).toBe('original');
+    } finally {
+      await app.close();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves the manifest, files and activity when storage refuses ZIP replacement', async () => {
+    const store = new TestApiStore();
+    const storage = new MemoryProjectStorage();
+    const app = await buildTestApiApp({ store, projectStorage: storage });
+    try {
+      const auth = await register(app, { email: 'zip-pending@example.com', organizationName: 'ZIP test' });
+      const headers = { authorization: `Bearer ${auth.token}` };
+      const created = await app.inject({
+        method: 'POST', url: `/orgs/${auth.organization.id}/projects`, headers, payload: { name: 'ZIP fixture' },
+      });
+      expect(created.statusCode).toBe(201);
+      const id = created.json().project.id;
+      const url = `/projects/${id}/files/import/zip`;
+      async function replace(content: string) {
+        const zipBase64 = await new JSZip().file('notes.txt', content).generateAsync({ type: 'base64' });
+        return app.inject({ method: 'POST', url, headers, payload: { zipBase64, replaceExisting: true } });
+      }
+
+      expect((await replace('avant')).statusCode).toBe(200);
+      const before = structuredClone(await store.getProjectIdeState(id));
+      expect(JSON.stringify(before?.state)).toContain('avant');
+      const activity = vi.spyOn(store, 'recordProjectActivity');
+      vi.spyOn(storage, 'importZip').mockRejectedValueOnce(
+        Object.assign(new Error('Pending ZIP replacement'), { statusCode: 409, code: 'ZIP_REPLACEMENT_PENDING' }),
+      );
+
+      const refused = await replace('après');
+      expect(refused.statusCode).toBe(409);
+      expect(activity).not.toHaveBeenCalled();
+      expect(await store.getProjectIdeState(id)).toEqual(before);
+      expect(Array.from(storage.files.get(id)!.entries())).toEqual([['notes.txt', 'avant']]);
+    } finally {
+      await app.close();
+    }
   });
 
   it('prefers replacement ZIP storage over recovered IDE state files', async () => {
