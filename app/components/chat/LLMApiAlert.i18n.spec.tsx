@@ -142,3 +142,53 @@ it('selects the failed prompt and explains manual copy if clipboard access is de
     }
   }
 });
+
+it.each([
+  ['fr', 'Copier la consigne', 'Consigne copiée.'],
+  ['en', 'Copy prompt', 'Prompt copied.'],
+])('confirms a successful recovery copy (%s)', async (lang, label, confirmation) => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+  try {
+    const i18n = createI18nInstance(lang);
+
+    const view = (text: string) => (
+      <I18nextProvider i18n={i18n}>
+        <LlmErrorAlert
+          alert={{
+            type: 'error',
+            title: '',
+            description: '',
+            failedPrompt: { projectId: 'p', messageId: 'm', text },
+          }}
+          clearAlert={vi.fn()}
+        />
+      </I18nextProvider>
+    );
+
+    const { rerender } = render(view('My first idea'));
+    const button = screen.getByRole('button', { name: label });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(writeText).toHaveBeenCalledWith('My first idea');
+    expect((await screen.findByRole('status')).textContent).toBe(confirmation);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('My first idea');
+    rerender(view('Edited idea'));
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.click(button);
+    expect((await screen.findByRole('status')).textContent).toBe(confirmation);
+    writeText.mockRejectedValueOnce(new Error('Denied'));
+    fireEvent.click(button);
+    expect((await screen.findByRole('status')).textContent).toMatch(/Use the Copy command|Utilisez la commande Copier/);
+    expect(writeText).toHaveBeenLastCalledWith('Edited idea');
+  } finally {
+    if (original) {
+      Object.defineProperty(navigator, 'clipboard', original);
+    } else {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  }
+});
