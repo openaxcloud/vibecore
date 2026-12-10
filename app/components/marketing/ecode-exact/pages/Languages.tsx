@@ -84,9 +84,6 @@ export default function Languages() {
                     {programmingLanguage.id !== 'rust' && (
                       <a
                         href="/"
-                        aria-label={interpolateMarketingExactAccountLanguagesCopy(copy.languages.actionAria, {
-                          language: programmingLanguage.name,
-                        })}
                         className="mt-auto inline-flex min-h-11 max-w-full self-start items-center gap-1 rounded-sm text-[13px] font-medium text-primary whitespace-normal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ecode-accent)]"
                         data-testid={`link-start-${programmingLanguage.name.toLowerCase()}`}
                       >

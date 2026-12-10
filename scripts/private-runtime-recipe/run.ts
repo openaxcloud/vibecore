@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, write
 import { dirname, join, resolve } from 'node:path';
 import { summarizeRuntimeLog } from '../qa/runtime-e2e-diagnostics.js';
 import { assertRecipeClusterName, assertRecipeKubeconfig, assertRecipeEvent } from './checks.js';
-import { podEvidence, summarizeWorkspaceScheduling, type EvidencePod } from './evidence.js';
+import { podEvidence, recordWorkspaceScheduling, type EvidencePod } from './evidence.js';
 import { permitsFailureMarker } from './failure-marker.js';
 import { failureCollector } from './failure-collector.js';
 import { dependencyImages, recipeManifests } from './manifests.js';
@@ -556,7 +556,7 @@ async function main() {
       }
 
       const pods = JSON.parse(await kubectl(['get', 'pods', '-A', '-o', 'json'])) as { items: EvidencePod[] };
-      console.log(JSON.stringify({ workspaceScheduling: summarizeWorkspaceScheduling(pods.items, name) }));
+      recordWorkspaceScheduling(evidence, pods.items, name);
 
       if (browser && stage === 'chromium-project-creation-and-execution') {
         // Read only fixed paths inside this run's workspace pods. Never export project files or process arguments.
