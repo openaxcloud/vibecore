@@ -878,7 +878,7 @@ async function replaceProjectFiles(projectId: string, files: Awaited<ReturnType<
     await mkdir(transaction);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw Object.assign(new Error('A previous ZIP replacement requires review before another replacement.'), {
+      throw Object.assign(new Error(appPublicEnglish('ZIP_REPLACEMENT_PENDING')), {
         statusCode: 409,
         code: 'ZIP_REPLACEMENT_PENDING',
       });
@@ -917,7 +917,7 @@ async function replaceProjectFiles(projectId: string, files: Awaited<ReturnType<
       await writeFile(stagedFile, expected, { flag: 'wx' });
 
       if (!(await readFile(stagedFile)).equals(expected)) {
-        throw new Error('ZIP staging verification failed');
+        throw new Error(appPublicEnglish('ZIP_STAGING_VERIFICATION_FAILED'));
       }
     }
 
