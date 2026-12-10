@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { promisify } from 'node:util';
 import { expect, test, type Page, type Browser } from '@playwright/test';
@@ -53,6 +53,7 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
     );
   verifyLocalTarget(process.env);
   if (mode === 'preview-republish') {
+    expect(process.env.GITHUB_SHA).toMatch(/^[a-f0-9]{40}$/);
     // The dedicated local API must be reachable before creating a fixture.
     const namespace = await kube('get', 'namespace', ns);
     expect(namespace.metadata.name).toBe(ns);
@@ -144,10 +145,12 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
   const preview = await waitForWorkspaceCalculation(inspector, frame, a.version, a.factor);
   const workspace = preview.hostname.replace(/-\d+\.localhost$/, '');
   await verifyService('workspace-' + workspace);
+  let firstRelease: Awaited<ReturnType<typeof publishAndVerify>> | undefined;
   let firstDeployment: string | undefined;
   if (mode === 'preview-republish') {
     const first = await test.step('Publish A and read A without an account on loopback', () =>
       publishAndVerify(page, project, projectApi, headers, a, verifyService, { workspace }));
+    firstRelease = first;
     firstDeployment = first.id;
     expect(firstDeployment).toBeTruthy();
     await test.info().attach('local-first-publication', {
@@ -217,7 +220,8 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
       }
       await page.context().close();
       const savedSha256 = createHash('sha256').update(savedBytes).digest('hex');
-      await verifyReopenedRule(reopenBrowser, project, account, savedBytes, async (reopened) => {
+      let secondRelease: Awaited<ReturnType<typeof publishAndVerify>> | undefined;
+      const reopenedBytes = await verifyReopenedRule(reopenBrowser, project, account, savedBytes, async (reopened) => {
         await test.info().attach('authenticated-reopen', {
           contentType: 'application/json',
           body: JSON.stringify({ project, version: b.version, savedSha256, exactSavedBytes: true }),
@@ -225,6 +229,7 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
         const release =
           await test.step('Republish from the reopened editor and verify B anonymously on loopback', () =>
             publishAndVerify(reopened, project, projectApi, headers, b, verifyService, firstDeployment ? { workspace, previousDeployment: firstDeployment } : undefined));
+        secondRelease = release;
         const deployment = release.id;
         if (firstDeployment) expect(deployment).not.toBe(firstDeployment);
         await test.info().attach('local-republication', {
@@ -241,6 +246,25 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, mode?: 'republish'
           }),
         });
       });
+      if (mode === 'preview-republish') {
+        if (!firstRelease || !secondRelease) throw Error('Both verified publications are required');
+        const proof = {
+          contract: 'preview-republish',
+          commit: process.env.GITHUB_SHA,
+          first: { ...firstRelease, version: a.version },
+          second: { ...secondRelease, version: b.version },
+          savedSha256,
+          reopenedSha256: createHash('sha256').update(reopenedBytes).digest('hex'),
+          savedVersion: true,
+          podEndpointReady: true,
+          anonymousResponses: 2,
+          httpStatus: 200,
+          exactCalculation: true,
+          network: 'local',
+        };
+        mkdirSync('private-runtime-evidence', { recursive: true });
+        writeFileSync('private-runtime-evidence/dynamic-publication.json', JSON.stringify(proof));
+      }
     } else {
       await test.step('Authenticated reopen of saved rule in a fresh browser context', () =>
         verifyReopenedRule(reopenBrowser, project, account, savedBytes));
@@ -360,6 +384,7 @@ async function publishAndVerify(
     ),
     submit(),
   ]);
+  let reportedPrevious: string | undefined;
   if (previousDeployment) {
     const request = submitted.request();
     const body = new Response(new Uint8Array(request.postDataBuffer()!), {
@@ -367,10 +392,13 @@ async function publishAndVerify(
     });
     const form = await body.formData();
     expect(form.get('intent')).toBe('redeploy');
-    expect(form.get('deploymentId')).toBe(previousDeployment);
+    const source = form.get('deploymentId');
+    expect(source).toBe(previousDeployment);
+    if (typeof source === 'string') reportedPrevious = source;
   }
   expect(submitted.ok()).toBe(true);
   expect((await submitted.json()).ok).toBe(true);
+  let projectId: string | undefined;
   let reportedWorkspace: string | null | undefined;
   let id = '',
     origin = '',
@@ -389,6 +417,7 @@ async function publishAndVerify(
         status = row.status;
         if (['FAILED', 'CANCELED'].includes(status)) return true;
         if (status !== 'READY') return false;
+        projectId = row.projectId;
         reportedWorkspace = row.workspaceId;
         origin = emittedOrigin(row.url, id);
         return true;
@@ -400,5 +429,5 @@ async function publishAndVerify(
   const workspaceId = target ? verifiedDeploymentWorkspace(reportedWorkspace, target.workspace) : undefined;
   await verifyService('app-' + id);
   await checkLocalPublication(origin, b.version, b.factor);
-  return { id, workspaceId };
+  return { id, projectId, workspaceId, previousDeployment: reportedPrevious };
 }
