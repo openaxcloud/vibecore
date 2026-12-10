@@ -242,6 +242,11 @@ export interface ProjectStorage {
   ): Promise<ProjectFile[]>;
   listFiles(projectId: string, workspaceId?: string): Promise<ProjectFile[]>;
   exportZip(projectId: string): Promise<StoredArchive & { base64: string }>;
+  replaceZipWithManifest?(
+    projectId: string,
+    base64: string,
+    persistManifest: (files: ProjectFile[]) => Promise<void>,
+  ): Promise<ProjectFile[]>;
   importZip(projectId: string, base64: string, options?: { replaceExisting?: boolean }): Promise<ProjectFile[]>;
   createSnapshot(input: { projectId: string; label?: string; files: ProjectFile[] }): Promise<StoredArchive>;
   getSnapshotFiles(storageKey: string): Promise<ProjectFile[]>;
@@ -863,9 +868,20 @@ export async function filesFromZip(
   return files;
 }
 
+function pendingZipReplacement() {
+  return Object.assign(new Error(appPublicEnglish('ZIP_REPLACEMENT_PENDING')), {
+    statusCode: 409,
+    code: 'ZIP_REPLACEMENT_PENDING',
+  });
+}
+
 // Called under withProjectLock. Keep the project root (which may be mounted),
 // Git metadata and secondary workspaces in place throughout the replacement.
-async function replaceProjectFiles(projectId: string, files: Awaited<ReturnType<typeof filesFromZipBase64>>) {
+async function replaceProjectFiles(
+  projectId: string,
+  files: Awaited<ReturnType<typeof filesFromZipBase64>>,
+  persistManifest?: (files: ProjectFile[]) => Promise<void>,
+) {
   const root = safeProjectPath(projectId);
   if (!SAFE_PROJECT_ID.test(projectId)) {
     throw new Error(appPublicEnglish('INVALID_PROJECT_PATH'));
@@ -878,10 +894,7 @@ async function replaceProjectFiles(projectId: string, files: Awaited<ReturnType<
     await mkdir(transaction);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw Object.assign(new Error(appPublicEnglish('ZIP_REPLACEMENT_PENDING')), {
-        statusCode: 409,
-        code: 'ZIP_REPLACEMENT_PENDING',
-      });
+      throw pendingZipReplacement();
     }
 
     throw error;
@@ -935,8 +948,20 @@ async function replaceProjectFiles(projectId: string, files: Awaited<ReturnType<
       await move(join(staged, name), join(root, name));
     }
 
+    if (persistManifest) {
+      // A database error may arrive after commit. Preserve both versions for review.
+      keepBackup = true;
+      await persistManifest(result);
+      keepBackup = false;
+    }
+
     return result;
   } catch (error) {
+    if (keepBackup) {
+      await rename(join(transaction, 'publishing'), join(transaction, 'retain-backup')).catch(() => undefined);
+      throw error;
+    }
+
     try {
       for (const [from, to] of moved.reverse()) {
         await rename(to, from);
@@ -981,7 +1006,31 @@ export class LocalProjectStorage implements ProjectStorage {
   }
 
   async listFiles(projectId: string, workspaceId?: string) {
-    return walkFiles(safeWorkspacePath(projectId, workspaceId));
+    const root = safeWorkspacePath(projectId, workspaceId);
+    if (root !== safeProjectPath(projectId)) {
+      return walkFiles(root);
+    }
+
+    return withProjectLock(projectId, async () => {
+      const pending = safeProjectPath('_objects', join('zip-replacements', projectId));
+      try {
+        await lstat(pending);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          return walkFiles(root);
+        }
+
+        throw error;
+      }
+
+      throw pendingZipReplacement();
+    });
+  }
+
+  async replaceZipWithManifest(projectId: string, base64: string, persistManifest: (files: ProjectFile[]) => Promise<void>) {
+    return withProjectLock(projectId, async () =>
+      replaceProjectFiles(projectId, await filesFromZipBase64(base64), persistManifest),
+    );
   }
 
   async exportZip(projectId: string) {

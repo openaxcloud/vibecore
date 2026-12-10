@@ -162,3 +162,19 @@ it.each(['unmarked', 'preparing', 'publishing', 'retain-backup'])(
     expect(await fs.readdir(transaction)).toEqual(entries);
   },
 );
+
+it('returns the completed primary listing to a reader arriving between publication moves', async () => {
+  const move = (await vi.importActual<typeof fs>('node:fs/promises')).rename;
+  let listing: ReturnType<typeof storage.listFiles> | undefined;
+  await vi.mocked(fs.rename).withImplementation(async (from, to) => {
+    await move(from, to);
+    if (String(to) === join(project, 'a.txt')) {
+      expect(await fs.readdir(project)).not.toContain('bin');
+      listing = storage.listFiles('project');
+    }
+  }, async () => {
+    await replace();
+  });
+
+  expect((await listing)?.map((file) => file.path).sort()).toEqual(['a.txt', 'bin/image', 'empty']);
+});

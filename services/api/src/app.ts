@@ -25578,14 +25578,20 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             .filter((entry) => !entry.dir)
             .map((entry) => normalizeProjectPath(entry.name))
             .filter((path): path is string => Boolean(path));
-      files = await projectStorage.importZip(project.id, body.zipBase64, {
-        replaceExisting: body.replaceExisting === true,
-      });
-      await persistProjectFileManifest(store, project.id, files, request.currentUser!.id, {
-        clearRecoveredChatFiles: body.replaceExisting === true,
-        ecrit: true,
-        writtenPaths,
-      });
+      const persistManifest = (updated: ProjectFile[]) =>
+        persistProjectFileManifest(store, project.id, updated, request.currentUser!.id, {
+          clearRecoveredChatFiles: body.replaceExisting === true,
+          ecrit: true,
+          writtenPaths,
+        });
+      if (body.replaceExisting && projectStorage.replaceZipWithManifest) {
+        files = await projectStorage.replaceZipWithManifest(project.id, body.zipBase64, persistManifest);
+      } else {
+        files = await projectStorage.importZip(project.id, body.zipBase64, {
+          replaceExisting: body.replaceExisting === true,
+        });
+        await persistManifest(files);
+      }
     }
 
     await store.recordProjectActivity({
