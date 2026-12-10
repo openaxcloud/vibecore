@@ -4385,6 +4385,42 @@ describe('SaaS API', () => {
     await app.close();
   });
 
+  it('preserves the manifest, files and activity when storage refuses ZIP replacement', async () => {
+    const store = new TestApiStore();
+    const storage = new MemoryProjectStorage();
+    const app = await buildTestApiApp({ store, projectStorage: storage });
+    try {
+      const auth = await register(app, { email: 'zip-pending@example.com', organizationName: 'ZIP test' });
+      const headers = { authorization: `Bearer ${auth.token}` };
+      const created = await app.inject({
+        method: 'POST', url: `/orgs/${auth.organization.id}/projects`, headers, payload: { name: 'ZIP fixture' },
+      });
+      expect(created.statusCode).toBe(201);
+      const id = created.json().project.id;
+      const url = `/projects/${id}/files/import/zip`;
+      async function replace(content: string) {
+        const zipBase64 = await new JSZip().file('notes.txt', content).generateAsync({ type: 'base64' });
+        return app.inject({ method: 'POST', url, headers, payload: { zipBase64, replaceExisting: true } });
+      }
+
+      expect((await replace('avant')).statusCode).toBe(200);
+      const before = structuredClone(await store.getProjectIdeState(id));
+      expect(JSON.stringify(before?.state)).toContain('avant');
+      const activity = vi.spyOn(store, 'recordProjectActivity');
+      vi.spyOn(storage, 'importZip').mockRejectedValueOnce(
+        Object.assign(new Error('Pending ZIP replacement'), { statusCode: 409, code: 'ZIP_REPLACEMENT_PENDING' }),
+      );
+
+      const refused = await replace('après');
+      expect(refused.statusCode).toBe(409);
+      expect(activity).not.toHaveBeenCalled();
+      expect(await store.getProjectIdeState(id)).toEqual(before);
+      expect(Array.from(storage.files.get(id)!.entries())).toEqual([['notes.txt', 'avant']]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('prefers replacement ZIP storage over recovered IDE state files', async () => {
     const store = new TestApiStore();
     const projectStorage = new MemoryProjectStorage();
