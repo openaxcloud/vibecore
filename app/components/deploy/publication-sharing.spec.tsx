@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, within } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { PublicationReplit } from './PublicationReplit';
 
 afterEach(cleanup);
@@ -76,3 +76,35 @@ it.each([
 
   expect(within(getByTestId('publication-domaines')).getByRole('listitem').textContent).toBe(url + expected);
 });
+
+it.each([
+  ['en', 'Copy this address', 'Select the address below and copy it manually.'],
+  ['fr', 'Copier cette adresse', 'Sélectionnez l’adresse ci-dessous et copiez-la manuellement.'],
+])(
+  'offers manual copying in the connected domains list after clipboard refusal (%s)',
+  async (language, action, hint) => {
+    const url = 'https://synthetic.example.invalid';
+    vi.stubGlobal(
+      'navigator',
+      Object.assign(Object.create(navigator), {
+        clipboard: { writeText: vi.fn().mockRejectedValue(new Error('Denied')) },
+      }),
+    );
+
+    try {
+      const { getByTestId } = render(
+        <PublicationReplit language={language} deployments={[{ id: 'd', status: 'READY', url }]} ilYA={() => ''} />,
+      );
+
+      const row = within(getByTestId('publication-domaines'));
+      fireEvent.click(row.getByRole('button', { name: action }));
+      expect((await row.findByRole('status')).textContent).toBe(hint);
+
+      const field = row.getByRole('textbox', { name: action }) as HTMLInputElement;
+      field.focus();
+      expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe(url);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
