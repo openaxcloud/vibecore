@@ -41,6 +41,7 @@ function buildActionArgs(fields: Record<string, string>): Parameters<typeof acti
 type QueuedPromptBody = {
   state: {
     chat: {
+      firstProjectIdea: { messageId: string; contentSha256: string; offset: number };
       pendingPrompt: {
         id: string;
         prompt: string;
@@ -133,6 +134,11 @@ describe('projects/new action', () => {
       model: 'gpt-4o',
       provider: 'OpenAI',
     });
+
+    const binding = ideStateBody!.state.chat.firstProjectIdea;
+    expect(binding.messageId).toBe(pendingPrompt.id);
+    expect(pendingPrompt.prompt.slice(binding.offset)).toBe('Build a production analytics dashboard');
+    expect(binding.contentSha256).toMatch(/^[a-f0-9]{64}$/);
     expect(pendingPrompt.id).toEqual(expect.any(String));
     expect(pendingPrompt.createdAt).toEqual(expect.any(String));
   });

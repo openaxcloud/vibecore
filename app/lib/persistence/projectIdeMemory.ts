@@ -1,6 +1,7 @@
 import type { Message } from 'ai';
 import type { IChatMetadata } from './db';
 import { pruneToBudget, writeWithinBudget } from './ide-memory-budget';
+import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { formatPersistenceRuntimeCopy, getPersistenceRuntimeCopy } from '~/lib/i18n/catalogs/persistence-runtime';
 import { createSingleFlight } from '~/lib/ide/single-flight';
 
@@ -94,6 +95,7 @@ export interface ProjectIdeMemory {
     /** This queued prompt is waiting for an explicit retry. Older records only mark credential failures. */
     manualRetryPromptId?: string;
     manualRetryReason?: 'authentication' | 'unavailable';
+    firstProjectIdea?: FirstIdeaProvenance;
     pendingPrompt?: {
       id: string;
       prompt: string;

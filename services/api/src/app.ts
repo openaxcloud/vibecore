@@ -29782,9 +29782,31 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       toolCallsByMessageId.set(toolCall.messageId, existing);
     }
 
+    // A user may quote our entire brief. Bind the form's offset to the row AND its exact contents.
+    const firstIdea = messages.some((m) => m.role === 'user' && m.content.includes('<vibecore_project_brief>'))
+      ? ideStateRecord(
+          await store.getFirstProjectIdea(project.id).catch(() => {
+            request.log.warn('First project idea metadata unavailable during transcript read');
+            return undefined;
+          }),
+        )
+      : {};
+    const firstIdeaId =
+      typeof firstIdea.messageId === 'string'
+        ? aiTranscriptMessageId(conversationId, firstIdea.messageId, new Set())
+        : undefined;
+
     return {
       messages: messages.map((message) => ({
         ...message,
+        ...(message.role === 'user' &&
+        message.id === firstIdeaId &&
+        Number.isSafeInteger(firstIdea.offset) &&
+        firstIdea.offset > 0 &&
+        firstIdea.offset < message.content.length &&
+        createHash('sha256').update(`${firstIdea.offset}:${message.content}`).digest('hex') === firstIdea.contentSha256
+          ? { firstIdeaProvenance: { messageId: message.id, offset: firstIdea.offset, contentSha256: firstIdea.contentSha256 } }
+          : {}),
         terminalReceipt: readTranscriptTerminal(message.content, message.terminalReceipt, message.id),
         toolCalls: toolCallsByMessageId.get(message.id) ?? [],
       })),

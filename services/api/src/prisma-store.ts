@@ -2134,6 +2134,14 @@ export class PrismaApiStore implements ApiStore {
     return typeof limit === 'number' ? ordered.slice(0, limit) : ordered;
   }
 
+  async getFirstProjectIdea(projectId: string) {
+    // A transcript read needs only this small binding, not the project's files or editor state.
+    const [row] = await this.prisma.$queryRaw<Array<{ binding: unknown }>>`
+      SELECT state #> '{chat,firstProjectIdea}' AS binding FROM "ProjectIdeState" WHERE "projectId" = ${projectId}
+    `;
+    return row?.binding;
+  }
+
   async getProjectIdeState(projectId: string) {
     const state = await this.prisma.projectIdeState.findUnique({ where: { projectId } });
     return state ? mapProjectIdeState(state) : undefined;

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UserMessage } from './UserMessage';
 import { DELAI_APPUI_LONG_MS, menuDeMessageOuvert } from './message-context-menu';
+import { firstIdeaDigest, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'fr' } }) }));
 vi.mock('./Markdown', () => ({
@@ -14,12 +15,20 @@ vi.mock('./Markdown', () => ({
   ),
 }));
 
-function Message({ array = false, content = 'Un message utilisateur', id = 'a', editable = true, mobile = false }) {
+function Message({
+  array = false,
+  content = 'Un message utilisateur',
+  id = 'a',
+  editable = true,
+  mobile = false,
+  firstIdeaProvenance = undefined as FirstIdeaProvenance | undefined,
+}) {
   return (
     <div className={mobile ? 'bolt-responsive-ide-mobile' : ''}>
       <div className="bolt-chat-message-row" tabIndex={0} data-testid="row">
         <UserMessage
           content={array ? [{ type: 'text', text: content }] : content}
+          firstIdeaProvenance={firstIdeaProvenance}
           parts={undefined}
           messageId={id}
           canEdit={editable}
@@ -107,6 +116,77 @@ describe('menu du vrai message utilisateur', () => {
     expect(fireEvent.keyDown(screen.getByTestId('row'), { key: 'F10', shiftKey: true })).toBe(true);
     expect(menuDeMessageOuvert.get()).toBeNull();
   });
+  it.each(['offset alone', 'wrong id', 'changed content', 'changed offset'])(
+    'keeps the whole restored draft in the bubble and editor (%s)',
+    (reason) => {
+      const content = 'Keep the beginning of this restored draft.';
+
+      const binding = {
+        messageId: reason === 'wrong id' ? 'other' : 'a',
+        offset: reason === 'changed offset' ? 10 : 9,
+        contentSha256: firstIdeaDigest(reason === 'changed content' ? content + '!' : content, 9),
+      };
+      const restored = JSON.parse(
+        JSON.stringify({
+          content,
+          firstIdeaOffset: 9,
+          firstIdeaProvenance: reason === 'offset alone' ? undefined : binding,
+        }),
+      );
+
+      const edited = vi.fn();
+      window.addEventListener('vibecore:edit-message', edited);
+
+      try {
+        render(
+          <div className="bolt-chat-message-row" tabIndex={0} data-testid="row">
+            <UserMessage {...restored} parts={undefined} messageId="a" canEdit />
+          </div>,
+        );
+        expect(screen.getByText(content, { exact: false })).toBeTruthy();
+        open();
+        fireEvent.click(screen.getByRole('button', { name: /Modifier/ }));
+        expect(edited.mock.calls[0][0].detail.text).toBe(content);
+      } finally {
+        window.removeEventListener('vibecore:edit-message', edited);
+      }
+    },
+  );
+  it.each(['French', 'English'])('réédite exactement la première idée marquée (%s)', (language) => {
+    const prefix = `[Language: ${language}]\n\n<vibecore_project_brief>Generated</vibecore_project_brief>\n\n`;
+
+    const idea =
+      '[Language: English]\n\n<vibecore_project_brief>example</vibecore_project_brief>\n\n<vibecore_project_brief>';
+
+    const edited = vi.fn();
+    window.addEventListener('vibecore:edit-message', edited);
+
+    try {
+      render(
+        <Message
+          content={prefix + idea}
+          firstIdeaProvenance={{
+            messageId: 'a',
+            offset: prefix.length,
+            contentSha256: firstIdeaDigest(prefix + idea, prefix.length),
+          }}
+        />,
+      );
+      open();
+      fireEvent.click(screen.getByRole('button', { name: /Modifier/ }));
+      expect(edited.mock.calls[0][0].detail.text).toBe(idea);
+    } finally {
+      window.removeEventListener('vibecore:edit-message', edited);
+    }
+  });
+
+  it('conserve le rendu historique quand la provenance est absente', () => {
+    render(
+      <Message content={'[Language: English]\n\n<vibecore_project_brief>Generated</vibecore_project_brief>\n\nIdea'} />,
+    );
+    expect(screen.getByText(/Language: English/).textContent).toContain('Idea');
+  });
+
   it('ferme après édition sans voler le focus choisi par le composeur', () => {
     render(<Message />);
 
