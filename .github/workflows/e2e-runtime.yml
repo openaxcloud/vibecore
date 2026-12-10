@@ -122,4 +122,5 @@ jobs:
             private-runtime-evidence/dynamic-publication-status.json
             private-runtime-evidence/result.json
             private-runtime-evidence/pod-status.json
+            private-runtime-evidence/workspace-scheduling.json
           retention-days: 7

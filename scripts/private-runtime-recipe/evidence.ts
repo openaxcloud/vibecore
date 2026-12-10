@@ -1,3 +1,6 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 /** Allowlisted metadata only: never include logs, env, messages or credentials. */
 export type EvidencePod = {
   metadata: { name: string; namespace: string };
@@ -79,4 +82,14 @@ export function summarizeWorkspaceScheduling(pods: EvidencePod[], namespace: str
     for (const [category] of matches) categories[category]++;
   }
   return { workspacePods, unschedulablePods, categories };
+}
+
+export function recordWorkspaceScheduling(directory: string, pods: EvidencePod[], namespace: string) {
+  const receipt = JSON.stringify({ workspaceScheduling: summarizeWorkspaceScheduling(pods, namespace) });
+  console.log(receipt);
+  try {
+    writeFileSync(join(directory, 'workspace-scheduling.json'), receipt);
+  } catch {
+    // Keep collecting the existing evidence when this optional file cannot be written.
+  }
 }

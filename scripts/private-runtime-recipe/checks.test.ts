@@ -1,10 +1,13 @@
 /* eslint object-curly-newline: off -- Follow Prettier for nested literal objects; the repository rules conflict here. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse } from 'yaml';
 import JSZip from 'jszip';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { verifyArchiveBytes } from './archive-checks.js';
 import {
   assertRecipeKubeconfig,
@@ -14,7 +17,7 @@ import {
   verifyPrivatePreview,
   verifyRuntimeSnapshotRefused,
 } from './checks.js';
-import { podEvidence, summarizeWorkspaceScheduling } from './evidence.js';
+import { podEvidence, recordWorkspaceScheduling, summarizeWorkspaceScheduling } from './evidence.js';
 import { recipeManifests } from './manifests.js';
 
 const name = 'vc-private-0123456789abcdef';
@@ -301,4 +304,46 @@ test('workspace scheduling counts only in-scope pods, once per matching category
     categories: { cpu: 1, memory: 1, podLimit: 1, volume: 1, affinity: 1, taint: 1, unknown: 2 },
   });
   assert.ok(!JSON.stringify(summary).includes(marker));
+});
+
+test('scheduled upload includes the same sanitized scheduling receipt as stdout', () => {
+  const file = 'workspace-scheduling.json';
+  const directory = mkdtempSync(join(tmpdir(), 'scheduling-'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const pod = (namespace: string, message?: string) => ({
+    metadata: { name: 'workspace-ws-private-marker', namespace },
+    status: {
+      phase: 'Pending',
+      conditions: message ? [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message }] : [],
+    },
+  });
+  try {
+    recordWorkspaceScheduling(
+      directory,
+      [pod(name), pod(name, 'Insufficient cpu'), pod(name, 'private-marker'), pod('other', 'Insufficient memory')],
+      name,
+    );
+    const receipt = readFileSync(join(directory, file), 'utf8');
+    assert.deepEqual(log.mock.calls, [[receipt]]);
+    assert.deepEqual(JSON.parse(receipt), {
+      workspaceScheduling: {
+        workspacePods: 3,
+        unschedulablePods: 2,
+        categories: { cpu: 1, memory: 0, podLimit: 0, volume: 0, affinity: 0, taint: 0, unknown: 1 },
+      },
+    });
+    const workflow = parse(readFileSync('.github/workflows/e2e-runtime.yml', 'utf8'));
+    const uploads = Object.values(
+      workflow.jobs as Record<string, { steps: { uses?: string; with?: { name?: string; path?: string } }[] }>,
+    )
+      .flatMap((job) => job.steps)
+      .filter(
+        (step) => step.uses?.startsWith('actions/upload-artifact@') && step.with?.name === 'runtime-diagnostics-light',
+      );
+    assert.equal(uploads.length, 1);
+    assert.ok(uploads[0].with?.path?.split(/\s+/).includes('private-runtime-evidence/' + file));
+  } finally {
+    log.mockRestore();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
