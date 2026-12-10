@@ -9,7 +9,7 @@ import { chromium, expect } from '@playwright/test';
 import { checkCalculation } from './probe';
 
 // Give only a fresh Chromium process a temporary trust store, for the one host returned by Publish.
-export async function checkLocalPublication(origin: string, version: string, factor: number, upstreamPort = 3020) {
+export async function checkLocalPublication(origin: string, version: string, factor: number, upstreamPort = 3020, copiedUrl?: string) {
   const host = new URL(origin).hostname;
   if (!/^d-[a-z0-9]+\.localhost$/.test(host) || origin !== 'https://' + host)
     throw Error('Expected dedicated local origin');
@@ -102,7 +102,16 @@ export async function checkLocalPublication(origin: string, version: string, fac
         const ctx = await browser.newContext({ serviceWorkers: 'block' });
         expect(await ctx.cookies()).toEqual([]);
         await ctx.route('**/*', (r) => (new URL(r.request().url()).origin === origin ? r.continue() : r.abort()));
-        await checkCalculation(await ctx.newPage(), origin, version, factor);
+        const page = await ctx.newPage();
+        if (copiedUrl !== undefined) {
+          expect([origin, origin + '/']).toContain(copiedUrl);
+          const opened = await page.goto(copiedUrl);
+          expect(opened?.url()).toBe(origin + '/');
+          expect(opened?.request().redirectedFrom()).toBeNull();
+          expect(opened?.status()).toBe(200);
+          expect(await opened!.text()).toBe('ready');
+        }
+        await checkCalculation(page, origin, version, factor);
       } finally {
         await browser.close();
       }

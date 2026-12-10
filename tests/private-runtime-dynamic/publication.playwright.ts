@@ -7,6 +7,7 @@ import { expect, test, type Page, type Browser } from '@playwright/test';
 import JSZip from 'jszip';
 import { assertRecipeClusterName } from '../../scripts/private-runtime-recipe/checks.js';
 import { verifiedDeploymentWorkspace } from './deployment-workspace';
+import { copyMainPublication } from './copy-publication';
 import { checkLocalPublication } from './anonymous';
 import { checkCalculation, observeSavedBytes, emittedOrigin, waitForWorkspaceCalculation } from './probe';
 import { verifyLocalTarget } from '../../scripts/private-runtime-recipe/preview-republish-preflight';
@@ -399,6 +400,7 @@ async function publishAndVerify(
   expect(submitted.ok()).toBe(true);
   expect((await submitted.json()).ok).toBe(true);
   let projectId: string | undefined;
+  let reportedUrl = '';
   let reportedWorkspace: string | null | undefined;
   let id = '',
     origin = '',
@@ -420,6 +422,7 @@ async function publishAndVerify(
         projectId = row.projectId;
         reportedWorkspace = row.workspaceId;
         origin = emittedOrigin(row.url, id);
+        reportedUrl = row.url.trim();
         return true;
       },
       { timeout: 120000 },
@@ -428,6 +431,7 @@ async function publishAndVerify(
   expect(status).toBe('READY');
   const workspaceId = target ? verifiedDeploymentWorkspace(reportedWorkspace, target.workspace) : undefined;
   await verifyService('app-' + id);
-  await checkLocalPublication(origin, b.version, b.factor);
+  const copiedUrl = previousDeployment ? await copyMainPublication(page, reportedUrl) : undefined;
+  await checkLocalPublication(origin, b.version, b.factor, 3020, copiedUrl);
   return { id, projectId, workspaceId, previousDeployment: reportedPrevious };
 }
