@@ -104,6 +104,7 @@ export interface FileTreeCopy {
     fileLocked: string;
     bookmarked: string;
     line: string;
+    errorDetails: string;
     reconnect: string;
   };
   fileTypes: {
@@ -244,6 +245,7 @@ export const fileTreeEn: FileTreeCopy = {
     fileLocked: 'File is locked',
     bookmarked: 'Bookmarked',
     line: 'Line',
+    errorDetails: 'Error details',
     reconnect: 'Reconnect',
   },
   fileTypes: {
@@ -386,6 +388,7 @@ export const fileTreeFr: FileTreeCopy = {
     fileLocked: 'Le fichier est verrouillé',
     bookmarked: 'Favori',
     line: 'Ligne',
+    errorDetails: 'Détails de l’erreur',
     reconnect: 'Reconnecter',
   },
   fileTypes: {
