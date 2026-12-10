@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile as execFileCallback } from 'node:child_process';
 import { access, link, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
@@ -985,12 +986,32 @@ async function replaceProjectFiles(
 }
 
 export class LocalProjectStorage implements ProjectStorage {
+  // Only the primary status route owns this scope. Manifest reconciliation
+  // still calls the ordinary, checkpoint-guarded list/write/restore methods.
+  private readonly statusScope = new AsyncLocalStorage<{ projectId: string; active: boolean }>();
+
+  withPrimaryStatusLock<T>(projectId: string, readStatus: () => Promise<T>): Promise<T> {
+    return withProjectLock(projectId, async () => {
+      const scope = { projectId, active: true };
+      try {
+        return await this.statusScope.run(scope, readStatus);
+      } finally {
+        scope.active = false;
+      }
+    });
+  }
+
+  private withFileViewLock<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
+    const scope = this.statusScope.getStore();
+    return scope?.active && scope.projectId === projectId ? operation() : withProjectLock(projectId, operation);
+  }
+
   async writeFiles(
     projectId: string,
     files: Array<Pick<ProjectFile, 'path' | 'content' | 'encoding' | typeof trackedExecutable>>,
     workspaceId?: string,
   ) {
-    return withProjectLock(projectId, async () => {
+    return this.withFileViewLock(projectId, async () => {
       for (const file of files) {
         const target = await containedWorkspacePath(projectId, workspaceId, file.path);
         await mkdir(dirname(target), { recursive: true });
@@ -1011,7 +1032,7 @@ export class LocalProjectStorage implements ProjectStorage {
       return walkFiles(root);
     }
 
-    return withProjectLock(projectId, async () => {
+    return this.withFileViewLock(projectId, async () => {
       const pending = safeProjectPath('_objects', join('zip-replacements', projectId));
       try {
         await lstat(pending);
@@ -1087,7 +1108,7 @@ export class LocalProjectStorage implements ProjectStorage {
   }
 
   async restoreSnapshot(input: { projectId: string; workspaceId?: string; files: ProjectFile[] }) {
-    return withProjectLock(input.projectId, async () => {
+    return this.withFileViewLock(input.projectId, async () => {
       const target = safeWorkspacePath(input.projectId, input.workspaceId);
 
       /*

@@ -35936,9 +35936,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * The same list is what `commit` receives, so the panel and the commit agree
      * on what "changed" means.
      */
-    const files = await listProjectFilesIncludingIdeState(store, projectStorage, project.id, workspaceId);
+    const readStatus = async () => {
+      const files = await listProjectFilesIncludingIdeState(store, projectStorage, project.id, workspaceId);
+      return { status: await gitProvider.status(project.id, workspaceId, files) };
+    };
 
-    return { status: await gitProvider.status(project.id, workspaceId, files) };
+    if (!workspaceId && rawProjectStorage instanceof LocalProjectStorage && gitProvider instanceof GitCliProvider) {
+      return rawProjectStorage.withPrimaryStatusLock(project.id, readStatus);
+    }
+
+    return readStatus();
   });
   app.post('/projects/:projectId/git/commit', async (request) => {
     const project = await requireProject(
