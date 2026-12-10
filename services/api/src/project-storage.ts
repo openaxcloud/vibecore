@@ -863,6 +863,102 @@ export async function filesFromZip(
   return files;
 }
 
+// Called under withProjectLock. Keep the project root (which may be mounted),
+// Git metadata and secondary workspaces in place throughout the replacement.
+async function replaceProjectFiles(projectId: string, files: Awaited<ReturnType<typeof filesFromZipBase64>>) {
+  const root = safeProjectPath(projectId);
+  if (!SAFE_PROJECT_ID.test(projectId)) {
+    throw new Error(appPublicEnglish('INVALID_PROJECT_PATH'));
+  }
+
+  const transactions = safeProjectPath('_objects', 'zip-replacements');
+  await mkdir(transactions, { recursive: true });
+  const transaction = join(transactions, projectId);
+  try {
+    await mkdir(transaction);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw Object.assign(new Error('A previous ZIP replacement requires review before another replacement.'), {
+        statusCode: 409,
+        code: 'ZIP_REPLACEMENT_PENDING',
+      });
+    }
+
+    throw error;
+  }
+  const staged = join(transaction, 'new');
+  const backup = join(transaction, 'old');
+  const moved: Array<[string, string]> = [];
+  let keepBackup = false;
+
+  async function move(from: string, to: string) {
+    await rename(from, to);
+    moved.push([from, to]);
+  }
+
+  try {
+    await mkdir(join(transaction, 'preparing'));
+    await mkdir(root, { recursive: true });
+    await mkdir(staged);
+    await mkdir(backup);
+
+    for (const file of files) {
+      const path = relative(root, safeProjectPath(projectId, file.path));
+      const [first] = path.split(sep);
+
+      if (!first || first === '.git' || first === SECONDARY_WORKSPACES_DIR) {
+        throw Object.assign(new Error(appPublicEnglish('INVALID_PROJECT_PATH')), { statusCode: 400, code: 'INVALID_PROJECT_PATH' });
+      }
+
+      const stagedFile = join(staged, path);
+      await assertContainedRealPath(staged, stagedFile);
+      await mkdir(dirname(stagedFile), { recursive: true });
+      const expected = decodeFileContent(file.content, file.encoding);
+      await writeFile(stagedFile, expected, { flag: 'wx' });
+
+      if (!(await readFile(stagedFile)).equals(expected)) {
+        throw new Error('ZIP staging verification failed');
+      }
+    }
+
+    const result = await walkFiles(staged);
+    const incoming = await readdir(staged);
+
+    await rename(join(transaction, 'preparing'), join(transaction, 'publishing'));
+    for (const name of await readdir(root)) {
+      if (name !== '.git' && name !== SECONDARY_WORKSPACES_DIR) {
+        await move(join(root, name), join(backup, name));
+      }
+    }
+
+    for (const name of incoming) {
+      await move(join(staged, name), join(root, name));
+    }
+
+    return result;
+  } catch (error) {
+    try {
+      for (const [from, to] of moved.reverse()) {
+        await rename(to, from);
+      }
+    } catch (rollbackError) {
+      keepBackup = true;
+      // A failed marker update still leaves the exclusive directory blocking retries.
+      await rename(join(transaction, 'publishing'), join(transaction, 'retain-backup')).catch(() => undefined);
+      throw new AggregateError([error, rollbackError], `ZIP replacement rollback incomplete: ${transaction}`);
+    }
+
+    throw error;
+  } finally {
+    if (!keepBackup) {
+      // Cleanup after commit cannot invalidate a successful replacement.
+      await rm(transaction, { recursive: true, force: true, maxRetries: 3 }).catch((error) => {
+        console.warn('ZIP transaction cleanup failed', transaction, error);
+      });
+    }
+  }
+}
+
 export class LocalProjectStorage implements ProjectStorage {
   async writeFiles(
     projectId: string,
@@ -905,14 +1001,7 @@ export class LocalProjectStorage implements ProjectStorage {
       const files = await filesFromZipBase64(base64);
 
       if (options.replaceExisting) {
-        /*
-         * Clear the primary tree but preserve `.vibecore-workspaces/`, exactly
-         * like restoreSnapshot. A blanket rm of the project dir destroys every
-         * secondary workspace's `.git` and working tree — and this path runs on
-         * every autosave (pushFilesToProjectStorage uses replaceExisting), so
-         * the unguarded rm silently wiped secondary workspaces on normal editing.
-         */
-        await clearTreePreservingSecondaryWorkspaces(safeProjectPath(projectId));
+        return replaceProjectFiles(projectId, files);
       }
 
       for (const file of files) {
