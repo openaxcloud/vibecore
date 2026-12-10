@@ -6,6 +6,8 @@ const dir = 'private-runtime-evidence';
 const receipt = path.join(dir, 'dynamic-publication.json');
 const status = path.join(dir, 'dynamic-publication-status.json');
 const commit = process.env.GITHUB_SHA;
+const { publicationConfig, validReceipt } = require('./receipt.cjs');
+const mode = process.env.PRIVATE_RUNTIME_PUBLICATION_MODE;
 function record(state, code) {
   fs.writeFileSync(status + '.tmp', JSON.stringify({ commit, state, code }));
   fs.renameSync(status + '.tmp', status);
@@ -29,7 +31,7 @@ if (process.argv[2] === 'init') {
       'exec',
       'playwright',
       'test',
-      '--config=tests/private-runtime-dynamic/playwright.config.ts',
+      `--config=tests/private-runtime-dynamic/${publicationConfig(mode)}`,
     ],
     { stdio: 'inherit' },
   );
@@ -40,15 +42,7 @@ if (process.argv[2] === 'init') {
     try {
       proof = JSON.parse(fs.readFileSync(receipt, 'utf8'));
     } catch {}
-    if (
-      proof?.commit === commit &&
-      proof.savedVersion === true &&
-      proof.podEndpointReady === true &&
-      proof.anonymousResponses === 2 &&
-      proof.httpStatus === 200 &&
-      proof.exactCalculation === true &&
-      proof.network === 'local'
-    ) {
+    if (validReceipt(proof, commit, mode)) {
       state = 'passed';
     } else {
       state = 'missing_or_invalid_proof';
