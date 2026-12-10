@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { verifyLocalTarget } from './preview-republish-preflight';
+import { verifyLocalTarget } from './preview-republish-preflight.js';
 
 const name = 'vc-private-0123456789abcdef';
 const context = 'kind-' + name;
