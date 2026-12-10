@@ -321,3 +321,33 @@ describe('file context menu with global IDE shortcuts', () => {
     expect(runAction).toHaveBeenCalledOnce();
   });
 });
+
+it.each([
+  ['en', 'Reconnect', 'Reconnect to load your project files.'],
+  ['fr', 'Reconnecter', 'Reconnectez-vous pour charger les fichiers du projet.'],
+] as const)('explains how to recover from startup failure despite stale loading (%s)', (language, button, guidance) => {
+  const view = render(
+    <I18nextProvider i18n={createI18nInstance(language)}>
+      <FileTree files={{}} hideRoot workspaceStatus="error" workspaceLoading workspaceError="CrashLoopBackOff" />
+    </I18nextProvider>,
+  );
+
+  try {
+    const instructions = view.getByText((text) => text.includes(guidance));
+    const details = view.container.querySelector('details');
+
+    if (language === 'en') {
+      expect(details?.open).toBe(false);
+      expect(view.getByText('CrashLoopBackOff').closest('details')).toBe(details);
+      expect(instructions.compareDocumentPosition(details!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } else {
+      expect(details).toBeNull();
+      expect(view.queryByText('CrashLoopBackOff')).toBeNull();
+    }
+
+    expect(view.getByRole('button', { name: button })).toBeTruthy();
+    expect(loadRuntimeFiles).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+  }
+});
