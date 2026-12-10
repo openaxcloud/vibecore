@@ -219,6 +219,8 @@ export const PublicationReplit = memo(
     const [echecsOuverts, setEchecsOuverts] = useState(false);
     const [menuReparation, setMenuReparation] = useState(false);
     const [copie, setCopie] = useState<string | null>(null);
+    const [adresseACopier, setAdresseACopier] = useState<string | null>(null);
+    const tentativeDeCopie = useRef(0);
     const [reglages, setReglages] = useState(false);
 
     const reparer = useCallback(
@@ -252,12 +254,27 @@ export const PublicationReplit = memo(
     };
 
     const copier = useCallback(async (adresse: string) => {
+      const tentative = ++tentativeDeCopie.current;
+      setAdresseACopier(null);
+      setCopie(null);
+
       try {
         await navigator.clipboard.writeText(adresse);
+
+        if (tentative !== tentativeDeCopie.current) {
+          return;
+        }
+
         setCopie(adresse);
-        setTimeout(() => setCopie(null), 2000);
+        setTimeout(() => {
+          if (tentative === tentativeDeCopie.current) {
+            setCopie(null);
+          }
+        }, 2000);
       } catch {
-        // Le presse-papiers peut être refusé ; on ne prétend pas avoir copié.
+        if (tentative === tentativeDeCopie.current) {
+          setAdresseACopier(adresse);
+        }
       }
     }, []);
 
@@ -588,6 +605,18 @@ export const PublicationReplit = memo(
                         <div className="grid min-w-0 flex-1">
                           <span>{domaine}</span>
                           <small>{label}</small>
+                          {adresseACopier === domaine && (
+                            <>
+                              <p role="status">{copy['publication.copyManually']}</p>
+                              <input
+                                className="min-w-0 w-full"
+                                aria-label={copy['publication.copyDomain']}
+                                readOnly
+                                value={domaine}
+                                onFocus={(event) => event.currentTarget.select()}
+                              />
+                            </>
+                          )}
                         </div>
                         <button
                           type="button"
