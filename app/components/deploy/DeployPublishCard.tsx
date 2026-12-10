@@ -79,6 +79,7 @@ export function DeployPublishCard({
 }) {
   const { copy, language } = useProjectDeploymentsLocale();
   const publishHintId = useId();
+  const detectionHelpId = useId();
   const detectFetcher = useFetcher<{ detected: DeployDetect }>();
   const rateCardFetcher = useFetcher<{ rateCard: DeployRateCard | null }>();
   const scopeKey = JSON.stringify([projectId, workspaceId]);
@@ -135,6 +136,8 @@ export function DeployPublishCard({
     !building &&
     !pending;
 
+  const showDetectionHelp = effectiveMode === 'unknown' && !detecting && revalidator.state === 'idle';
+
   return (
     <div className="grid gap-4">
       {/* Detected-mode banner — transparency, no opaque magic. */}
@@ -145,10 +148,13 @@ export function DeployPublishCard({
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> {copy.publish.detecting}
           </p>
         ) : detectedMode === 'unknown' && override === 'auto' ? (
-          <div className="grid gap-2">
+          <div id={detectionHelpId} className="grid gap-2">
             <p className="flex items-start gap-2 text-xs text-[var(--status-error-text)]">
               <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>{detected?.reason ?? copy.publish.detectionFailed}</span>
+              <span>
+                {detected?.reason?.trim() ||
+                  (detected?.pending ? copy.publish.detecting : copy.publish.detectionFailed)}
+              </span>
             </p>
             <button
               type="button"
@@ -299,7 +305,13 @@ export function DeployPublishCard({
         <p id={publishHintId} className="text-sm text-bolt-elements-textSecondary">
           {copy.publish.submitHint}
         </p>
-        <Button type="submit" disabled={!canPublish} className="gap-2" aria-describedby={publishHintId}>
+        <Button
+          type={showDetectionHelp ? 'button' : 'submit'}
+          disabled={!canPublish && !showDetectionHelp}
+          aria-disabled={showDetectionHelp || undefined}
+          className="gap-2 aria-disabled:opacity-50"
+          aria-describedby={showDetectionHelp ? `${detectionHelpId} ${publishHintId}` : publishHintId}
+        >
           <Rocket className="h-4 w-4" aria-hidden />
           {busy || building ? copy.publish.publishing : copy.publish.submit}
         </Button>
