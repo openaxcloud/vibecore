@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
 // Standalone Playwright uses the same local kubeconfig guard as the private README recipe.
 // eslint-disable-next-line no-restricted-imports
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks';
+import { placement, requirePlacement } from './capacity';
 import { acceptance, completedFiles } from './contract';
 
 const web = 'http://127.0.0.1:5173';
@@ -58,10 +59,27 @@ test('a new trial user generates and interacts with an application from their pr
   await page.getByLabel('Describe your idea').fill(oracle.prompt);
 
   let project = '';
+  let workspace = '';
+  let attempted = false;
+  let rejectBlocked!: (reason: Error) => void;
+
+  const blocked = new Promise<never>((_, reject) => {
+    rejectBlocked = reject;
+  });
+
   let baseline: Set<string> | undefined;
 
   // Hold the first real request just long enough to inventory the project before the model writes.
   await page.route(web + '/api/chat', async (route) => {
+    if (attempted) {
+      await route.abort();
+      return;
+    }
+
+    attempted = true;
+
+    let diagnostic = 'Invalid trial request or project inventory';
+
     try {
       const body = route.request().postDataJSON();
       assert(!baseline && typeof body.projectId === 'string' && body.projectId);
@@ -72,15 +90,54 @@ test('a new trial user generates and interacts with an application from their pr
       );
       project = body.projectId;
       baseline = new Set((await files(project)).map((f) => f.path));
+      workspace =
+        'ws-' +
+        createHash('sha256')
+          .update(project + ':' + user.id)
+          .digest('hex')
+          .slice(0, 16);
+
+      await requirePlacement(async () => {
+        const { stdout: fields } = await promisify(execFile)(
+          'kubectl',
+          [
+            '--kubeconfig',
+            config,
+            '--context',
+            'kind-' + ns,
+            '-n',
+            ns,
+            'get',
+            'pod',
+            'workspace-' + workspace,
+            '--ignore-not-found',
+            '--request-timeout=2s',
+            '-o',
+            'jsonpath={.status.conditions[?(@.type=="PodScheduled")].status}|{.status.conditions[?(@.type=="PodScheduled")].reason}|{.status.conditions[?(@.type=="Ready")].status}|{.status.phase}',
+          ],
+          { timeout: 3000, maxBuffer: 4096 },
+        );
+        return placement(fields);
+      }).catch((error) => {
+        diagnostic = error.message;
+        throw error;
+      });
     } catch {
+      rejectBlocked(new Error(diagnostic));
       await route.abort();
+
       return;
     }
     await route.continue();
   });
 
   const [chat] = await Promise.all([
-    page.waitForResponse((r) => r.url() === web + '/api/chat' && r.request().method() === 'POST', { timeout: 90_000 }),
+    Promise.race([
+      blocked,
+      page.waitForResponse((r) => r.url() === web + '/api/chat' && r.request().method() === 'POST', {
+        timeout: 90_000,
+      }),
+    ]),
     page.getByRole('button', { name: 'Create project' }).click(),
   ]);
   assert(chat.ok() && baseline);
@@ -90,13 +147,6 @@ test('a new trial user generates and interacts with an application from their pr
   await expect
     .poll(async () => (await files(project)).some((f) => f.sizeBytes > 0 && generated.has(f.path)), { timeout: 60_000 })
     .toBe(true);
-
-  const workspace =
-    'ws-' +
-    createHash('sha256')
-      .update(project + ':' + user.id)
-      .digest('hex')
-      .slice(0, 16);
 
   const runtime = api + '/api/runtime/workspaces/' + workspace;
   await expect

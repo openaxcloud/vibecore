@@ -35,3 +35,19 @@ it('requires terminal completion, model evidence on the turn, and new source', (
   }
   expect(() => completedFiles(stream(model, terminal), new Set(['src/new.ts']))).toThrow();
 });
+
+it('requires a scheduled, running, ready pod before model use', async () => {
+  const { placement, requirePlacement } = await import('./capacity');
+  expect(placement('True||True|Running')).toBe('ready');
+  expect(placement('False|Unschedulable||Pending')).toBe('unschedulable');
+  expect(placement('True||False|Running')).toBe('pending');
+  expect(placement('')).toBe('pending');
+  await requirePlacement(async () => 'ready');
+  await expect(requirePlacement(async () => 'pending', 0)).rejects.toThrow('pending');
+  await expect(requirePlacement(async () => 'unschedulable')).rejects.toThrow('unschedulable');
+  await expect(
+    requirePlacement(async () => {
+      throw new Error('sensitive-marker');
+    }),
+  ).rejects.toThrow(/before model request: unavailable$/);
+});
