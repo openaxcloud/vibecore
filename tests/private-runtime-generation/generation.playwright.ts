@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // Standalone Playwright uses the same local kubeconfig guard as the private README recipe.
 // eslint-disable-next-line no-restricted-imports
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks';
 import { displayedWorkspace, placement, requirePlacement } from './capacity';
-import { acceptance, completedFiles } from './contract';
+import { acceptance, completedFiles, editableSource, projectRelativePath } from './contract';
 import { projectIdePath } from '~/utils/project-url';
 
 const web = 'http://127.0.0.1:5173';
 const api = 'http://127.0.0.1:3001';
 
-test('a new trial user generates and interacts with an application from their prompt', async ({ page }) => {
+test('a new trial user generates and interacts with an application from their prompt', async ({ page, browser }) => {
   const oracle = acceptance(process.env);
   const ns = process.env.PRIVATE_RUNTIME_RECIPE_ID ?? '';
   assertRecipeClusterName(ns);
@@ -32,10 +32,11 @@ test('a new trial user generates and interacts with an application from their pr
 
   const nonce = randomUUID();
 
+  const account = { email: nonce + '@local.test', password: randomUUID() + 'a9!' };
+
   const registration = await page.request.post(api + '/auth/register', {
     data: {
-      email: nonce + '@local.test',
-      password: randomUUID() + 'a9!',
+      ...account,
       name: 'Generation trial',
       organizationName: nonce,
     },
@@ -233,4 +234,123 @@ test('a new trial user generates and interacts with an application from their pr
   await expect(app.getByText(oracle.after, { exact: true })).toHaveCount(0);
   await app.getByRole('button', { name: oracle.button, exact: true }).click();
   await expect(app.getByText(oracle.after, { exact: true })).toBeVisible();
+
+  // Continue in memory on the same account, project and workspace before teardown.
+  const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+  let source: { path: string; text: string; hash: string } | undefined;
+
+  for (const { path, sizeBytes } of await files(project)) {
+    if (!generated.has(path) || sizeBytes <= 0 || !projectRelativePath(path)) {
+      continue;
+    }
+
+    const result = await page.request.get(runtime + '/files/read?path=' + encodeURIComponent(path), { headers });
+    assert(result.ok());
+
+    const file = await result.json();
+    const bytes = Buffer.from(file.content, file.encoding ?? 'utf8');
+    const text = bytes.toString('utf8');
+
+    if (Buffer.from(text).equals(bytes) && editableSource(path, text, oracle.after)) {
+      source = { path, text, hash: digest(bytes) };
+      break;
+    }
+  }
+
+  assert(source, 'No newly generated UTF-8 file contains the editable output label exactly once');
+
+  const { path, text, hash } = source;
+  const changedLabel = oracle.after + ' saved-' + nonce.slice(0, 8);
+  const edited = text.replace(oracle.after, () => changedLabel);
+  const editedHash = digest(Buffer.from(edited));
+
+  async function openSource(tab: Page, expectedHash: string) {
+    await tab.goto(web + '/projects/' + encodeURIComponent(project) + '/ide?panel=files');
+    await expect(tab.locator('.bolt-project-statusbar-workspace')).toHaveAttribute('data-workspace-id', workspace);
+
+    const parts = path.split('/');
+
+    for (let i = 1; i <= parts.length; i++) {
+      const fullPath = '/home/project/' + parts.slice(0, i).join('/');
+      const row = tab.locator('.bolt-file-tree-node[title="' + fullPath + '"]:visible');
+
+      if (i === parts.length || (await row.getAttribute('aria-expanded')) === 'false') {
+        await row.click();
+      }
+    }
+
+    const pane = tab.getByTestId('responsive-code-editor');
+    const fileLabel = pane.locator('.bolt-project-editor-toolbar-file');
+    await expect.poll(async () => (await fileLabel.textContent())?.replace(/^\//, '') === path).toBe(true);
+
+    const editor = pane.locator('[data-editor-kind="monaco"] .view-lines:visible');
+    await tab.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: web });
+    await editor.click();
+    await tab.evaluate(() => navigator.clipboard.writeText(''));
+    await tab.keyboard.press('ControlOrMeta+a');
+    await tab.keyboard.press('ControlOrMeta+c');
+    await expect
+      .poll(async () => digest(Buffer.from(await tab.evaluate(() => navigator.clipboard.readText()))))
+      .toBe(expectedHash);
+
+    return pane;
+  }
+
+  const iframeOrigin = await iframe.getAttribute('src');
+  assert(iframeOrigin);
+
+  const pane = await openSource(page, hash);
+  await page.evaluate((value) => navigator.clipboard.writeText(value), edited);
+  await page.keyboard.press('ControlOrMeta+v');
+
+  const [write] = await Promise.all([
+    page.waitForResponse((r) => {
+      if (r.url() !== runtime + '/files/write' || r.request().method() !== 'PUT') {
+        return false;
+      }
+
+      const body = r.request().postDataJSON();
+
+      return body.path === path && body.content === edited && r.request().headers()['x-vc-write-origin'] !== 'stream';
+    }),
+    pane.locator('button.bolt-project-editor-save-button').click(),
+  ]);
+  expect(write.status()).toBe(204);
+  expect(await write.headerValue('x-vc-file-persistence')).toBe('manifest');
+
+  const fresh = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+
+  try {
+    await fresh.route(web + '/api/chat', (route) => route.abort());
+
+    const tab = await fresh.newPage();
+    await tab.goto(web + '/login?lang=en');
+    await tab.locator('[name=email]').fill(account.email);
+    await tab.locator('[name=password]').fill(account.password);
+    await tab
+      .locator('form')
+      .filter({ has: tab.locator('[name=password]') })
+      .locator('button[type=submit]')
+      .click();
+    await expect(tab).toHaveURL((url) => url.origin === web && url.pathname === '/dashboard');
+    await openSource(tab, editedHash);
+    await tab.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click();
+
+    const reopened = tab.locator('iframe[title="preview"]:visible');
+    await expect
+      .poll(async () => {
+        const src = await reopened.getAttribute('src');
+        return !!src && new URL(src, web).origin === new URL(iframeOrigin, web).origin;
+      })
+      .toBe(true);
+
+    const view = reopened.contentFrame();
+    await expect(view.getByText(oracle.before, { exact: true })).toBeVisible();
+    await expect(view.getByText(changedLabel, { exact: true })).toHaveCount(0);
+    await view.getByRole('button', { name: oracle.button, exact: true }).click();
+    await expect(view.getByText(changedLabel, { exact: true })).toBeVisible();
+  } finally {
+    await fresh.close();
+  }
 });

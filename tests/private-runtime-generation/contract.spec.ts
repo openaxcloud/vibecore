@@ -65,3 +65,14 @@ it('uses the exact workspace badge only on the expected project IDE', async () =
   expect(read([null])).toBeUndefined();
   expect(read(['../other'])).toBeUndefined();
 });
+
+it('requires a project-relative source with one literal for the observable edit', async () => {
+  const { editableSource } = await import('./contract');
+  expect(editableSource('src/App.tsx', '<p>Saved</p>', 'Saved')).toBe(true);
+
+  for (const path of ['../App.tsx', '/App.tsx', 'src//App.tsx']) {
+    expect(editableSource(path, 'Saved', 'Saved')).toBe(false);
+  }
+  expect(editableSource('App.tsx', 'Saved Saved', 'Saved')).toBe(false);
+  expect(editableSource('App.tsx', 'Different', 'Saved')).toBe(false);
+});

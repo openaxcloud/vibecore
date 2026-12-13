@@ -6,7 +6,7 @@ Set VC_TRIAL_PROMPT to the actual input for this run. Choose a prompt with one o
 
     pnpm exec playwright test --config tests/private-runtime-generation/playwright.config.ts
 
-The test registers via the API, then submits the prompt through the product form. It inventories project paths immediately before forwarding the real chat request. It requires completed provider output, a newly emitted application source path persisted in that project, a running Kubernetes workspace, a serving process on the workspace preview port and the requested transition in the iframe. The trial uses the desktop English UI. Registration UI, reopening, publication and Internet availability require separate evidence.
+The test registers via the API, then submits the prompt through the product form. It inventories project paths immediately before forwarding the real chat request. It requires completed provider output, a newly emitted application source path persisted in that project, a running Kubernetes workspace, a serving process on the workspace preview port and the requested transition in the iframe. The trial uses the desktop English UI. For the save measurement, the expected post-click label must occur literally once in an editable generated UTF-8 source file. The trial edits that label through Monaco, requires the exact save and manifest acknowledgement, then signs in again in a fresh context. It checks the saved bytes by SHA-256 and repeats the interaction in the same workspace preview. Registration UI, publication and public HTTPS availability require separate evidence.
 
 Discovery and the parser contracts consume no model allocation. Only an executed live test can establish the user outcome.
 

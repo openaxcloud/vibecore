@@ -60,3 +60,11 @@ export function completedFiles(stream: string, baseline: Set<string>) {
 
   return paths;
 }
+
+export function projectRelativePath(path: string) {
+  return path.split('/').every((part) => /^[\w.-]+$/.test(part) && part !== '.' && part !== '..');
+}
+
+export function editableSource(path: string, text: string, label: string) {
+  return projectRelativePath(path) && label.length > 0 && text.split(label).length === 2;
+}
