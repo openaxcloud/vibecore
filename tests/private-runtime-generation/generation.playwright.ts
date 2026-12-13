@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 
 // Standalone Playwright uses the same local kubeconfig guard as the private README recipe.
 // eslint-disable-next-line no-restricted-imports
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks';
-import { placement, requirePlacement } from './capacity';
+import { displayedWorkspace, placement, requirePlacement } from './capacity';
 import { acceptance, completedFiles } from './contract';
+import { projectIdePath } from '~/utils/project-url';
 
 const web = 'http://127.0.0.1:5173';
 const api = 'http://127.0.0.1:3001';
@@ -41,7 +42,7 @@ test('a new trial user generates and interacts with an application from their pr
   });
   expect(registration.ok()).toBe(true);
 
-  const { token, user } = await registration.json();
+  const { token, organization } = await registration.json();
   await page.context().addCookies([{ name: 'vc_session', value: token, url: web, httpOnly: true, sameSite: 'Lax' }]);
 
   const headers = { authorization: 'Bearer ' + token };
@@ -90,14 +91,34 @@ test('a new trial user generates and interacts with an application from their pr
       );
       project = body.projectId;
       baseline = new Set((await files(project)).map((f) => f.path));
-      workspace =
-        'ws-' +
-        createHash('sha256')
-          .update(project + ':' + user.id)
-          .digest('hex')
-          .slice(0, 16);
+
+      const details = await page.request.get(api + '/projects/' + encodeURIComponent(project), { headers });
+      assert(details.ok());
+
+      const record = (await details.json()).project;
+      assert(record.id === project && record.organizationId === organization.id);
+
+      const idePath = projectIdePath({ ...record, organizationSlug: organization.slug });
+      const badge = page.locator('.bolt-project-statusbar-workspace');
+
+      const readDisplayed = async () => {
+        const ids = await badge.evaluateAll((nodes) => nodes.map((el) => el.getAttribute('data-workspace-id')));
+        return displayedWorkspace(page.url(), web, idePath, ids);
+      };
 
       await requirePlacement(async () => {
+        const current = await readDisplayed();
+
+        if (!current) {
+          return 'pending';
+        }
+
+        if (workspace && workspace !== current) {
+          return 'unavailable';
+        }
+
+        workspace = current;
+
         const { stdout: fields } = await promisify(execFile)(
           'kubectl',
           [
@@ -117,7 +138,8 @@ test('a new trial user generates and interacts with an application from their pr
           ],
           { timeout: 3000, maxBuffer: 4096 },
         );
-        return placement(fields);
+
+        return (await readDisplayed()) === workspace ? placement(fields) : 'unavailable';
       }).catch((error) => {
         diagnostic = error.message;
         throw error;
@@ -143,7 +165,6 @@ test('a new trial user generates and interacts with an application from their pr
   assert(chat.ok() && baseline);
 
   const generated = completedFiles(await chat.text(), baseline);
-  await expect(page).toHaveURL((u) => u.origin === web && u.pathname === '/projects/' + project + '/ide');
   await expect
     .poll(async () => (await files(project)).some((f) => f.sizeBytes > 0 && generated.has(f.path)), { timeout: 60_000 })
     .toBe(true);

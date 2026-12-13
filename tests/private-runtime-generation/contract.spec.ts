@@ -51,3 +51,17 @@ it('requires a scheduled, running, ready pod before model use', async () => {
     }),
   ).rejects.toThrow(/before model request: unavailable$/);
 });
+
+it('uses the exact workspace badge only on the expected project IDE', async () => {
+  const { displayedWorkspace } = await import('./capacity');
+  const origin = 'http://localhost';
+  const path = '/@trial/project';
+  const read = (ids: (string | null)[], url = origin + path) => displayedWorkspace(url, origin, path, ids);
+
+  expect(read(['workspace-a'], origin + path + '?panel=chat')).toBe('workspace-a');
+  expect(read(['workspace-a'], origin + '/@trial/other')).toBeUndefined();
+  expect(read(['workspace-a'], 'https://localhost' + path)).toBeUndefined();
+  expect(read(['workspace-a', 'workspace-b'])).toBeUndefined();
+  expect(read([null])).toBeUndefined();
+  expect(read(['../other'])).toBeUndefined();
+});

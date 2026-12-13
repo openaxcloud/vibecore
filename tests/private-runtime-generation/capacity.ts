@@ -41,3 +41,15 @@ export async function requirePlacement(read: () => Promise<Placement>, budget = 
   } while (Date.now() < deadline);
   throw new Error('Trial workspace before model request: ' + state);
 }
+
+export function displayedWorkspace(url: string, origin: string, path: string, ids: (string | null)[]) {
+  const location = new URL(url);
+
+  if (location.origin !== origin || location.pathname !== path || ids.length !== 1) {
+    return undefined;
+  }
+
+  const id = ids[0];
+
+  return id && /^[a-z0-9](?:[a-z0-9-]{0,51}[a-z0-9])?$/.test(id) ? id : undefined;
+}
