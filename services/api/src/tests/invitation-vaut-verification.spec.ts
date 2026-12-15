@@ -243,3 +243,34 @@ it('isolates concurrent project reservations across organizations after an exist
     await app.close();
   }
 });
+
+it('member creates shared project then viewer reads it after owner changes role', async () => {
+  const { app, inscrire, inviter, accepter, organisation, ownerToken } = await banc();
+  try {
+    const email = 'collaborator@example.test';
+    const member = await inscrire(email, 'Personal');
+    const invitation = await inviter(email);
+    const accepted = await accepter(member.token, invitation.token);
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.json().roleKey).toBe('member');
+    const headers = { authorization: 'Bearer ' + member.token };
+    const url = '/orgs/' + organisation + '/projects';
+    const create = () => app.inject({ method: 'POST', url, headers, payload: { name: 'Shared sample' } });
+    const created = await create();
+    expect(created.statusCode).toBe(201);
+    const changed = await app.inject({
+      method: 'PATCH',
+      url: '/orgs/' + organisation + '/memberships/' + member.user.id,
+      headers: { authorization: 'Bearer ' + ownerToken },
+      payload: { roleKey: 'viewer' },
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().membership.roleKey).toBe('viewer');
+    const listed = await app.inject({ method: 'GET', url, headers });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json().projects.map((p: { id: string }) => p.id)).toEqual([created.json().project.id]);
+    expect((await create()).statusCode).toBe(403);
+  } finally {
+    await app.close();
+  }
+});
