@@ -2714,6 +2714,7 @@ export const ChatImpl = memo(
         projectId={projectId}
         projectUrl={projectUrl}
         initialIdePanels={initialIdePanels}
+        preparingFirstRequest={fakeLoading && !isLoading}
         isStreaming={isLoading || fakeLoading}
         onStreamingChange={(streaming) => {
           streamingState.set(streaming);

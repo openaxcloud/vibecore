@@ -26,7 +26,7 @@ export const previewProxyEn = {
   deploymentNotLiveBody:
     'Its last publish failed or it was deleted. Publish the project again to bring it back online.',
   privatePortTitle: 'This port is private',
-  privatePortBody: 'Sign in to the workspace owner’s account to view this preview.',
+  privatePortBody: 'Sign in with an account that has access to this workspace.',
 } as const;
 
 export type PreviewProxyCopyKey = keyof typeof previewProxyEn;
@@ -68,7 +68,7 @@ export const previewProxyFr: PreviewProxyCopy = {
   deploymentNotLiveBody:
     'Sa dernière publication a échoué ou il a été supprimé. Publiez de nouveau le projet pour le remettre en ligne.',
   privatePortTitle: 'Ce port est privé',
-  privatePortBody: 'Connectez-vous au compte du propriétaire de l’espace de travail pour afficher cet aperçu.',
+  privatePortBody: 'Connectez-vous avec un compte qui a accès à cet espace de travail.',
 };
 
 function cookieValue(cookieHeader: string | undefined, name: string): string | undefined {
