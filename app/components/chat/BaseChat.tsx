@@ -2334,6 +2334,7 @@ interface BaseChatProps {
   showChat?: boolean;
   chatStarted?: boolean;
   isStreaming?: boolean;
+  preparingFirstRequest?: boolean;
   onStreamingChange?: (streaming: boolean) => void;
   messages?: Message[];
   description?: string;
@@ -2395,6 +2396,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       showChat = true,
       chatStarted = false,
       isStreaming = false,
+      preparingFirstRequest = false,
       onStreamingChange,
       model,
       setModel,
@@ -9920,7 +9922,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                    * next to Plan (ChatBox `agentMode`/`setAgentMode`). No option
                    * lost — the execution mode + chatMode sync is identical.
                    */}
-                  {isAgentRunning && <ProjectAgentRunStatus stopLabel={stopAgentLabel} onStop={handleStop} />}
+                  {isAgentRunning && (
+                    <ProjectAgentRunStatus
+                      preparing={preparingFirstRequest}
+                      stopLabel={stopAgentLabel}
+                      onStop={handleStop}
+                    />
+                  )}
                   {conversationHistoryOpen && (
                     <div
                       className="bolt-project-conversation-history"

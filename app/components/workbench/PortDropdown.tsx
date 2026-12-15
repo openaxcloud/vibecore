@@ -29,6 +29,7 @@ export const PortDropdown = memo(
     const { i18n } = useTranslation();
     const copy = getWorkspaceMiscCopy(i18n.resolvedLanguage ?? i18n.language);
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
     const dropdownId = useId();
     const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null);
 
@@ -82,12 +83,24 @@ export const PortDropdown = memo(
     };
 
     return (
-      <div className="bolt-preview-port-dropdown relative z-port-dropdown" ref={dropdownRef}>
+      <div
+        className="bolt-preview-port-dropdown relative z-port-dropdown"
+        ref={dropdownRef}
+        onKeyDown={(event) => {
+          if (isDropdownOpen && event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            setIsDropdownOpen(false);
+            triggerRef.current?.focus({ preventScroll: true });
+          }
+        }}
+      >
         {/* Display the active port if available, otherwise show the plug icon */}
         <button
           type="button"
           className="bolt-preview-port-button flex min-h-11 min-w-11 items-center gap-1.5 rounded-full bg-white px-2 py-1 group-focus-within:bg-bolt-elements-preview-addressBar-background group-focus-within:text-bolt-elements-preview-addressBar-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vc-ide-accent-action)] dark:bg-bolt-elements-preview-addressBar-backgroundHover"
           aria-label={copy['workspaceMisc.portDropdown.select']}
+          ref={triggerRef}
           aria-expanded={isDropdownOpen}
           aria-controls={dropdownId}
           aria-haspopup="dialog"
@@ -103,6 +116,7 @@ export const PortDropdown = memo(
           <div
             id={dropdownId}
             role="dialog"
+            data-state="open"
             aria-label={copy['workspaceMisc.portDropdown.heading']}
             className="dropdown-animation absolute left-0 mt-2 max-h-[min(320px,calc(100dvh-24px))] min-w-[min(180px,calc(100vw-24px))] max-w-[calc(100vw-24px)] overflow-auto rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-sm"
           >
@@ -133,6 +147,7 @@ export const PortDropdown = memo(
                     setActivePreviewIndex(preview.index);
                     setIsDropdownOpen(false);
                     setHasSelectedPreview(true);
+                    triggerRef.current?.focus({ preventScroll: true });
                   }}
                 >
                   <span
