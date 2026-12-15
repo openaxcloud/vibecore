@@ -1,0 +1,41 @@
+name: Read approved GKE cluster metadata
+on: workflow_dispatch
+permissions: {}
+jobs:
+  describe:
+    if: >-
+      github.repository_id == '1229478470' &&
+      github.repository_owner_id == '206718829' &&
+      github.ref == 'refs/heads/main' &&
+      vars.GKE_DIAGNOSTIC_APPROVED == 'true'
+    environment: gcp-diagnostic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Validate dedicated provider configuration
+        env:
+          PROVIDER: ${{ vars.DIAGNOSTIC_PROVIDER }}
+        run: |
+          [[ "$PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+      - name: Authenticate dedicated diagnostic account
+        id: auth
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: ${{ vars.DIAGNOSTIC_PROVIDER }}
+          service_account: vibecore-gke-diagnostic@vibecore-495216.iam.gserviceaccount.com
+          project_id: vibecore-495216
+          create_credentials_file: false
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      - name: Read and verify the approved cluster
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -eo pipefail
+          curl --fail --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer $ACCESS_TOKEN" \
+            'https://container.googleapis.com/v1/projects/vibecore-495216/locations/europe-west9/clusters/vibecore-prod-app?fields=name,location,status' |
+            jq -ce 'select(.name == "vibecore-prod-app" and .location == "europe-west9" and (.status | type == "string"))'
