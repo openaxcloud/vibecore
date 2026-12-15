@@ -1197,6 +1197,11 @@ export class TestApiStore implements ApiStore {
     return typeof limit === 'number' ? activities.slice(0, limit) : activities;
   }
 
+  async getFirstProjectIdea(projectId: string) {
+    const record = await this.getProjectIdeState(projectId);
+    return (record?.state as { chat?: { firstProjectIdea?: unknown } } | undefined)?.chat?.firstProjectIdea;
+  }
+
   async getProjectIdeState(projectId: string) {
     return this.projectIdeStates.get(projectId);
   }

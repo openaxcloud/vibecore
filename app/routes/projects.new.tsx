@@ -39,6 +39,7 @@ import {
 import { AppShell, TemplateGallery } from '~/components/dashboard/SaaSLayout';
 import { readPersistedModelId } from '~/components/marketing/ecode-exact/resolve-preferred-model';
 import { ToggleGroup, ToggleGroupItem } from '~/components/ui';
+import { firstIdeaDigest } from '~/lib/chat/first-idea-provenance';
 import { consignePremierProjet } from '~/lib/common/prompts/premier-projet';
 import {
   apiErrorMessage,
@@ -343,13 +344,23 @@ function createPendingPromptId() {
   return `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-async function queueProjectPrompt(request: Request, projectId: string, pendingPrompt: PendingProjectPrompt) {
+async function queueProjectPrompt(
+  request: Request,
+  projectId: string,
+  pendingPrompt: PendingProjectPrompt,
+  offset: number,
+) {
   await apiRequest(request, `/projects/${projectId}/ide-state`, {
     method: 'PUT',
     body: JSON.stringify({
       state: {
         chat: {
           pendingPrompt,
+          firstProjectIdea: {
+            messageId: pendingPrompt.id,
+            offset,
+            contentSha256: firstIdeaDigest(pendingPrompt.prompt, offset),
+          },
         },
       },
     }),
@@ -718,7 +729,7 @@ export async function action({ request, context }: EnterpriseActionArgs) {
     };
 
     try {
-      await queueProjectPrompt(request, result.project.id, pendingPrompt);
+      await queueProjectPrompt(request, result.project.id, pendingPrompt, generationPrompt.length - prompt.length);
     } catch (error) {
       console.error('Initial project prompt queueing failed:', error);
       promptQueueError = copy.errors.promptQueueFailed;

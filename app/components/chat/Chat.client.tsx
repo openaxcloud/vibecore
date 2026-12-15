@@ -1,3 +1,4 @@
+import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 /* eslint-disable import/order */
 import { useChat } from '@ai-sdk/react';
 import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
@@ -1015,7 +1016,15 @@ export const ChatImpl = memo(
         return ensureJsonSafeBody(
           {
             id,
-            messages: requestMessages,
+            messages: requestMessages.map((message: Message & { firstIdeaProvenance?: FirstIdeaProvenance }) => {
+              if (message.firstIdeaProvenance === undefined) {
+                return message;
+              }
+
+              const { firstIdeaProvenance: _provenance, ...agentMessage } = message;
+
+              return agentMessage;
+            }),
             data: requestData,
             ...chatRequestBodyBase,
             ...(requestBody ?? {}),
@@ -2022,6 +2031,9 @@ export const ChatImpl = memo(
             return;
           }
 
+          const firstIdea = memory.chat?.firstProjectIdea;
+          const verifiedIdea = matchesFirstIdea(firstIdea, pendingPrompt.id, prompt) ? firstIdea : undefined;
+
           // Preserve the manual fallback, but never restart a bounded run as Auto on reload.
           if (!(await canAutomaticallyReplayPrompt(projectId)) || cancelled) {
             return;
@@ -2068,6 +2080,7 @@ export const ChatImpl = memo(
           void envoyer({
             role: 'user',
             content: prompt,
+            ...(verifiedIdea ? { id: pendingPrompt.id, firstIdeaProvenance: verifiedIdea } : {}),
           });
         })
         .catch((error) => {
