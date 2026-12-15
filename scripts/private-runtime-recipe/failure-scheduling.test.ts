@@ -227,6 +227,54 @@ test('collector keeps previous pods scoped to one scenario, including stale or u
   try {
     await writeMarker(root, dir, 0, Date.now(), tag('p'));
     await writeMarker(root, dir, 0, Date.now(), tag('t'), 'terminal', opaqueWorkspace(salt, 'private-project'));
+
+    // Both markers already exist. A disabled collector must perform neither inventory read.
+    for (const diagnostic of [undefined, '0']) {
+      for (const budget of [undefined, '0', '1']) {
+        let reads = 0;
+
+        const disabled = failureCollector(
+          { ...env, VC_FAILURE_DIAGNOSTIC: diagnostic, VC_FAILURE_CPU_BUDGET: budget },
+          root,
+          dir,
+          ns,
+          salt,
+          async () => {
+            reads++;
+            return '{}';
+          },
+          root,
+          async () => {
+            reads++;
+            return ['{}', '{}'];
+          },
+        );
+        await disabled();
+        assert.equal(reads, 0);
+        await assert.rejects(read('terminal-0'), { code: 'ENOENT' });
+      }
+    }
+
+    for (const budget of [undefined, '0']) {
+      let reads = 0;
+
+      const ordinary = failureCollector(
+        { ...env, VC_FAILURE_CPU_BUDGET: budget },
+        root,
+        dir,
+        ns,
+        salt,
+        async () => JSON.stringify({ items: [preview, terminal] }),
+        root,
+        async () => {
+          reads++;
+          return ['{}', '{}'];
+        },
+      );
+      await ordinary();
+      assert.equal(reads, 0);
+      assert.equal('cpuBudget' in (await read('terminal-0')), false);
+    }
     await poll();
     assert.deepEqual((await read('0')).categories, ['memory']);
     assert.deepEqual((await read('terminal-0')).categories, ['cpu']);
