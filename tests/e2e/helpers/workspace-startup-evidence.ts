@@ -1,8 +1,15 @@
 import { createHmac } from 'node:crypto';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { permitsFailureMarker, writeMarker } from '../../../scripts/private-runtime-recipe/failure-marker.js';
 import type { Page, Response } from '@playwright/test';
+// eslint-disable-next-line no-restricted-imports -- Standalone test runner imports outside the app alias.
+import {
+  attemptSuffix,
+  permitsFailureMarker,
+  writeMarker,
+  type FailureScenario,
+} from '../../../scripts/private-runtime-recipe/failure-marker.js';
 
+// eslint-disable-next-line no-restricted-imports -- Standalone test runner imports outside the app alias.
 import { workspaceManagerMessage } from '../../../services/workspace-manager/src/public-i18n.js';
 
 const reasons = new Map<string, string>();
@@ -33,8 +40,14 @@ export function observeWorkspaceStartup(
   retry: number,
   apiBaseUrl: string,
   directory = 'runtime-diagnostics',
+  scenario: FailureScenario = 'preview',
+  projectId?: string,
 ) {
-  const file = directory + '/workspace-startup-' + retry + '.json';
+  if (![0, 1, 2].includes(retry) || (scenario === 'terminal' && !permitsFailureMarker(process.env))) {
+    return () => undefined;
+  }
+
+  const file = directory + '/workspace-startup-' + attemptSuffix(scenario, retry) + '.json';
   const startedAt = new Date().toISOString();
   const unknown = { apiStatus: 0, workspace: 'unknown', manager: 'unknown' };
   const replies = new Map<string, { latest: typeof unknown; firstFailure?: { order: number; reason: string } }>();
@@ -104,7 +117,8 @@ export function observeWorkspaceStartup(
       const dir = process.env.VC_FAILURE_DIR;
 
       if (
-        !permitsFailureMarker(process.env) || !process.env.RUNNER_TEMP ||
+        !permitsFailureMarker(process.env) ||
+        !process.env.RUNNER_TEMP ||
         !active ||
         notified ||
         !salt ||
@@ -126,7 +140,17 @@ export function observeWorkspaceStartup(
 
       notified = true;
 
-      await writeMarker(process.env.RUNNER_TEMP,dir,retry,at,createHmac('sha256',salt).update(id).digest('hex'));
+      await writeMarker(
+        process.env.RUNNER_TEMP,
+        dir,
+        retry,
+        at,
+        createHmac('sha256', salt).update(id).digest('hex'),
+        scenario,
+        process.env.VC_FAILURE_CPU_BUDGET === '1' && projectId && manager.projectId === projectId
+          ? createHmac('sha256', salt).update(projectId).digest('hex')
+          : undefined,
+      );
     }
   }
 

@@ -26,6 +26,15 @@ test('join only the expected workspace and keep retry identity private', () => {
     priorPodPresent: true,
     requestedMilliCPU: 250,
   });
+  assert.equal(
+    matchFailure([current], ns, salt, opaqueWorkspace(salt, 'ws-private-b'), first.uid).receipt.priorPodPresent,
+    false,
+  );
+  assert.equal(
+    matchFailure([old, old, current], ns, salt, opaqueWorkspace(salt, 'ws-private-b'), first.uid).receipt
+      .priorPodPresent,
+    null,
+  );
   assert.doesNotMatch(JSON.stringify(retry.receipt), /private/i);
   assert.equal(
     matchFailure([old], ns, salt, opaqueWorkspace(salt, 'ws-private-a'), first.uid).receipt.relation,
@@ -53,6 +62,7 @@ test('worker writes only a private join tag for the failed workspace actually di
   const root = await mkdtemp('/tmp/worker-failure-');
   const parent = await mkdtemp(root + '/vc-private-');
   const dir = await mkdtemp(parent + '/failure-');
+
   const options = {
     RUNNER_TEMP: root,
     VC_FAILURE_DIAGNOSTIC: '1',
@@ -63,6 +73,7 @@ test('worker writes only a private join tag for the failed workspace actually di
     GITHUB_REF: 'refs/heads/main',
     GITHUB_WORKFLOW_REF: 'openaxcloud/vibecore/.github/workflows/e2e-runtime.yml@refs/heads/main',
   };
+
   const previous = { ...process.env };
   Object.assign(process.env, options);
 
@@ -110,9 +121,13 @@ test('worker writes only a private join tag for the failed workspace actually di
     stop();
     delete process.env.VC_FAILURE_DIR;
     delete process.env.VC_FAILURE_SALT;
+
     for (const key of [...Object.keys(options), 'VC_FAILURE_DIR', 'VC_FAILURE_SALT']) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
+      if (previous[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = previous[key];
+      }
     }
     await rm(root, { recursive: true, force: true });
   }
@@ -121,10 +136,13 @@ test('worker writes only a private join tag for the failed workspace actually di
 test('fixed marker path and bounded private file only', async () => {
   const { readMarker, writeMarker, permitsFailureMarker } = await import('./failure-marker.js');
   const { mkdtemp, rm, symlink, writeFile, unlink } = await import('node:fs/promises');
+
   const root = await mkdtemp('/tmp/marker-'),
     parent = await mkdtemp(root + '/vc-private-'),
     dir = await mkdtemp(parent + '/failure-');
+
   const tag = 'a'.repeat(64);
+
   try {
     assert.equal(permitsFailureMarker({ VC_FAILURE_DIAGNOSTIC: '1' }), false);
     await writeMarker(root, dir, 0, 100, tag);
@@ -141,4 +159,192 @@ test('fixed marker path and bounded private file only', async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('collector keeps previous pods scoped to one scenario, including stale or unmatched markers', async () => {
+  const { failureCollector } = await import('./failure-collector.js');
+  const { writeMarker } = await import('./failure-marker.js');
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises');
+  const root = await mkdtemp('/tmp/scenario-');
+  const parent = await mkdtemp(root + '/vc-private-');
+  const dir = await mkdtemp(parent + '/failure-');
+
+  const env = {
+    VC_FAILURE_DIAGNOSTIC: '1',
+    GITHUB_ACTIONS: 'true',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    RUNNER_OS: 'Linux',
+    GITHUB_EVENT_NAME: 'schedule',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: 'openaxcloud/vibecore/.github/workflows/e2e-runtime.yml@refs/heads/main',
+  };
+
+  const preview = pod('ws-private-p', 'private-p', 'False', 'Insufficient memory');
+  const terminal = pod('ws-private-t', 'private-t', 'False', 'Insufficient cpu');
+
+  let budgetReads = 0;
+
+  const cpuEnv = { ...env, VC_FAILURE_CPU_BUDGET: '0' };
+
+  const poll = failureCollector(
+    cpuEnv,
+    root,
+    dir,
+    ns,
+    salt,
+    async () => JSON.stringify({ items: [preview, terminal] }),
+    root,
+    async () => {
+      budgetReads++;
+      return [
+        JSON.stringify({
+          items: [{ metadata: { name: ns + '-control-plane' }, status: { allocatable: { cpu: '1' } } }],
+        }),
+        JSON.stringify({
+          items: [
+            {
+              ...terminal,
+              metadata: {
+                ...terminal.metadata,
+                labels: { 'vibecore.ai/workspace-id': 'ws-private-t', 'vibecore.ai/project-id': 'private-project' },
+              },
+              status: { phase: 'Pending' },
+            },
+          ],
+        }),
+      ];
+    },
+  );
+  const read = async (suffix: string) => {
+    const raw = await readFile(root + '/workspace-scheduling-' + suffix + '.json', 'utf8');
+    assert.doesNotMatch(raw, /private|ws-|[0-9a-f]{64}|Insufficient/i);
+
+    return JSON.parse(raw);
+  };
+
+  const tag = (suffix: string) => opaqueWorkspace(salt, 'ws-private-' + suffix);
+
+  try {
+    await writeMarker(root, dir, 0, Date.now(), tag('p'));
+    await writeMarker(root, dir, 0, Date.now(), tag('t'), 'terminal', opaqueWorkspace(salt, 'private-project'));
+
+    // Both markers already exist. A disabled collector must perform neither inventory read.
+    for (const diagnostic of [undefined, '0']) {
+      for (const budget of [undefined, '0', '1']) {
+        let reads = 0;
+
+        const disabled = failureCollector(
+          { ...env, VC_FAILURE_DIAGNOSTIC: diagnostic, VC_FAILURE_CPU_BUDGET: budget },
+          root,
+          dir,
+          ns,
+          salt,
+          async () => {
+            reads++;
+            return '{}';
+          },
+          root,
+          async () => {
+            reads++;
+            return ['{}', '{}'];
+          },
+        );
+        await disabled();
+        assert.equal(reads, 0);
+        await assert.rejects(read('terminal-0'), { code: 'ENOENT' });
+      }
+    }
+
+    for (const budget of [undefined, '0']) {
+      let reads = 0;
+
+      const ordinary = failureCollector(
+        { ...env, VC_FAILURE_CPU_BUDGET: budget },
+        root,
+        dir,
+        ns,
+        salt,
+        async () => JSON.stringify({ items: [preview, terminal] }),
+        root,
+        async () => {
+          reads++;
+          return ['{}', '{}'];
+        },
+      );
+      await ordinary();
+      assert.equal(reads, 0);
+      assert.equal('cpuBudget' in (await read('terminal-0')), false);
+    }
+    await poll();
+    assert.deepEqual((await read('0')).categories, ['memory']);
+    assert.deepEqual((await read('terminal-0')).categories, ['cpu']);
+    assert.equal(budgetReads, 0);
+    cpuEnv.VC_FAILURE_CPU_BUDGET = '1';
+    await writeMarker(root, dir, 1, Date.now(), tag('t'), 'terminal', opaqueWorkspace(salt, 'private-project'));
+    await writeMarker(root, dir, 1, Date.now() - 3000, tag('p'));
+    await poll();
+    assert.equal(budgetReads, 1);
+    assert.deepEqual((await read('terminal-1')).cpuBudget, {
+      allocatableMilliCPU: 1000,
+      assignedMilliCPU: 0,
+      pendingMilliCPU: 250,
+    });
+    assert.equal((await read('terminal-1')).relation, 'same-pod');
+    assert.equal((await read('terminal-1')).priorPodPresent, true);
+    assert.equal((await read('1')).scheduling, 'unknown');
+    assert.equal((await read('1')).priorPodPresent, null);
+    await writeMarker(root, dir, 2, Date.now(), tag('missing'));
+    await poll();
+    assert.equal((await read('2')).scheduling, 'unknown');
+    assert.equal((await read('2')).priorPodPresent, null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('single-node CPU budget binds pod UID and both workspace and project, and counts active assigned pods only', async () => {
+  const { cpuBudget } = await import('./failure-scheduling.js');
+  const name = ns + '-control-plane';
+  const nodes = [{ metadata: { name }, status: { allocatable: { cpu: '1.5' } } }];
+  const key = 'ws-private-a';
+  const base = pod(key, 'uid-private', 'False', 'Insufficient cpu');
+
+  const target = {
+    ...base,
+    metadata: {
+      ...base.metadata,
+      labels: { 'vibecore.ai/project-id': 'private-project', 'vibecore.ai/workspace-id': key },
+    },
+    status: { ...base.status, phase: 'Pending' },
+  };
+  const assigned = {
+    ...base,
+    metadata: { ...base.metadata, name: 'private-system', namespace: 'other' },
+    spec: {
+      ...base.spec,
+      nodeName: name,
+      initContainers: [{ resources: { requests: { cpu: '400m' } } }],
+      overhead: { cpu: '10m' },
+    },
+    status: { phase: 'Running' },
+  };
+
+  const inputs = [assigned, { ...assigned, status: { phase: 'Succeeded' } }, target];
+
+  const calculate = (
+    list: typeof nodes,
+    items: Parameters<typeof cpuBudget>[1],
+    project = 'private-project',
+    uid = base.metadata.uid,
+  ) => cpuBudget(list, items, ns, salt, opaqueWorkspace(salt, key), opaqueWorkspace(salt, project), uid);
+  assert.deepEqual(calculate(nodes, inputs), {
+    allocatableMilliCPU: 1500,
+    assignedMilliCPU: 410,
+    pendingMilliCPU: 250,
+  });
+  assert.equal(calculate(nodes, inputs, 'foreign-project'), null);
+  assert.equal(calculate(nodes, inputs, 'private-project', 'old-uid'), null);
+  assert.equal(calculate(nodes, [...inputs, target]), null);
+  assert.equal(calculate([...nodes, ...nodes], inputs), null);
+  assert.equal(calculate(nodes, [target, { ...assigned, spec: { ...assigned.spec, resources: {} } }]), null);
 });
