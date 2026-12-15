@@ -372,7 +372,7 @@ test(
       expect(importFiles.ok(), await importFiles.text()).toBeTruthy();
     });
 
-    const stopObserving = observeWorkspaceStartup(page, test.info().retry, apiBaseUrl);
+    const stopObserving = observeWorkspaceStartup(page, test.info().retry, apiBaseUrl, undefined, 'preview', projectId);
     try {
       await test.step('Open IDE', async () => {
         await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
