@@ -119,7 +119,7 @@ export function usePromptEnhancer() {
         _input += decoder.decode();
 
         if (!_input.trim()) {
-          throw new Error('Prompt enhancer returned an empty response');
+          throw new Error(copy['clientRuntime.promptEnhancer.failed']);
         }
       } catch (error) {
         _error = error;
