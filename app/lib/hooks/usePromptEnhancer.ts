@@ -95,8 +95,6 @@ export function usePromptEnhancer() {
       let _error;
 
       try {
-        setInput('');
-
         while (true) {
           const { value, done } = await reader.read();
 
@@ -112,11 +110,17 @@ export function usePromptEnhancer() {
 
           logger.trace('Set input', _input);
 
-          setInput(_input);
+          if (_input.trimStart()) {
+            setInput(_input);
+          }
         }
 
         // Flush any bytes buffered from an incomplete final multi-byte sequence.
         _input += decoder.decode();
+
+        if (!_input.trim()) {
+          throw new Error('Prompt enhancer returned an empty response');
+        }
       } catch (error) {
         _error = error;
         setInput(originalInput);
