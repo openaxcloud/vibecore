@@ -5,7 +5,11 @@ import { DeployPublishCard, deploymentDrafts } from './DeployPublishCard';
 
 const fetchers = vi.hoisted(() => ({
   call: 0,
-  detect: { state: 'idle', data: { detected: { mode: 'server', framework: 'express', reason: '' } }, load: vi.fn() },
+  detect: {
+    state: 'idle',
+    data: { detected: { mode: 'server', framework: 'express', reason: '', pending: false } },
+    load: vi.fn(),
+  },
   rate: {
     state: 'idle',
     data: {
@@ -45,6 +49,8 @@ beforeEach(() => {
   deploymentDrafts.clear();
   fetchers.call = 0;
   fetchers.detect.data.detected.mode = 'server';
+  fetchers.detect.state = 'idle';
+  fetchers.detect.data.detected.pending = false;
   vi.clearAllMocks();
 });
 afterEach(cleanup);
@@ -179,4 +185,59 @@ describe('managed publication form in the canonical panel', () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect((screen.getByRole('button', { name: /publishing/i }) as HTMLButtonElement).disabled).toBe(true);
   });
+});
+
+it.each([
+  ['fr', 'Publier', 'Impossible de déterminer comment déployer cette application.', 'Relancer la détection'],
+  ['en', 'Publish', 'Could not detect how this app should deploy.', 'Re-detect'],
+])(
+  'keeps the unavailable publish action discoverable after inconclusive detection (%s)',
+  (lang, name, reason, retry) => {
+    locale.language = lang;
+    fetchers.detect.data.detected.mode = 'unknown';
+
+    const onSubmit = vi.fn();
+    render(<DeployPublishCard {...props} onSubmit={onSubmit} />);
+
+    const button = screen.getByRole('button', { name });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('type')).toBe('button');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(
+      screen.getByRole('button', { name, description: (text) => text.includes(reason) && text.includes(retry) }),
+    ).toBe(button);
+    fireEvent.click(button);
+    expect(onSubmit).not.toHaveBeenCalled();
+  },
+);
+
+it('shows failure only after a settled inconclusive result and submits once when ready', async () => {
+  const result = fetchers.detect.data.detected;
+  result.mode = 'unknown';
+  fetchers.detect.state = 'loading';
+
+  const onSubmit = vi.fn();
+  const card = <DeployPublishCard {...props} onSubmit={onSubmit} />;
+  const view = render(card);
+  const reason = 'Could not detect how this app should deploy.';
+
+  expect(screen.queryByText(reason)).toBeNull();
+  fetchers.detect.state = 'idle';
+  result.pending = true;
+  view.rerender(<DeployPublishCard {...props} onSubmit={onSubmit} />);
+  expect(screen.queryByText(reason)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Re-detect' })).toBeTruthy();
+  result.pending = false;
+  view.rerender(<DeployPublishCard {...props} onSubmit={onSubmit} />);
+  expect(screen.getByText(reason)).toBeTruthy();
+  fireEvent.submit(view.container.querySelector('form')!);
+  expect(onSubmit).not.toHaveBeenCalled();
+  result.mode = 'static';
+  view.rerender(<DeployPublishCard {...props} onSubmit={onSubmit} />);
+  expect(screen.queryByText(reason)).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+  });
+  expect(onSubmit).toHaveBeenCalledTimes(1);
 });

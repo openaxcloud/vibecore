@@ -178,3 +178,54 @@ it('automatic publication waits for router revalidation of detection in the same
     router.dispose();
   }
 });
+
+it('keeps Publish focusable but inert until the user retries detection successfully', async () => {
+  const submit = vi.fn();
+
+  let detections = 0;
+
+  const router = createMemoryRouter([
+    {
+      path: '/',
+      element: (
+        <DeployPublishCard projectId="isolated" workspaceId="a" busy={false} building={false} onSubmit={submit} />
+      ),
+    },
+    {
+      path: '/projects/isolated/deployments',
+      loader({ request }) {
+        if (new URL(request.url).searchParams.has('rateCard')) {
+          return { rateCard: null };
+        }
+
+        detections++;
+
+        return { detected: { mode: detections === 1 ? 'unknown' : 'static', framework: 'fixture', reason: '' } };
+      },
+    },
+  ]);
+
+  try {
+    const view = render(<RouterProvider router={router} />);
+    const retry = await view.findByRole('button', { name: 'Re-detect' });
+    const publish = view.getByRole('button', { name: 'Publish' }) as HTMLButtonElement;
+    publish.focus();
+    expect(document.activeElement === publish).toBe(true);
+    expect(publish.getAttribute('aria-disabled')).toBe('true');
+    expect(view.getByRole('button', { name: 'Publish', description: /Could not detect.*Re-detect/ })).toBe(publish);
+    fireEvent.click(publish);
+    publish.form!.requestSubmit();
+    expect(submit).not.toHaveBeenCalled();
+    expect(detections).toBe(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Re-detect' })).toBeNull());
+    await waitFor(() => expect(publish.type === 'submit' && !publish.disabled).toBe(true));
+    expect(detections).toBe(2);
+    expect(submit).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(publish));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect((submit.mock.calls[0][0] as FormData).get('provider')).toBe('static');
+  } finally {
+    router.dispose();
+  }
+});

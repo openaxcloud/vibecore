@@ -6,8 +6,8 @@ import { dirname, join, resolve } from 'node:path';
 import { summarizeRuntimeLog } from '../qa/runtime-e2e-diagnostics.js';
 import { assertRecipeClusterName, assertRecipeKubeconfig, assertRecipeEvent } from './checks.js';
 import { podEvidence, recordWorkspaceScheduling, type EvidencePod } from './evidence.js';
-import { permitsFailureMarker } from './failure-marker.js';
 import { failureCollector } from './failure-collector.js';
+import { permitsFailureMarker } from './failure-marker.js';
 import { dependencyImages, recipeManifests } from './manifests.js';
 
 // No target/namespace/credential inputs. Refuse reusable/self-hosted executors.
@@ -169,24 +169,35 @@ async function startFailureSampling() {
 
   const salt = randomBytes(32).toString('hex');
   const dir = mkdtempSync(join(state.directory, 'failure-'));
-  const poll = failureCollector(process.env,temp,dir,state.name,salt,()=>run(
-            'kubectl',
-            [
-              '--kubeconfig',
-              state.kubeconfig,
-              '--context',
-              'kind-' + state.name,
-              '-n',
-              state.name,
-              'get',
-              'pods',
-              '--request-timeout=1s',
-              '-o',
-              'json',
-            ],
-            { timeout: 1500 },
-          ));
+
+  const readList = (args: string[]) =>
+    run(
+      'kubectl',
+      [
+        '--kubeconfig',
+        state.kubeconfig,
+        '--context',
+        'kind-' + state.name,
+        ...args,
+        '--request-timeout=1s',
+        '-o',
+        'json',
+      ],
+      { timeout: 1500 },
+    );
+  const poll = failureCollector(
+    process.env,
+    temp,
+    dir,
+    state.name,
+    salt,
+    () => readList(['-n', state.name, 'get', 'pods']),
+    undefined,
+    () => Promise.all([readList(['get', 'nodes']), readList(['get', 'pods', '-A'])]),
+  );
+
   let pending: Promise<void> | undefined;
+
   const timer = setInterval(() => {
     pending ??= poll()
       .catch(() => undefined)
@@ -494,7 +505,9 @@ async function main() {
 
     if (browser) {
       stage = 'chromium-project-creation-and-execution';
+
       const sampler = permitsFailureMarker(process.env) ? await startFailureSampling() : undefined;
+
       try {
         await run('bash', ['scripts/qa/runtime-e2e-browser.sh'], {
           timeout: 2_400_000,

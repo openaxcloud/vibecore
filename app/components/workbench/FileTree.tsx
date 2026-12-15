@@ -1682,7 +1682,15 @@ function EmptyExplorerState({ icon, title, description, showReconnect = false, o
     <div className="flex h-40 flex-col items-center justify-center px-4 text-center text-bolt-elements-textTertiary">
       <span className={classNames('mb-3 size-7', icon)} aria-hidden />
       <p className="text-sm font-medium text-bolt-elements-textSecondary">{title}</p>
-      <p className="mt-1 max-w-48 text-xs leading-5">{description}</p>
+      <p className="mt-1 max-w-48 text-xs leading-5">
+        {showReconnect ? copy.empty.workspaceUnavailableDescription : description}
+      </p>
+      {showReconnect && description !== copy.empty.workspaceUnavailableDescription ? (
+        <details className="mt-1 max-w-full break-words text-xs">
+          <summary className="cursor-pointer">{copy.detail.errorDetails}</summary>
+          <p>{description}</p>
+        </details>
+      ) : null}
       {showReconnect && onReconnect ? (
         <button
           type="button"
