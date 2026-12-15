@@ -1,5 +1,6 @@
 import { expect, test, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
+import { observeWorkspaceStartup } from './helpers/workspace-startup-evidence';
 
 function isCompactIdeProject(testInfo: TestInfo) {
   return testInfo.project.name === 'mobile' || testInfo.project.name === 'tablet';
@@ -975,10 +976,16 @@ test.describe('responsive IDE shell', () => {
 
       const projectId = await createTestProject(page, 'Responsive terminal panel project');
 
-      await page.goto(`/projects/${projectId}/ide?panel=terminal`, { waitUntil: 'domcontentloaded' });
-      await expect(page.getByRole('tab', { name: /Terminal/ })).toBeVisible({ timeout: 15000 });
-      await expect(page.getByRole('button', { name: 'Vibecore Terminal' })).toBeVisible({ timeout: 15000 });
-      await expect(page).toHaveURL(/panel=terminal/);
+      const stop = observeWorkspaceStartup(page, testInfo.retry, apiBaseUrl(), undefined, 'terminal', projectId);
+
+      try {
+        await page.goto(`/projects/${projectId}/ide?panel=terminal`, { waitUntil: 'domcontentloaded' });
+        await expect(page.getByRole('tab', { name: /Terminal/ })).toBeVisible({ timeout: 15000 });
+        await expect(page.getByRole('button', { name: 'Vibecore Terminal' })).toBeVisible({ timeout: 15000 });
+        await expect(page).toHaveURL(/panel=terminal/);
+      } finally {
+        stop();
+      }
     },
   );
 
