@@ -7,6 +7,8 @@ import { expect, test, type Page } from '@playwright/test';
 // Standalone Playwright uses the same local kubeconfig guard as the private README recipe.
 // eslint-disable-next-line no-restricted-imports
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks';
+import { checkReopenedPreview } from './reopened-preview';
+import { requirePublicationAuthority } from './publication-handoff';
 import { displayedWorkspace, placement, requirePlacement } from './capacity';
 import { acceptance, completedFiles, editableSource, projectRelativePath } from './contract';
 import { projectIdePath } from '~/utils/project-url';
@@ -345,11 +347,11 @@ test('a new trial user generates and interacts with an application from their pr
       })
       .toBe(true);
 
-    const view = reopened.contentFrame();
-    await expect(view.getByText(oracle.before, { exact: true })).toBeVisible();
-    await expect(view.getByText(changedLabel, { exact: true })).toHaveCount(0);
-    await view.getByRole('button', { name: oracle.button, exact: true }).click();
-    await expect(view.getByText(changedLabel, { exact: true })).toBeVisible();
+    await checkReopenedPreview(tab, reopened.contentFrame(), {
+      editor: new URL('/projects/' + encodeURIComponent(project) + '/ide', web),
+      workspace, button: oracle.button, before: oracle.before, a: oracle.after, b: changedLabel,
+    });
+    requirePublicationAuthority(process.env.VC_TRIAL_PUBLICATION);
   } finally {
     await fresh.close();
   }
