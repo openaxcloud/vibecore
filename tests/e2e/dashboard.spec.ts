@@ -429,7 +429,7 @@ test(
     await expect(page.getByText('Create production workspaces from curated starters')).toBeVisible();
     await page.getByRole('button', { name: 'Use template' }).first().click();
     await expect(page).toHaveURL(/\/projects\/[^/]+\/ide$/, { timeout: 30000 });
-    await expect(page.getByRole('link', { name: 'Running' })).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('.bolt-project-statusbar').getByRole('button', { name: /^Running on / })).toBeVisible({ timeout: 15000 });
   },
 );
 
@@ -2074,7 +2074,7 @@ test(
     const projectId = await createTestProject(page, 'E2E edit workflow project');
 
     await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('link', { name: /Running|Building|Stopped|Crashed/ })).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('.bolt-project-statusbar').getByRole('button', { name: /^(Running on |Building runtime$|Stopped runtime$|Crashed runtime$)/ })).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('link', { name: /Publish/ })).toBeVisible();
     await expect(page.locator('.bolt-project-ide-panels')).toBeVisible({ timeout: 15000 });
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+T' : 'Control+T');
@@ -2178,7 +2178,7 @@ test(
 
     expect(saveState.ok(), await saveState.text()).toBeTruthy();
     await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('link', { name: 'Running' })).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('.bolt-project-statusbar').getByRole('button', { name: /^Running on / })).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(firstUserMessage)).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(assistantMessage)).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(secondUserMessage)).toBeVisible({ timeout: 15000 });
