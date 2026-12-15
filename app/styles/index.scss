@@ -11654,6 +11654,11 @@ body :where(.lucide, svg[data-lucide]) {
     padding-inline: 8px;
   }
 
+  .bolt-project-agent-run-status-copy strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .bolt-project-agent-run-status-copy small {
     display: none;
   }

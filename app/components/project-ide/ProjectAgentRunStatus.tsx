@@ -3,11 +3,17 @@ import { formatWorkspaceMiscCopy, getWorkspaceMiscCopy } from '~/lib/i18n/catalo
 
 interface ProjectAgentRunStatusProps {
   stopLabel: string;
+  preparing?: boolean;
   disabled?: boolean;
   onStop?: () => void;
 }
 
-export function ProjectAgentRunStatus({ stopLabel, disabled = false, onStop }: ProjectAgentRunStatusProps) {
+export function ProjectAgentRunStatus({
+  stopLabel,
+  preparing = false,
+  disabled = false,
+  onStop,
+}: ProjectAgentRunStatusProps) {
   const { i18n } = useTranslation();
   const copy = getWorkspaceMiscCopy(i18n.resolvedLanguage ?? i18n.language);
   const stopDisabled = disabled || !onStop;
@@ -23,8 +29,8 @@ export function ProjectAgentRunStatus({ stopLabel, disabled = false, onStop }: P
           <span className="i-svg-spinners:90-ring-with-bg" />
         </span>
         <span>
-          <strong>{copy['workspaceMisc.agentRun.title']}</strong>
-          <small>{copy['workspaceMisc.agentRun.description']}</small>
+          <strong>{copy[preparing ? 'workspaceMisc.agentRun.preparing' : 'workspaceMisc.agentRun.title']}</strong>
+          {!preparing && <small>{copy['workspaceMisc.agentRun.description']}</small>}
         </span>
       </div>
       <button
