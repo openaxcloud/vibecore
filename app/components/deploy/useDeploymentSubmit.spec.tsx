@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useDeploymentSubmit } from './useDeploymentSubmit';
 import { useKeybindings } from '~/lib/hooks/useKeybindings';
@@ -55,12 +55,16 @@ describe('shared deployment confirmation', () => {
     expect(oldSubmit).not.toHaveBeenCalled();
     expect(newSubmit).not.toHaveBeenCalled();
   });
-  it('allows Escape without sending or leaving the confirmation locked', () => {
+  it('returns focus to the opener on Escape without sending or leaving the confirmation locked', async () => {
     const onSubmit = vi.fn();
     render(<Harness onSubmit={onSubmit} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Restore release' }));
+
+    const opener = screen.getByRole('button', { name: 'Restore release' });
+    opener.focus();
+    fireEvent.click(opener);
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Restore release' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
