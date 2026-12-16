@@ -1739,6 +1739,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       });
     } else {
       type CreationResult = { deployment?: { id?: unknown } } | null;
+
       const created = await apiRequest<CreationResult>(request, `/projects/${projectId}/deployments`, {
         method: 'POST',
         signal: AbortSignal.timeout(DEPLOY_REQUEST_TIMEOUT_MS),
