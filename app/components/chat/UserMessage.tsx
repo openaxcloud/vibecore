@@ -15,6 +15,7 @@ import { visit } from 'unist-util-visit';
 import { Markdown } from './Markdown';
 import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu';
 import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
+import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import {
   formatChatResidualsCopy,
   formatChatResidualsNumber,
@@ -24,6 +25,7 @@ import { profileStore } from '~/lib/stores/profile';
 import { MODEL_REGEX, PROVIDER_REGEX } from '~/utils/constants';
 
 interface UserMessageProps {
+  firstIdeaProvenance?: FirstIdeaProvenance;
   content: string | Array<{ type: string; text?: string; image?: string }>;
   parts:
     | (TextUIPart | ReasoningUIPart | ToolInvocationUIPart | SourceUIPart | FileUIPart | StepStartUIPart)[]
@@ -68,7 +70,7 @@ function EditMessageButton({ messageId, text, onEdit }: { messageId: string; tex
   );
 }
 
-export function UserMessage({ content, parts, messageId, canEdit }: UserMessageProps) {
+export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProvenance }: UserMessageProps) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const copy = getChatResidualsCopy(language);
@@ -85,9 +87,11 @@ export function UserMessage({ content, parts, messageId, canEdit }: UserMessageP
    * rendu, et un hook appelé dans une seule d'entre elles casserait l'ordre des
    * hooks au premier message contenant une image.
    */
-  const textContent = stripMetadata(
-    Array.isArray(content) ? content.find((item) => item.type === 'text')?.text || '' : content,
-  );
+  const rawText = Array.isArray(content) ? content.find((item) => item.type === 'text')?.text || '' : content;
+
+  const textContent = matchesFirstIdea(firstIdeaProvenance, messageId, rawText)
+    ? rawText.slice(firstIdeaProvenance.offset)
+    : stripMetadata(rawText);
 
   const editable = Boolean(canEdit && messageId && textContent);
   const menuContextuel = useMenuContextuelDeMessage(messageId ? `user:${messageId}` : undefined, editable);

@@ -1,5 +1,6 @@
 import type { ToolInvocationUIPart } from '@ai-sdk/ui-utils';
 import type { Message } from 'ai';
+import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { persistedStreamTerminal } from '~/lib/runtime/stream-terminal';
 
 export type ProjectAiToolCallResponse = {
@@ -11,6 +12,7 @@ export type ProjectAiToolCallResponse = {
 };
 
 export type ProjectAiMessageResponse = {
+  firstIdeaProvenance?: FirstIdeaProvenance;
   id?: string;
   role?: string;
   content?: string;
@@ -64,6 +66,9 @@ export function projectAiMessagesToChatMessages(messages: ProjectAiMessageRespon
       return {
         id,
         role: role === 'tool' ? 'assistant' : role,
+        ...(role === 'user' && message.firstIdeaProvenance !== undefined
+          ? { firstIdeaProvenance: message.firstIdeaProvenance }
+          : {}),
         content: message.content ?? '',
         ...(terminal ? { annotations: [terminal] } : {}),
         ...(parts.length > 0 ? { parts } : {}),
