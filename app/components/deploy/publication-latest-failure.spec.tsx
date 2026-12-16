@@ -107,8 +107,8 @@ it.each([
 );
 
 it.each([
-  ['fr', 'Cette tentative n’a pas remplacé la dernière version publiée.'],
-  ['en', 'This attempt did not replace the last published version.'],
+  ['fr', 'Le lien affiché correspond à la dernière publication réussie.'],
+  ['en', 'The link shown is for the last successful publication.'],
 ] as const)('explains the effect of a failed replacement in %s', (language, explanation) => {
   const failed = { id: 'new', status: 'FAILED' };
   const served = { id: 'old', status: 'READY', url: 'https://old.example.test' };
