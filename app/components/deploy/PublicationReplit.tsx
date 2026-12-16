@@ -567,7 +567,10 @@ export const PublicationReplit = memo(
                   {copy[previousPublication ? 'publication.viewPrevious' : 'publication.viewApp']}
                   <span className="i-ph:arrow-square-out" aria-hidden />
                 </a>
-                <DomainValue url={domaines[0]} copyLabel={previousPublication ? copy['publication.copyPrevious'] : undefined} />
+                <DomainValue
+                  url={domaines[0]}
+                  copyLabel={previousPublication ? copy['publication.copyPrevious'] : undefined}
+                />
               </>
             ) : null}
             <a href="/usage">{t('idePanels.deployment.seeUsage')}</a>
