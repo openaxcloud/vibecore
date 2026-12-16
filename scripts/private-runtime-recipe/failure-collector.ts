@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attemptSuffix, readMarker, permitsFailureMarker } from './failure-marker.js';
-import { cpuBudget, matchFailure, isFreshFailure } from './failure-scheduling.js';
+import { cpuBudget, opaqueWorkspace, matchFailure, isFreshFailure } from './failure-scheduling.js';
 
 export function failureCollector(
   env: NodeJS.ProcessEnv,
@@ -21,7 +21,7 @@ export function failureCollector(
   const uids = new Map<string, string>();
 
   async function poll() {
-    for (const scenario of ['preview', 'terminal'] as const) {
+    for (const scenario of ['preview', 'terminal', 'static-running'] as const) {
       for (const retry of [0, 1, 2]) {
         const key = attemptSuffix(scenario, retry);
         const marker = join(dir, 'failure-' + key);
@@ -43,7 +43,7 @@ export function failureCollector(
           priorPodPresent: null,
         };
 
-        let receipt: object = unknown;
+        let receipt: object = scenario === 'static-running' ? { retry, pendingSample: 'unknown' } : unknown;
 
         try {
           const failure = await readMarker(temp, dir, retry, scenario);
@@ -53,8 +53,32 @@ export function failureCollector(
             const sampledAt = Date.now();
 
             if (isFreshFailure(failure, sampledAt)) {
+              const list = JSON.parse(raw);
+              if (scenario === 'static-running') {
+                if (list.metadata?.continue || !Array.isArray(list.items)) continue;
+                const match = matchFailure(list.items, namespace, salt, failure.tag);
+                const targets = list.items.filter((p: { metadata: { uid?: string } }) => p.metadata.uid === match.uid);
+                const meta = targets.length === 1 && targets[0].metadata;
+                const labels = meta?.labels;
+                const project = labels?.['vibecore.ai/project-id'];
+                if (
+                  match.uid &&
+                  meta &&
+                  !meta.deletionTimestamp &&
+                  targets[0].status?.phase === 'Pending' &&
+                  !targets[0].spec?.nodeName &&
+                  project &&
+                  labels['vibecore.ai/workspace-id'] === meta.name.slice(10) &&
+                  opaqueWorkspace(salt, project) === failure.projectTag &&
+                  match.receipt.scheduling === 'unschedulable' &&
+                  match.receipt.categories.includes('cpu')
+                ) {
+                  receipt = { retry, pendingSample: 'cpu-at-sample', observedAt: failure.at, sampledAt };
+                }
+                continue;
+              }
               const observation = matchFailure(
-                JSON.parse(raw).items,
+                list.items,
                 namespace,
                 salt,
                 failure.tag,
