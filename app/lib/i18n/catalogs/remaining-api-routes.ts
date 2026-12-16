@@ -1,4 +1,3 @@
-import { workbenchRuntimeEn, workbenchRuntimeFr } from './workbench-runtime';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { json } from '~/lib/json-response';
 
@@ -70,7 +69,8 @@ export const remainingApiRoutesEn = {
   PROJECT_FILES_AUTH_REQUIRED: 'You do not have permission to access these project files.',
   PROJECT_FILES_FAILED: 'The project files could not be loaded. Please try again.',
   PROJECT_IMPORT_AUTH_REQUIRED: 'You do not have permission to import files into this project.',
-  ZIP_REPLACEMENT_PENDING: workbenchRuntimeEn['workbenchRuntime.storage.replacementPending'],
+  ZIP_REPLACEMENT_PENDING:
+    'Keep your ZIP archive. Wait until an administrator has checked the project files before trying the import again in this project.',
   PROJECT_IMPORT_FAILED: 'The project archive could not be imported. Please try again.',
   DATABASE_AUTH_REQUIRED: 'You do not have permission to access this project database.',
   DATABASE_PANEL_FAILED: 'The database information could not be loaded. Please try again.',
@@ -170,7 +170,8 @@ export const remainingApiRoutesFr: RemainingApiRouteCopy = {
   PROJECT_FILES_AUTH_REQUIRED: 'Vous n’avez pas l’autorisation d’accéder aux fichiers de ce projet.',
   PROJECT_FILES_FAILED: 'Impossible de charger les fichiers du projet. Veuillez réessayer.',
   PROJECT_IMPORT_AUTH_REQUIRED: 'Vous n’avez pas l’autorisation d’importer des fichiers dans ce projet.',
-  ZIP_REPLACEMENT_PENDING: workbenchRuntimeFr['workbenchRuntime.storage.replacementPending'],
+  ZIP_REPLACEMENT_PENDING:
+    'Conservez votre archive ZIP. Attendez qu’un administrateur ait vérifié les fichiers du projet avant de réessayer l’import dans ce projet.',
   PROJECT_IMPORT_FAILED: 'Impossible d’importer l’archive du projet. Veuillez réessayer.',
   DATABASE_AUTH_REQUIRED: 'Vous n’avez pas l’autorisation d’accéder à la base de données de ce projet.',
   DATABASE_PANEL_FAILED: 'Impossible de charger les informations de la base de données. Veuillez réessayer.',
