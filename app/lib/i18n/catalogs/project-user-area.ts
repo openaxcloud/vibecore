@@ -206,6 +206,7 @@ export const projectUserAreaEn = {
         backDashboard: 'Back to dashboard',
       },
       errors: {
+        projectCreationForbidden: 'Your role in this organization does not allow you to create a project.',
         projectQuota:
           'Your workspace has reached its project limit. Upgrade the plan or ask an admin for a quota override before creating another project.',
         projectNameRequired: 'Project name is required',
@@ -589,6 +590,7 @@ export const projectUserAreaFr = {
         backDashboard: 'Retour au tableau de bord',
       },
       errors: {
+        projectCreationForbidden: 'Votre rôle dans cette organisation ne permet pas de créer un projet.',
         projectQuota:
           'Votre espace de travail a atteint sa limite de projets. Passez à une offre supérieure ou demandez une dérogation de quota à un administrateur avant de créer un autre projet.',
         projectNameRequired: 'Le nom du projet est obligatoire',

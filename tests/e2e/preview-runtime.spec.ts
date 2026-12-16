@@ -1,3 +1,4 @@
+import { previewStage } from '../../scripts/private-runtime-recipe/preview-stage.js';
 import { expect, test } from '@playwright/test';
 import { clickOrbitSave } from './helpers/orbit-save';
 import JSZip from 'jszip';
@@ -134,13 +135,15 @@ test('project preview boots a real app and renders inside the webview', { tag: '
   expect(importFiles.ok(), await importFiles.text()).toBeTruthy();
 
   await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
-  await expectWorkspaceRunning(page, 180_000);
-  await page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click();
-
-  await expectPreviewIframe(page, 180_000);
-  await expect(page.frameLocator('iframe[title="preview"]').locator('#app')).toContainText(
-    'VibeCore preview runtime smoke',
-    { timeout: 180_000 },
+  const retry = test.info().retry;
+  await previewStage(retry, 'running', () => expectWorkspaceRunning(page, 180_000));
+  await previewStage(retry, 'open-preview', () => page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click());
+  await previewStage(retry, 'iframe', () => expectPreviewIframe(page, 180_000));
+  await previewStage(retry, 'marker', () =>
+    expect(page.frameLocator('iframe[title="preview"]').locator('#app')).toContainText(
+      'VibeCore preview runtime smoke',
+      { timeout: 180_000 },
+    ),
   );
 });
 
