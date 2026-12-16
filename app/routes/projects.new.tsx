@@ -409,12 +409,12 @@ async function createProjectOrReturnFormError(
     };
   } catch (error) {
     if (isApiResponse(error, 403)) {
-      const payload = await error
+      const payload: unknown = await error
         .clone()
         .json()
         .catch(() => null);
 
-      if (payload?.code === 'RBAC_FORBIDDEN') {
+      if (typeof payload === 'object' && payload !== null && 'code' in payload && payload.code === 'RBAC_FORBIDDEN') {
         return { ok: false, error: copy.errors.projectCreationForbidden };
       }
     }
