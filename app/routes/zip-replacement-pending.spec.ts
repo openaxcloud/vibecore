@@ -10,6 +10,7 @@ it.each([
 ])('filters the ZIP conflict in %s for %s', async (language, code, expectedCode, message) => {
   const backend = vi.fn(async () => Response.json({ code, error: 'synthetic upstream detail' }, { status: 409 }));
   vi.stubGlobal('fetch', backend);
+
   const request = new Request('http://localhost/api/projects/project/files/import/zip', {
     method: 'POST',
     headers: { 'accept-language': language },
@@ -20,6 +21,7 @@ it.each([
   );
   expect(response).toBeInstanceOf(Response);
   expect((response as Response).status).toBe(409);
+
   const payload = await (response as Response).json();
   expect(payload).toEqual({ ok: false, code: expectedCode, error: expect.stringContaining(message) });
   expect(payload.error).not.toContain('synthetic upstream detail');

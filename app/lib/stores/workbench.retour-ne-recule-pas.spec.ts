@@ -2,10 +2,10 @@
  * @vitest-environment jsdom
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
 import { render, within, cleanup } from '@testing-library/react';
+import { createElement } from 'react';
 import { ToastContainer } from 'react-toastify';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
 import type { ArtifactCallbackData } from '~/lib/runtime/message-parser';
 
