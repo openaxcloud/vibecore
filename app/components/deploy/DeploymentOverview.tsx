@@ -174,7 +174,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function DomainValue({ url }: { url: string }) {
+export function DomainValue({ url, copyLabel }: { url: string; copyLabel?: string }) {
   const { t } = useTranslation();
   const [feedback, setFeedback] = useState<{ url: string; status: 'copied' | 'failed' }>();
   const copied = feedback?.url === url && feedback.status === 'copied';
@@ -244,8 +244,8 @@ export function DomainValue({ url }: { url: string }) {
         <button
           type="button"
           onClick={copy}
-          title={copied ? t('idePanels.deployment.urlCopied') : t('idePanels.deployment.copyUrl')}
-          aria-label={copied ? t('idePanels.deployment.urlCopied') : t('idePanels.deployment.copyUrl')}
+          title={copyLabel ?? (copied ? t('idePanels.deployment.urlCopied') : t('idePanels.deployment.copyUrl'))}
+          aria-label={copyLabel ?? (copied ? t('idePanels.deployment.urlCopied') : t('idePanels.deployment.copyUrl'))}
           className="inline-flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center rounded text-bolt-elements-textTertiary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary"
         >
           {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
