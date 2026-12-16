@@ -43,7 +43,7 @@ export function observeWorkspaceStartup(
   scenario: FailureScenario = 'preview',
   projectId?: string,
 ) {
-  if (![0, 1, 2].includes(retry) || (scenario === 'terminal' && !permitsFailureMarker(process.env))) {
+  if (![0, 1, 2].includes(retry) || (scenario !== 'preview' && !permitsFailureMarker(process.env))) {
     return () => undefined;
   }
 
@@ -75,6 +75,7 @@ export function observeWorkspaceStartup(
 
     const id = decodeURIComponent(match[1]);
     const result = { ...unknown, apiStatus: response.status() };
+    const observedAt = Date.now();
     const order = ++sequence;
     const entry = replies.get(id) ?? { latest: result };
     entry.latest = result;
@@ -104,6 +105,33 @@ export function observeWorkspaceStartup(
     }
 
     result.manager = state(manager.status);
+
+    if (scenario === 'static-running') {
+      const { VC_FAILURE_SALT: salt, VC_FAILURE_DIR: dir, RUNNER_TEMP: root } = process.env;
+      if (
+        !active ||
+        notified ||
+        !salt ||
+        !/^[a-f0-9]{64}$/.test(salt) ||
+        !dir ||
+        !root ||
+        result.workspace !== 'pending' ||
+        result.manager !== 'pending' ||
+        !projectId ||
+        manager.projectId !== projectId ||
+        new URL(page.url()).hostname !== '127.0.0.1' ||
+        new URL(apiBaseUrl).hostname !== '127.0.0.1'
+      )
+        return;
+      const shown = await page
+        .locator('.bolt-project-statusbar-workspace:visible')
+        .evaluateAll((nodes) => (nodes.length === 1 ? nodes[0].getAttribute('data-workspace-id') : null));
+      if (!active || notified || shown !== id || order !== sequence) return;
+      notified = true;
+      const tag = (value: string) => createHmac('sha256', salt).update(value).digest('hex');
+      await writeMarker(root, dir, retry, observedAt, tag(id), scenario, tag(projectId));
+      return;
+    }
 
     if (
       result.workspace === 'failed' &&
@@ -200,6 +228,11 @@ export function observeWorkspaceStartup(
     }
   }
   page.on('response', onResponse);
+  if (scenario === 'static-running')
+    return () => {
+      active = false;
+      page.off('response', onResponse);
+    };
   void sample();
 
   const timer = setInterval(() => void sample(), 1000);

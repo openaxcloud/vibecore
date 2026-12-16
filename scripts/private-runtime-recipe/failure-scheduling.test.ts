@@ -293,6 +293,34 @@ test('collector keeps previous pods scoped to one scenario, including stale or u
     assert.equal((await read('terminal-1')).priorPodPresent, true);
     assert.equal((await read('1')).scheduling, 'unknown');
     assert.equal((await read('1')).priorPodPresent, null);
+    Object.assign(terminal.status, { phase: 'Pending' });
+    Object.assign(terminal.metadata, {
+      labels: {
+        'vibecore.ai/workspace-id': 'ws-private-t',
+        'vibecore.ai/project-id': 'private-project',
+      },
+    });
+    for (const [retry, age, project] of [
+      [0, 0, 'private-project'],
+      [1, 0, 'other'],
+      [2, 3000, 'private-project'],
+    ] as const) {
+      await writeMarker(root, dir, retry, Date.now() - age, tag('t'), 'static-running', opaqueWorkspace(salt, project));
+      await poll();
+      assert.equal((await read('static-running-' + retry)).pendingSample, retry === 0 ? 'cpu-at-sample' : 'unknown');
+    }
+    // Reuse one fresh static marker with independent collector instances.
+    const diagnosticCases = [
+      [terminal, { ...terminal, metadata: { ...terminal.metadata, uid: 'duplicate-private' } }],
+      [{ ...terminal, status: { ...terminal.status, phase: 'Running' } }],
+      [{ ...terminal, spec: { ...terminal.spec, nodeName: 'private-node' } }],
+    ];
+    for (const items of diagnosticCases) {
+      await writeMarker(root, dir, 0, Date.now(), tag('t'), 'static-running', opaqueWorkspace(salt, 'private-project'));
+      const sample = failureCollector(env, root, dir, ns, salt, async () => JSON.stringify({ items }), root);
+      await sample();
+      assert.deepEqual(await read('static-running-0'), { retry: 0, pendingSample: 'unknown' });
+    }
     await writeMarker(root, dir, 2, Date.now(), tag('missing'));
     await poll();
     assert.equal((await read('2')).scheduling, 'unknown');

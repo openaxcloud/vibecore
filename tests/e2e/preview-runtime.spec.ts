@@ -136,7 +136,14 @@ test('project preview boots a real app and renders inside the webview', { tag: '
 
   await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
   const retry = test.info().retry;
-  await previewStage(retry, 'running', () => expectWorkspaceRunning(page, 180_000));
+  await previewStage(retry, 'running', async () => {
+    const stop = observeWorkspaceStartup(page, retry, apiBaseUrl, undefined, 'static-running', projectId);
+    try {
+      await expectWorkspaceRunning(page, 180_000);
+    } finally {
+      stop();
+    }
+  });
   await previewStage(retry, 'open-preview', () => page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click());
   await previewStage(retry, 'iframe', () => expectPreviewIframe(page, 180_000));
   await previewStage(retry, 'marker', () =>

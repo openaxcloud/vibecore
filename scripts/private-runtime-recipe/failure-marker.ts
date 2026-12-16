@@ -15,12 +15,14 @@ export function permitsFailureMarker(env: NodeJS.ProcessEnv) {
   );
 }
 
-export type FailureScenario = 'preview' | 'terminal';
+export type FailureScenario = 'preview' | 'terminal' | 'static-running';
 
 // Preserve the existing preview filenames and isolate the terminal attempt namespace.
 export function attemptSuffix(scenario: FailureScenario, retry: number) {
-  assert((scenario === 'preview' || scenario === 'terminal') && [0, 1, 2].includes(retry));
-  return (scenario === 'terminal' ? 'terminal-' : '') + retry;
+  assert(
+    (scenario === 'preview' || scenario === 'terminal' || scenario === 'static-running') && [0, 1, 2].includes(retry),
+  );
+  return (scenario === 'preview' ? '' : scenario + '-') + retry;
 }
 
 async function withDir<T>(
