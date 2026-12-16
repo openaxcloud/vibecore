@@ -5323,9 +5323,14 @@ export class WorkbenchStore {
       });
 
       if (response.status === 409) {
-        const payload = await response.json().catch(() => null);
+        const payload: unknown = await response.json().catch(() => null);
 
-        if (payload?.code === 'ZIP_REPLACEMENT_PENDING') {
+        if (
+          typeof payload === 'object' &&
+          payload !== null &&
+          'code' in payload &&
+          payload.code === 'ZIP_REPLACEMENT_PENDING'
+        ) {
           toast.warning(workbenchText('workbenchRuntime.storage.replacementPending'), {
             toastId: `zip-replacement-pending-${projectId}`,
             autoClose: false,

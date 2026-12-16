@@ -25,9 +25,14 @@ export async function action({ request, params }: EnterpriseActionArgs) {
     const status = error instanceof Response && error.status !== 500 ? error.status : 502;
 
     if (error instanceof Response && status === 409) {
-      const payload = await error.json().catch(() => null);
+      const payload: unknown = await error.json().catch(() => null);
 
-      if (payload?.code === 'ZIP_REPLACEMENT_PENDING') {
+      if (
+        typeof payload === 'object' &&
+        payload !== null &&
+        'code' in payload &&
+        payload.code === 'ZIP_REPLACEMENT_PENDING'
+      ) {
         throw remainingApiErrorResponse(request, 'ZIP_REPLACEMENT_PENDING', status, { extra: { ok: false } });
       }
     }
