@@ -24,6 +24,14 @@ export async function action({ request, params }: EnterpriseActionArgs) {
   } catch (error) {
     const status = error instanceof Response && error.status !== 500 ? error.status : 502;
 
+    if (error instanceof Response && status === 409) {
+      const payload = await error.json().catch(() => null);
+
+      if (payload?.code === 'ZIP_REPLACEMENT_PENDING') {
+        throw remainingApiErrorResponse(request, 'ZIP_REPLACEMENT_PENDING', status, { extra: { ok: false } });
+      }
+    }
+
     throw remainingApiErrorResponse(
       request,
       status === 401 || status === 403 ? 'PROJECT_IMPORT_AUTH_REQUIRED' : 'PROJECT_IMPORT_FAILED',

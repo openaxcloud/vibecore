@@ -133,6 +133,8 @@ export const workbenchRuntimeEn = {
   'workbenchRuntime.storage.skippedLargeFile': 'Project storage sync skipped the large file {file}.',
   'workbenchRuntime.storage.sizeLimit': 'Project storage sync stopped at the size limit.',
   'workbenchRuntime.storage.synced': 'Project storage synced {count} files after {artifact}.',
+  'workbenchRuntime.storage.replacementPending':
+    'Keep your ZIP archive. Wait until an administrator has checked the project files before trying the import again in this project.',
   'workbenchRuntime.storage.skipped': 'Project storage sync was skipped after {artifact}.',
   'workbenchRuntime.snapshot.beforeAi': 'Before AI changes {artifact}',
   'workbenchRuntime.repository.credentialsMissing': '{provider} credentials are unavailable.',
@@ -295,6 +297,8 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
     'Synchronisation du stockage du projet : fichier volumineux {file} ignoré.',
   'workbenchRuntime.storage.sizeLimit': 'Synchronisation du stockage du projet arrêtée à la limite de taille.',
   'workbenchRuntime.storage.synced': 'Le stockage du projet a synchronisé {count} fichiers après {artifact}.',
+  'workbenchRuntime.storage.replacementPending':
+    'Conservez votre archive ZIP. Attendez qu’un administrateur ait vérifié les fichiers du projet avant de réessayer l’import dans ce projet.',
   'workbenchRuntime.storage.skipped': 'La synchronisation du stockage du projet a été ignorée après {artifact}.',
   'workbenchRuntime.snapshot.beforeAi': 'Avant les modifications de l’IA : {artifact}',
   'workbenchRuntime.repository.credentialsMissing': 'Les identifiants {provider} sont indisponibles.',
