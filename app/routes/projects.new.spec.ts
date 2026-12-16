@@ -231,6 +231,30 @@ describe('projects/new action', () => {
     expect(attemptedFallbackCreate).toBe(false);
   });
 
+  it.each([
+    ['fr', 'Votre rôle dans cette organisation ne permet pas de créer un projet.'],
+    ['en', 'Your role in this organization does not allow you to create a project.'],
+  ])('explains project creation permission in %s', async (lang, message) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/orgs')) {
+          return jsonResponse({ organizations: [{ id: 'org_1' }] });
+        }
+
+        if (String(input).endsWith('/orgs/org_1/projects')) {
+          return jsonResponse({ code: 'RBAC_FORBIDDEN' }, 403);
+        }
+
+        throw new Error('Unexpected request');
+      }),
+    );
+
+    const args = buildActionArgs({ name: 'Sample', artifactType: 'web' });
+    args.request.headers.set('accept-language', lang);
+    expect(await action(args)).toEqual({ error: message });
+  });
+
   it('returns an inline error when blank project creation hits the project quota', async () => {
     vi.stubGlobal(
       'fetch',
