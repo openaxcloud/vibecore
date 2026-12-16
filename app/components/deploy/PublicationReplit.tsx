@@ -485,6 +485,9 @@ export const PublicationReplit = memo(
                       count: echecs.nombre,
                     })}
                   </strong>
+                  {dernier?.status === 'FAILED' && domaines.length > 0 && (
+                    <p>{copy['publication.failedReplacement']}</p>
+                  )}
                   <p>{copy['publication.buildsFailedHelp']}</p>
                 </div>
                 <div className="bolt-publication-echec-actions">

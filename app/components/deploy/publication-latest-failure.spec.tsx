@@ -105,3 +105,20 @@ it.each([
     }
   },
 );
+
+it.each([
+  ['fr', 'Le lien affiché correspond à la dernière publication réussie.'],
+  ['en', 'The link shown is for the last successful publication.'],
+] as const)('explains the effect of a failed replacement in %s', (language, explanation) => {
+  const failed = { id: 'new', status: 'FAILED' };
+  const served = { id: 'old', status: 'READY', url: 'https://old.example.test' };
+  const props = { language, ilYA: () => '' };
+  const { rerender } = render(<PublicationReplit {...props} deployments={[failed]} />);
+  expect(screen.queryByText(explanation)).toBeNull();
+
+  rerender(<PublicationReplit {...props} deployments={[failed, served]} />);
+  expect(within(screen.getByRole('alert')).getByText(explanation)).toBeTruthy();
+
+  rerender(<PublicationReplit {...props} deployments={[served, failed]} />);
+  expect(screen.queryByText(explanation)).toBeNull();
+});
