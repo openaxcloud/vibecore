@@ -393,12 +393,12 @@ async function listOrgProjects(request: Request, orgId: string): Promise<Recover
   }
 }
 
-async function createProjectOrReturnQuotaError(
+async function createProjectOrReturnFormError(
   request: Request,
   path: string,
   body: Record<string, unknown>,
   copy: ProjectCreationCopy,
-): Promise<{ ok: true; result: ProjectCreationResult } | { ok: false; error: string; quota: true }> {
+): Promise<{ ok: true; result: ProjectCreationResult } | { ok: false; error: string; quota?: true }> {
   try {
     return {
       ok: true,
@@ -408,6 +408,17 @@ async function createProjectOrReturnQuotaError(
       }),
     };
   } catch (error) {
+    if (isApiResponse(error, 403)) {
+      const payload = await error
+        .clone()
+        .json()
+        .catch(() => null);
+
+      if (payload?.code === 'RBAC_FORBIDDEN') {
+        return { ok: false, error: copy.errors.projectCreationForbidden };
+      }
+    }
+
     const quotaMessage = await projectQuotaActionMessage(error, copy);
 
     if (quotaMessage) {
@@ -426,8 +437,8 @@ type ProjectsNewActionError = { error: string; kind?: 'quota' };
  * same actionable upgrade buttons the ErrorBoundary shows, instead of an
  * inert wall of text.
  */
-function projectCreateActionError(failed: { error: string; quota: true }): ProjectsNewActionError {
-  return { error: failed.error, kind: 'quota' };
+function projectCreateActionError(failed: { error: string; quota?: true }): ProjectsNewActionError {
+  return failed.quota ? { error: failed.error, kind: 'quota' } : { error: failed.error };
 }
 
 async function requireFirstOrganization(request: Request) {
@@ -650,7 +661,7 @@ export async function action({ request, context }: EnterpriseActionArgs) {
     const attemptStartedAt = Date.now();
 
     try {
-      const created = await createProjectOrReturnQuotaError(
+      const created = await createProjectOrReturnFormError(
         request,
         `/orgs/${organization.id}/projects/from-ai`,
         {
@@ -690,7 +701,7 @@ export async function action({ request, context }: EnterpriseActionArgs) {
         result = { project: recovered };
       } else {
         // Fall back to creating an empty project so the user keeps their prompt and can retry inside the IDE.
-        const created = await createProjectOrReturnQuotaError(
+        const created = await createProjectOrReturnFormError(
           request,
           `/orgs/${organization.id}/projects`,
           { name },
@@ -706,7 +717,7 @@ export async function action({ request, context }: EnterpriseActionArgs) {
       }
     }
   } else {
-    const created = await createProjectOrReturnQuotaError(request, `/orgs/${organization.id}/projects`, { name }, copy);
+    const created = await createProjectOrReturnFormError(request, `/orgs/${organization.id}/projects`, { name }, copy);
 
     if (!created.ok) {
       return projectCreateActionError(created);
