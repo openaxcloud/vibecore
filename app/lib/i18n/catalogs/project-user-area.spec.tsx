@@ -98,7 +98,7 @@ describe('project creation and deployment catalogs', () => {
     const english = flattenStrings(projectUserAreaEn);
     const french = flattenStrings(projectUserAreaFr);
 
-    expect(english.size).toBe(249);
+    expect(english.size).toBe(250);
     expect([...french.keys()].sort()).toEqual([...english.keys()].sort());
 
     for (const [key, englishValue] of english) {
@@ -107,6 +107,12 @@ describe('project creation and deployment catalogs', () => {
 
     const creationEn = projectUserAreaEn.projectUserArea.creation;
     const creationFr = projectUserAreaFr.projectUserArea.creation;
+    expect(creationEn.errors.projectCreationForbidden).toBe(
+      'Your role in this organization does not allow you to create a project.',
+    );
+    expect(creationFr.errors.projectCreationForbidden).toBe(
+      'Votre rôle dans cette organisation ne permet pas de créer un projet.',
+    );
     expect(Object.keys(creationFr.artifacts).sort()).toEqual(Object.keys(creationEn.artifacts).sort());
 
     for (const artifact of Object.keys(creationEn.artifacts) as Array<keyof typeof creationEn.artifacts>) {
