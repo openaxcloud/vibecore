@@ -210,6 +210,7 @@ export const PublicationReplit = memo(
     const avis = useMemo(() => avisDuDeploiement(dernier), [dernier]);
     const echecs = useMemo(() => resumeDesEchecs(deployments), [deployments]);
     const domaines = useMemo(() => domainesConnectes(deployments), [deployments]);
+    const previousPublication = dernier?.status !== 'READY' || dernier.url?.trim() !== domaines[0];
     const gabarits = useMemo(() => gabaritsDisponibles(carteTarifaire), [carteTarifaire]);
 
     const enCours = publicationEnCours(dernier);
@@ -563,10 +564,10 @@ export const PublicationReplit = memo(
             {domaines[0] ? (
               <>
                 <a className="bolt-publication-voir" href={domaines[0]} target="_blank" rel="noreferrer noopener">
-                  {copy['publication.viewApp']}
+                  {copy[previousPublication ? 'publication.viewPrevious' : 'publication.viewApp']}
                   <span className="i-ph:arrow-square-out" aria-hidden />
                 </a>
-                <DomainValue url={domaines[0]} />
+                <DomainValue url={domaines[0]} copyLabel={previousPublication ? copy['publication.copyPrevious'] : undefined} />
               </>
             ) : null}
             <a href="/usage">{t('idePanels.deployment.seeUsage')}</a>

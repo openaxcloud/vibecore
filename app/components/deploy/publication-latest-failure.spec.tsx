@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PublicationReplit } from './PublicationReplit';
 
@@ -57,4 +57,33 @@ describe.each([
     fireEvent.click(screen.getByTestId('publication-republier'));
     expect(retry).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each([
+  ['fr', 'Ouvrir la dernière publication réussie', 'Copier le lien de la dernière publication réussie', 'Ouvrir l’application'],
+  ['en', 'Open the last successful publication', 'Copy the last successful publication URL', 'View app'],
+] as const)('identifies and copies the served release during a retry (%s)', async (language, previous, copyPrevious, current) => {
+  const a = { id: 'a', status: 'READY', url: 'https://a.example.test' };
+  const b = { id: 'b', url: 'https://b.example.test' };
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const panel = (status: string) => <PublicationReplit language={language} deployments={[{ ...b, status }, a]} ilYA={() => ''} />;
+  try {
+    const { rerender } = render(panel('BUILDING'));
+    for (const status of ['BUILDING', 'FAILED', 'READY']) {
+      rerender(panel(status));
+      const ready = status === 'READY';
+      const url = ready ? b.url : a.url;
+      const link = screen.getByRole('link', { name: ready ? current : previous });
+      expect(link.getAttribute('href')).toBe(url);
+      const controls = within(link.nextElementSibling as HTMLElement);
+      const button = controls.getByRole('button', { name: ready ? 'idePanels.deployment.copyUrl' : copyPrevious });
+      await act(async () => fireEvent.click(button));
+      expect(writeText).toHaveBeenLastCalledWith(url);
+    }
+  } finally {
+    if (original) Object.defineProperty(navigator, 'clipboard', original);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 });
