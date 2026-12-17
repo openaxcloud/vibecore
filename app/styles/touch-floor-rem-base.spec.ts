@@ -49,7 +49,7 @@ describe('TACTILE-004 — plancher tactile face à la base rem redéfinie', () =
      * jour à une sortie en pixels, le piège disparaîtrait et ce test doit le
      * dire plutôt que de laisser un correctif devenu inutile.
      */
-    const uno = createGenerator({ presets: [presetUno()] });
+    const uno = await createGenerator({ presets: [presetUno()] });
     const { css } = await uno.generate('min-h-11', { preflights: false });
 
     expect(css).toContain('min-height:2.75rem');
@@ -86,7 +86,7 @@ describe('TACTILE-004 — plancher tactile face à la base rem redéfinie', () =
      * 44px de haut sur 33 de large. Mesuré en réel à 390 par la session du
      * panneau Agent : 42x59 sur le repli des actions d'un artefact.
      */
-    const uno = createGenerator({ presets: [presetUno()] });
+    const uno = await createGenerator({ presets: [presetUno()] });
     const { css } = await uno.generate('min-w-11 w-11', { preflights: false });
 
     expect(css, 'les classes de largeur sortent du même rem').toContain('min-width:2.75rem');
