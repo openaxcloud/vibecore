@@ -13,7 +13,7 @@
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.9.2",
-    "vite": "^5.4.19"
+    "vite": "6.4.6"
   },
   "devDependencies": {
     "vitest": "^3.2.6"
