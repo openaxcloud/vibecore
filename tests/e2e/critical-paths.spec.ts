@@ -19,7 +19,7 @@ async function authenticate(page: import('@playwright/test').Page) {
     },
   });
 
-  expect(response.ok(), await response.text()).toBeTruthy();
+  expect(response.ok(), `Registration HTTP ${response.status()}`).toBeTruthy();
 
   const payload = (await response.json()) as { token: string; organization: { id: string } };
 
@@ -49,37 +49,43 @@ async function createZipBase64(files: Record<string, string>) {
 test('critical path: preview iframe loads imported app content', { tag: '@runtime' }, async ({ page }) => {
   test.setTimeout(120_000);
 
-  const auth = await authenticate(page);
-  const apiBaseUrl = API_BASE_URL;
+  const auth = await test.step('authenticate', () => authenticate(page));
 
-  const createProject = await page.request.post(`${apiBaseUrl}/orgs/${auth.organization.id}/projects`, {
-    headers: { authorization: `Bearer ${auth.token}` },
-    data: { name: 'Critical Preview Project' },
+  const projectId = await test.step('create-project', async () => {
+    const response = await page.request.post(`${API_BASE_URL}/orgs/${auth.organization.id}/projects`, {
+      headers: { authorization: `Bearer ${auth.token}` },
+      data: { name: 'Critical Preview Project' },
+    });
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).project.id as string;
   });
-  expect(createProject.ok(), await createProject.text()).toBeTruthy();
 
-  const projectId = (await createProject.json()).project.id as string;
-
-  const zipBase64 = await createZipBase64({
-    'index.html': '<!doctype html><html><body><main id="app">Critical preview iframe loaded</main></body></html>',
+  await test.step('import-zip', async () => {
+    const zipBase64 = await createZipBase64({
+      'index.html': '<!doctype html><html><body><main id="app">Critical preview iframe loaded</main></body></html>',
+    });
+    const response = await page.request.post(`${API_BASE_URL}/projects/${projectId}/files/import/zip`, {
+      headers: { authorization: `Bearer ${auth.token}` },
+      data: { zipBase64 },
+    });
+    expect(response.ok()).toBeTruthy();
   });
-  const importFiles = await page.request.post(`${apiBaseUrl}/projects/${projectId}/files/import/zip`, {
-    headers: { authorization: `Bearer ${auth.token}` },
-    data: { zipBase64 },
-  });
-  expect(importFiles.ok(), await importFiles.text()).toBeTruthy();
 
-  await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
-  await expect(page.locator('.bolt-project-statusbar-workspace').getByText('Running', { exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
-  await page.getByRole('button', { name: 'Preview' }).click();
-
-  const previewIframe = page.locator('iframe[title="preview"]').first();
-  await expect(previewIframe).toBeVisible({ timeout: 90_000 });
-  await expect(page.frameLocator('iframe[title="preview"]').locator('#app')).toContainText(
-    'Critical preview iframe loaded',
-    { timeout: 90_000 },
+  await test.step('open-ide', () => page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' }));
+  await test.step('workspace-running', () =>
+    expect(page.locator('.bolt-project-statusbar-workspace').getByText('Running', { exact: true })).toBeVisible({
+      timeout: 30_000,
+    }),
+  );
+  await test.step('click-preview', () => page.getByRole('button', { name: 'Preview' }).click());
+  await test.step('iframe-visible', () =>
+    expect(page.locator('iframe[title="preview"]').first()).toBeVisible({ timeout: 90_000 }),
+  );
+  await test.step('iframe-content', () =>
+    expect(page.frameLocator('iframe[title="preview"]').locator('#app')).toContainText(
+      'Critical preview iframe loaded',
+      { timeout: 90_000 },
+    ),
   );
 });
 
