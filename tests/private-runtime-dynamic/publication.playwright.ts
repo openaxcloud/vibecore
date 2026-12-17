@@ -317,21 +317,22 @@ async function publishAndVerify(
     form.getByRole('button', { name: /^(Publish|Publier)$/ }).click(),
   ]);
   expect(submitted.ok()).toBe(true);
-  expect((await submitted.json()).ok).toBe(true);
-  let id = '',
-    origin = '',
+  const ack = await submitted.json();
+  expect(ack.ok).toBe(true);
+  const id: string = ack.deploymentId;
+  expect(id).toEqual(expect.stringMatching(/\S/));
+  expect(existingIds.has(id)).toBe(false);
+  let origin = '',
     status = '';
   await expect
     .poll(
       async () => {
-        const candidates = (await listDeployments()).filter(
-          (item) => item.projectId === project && item.provider === 'server' && !existingIds.has(item.id),
-        );
-        if (!candidates.length) return false;
-        expect(candidates, 'one new server deployment for the submitted project').toHaveLength(1);
-        const [row] = candidates;
-        if (id) expect(row.id).toBe(id);
-        id = row.id;
+        const matches = (await listDeployments()).filter((item) => item.id === id);
+        if (!matches.length) return false;
+        expect(matches).toHaveLength(1);
+        const [row] = matches;
+        expect(row.projectId).toBe(project);
+        expect(row.provider).toBe('server');
         status = row.status;
         if (['FAILED', 'CANCELED'].includes(status)) return true;
         if (status !== 'READY') return false;
