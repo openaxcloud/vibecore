@@ -216,16 +216,19 @@ export const PublicationReplit = memo(
     const retryButton = useRef<HTMLButtonElement>(null);
     const cancelButton = useRef<HTMLButtonElement | null>(null);
     const restoreFocus = useRef(false);
+
     const trackCancel = useCallback((button: HTMLButtonElement | null) => {
       if (!button && cancelButton.current === document.activeElement) {
         restoreFocus.current = true;
       }
+
       cancelButton.current = button;
     }, []);
 
     useEffect(() => {
       if (restoreFocus.current) {
         restoreFocus.current = false;
+
         if (dernier?.status === 'FAILED' && document.activeElement === document.body) {
           retryButton.current?.focus();
         }

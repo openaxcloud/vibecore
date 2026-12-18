@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
 import { test, expect } from '@playwright/test';
+import { build } from 'esbuild';
 
 let script;
 test.beforeAll(async () => {
@@ -38,6 +38,7 @@ test.use({
   offline: true,
   serviceWorkers: 'block',
 });
+
 for (const lang of ['fr', 'en']) {
   test('Publication: keyboard cancellation and retry (' + lang + ')', async ({ page }) => {
     const requests = [];
@@ -51,16 +52,20 @@ for (const lang of ['fr', 'en']) {
         "\"><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'\"></head><body><button id=\"other\">Menu</button><main ></main></body></html>",
     );
     await page.addScriptTag({ type: 'module', content: script });
+
     const cancel = page.getByRole('button', { name: lang === 'fr' ? 'Annuler' : 'Cancel', exact: true });
     await cancel.waitFor({ timeout: 5000 });
-    for (let i = 0; i < 50 && !(await cancel.evaluate((b) => b === document.activeElement)); i++)
+
+    for (let i = 0; i < 50 && !(await cancel.evaluate((b) => b === document.activeElement)); i++) {
       await page.keyboard.press('Tab');
+    }
     assert.ok(await cancel.evaluate((b) => b === document.activeElement));
     await page.keyboard.press('Enter');
     assert.deepEqual(await page.evaluate(() => window.cancellations), ['b']);
     assert.equal(await page.getByRole('alert').count(), 0);
     await page.evaluate(() => window.phase('FAILED'));
     assert.equal(await page.getByRole('alert').count(), 1);
+
     const retry = page.getByTestId('publication-republier');
     assert.ok(
       (await page.getByRole('alert').innerText()).includes(lang === 'fr' ? '1 publication a échoué' : '1 build failed'),
@@ -70,12 +75,16 @@ for (const lang of ['fr', 'en']) {
     await page.keyboard.press('Enter');
     await cancel.waitFor();
     assert.equal(await page.evaluate(() => window.count), 1);
+
     const other = page.locator('#other');
+    await expect(cancel).toBeEnabled();
     await cancel.focus();
     await page.keyboard.press('Enter');
     assert.deepEqual(await page.evaluate(() => window.cancellations), ['b', 'b']);
-    for (let i = 0; i < 50 && !(await other.evaluate((b) => b === document.activeElement)); i++)
+
+    for (let i = 0; i < 50 && !(await other.evaluate((b) => b === document.activeElement)); i++) {
       await page.keyboard.press('Tab');
+    }
     assert.ok(await other.evaluate((b) => b === document.activeElement));
     await page.evaluate(() => window.phase('FAILED'));
     assert.ok(await other.evaluate((b) => b === document.activeElement));
