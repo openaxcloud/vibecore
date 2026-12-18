@@ -1738,7 +1738,9 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         ...(intent === 'redeploy' ? { signal: AbortSignal.timeout(DEPLOY_REQUEST_TIMEOUT_MS) } : {}),
       });
     } else {
-      await apiRequest(request, `/projects/${projectId}/deployments`, {
+      type CreationResult = { deployment?: { id?: unknown } } | null;
+
+      const created = await apiRequest<CreationResult>(request, `/projects/${projectId}/deployments`, {
         method: 'POST',
         signal: AbortSignal.timeout(DEPLOY_REQUEST_TIMEOUT_MS),
         body: JSON.stringify({
@@ -1763,6 +1765,12 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
             : undefined,
         }),
       });
+
+      const id = created?.deployment?.id;
+
+      if (typeof id === 'string' && id.length > 0 && id === id.trim()) {
+        return json({ ok: true, deploymentId: id });
+      }
     }
   } else if (panel === 'env') {
     // scope is optional; the API defaults it to production for pre-scope clients.

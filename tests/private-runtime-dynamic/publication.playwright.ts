@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Page, type Browser } from '@playwright/test';
 import JSZip from 'jszip';
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks.js';
+import { copyMainPublication } from './copy-publication';
 import { checkLocalPublication } from './anonymous';
 import { checkCalculation, observeSavedBytes, emittedOrigin, waitForWorkspaceCalculation } from './probe';
 import { verifyReopenedRule } from './reopen-saved-rule';
@@ -317,25 +318,28 @@ async function publishAndVerify(
     form.getByRole('button', { name: /^(Publish|Publier)$/ }).click(),
   ]);
   expect(submitted.ok()).toBe(true);
-  expect((await submitted.json()).ok).toBe(true);
-  let id = '',
+  const ack = await submitted.json();
+  expect(ack.ok).toBe(true);
+  const id: string = ack.deploymentId;
+  expect(id).toEqual(expect.stringMatching(/\S/));
+  expect(existingIds.has(id)).toBe(false);
+  let reportedUrl = '',
     origin = '',
     status = '';
   await expect
     .poll(
       async () => {
-        const candidates = (await listDeployments()).filter(
-          (item) => item.projectId === project && item.provider === 'server' && !existingIds.has(item.id),
-        );
-        if (!candidates.length) return false;
-        expect(candidates, 'one new server deployment for the submitted project').toHaveLength(1);
-        const [row] = candidates;
-        if (id) expect(row.id).toBe(id);
-        id = row.id;
+        const matches = (await listDeployments()).filter((item) => item.id === id);
+        if (!matches.length) return false;
+        expect(matches).toHaveLength(1);
+        const [row] = matches;
+        expect(row.projectId).toBe(project);
+        expect(row.provider).toBe('server');
         status = row.status;
         if (['FAILED', 'CANCELED'].includes(status)) return true;
         if (status !== 'READY') return false;
         origin = emittedOrigin(row.url, id);
+        reportedUrl = row.url;
         return true;
       },
       { timeout: 120000 },
@@ -343,6 +347,7 @@ async function publishAndVerify(
     .toBe(true);
   expect(status).toBe('READY');
   await verifyService('app-' + id);
-  await checkLocalPublication(origin, b.version, b.factor);
+  const copiedUrl = await copyMainPublication(page, reportedUrl);
+  await checkLocalPublication(origin, b.version, b.factor, 3020, copiedUrl);
   return id;
 }
