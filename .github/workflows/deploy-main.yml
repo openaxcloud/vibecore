@@ -968,6 +968,7 @@ jobs:
           rebuilt_wsagent="${{ steps.tiers.outputs.wsagent }}"
           rebuilt_admin="${{ steps.tiers.outputs.admin }}"
 
+          screenshotter_absent=false
           echo '[]' > /tmp/services.json
 
           for entry in ${SERVICES}; do
@@ -1069,15 +1070,14 @@ jobs:
               #
               # The Deployment is the authority on both questions at once: it exists iff
               # the service is enabled, and its image is exactly what is deployed.
-              DEP_IMAGE="$(kubectl -n "${HELM_NAMESPACE}" get deploy \
-                -l "app.kubernetes.io/name=${image}" \
-                -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null || echo "")"
-              if [ -z "${DEP_IMAGE}" ]; then
-                # No Deployment => the service is disabled in this release. There is
-                # nothing running to carry forward and nothing to pin.
-                echo "${key}: no Deployment in the cluster (service disabled) — skipping"
+              deployments="$(kubectl -n "${HELM_NAMESPACE}" get deploy \
+                -l "app.kubernetes.io/name=${image}" -o json)"
+              if [ "$key" = screenshotter ] && jq -e '.items == []' <<< "$deployments" >/dev/null; then
+                screenshotter_absent=true
                 continue
               fi
+              DEP_IMAGE="$(jq -er '.items | select(length == 1) | .[0].spec.template.spec.containers[0].image
+                | strings | select(length > 0)' <<< "$deployments")"
               PINNED=""
               TAG=""
               case "${DEP_IMAGE}" in
@@ -1185,6 +1185,7 @@ jobs:
             unset PINNED
           done
 
+          echo "SCREENSHOTTER_ABSENT=$screenshotter_absent" >> "$GITHUB_ENV"
           echo "::group::resolved digests"
           jq -r '.[] | "\(.service)\t\(.digest)\t\(if .rebuilt then "rebuilt" else "carried forward" end)\t\(if .rolled then "rolled" else "not rolled" end)"' /tmp/services.json
           echo "::endgroup::"
@@ -1454,11 +1455,22 @@ jobs:
             --arg runUrl "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --arg key "${KMS_KEY}" \
             --arg verdict "${GATE_VERDICT_SHA256}" \
+            --argjson web "${{ steps.tiers.outputs.web }}" --argjson admin "${{ steps.tiers.outputs.admin }}" \
+            --argjson runtime "${{ steps.tiers.outputs.runtime }}" --argjson wsagent "${{ steps.tiers.outputs.wsagent }}" \
+            --argjson absent "${SCREENSHOTTER_ABSENT}" \
             --slurpfile services /tmp/services.json \
             --slurpfile sums <(jq -Rn '[inputs | split("  ") | {(.[1] | sub("^sbom/"; "") | sub("\\.cdx\\.json$"; "")): .[0]}] | add' < sbom/SHA256SUMS) \
             '{targetSha:$targetSha, repository:$repository, registry:$registry,
               workflowRunUrl:$runUrl, gateVerdictSha256:$verdict,
-              expectedServices: ($services[0] | map(.service)),
+              expectedServices: (def catalog:
+                {web:$web,admin:$admin,workspaceAgent:$wsagent,
+                 api:$runtime,worker:$runtime,aiGateway:$runtime,workspaceManager:$runtime,
+                 previewProxy:$runtime,screenshotter:$runtime}
+                | if $absent and ($runtime | not) then del(.screenshotter) else . end;
+              catalog as $required
+              | if (($services[0] | map(.service) | sort) == ($required | keys))
+                   and all($services[0][]; .rebuilt == $required[.service])
+                then $required | keys else error("Manifest coverage or rebuild state mismatch") end),
               services: ($services[0] | map(. + {
                 signature: {verified: true, key: $key},
                 sbom: {format: "cyclonedx-json", artifact: ("sbom/" + .service + ".cdx.json"),
