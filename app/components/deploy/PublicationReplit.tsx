@@ -213,6 +213,28 @@ export const PublicationReplit = memo(
     const previousPublication = dernier?.status !== 'READY' || dernier.url?.trim() !== domaines[0];
     const gabarits = useMemo(() => gabaritsDisponibles(carteTarifaire), [carteTarifaire]);
 
+    const retryButton = useRef<HTMLButtonElement>(null);
+    const cancelButton = useRef<HTMLButtonElement | null>(null);
+    const restoreFocus = useRef(false);
+
+    const trackCancel = useCallback((button: HTMLButtonElement | null) => {
+      if (!button && cancelButton.current === document.activeElement) {
+        restoreFocus.current = true;
+      }
+
+      cancelButton.current = button;
+    }, []);
+
+    useEffect(() => {
+      if (restoreFocus.current) {
+        restoreFocus.current = false;
+
+        if (dernier?.status === 'FAILED' && document.activeElement === document.body) {
+          retryButton.current?.focus();
+        }
+      }
+    });
+
     const enCours = publicationEnCours(dernier);
     const pastille = etatDePastille(dernier);
 
@@ -437,7 +459,7 @@ export const PublicationReplit = memo(
                   ) : null}
                   <div className="bolt-publication-carte-actions">
                     {enCours && dernier.id && onAnnuler ? (
-                      <button type="button" disabled={pending} onClick={() => onAnnuler(dernier.id!)}>
+                      <button ref={trackCancel} type="button" disabled={pending} onClick={() => onAnnuler(dernier.id!)}>
                         {copy['publication.cancel']}
                       </button>
                     ) : null}
@@ -679,6 +701,7 @@ export const PublicationReplit = memo(
           <button
             type="button"
             className="bolt-publication-republier"
+            ref={retryButton}
             data-testid="publication-republier"
             disabled={enCours || pending || !onRepublier}
             onClick={() => {
