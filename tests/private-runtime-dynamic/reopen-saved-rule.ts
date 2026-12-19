@@ -60,6 +60,7 @@ export async function verifyReopenedRule(
       'Reopened Monaco contains the exact saved UTF-8 bytes',
     ).toBe(true);
     await afterVerification?.(page);
+    return copied;
   } finally {
     await context.close();
   }
