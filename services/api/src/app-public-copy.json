@@ -147,6 +147,14 @@
     "en": "Build interrupted: deployment exceeded the maximum build time and was marked failed.",
     "fr": "Compilation interrompue : le déploiement a dépassé la durée maximale autorisée et a été marqué comme ayant échoué."
   },
+  "ZIP_REPLACEMENT_PENDING": {
+    "en": "A previous ZIP replacement requires review before another replacement.",
+    "fr": "Le remplacement ZIP précédent doit être vérifié avant de pouvoir en lancer un autre."
+  },
+  "ZIP_STAGING_VERIFICATION_FAILED": {
+    "en": "ZIP staging verification failed",
+    "fr": "La vérification des fichiers préparés pour le remplacement ZIP a échoué."
+  },
   "INVALID_PROJECT_PATH": {
     "en": "Invalid project path",
     "fr": "Chemin de projet invalide."

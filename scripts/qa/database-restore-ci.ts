@@ -27,6 +27,7 @@ export const requiredSpecs = [
   'src/tests/database-restore-drain.postgres.spec.ts',
   'src/tests/database-backup-provenance.spec.ts',
   'src/tests/database-backup-workflows.spec.ts',
+  'src/zip-restart.postgres.spec.ts',
 ] as const;
 
 /** Pure preflight; callers must run it before constructing a database client. */

@@ -2,6 +2,9 @@
  * @vitest-environment jsdom
  */
 
+import { render, within, cleanup } from '@testing-library/react';
+import { createElement } from 'react';
+import { ToastContainer } from 'react-toastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
 import type { ArtifactCallbackData } from '~/lib/runtime/message-parser';
@@ -271,6 +274,40 @@ describe('réouverture — un artefact rejoué ne remplace pas la copie serveur 
 
     expect(imports).toEqual([]);
   });
+
+  it.each(['ZIP_REPLACEMENT_PENDING', 'OTHER_CONFLICT'])(
+    'handles ZIP conflict %s without issuing a recovery request',
+    async (code) => {
+      const store = nouveauMagasin();
+      const view = render(createElement(ToastContainer));
+      const requests: string[] = [];
+      vi.stubGlobal('fetch', async (url: string) => {
+        requests.push(String(url));
+
+        if (String(url).endsWith('/ide-state')) {
+          return Response.json({});
+        }
+
+        return Response.json({ code, error: 'synthetic upstream detail' }, { status: 409 });
+      });
+
+      try {
+        await fermerUnArtefact(store, 'assistant-neuf');
+
+        if (code === 'ZIP_REPLACEMENT_PENDING') {
+          const alert = await within(view.container).findByRole('alert');
+          expect(alert.textContent).toMatch(/Keep your ZIP archive|Conservez votre archive ZIP/);
+          expect(alert.textContent).not.toContain('synthetic upstream detail');
+        } else {
+          expect(within(view.container).queryByRole('alert')).toBeNull();
+        }
+
+        expect(requests).toEqual(['/api/projects/projet-1/ide-state', '/api/projects/projet-1/files/import/zip']);
+      } finally {
+        cleanup();
+      }
+    },
+  );
 
   it('contre-épreuve — un artefact NEUF est toujours enregistré : l’app tout juste générée n’est pas perdue', async () => {
     const store = nouveauMagasin();
