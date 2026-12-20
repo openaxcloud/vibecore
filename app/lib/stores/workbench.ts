@@ -5322,6 +5322,25 @@ export class WorkbenchStore {
         }),
       });
 
+      if (response.status === 409) {
+        const payload: unknown = await response.json().catch(() => null);
+
+        if (
+          typeof payload === 'object' &&
+          payload !== null &&
+          'code' in payload &&
+          payload.code === 'ZIP_REPLACEMENT_PENDING'
+        ) {
+          toast.warning(workbenchText('workbenchRuntime.storage.replacementPending'), {
+            toastId: `zip-replacement-pending-${projectId}`,
+            autoClose: false,
+            role: 'alert',
+          });
+
+          return;
+        }
+      }
+
       if (!response.ok) {
         throw Object.assign(new Error(), { code: 'PROJECT_IMPORT_HTTP_ERROR', status: response.status });
       }
