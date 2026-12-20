@@ -1,4 +1,5 @@
 // Browser smoke for the fixture and its oracle, on loopback only.
+import { copyMainPublication } from './copy-publication';
 import { checkLocalPublication } from './anonymous';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -46,7 +47,22 @@ try {
     await checkCalculation(fresh, origin, 'B', 7);
     assert.equal(await unavailableProbe, 'unavailable');
     assert.equal(await observeSavedBytes(async () => false), 'mismatch');
-    await checkLocalPublication('https://d-localfixture.localhost', 'B', 7, Number(port));
+    const localUrl = 'https://d-localfixture.localhost/';
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await fresh.setContent(`<section data-testid="publication">
+      <a class="bolt-publication-voir" href="${localUrl}">View app</a>
+      <div><button aria-label="Copy URL">Copy</button></div>
+      <aside><button aria-label="Copy URL">Copy history</button></aside></section>`);
+    const mainCopy = fresh.locator('div > button');
+    await mainCopy.evaluate((button) => {
+      (button as HTMLButtonElement).onclick = () => navigator.clipboard.writeText('https://d-old.localhost/');
+    });
+    await assert.rejects(copyMainPublication(fresh, localUrl), /Received: "https:\/\/d-old\.localhost\/"/);
+    await mainCopy.evaluate((button, url) => {
+      (button as HTMLButtonElement).onclick = () => navigator.clipboard.writeText(url);
+    }, localUrl);
+    const copied = await copyMainPublication(fresh, localUrl);
+    await checkLocalPublication(emittedOrigin(copied, 'localfixture'), 'B', 7, Number(port), copied);
     await assert.rejects(checkCalculation(fresh, origin, 'A', 3));
     await assert.rejects(checkCalculation(fresh, origin, 'B', 3));
     assert.equal(emittedOrigin('https://d-ab1234.localhost/', 'ab1234'), 'https://d-ab1234.localhost');
