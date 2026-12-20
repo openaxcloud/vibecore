@@ -193,6 +193,8 @@ function bindCombinedSubmit(
     FormData,
     fetchPanel,
     payload: undefined,
+    publicationRequest: { current: 0 },
+    setPublicationTarget: vi.fn(),
     setBusy: vi.fn(),
     setActionNotice: vi.fn(),
     setError: vi.fn(),

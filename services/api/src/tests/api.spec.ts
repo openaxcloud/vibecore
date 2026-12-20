@@ -5298,6 +5298,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(<main>Recovered pre
       payload: { provider: 'static', environment: 'preview', buildCommand: 'npm run build', outputDirectory: 'dist' },
     });
 
+    expect(deploy.statusCode).toBe(201);
+    expect(deploy.json()).toEqual({
+      deployment: expect.objectContaining({ id: expect.stringMatching(/\S/), projectId }),
+    });
     const deploymentId = deploy.json().deployment.id as string;
 
     const redeploy = await app.inject({
@@ -5306,6 +5310,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(<main>Recovered pre
       headers: { authorization: `Bearer ${auth.token}` },
     });
     expect(redeploy.statusCode).toBe(201);
+    expect(redeploy.json()).toEqual({
+      deployment: expect.objectContaining({ id: expect.stringMatching(/\S/), projectId }),
+    });
+    expect(redeploy.json().deployment.id).not.toBe(deploymentId);
     expect(redeploy.json().deployment.metadata.redeployedFromId).toBe(deploymentId);
 
     const rollback = await app.inject({

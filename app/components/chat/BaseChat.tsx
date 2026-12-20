@@ -11948,6 +11948,8 @@ function ProjectIdeApiServicePanel({
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const publicationRequest = useRef(0);
+  const [publicationTarget, setPublicationTarget] = useState<string | null>();
   const [slowLoad, setSlowLoad] = useState(false);
 
   // One-time share link returned by the share-link action; the raw token is never re-listed afterwards.
@@ -12283,6 +12285,16 @@ function ProjectIdeApiServicePanel({
       entree instanceof FormData ? entree : donneesDuFormulaire(entree as React.FormEvent<HTMLFormElement>);
 
     const intent = String(formData.get('intent') ?? 'default');
+
+    const requestNumber =
+      panel === 'deployments' && (intent === 'default' || intent === 'redeploy')
+        ? ++publicationRequest.current
+        : undefined;
+
+    if (requestNumber !== undefined) {
+      setPublicationTarget(null);
+    }
+
     const isSnapshotRestore = panel === 'snapshots' && intent === 'restore';
 
     const snapshotRefresh = isSnapshotRestore
@@ -12330,6 +12342,7 @@ function ProjectIdeApiServicePanel({
 
       const result = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
+        deploymentId?: unknown;
         filesRestore?: string;
         editorArchive?: string;
         editorWorkspaceId?: string;
@@ -12372,6 +12385,19 @@ function ProjectIdeApiServicePanel({
         }
 
         return false;
+      }
+
+      if (requestNumber !== undefined && requestNumber === publicationRequest.current && result.ok === true) {
+        const id = result.deploymentId;
+
+        if (
+          typeof id === 'string' &&
+          id.length > 0 &&
+          id === id.trim() &&
+          !payload?.data?.deployments?.some((row: { id?: string }) => row.id === id)
+        ) {
+          setPublicationTarget(id);
+        }
       }
 
       if (snapshotRefresh) {
@@ -12600,7 +12626,7 @@ function ProjectIdeApiServicePanel({
             <ProjectIdePanelContent
               paneId={paneId}
               panel={panel}
-              data={data}
+              data={panel === 'deployments' ? { ...data, publicationTarget } : data}
               project={project}
               projectId={projectId}
               onSubmit={submit}
@@ -24267,6 +24293,7 @@ function ProjectDeploymentsPanel({
            * n'a pas d'équivalent chez Replit.
            */}
           <PublicationReplit
+            publicationTarget={data.publicationTarget}
             busy={busy}
             deployments={deployments}
             language={language}
