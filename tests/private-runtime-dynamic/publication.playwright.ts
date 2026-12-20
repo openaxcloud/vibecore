@@ -347,6 +347,8 @@ async function publishAndVerify(
     .toBe(true);
   expect(status).toBe('READY');
   await verifyService('app-' + id);
+  const host = page.locator('.bolt-project-deploy-tool');
+  await host.getByRole('button', { name: /^(Overview|Vue d’ensemble)$/ }).click();
   const copiedUrl = await copyMainPublication(page, reportedUrl);
   await checkLocalPublication(origin, b.version, b.factor, 3020, copiedUrl);
   return id;
