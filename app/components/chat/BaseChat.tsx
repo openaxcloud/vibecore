@@ -6504,12 +6504,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const closeWorkspacePanel = useCallback(
       (panel: IdeWorkspacePanel, paneId = activePaneId, tabId?: string) => {
+        const pane = tabId ? findLeaf(paneTreeRef.current, paneId) : undefined;
+        const successor =
+          pane && pane.activeTabId === tabId ? pane.tabs.filter((tab) => tab.id !== tabId).at(-1) : undefined;
+
         setWorkspaceTabs((currentTabs) => {
           const nextTabs = currentTabs.filter((tab) => tab !== panel);
           const safeTabs: IdeWorkspacePanel[] = nextTabs.length ? nextTabs : ['editor'];
 
           if (activeWorkspacePanel === panel) {
-            const nextActive = safeTabs[safeTabs.length - 1] ?? 'editor';
+            const nextActive = successor?.panel ?? safeTabs[safeTabs.length - 1] ?? 'editor';
             setActiveWorkspacePanel(nextActive);
             setProjectPanelSearchParam(nextActive);
           }
