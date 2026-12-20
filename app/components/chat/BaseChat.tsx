@@ -14138,6 +14138,9 @@ function IdeTabBar({
   const handoff = useTabOptionsHandoff();
   const restoredItem = useRef<string>();
 
+  // Floating a pane can unmount its menu before React commits the close.
+  const actionsDismissed = useRef(false);
+
   useLayoutEffect(() => {
     setActionsOpen(false);
 
@@ -14164,6 +14167,7 @@ function IdeTabBar({
       const focused = document.activeElement;
 
       if (
+        actionsDismissed.current ||
         trigger?.getAttribute('aria-expanded') !== 'true' ||
         !(focused instanceof HTMLElement) ||
         (trigger !== focused && !actionsMenuRef.current?.contains(focused))
@@ -14223,6 +14227,8 @@ function IdeTabBar({
       return undefined;
     }
 
+    actionsDismissed.current = false;
+
     const place = () => {
       const rect = actionsButtonRef.current?.getBoundingClientRect();
 
@@ -14242,6 +14248,7 @@ function IdeTabBar({
   }, [actionsOpen]);
 
   const closeOptionsMenu = useCallback((options: { restoreFocus?: boolean } = {}) => {
+    actionsDismissed.current = true;
     setActionsOpen(false);
 
     if (options.restoreFocus) {
@@ -14252,8 +14259,8 @@ function IdeTabBar({
   /** Run a menu action, then close and hand focus back to the trigger. */
   const runOptionsAction = useCallback(
     (action: () => void) => {
-      action();
       closeOptionsMenu({ restoreFocus: true });
+      action();
     },
     [closeOptionsMenu],
   );
