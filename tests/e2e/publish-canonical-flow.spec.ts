@@ -478,7 +478,9 @@ test('Publish copies only its acknowledged deployment and drops a late receipt o
   }));
   release();
   await handled.evaluate(({ done }) => done);
-  await page.unrouteAll({ behavior: 'wait' });
   await expect(link).toHaveAttribute('href', secondUrl);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(targetUrl);
+
+  // Keep the second project's GET mocked until the assertions finish, including background refreshes.
+  await page.unrouteAll({ behavior: 'wait' });
 });
