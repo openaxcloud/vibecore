@@ -104,6 +104,19 @@ describe('IDE deployment transport parity', () => {
     expect(transport).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [{ deployment: { id: 'replacement' } }, { ok: true, deploymentId: 'replacement' }],
+    [{ deployment: { id: 'isolated-deployment' } }, { ok: true }],
+    [{ deploymentId: 'isolated-deployment' }, { ok: true }],
+    [{}, { ok: true }],
+  ])('redeploy forwards only a fresh nested receipt (%j)', async (payload, expected) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(payload, { status: 201 })),
+    );
+    expect(await action(actionArgs('redeploy'))).toHaveProperty('data', expected);
+  });
+
   for (const intent of ['create', 'redeploy']) {
     it(`${intent} keeps synchronous builds alive beyond 30s and aborts at 610s`, async () => {
       const transport = pendingTransport();

@@ -89,6 +89,35 @@ describe('deploy builds only in the workspace pod (no api-pod fallback)', () => 
     return { app, store, auth, projectId };
   }
 
+  it('queues the deployment ID returned in each publication receipt', async () => {
+    vi.stubEnv('WORKSPACE_MANAGER_URL', 'http://127.0.0.1:9');
+    vi.stubEnv('WORKSPACE_MANAGER_SHARED_SECRET', 'local-fixture-only');
+    const enqueue = vi.fn(async (job: { deploymentId: string }) => `test-job-${job.deploymentId}`);
+    const { app, projectId, auth } = await setup({ enqueueDeployJob: enqueue });
+    const url = `/projects/${projectId}/deployments`;
+    const headers = { authorization: `Bearer ${auth.token}` };
+    const receipt = {
+      deployment: expect.objectContaining({ id: expect.stringMatching(/\S/), projectId, status: 'QUEUED' }),
+    };
+
+    try {
+      const created = await app.inject({ method: 'POST', url, headers, payload: { provider: 'server' } });
+      expect(created.statusCode).toBe(202);
+      expect(created.json()).toEqual(receipt);
+      const first = created.json().deployment.id;
+      const canceled = await app.inject({ method: 'POST', url: `${url}/${first}/cancel`, headers });
+      expect(canceled.statusCode).toBe(200);
+      const replacement = await app.inject({ method: 'POST', url: `${url}/${first}/redeploy`, headers });
+      expect(replacement.statusCode).toBe(202);
+      expect(replacement.json()).toEqual(receipt);
+      const second = replacement.json().deployment.id;
+      expect(second).not.toBe(first);
+      expect(enqueue.mock.calls.map(([job]) => job.deploymentId)).toEqual([first, second]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it.each([false, true])(
     'server redeploy queues the real lifecycle and never fabricates READY (queue failure %s)',
     async (queueFailure) => {

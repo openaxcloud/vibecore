@@ -52,6 +52,7 @@ export interface DemandeDeReparation {
 }
 
 export interface PublicationReplitProps {
+  publicationTarget?: string | null;
   deployments: readonly Deploiement[];
   busy?: boolean;
   language?: string | null;
@@ -162,6 +163,7 @@ function sharingKey(deployments: readonly Deploiement[], url: string) {
 export const PublicationReplit = memo(
   ({
     deployments,
+    publicationTarget,
     busy = false,
     language,
     carteTarifaire,
@@ -210,7 +212,13 @@ export const PublicationReplit = memo(
     const avis = useMemo(() => avisDuDeploiement(dernier), [dernier]);
     const echecs = useMemo(() => resumeDesEchecs(deployments), [deployments]);
     const domaines = useMemo(() => domainesConnectes(deployments), [deployments]);
-    const previousPublication = dernier?.status !== 'READY' || dernier.url?.trim() !== domaines[0];
+    const targets = publicationTarget ? deployments.filter((row) => row.id === publicationTarget) : [];
+
+    const publicationUrl =
+      publicationTarget === undefined ? domaines[0] : targets.length === 1 ? domainesConnectes(targets)[0] : undefined;
+    const previousPublication =
+      publicationTarget === undefined && (dernier?.status !== 'READY' || dernier.url?.trim() !== publicationUrl);
+
     const gabarits = useMemo(() => gabaritsDisponibles(carteTarifaire), [carteTarifaire]);
 
     const enCours = publicationEnCours(dernier);
@@ -564,17 +572,21 @@ export const PublicationReplit = memo(
               </div>
             ) : null}
 
-            {domaines[0] ? (
+            {publicationUrl ? (
               <>
-                <a className="bolt-publication-voir" href={domaines[0]} target="_blank" rel="noreferrer noopener">
+                <a className="bolt-publication-voir" href={publicationUrl} target="_blank" rel="noreferrer noopener">
                   {copy[previousPublication ? 'publication.viewPrevious' : 'publication.viewApp']}
                   <span className="i-ph:arrow-square-out" aria-hidden />
                 </a>
                 <DomainValue
-                  url={domaines[0]}
+                  url={publicationUrl}
                   copyLabel={previousPublication ? copy['publication.copyPrevious'] : undefined}
                 />
               </>
+            ) : publicationTarget !== undefined ? (
+              <button type="button" disabled>
+                {t('idePanels.deployment.copyUrl')}
+              </button>
             ) : null}
             <a href="/usage">{t('idePanels.deployment.seeUsage')}</a>
 

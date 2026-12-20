@@ -27,7 +27,7 @@ async function fixture(page: Page, request: APIRequestContext) {
     .context()
     .addCookies([{ name: 'vc_session', value: user.token, url: web, httpOnly: true, sameSite: 'Lax' }]);
 
-  return { projectId, headers };
+  return { projectId, headers, organizationId: user.organization.id as string };
 }
 
 async function postedForm(request: Request) {
@@ -342,4 +342,134 @@ test('cancel and rollback require confirmation; Escape and Cancel send nothing',
   await dialog.getByRole('button', { name: 'Roll back', exact: true }).click();
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1]).toMatchObject({ intent: 'rollback', deploymentId: 'qa-ready' });
+});
+
+test('Publish copies only its acknowledged deployment and drops a late receipt on project change', async ({
+  page,
+  request,
+  context,
+}) => {
+  test.setTimeout(120_000);
+
+  const { projectId, headers, organizationId } = await fixture(page, request);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: web });
+
+  const oldUrl = 'https://old.example.test';
+  const targetUrl = 'https://target.example.test';
+  const secondUrl = 'https://second.example.test';
+  const row = (id: string, url: string, status = 'READY') => ({ id, url, status, provider: 'static' });
+
+  let posts = 0;
+  let ready = false;
+  let release!: () => void;
+
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await page.route('**/ide-panel/deployments*', async (route) => {
+    const first = new URL(route.request().url()).pathname === `/api/projects/${projectId}/ide-panel/deployments`;
+
+    if (route.request().method() === 'POST') {
+      expect(first).toBe(true);
+      posts++;
+
+      if (posts === 2) {
+        await delayed;
+      }
+
+      await route.fulfill({ json: { ok: true, deploymentId: posts === 1 ? 'target' : 'late-target' } });
+
+      return;
+    }
+
+    const response = await route.fetch();
+    const envelope = await response.json();
+    envelope.data.deployments = first
+      ? [row('old', oldUrl), ...(posts ? [row('target', targetUrl, ready ? 'READY' : 'BUILDING')] : [])]
+      : [row('second', secondUrl)];
+    await route.fulfill({ response, json: envelope });
+  });
+
+  const host = await openManage(page, projectId);
+  const form = host.locator('.vc-managed-publish-form');
+  const mode = form.locator('input[name=deployModeOverride][value=static]');
+
+  async function submitWithKeyboard() {
+    if (!(await mode.isVisible())) {
+      await mode.locator('xpath=ancestor::details[1]/summary').click();
+    }
+
+    await mode.check();
+
+    const submit = form.locator('button[type=submit]');
+    await expect(submit).toBeEnabled();
+    await submit.press('Enter');
+  }
+
+  await page.evaluate(() => navigator.clipboard.writeText('unchanged'));
+  await submitWithKeyboard();
+  await expect.poll(() => posts).toBe(1);
+  await host.getByRole('button', { name: /^(Overview|Vue d’ensemble)$/ }).click();
+
+  const panel = host.getByTestId('publication');
+  const link = panel.locator('a.bolt-publication-voir');
+  await expect(panel.getByTestId('publication-domaines').getByText(oldUrl)).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /^(Copy URL|Copier l’URL)$/i })).toBeDisabled();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('unchanged');
+  ready = true;
+  await expect(link).toHaveAttribute('href', targetUrl, { timeout: 75_000 });
+
+  const copy = link
+    .locator('xpath=following-sibling::*[1]')
+    .getByRole('button', { name: /^(Copy URL|Copier l’URL)$/i });
+  await copy.focus();
+  await page.keyboard.press('Space');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(targetUrl);
+  expect(posts).toBe(1);
+
+  await host.getByRole('button', { name: /^(Manage|Gérer)$/ }).click();
+
+  await submitWithKeyboard();
+  await expect.poll(() => posts).toBe(2);
+
+  const next = await request.post(`${api}/orgs/${organizationId}/projects`, {
+    headers,
+    data: { name: 'Second publish project' },
+  });
+  expect(next.ok()).toBe(true);
+
+  const { project } = await next.json();
+  expect(project.id).not.toBe(projectId);
+
+  const originalDocument = await page.evaluateHandle(() => document);
+  await page.evaluate(async (url) => {
+    const router = (window as Window & { __reactRouterDataRouter: { navigate(path: string): Promise<void> } })
+      .__reactRouterDataRouter;
+    await router.navigate(url);
+  }, `/projects/${project.id}/ide?panel=deployments`);
+  await expect(link).toHaveAttribute('href', secondUrl);
+  expect(await originalDocument.evaluate((doc) => doc === document)).toBe(true);
+
+  const handled = await page.evaluateHandle(() => ({
+    done: new Promise<void>((resolve) => {
+      window.addEventListener(
+        'vibecore:ide-panel-action',
+        (event) => {
+          const { panel, ok } = (event as CustomEvent).detail;
+
+          if (panel === 'deployments' && ok) {
+            resolve();
+          }
+        },
+        { once: true },
+      );
+    }),
+  }));
+  release();
+  await handled.evaluate(({ done }) => done);
+  await page.unrouteAll({ behavior: 'wait' });
+  await expect(link).toHaveAttribute('href', secondUrl);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(targetUrl);
 });
