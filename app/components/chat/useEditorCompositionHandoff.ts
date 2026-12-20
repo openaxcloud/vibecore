@@ -36,7 +36,10 @@ export function useEditorCompositionHandoff(ready: boolean) {
         const target = tab.close
           ? matches[0].querySelector<HTMLButtonElement>('button.bolt-project-tab-close')
           : matches[0];
-        if (target?.getClientRects().length) target.focus({ preventScroll: true });
+
+        if (target?.getClientRects().length) {
+          target.focus({ preventScroll: true });
+        }
       }
     }
 

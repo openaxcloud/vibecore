@@ -6505,6 +6505,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const closeWorkspacePanel = useCallback(
       (panel: IdeWorkspacePanel, paneId = activePaneId, tabId?: string) => {
         const pane = tabId ? findLeaf(paneTreeRef.current, paneId) : undefined;
+
         const successor =
           pane && pane.activeTabId === tabId ? pane.tabs.filter((tab) => tab.id !== tabId).at(-1) : undefined;
 
