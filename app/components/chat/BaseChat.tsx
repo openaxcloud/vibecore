@@ -14589,7 +14589,7 @@ function IdeTabBar({
                  * tab is a div — it contains pin/save/close buttons — so it can't
                  * be a <button>). Arrow nav is handled by the tablist's onKeyDown.
                  */
-                if (event.key === 'Enter' || event.key === ' ') {
+                if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                   event.preventDefault();
                   closeToolMenu();
                   onSelect(tab.id, tab.panel);
@@ -14687,7 +14687,19 @@ function IdeTabBar({
                   aria-label={t('chat.copy.closeValue0_15e23702', { value0: tab.label })}
                   onClick={(event) => {
                     event.stopPropagation();
+
+                    const keyboardClose = event.detail === 0 && document.activeElement === event.currentTarget;
                     onClose(tab.id, tab.panel);
+
+                    if (keyboardClose) {
+                      requestAnimationFrame(() => {
+                        if (document.activeElement === document.body) {
+                          tabStripRef.current
+                            ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+                            ?.focus();
+                        }
+                      });
+                    }
                   }}
                 >
                   ×

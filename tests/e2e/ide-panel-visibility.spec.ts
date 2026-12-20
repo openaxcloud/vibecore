@@ -1,6 +1,6 @@
-import { waitForWorkbenchViewSettled } from './helpers/workbench-view-settled';
 import { expect, test, type Page } from '@playwright/test';
 import JSZip from 'jszip';
+import { waitForWorkbenchViewSettled } from './helpers/workbench-view-settled';
 
 async function createProject(page: Page, appBase: string) {
   const api = process.env.SAAS_API_URL ?? process.env.API_BASE_URL ?? 'http://127.0.0.1:3001';
@@ -305,4 +305,50 @@ test.describe('desktop 1280px', () => {
       await expect(action).toHaveAttribute('aria-pressed', 'false');
     }
   });
+});
+
+test.describe('desktop IDE tab close button', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false });
+
+  for (const key of ['Enter', 'Space'] as const) {
+    test(`${key} closes only the focused close button's tab and restores tab focus`, async ({ page, baseURL }) => {
+      const projectId = await createProject(page, baseURL!);
+      await page.goto(`/projects/${projectId}/ide?panel=deployments`);
+      await expect(page.getByTestId('publication-republier')).toBeVisible();
+
+      const strip = page
+        .getByRole('tablist')
+        .filter({ has: page.getByRole('button', { name: 'Close Publish', exact: true }) });
+
+      const paneId = await strip.getAttribute('data-pane-strip');
+      expect(paneId).toBeTruthy();
+
+      // Keep the same pane locator after its Publish tab disappears.
+      const pane = page.locator(`[role="tablist"][data-pane-strip="${paneId}"]`);
+      const tabs = pane.getByRole('tab');
+      const publish = pane.getByRole('tab', { name: 'Publish', exact: true });
+      const close = publish.getByRole('button', { name: 'Close Publish', exact: true });
+      const ids = () => tabs.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-tab-id')));
+      const closingId = await publish.getAttribute('data-tab-id');
+      expect(closingId).toBeTruthy();
+
+      const remaining = (await ids()).filter((id) => id !== closingId);
+      expect(remaining.length).toBeGreaterThan(0);
+
+      await publish.focus();
+
+      // The pin button can precede Close in the tab order.
+      await page.keyboard.press('Tab');
+
+      if (!(await close.evaluate((button) => button === document.activeElement))) {
+        await page.keyboard.press('Tab');
+      }
+
+      await expect(close).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(publish).toHaveCount(0);
+      await expect.poll(ids).toEqual(remaining);
+      await expect(pane.getByRole('tab', { selected: true })).toBeFocused();
+    });
+  }
 });
