@@ -372,6 +372,7 @@ test('Publish copies only its acknowledged deployment and drops a late receipt o
 
     if (route.request().method() === 'POST') {
       expect(first).toBe(true);
+      expect((await postedForm(route.request())).workspaceId).toBe(workspaceId);
       posts++;
 
       if (posts === 2) {
@@ -391,7 +392,14 @@ test('Publish copies only its acknowledged deployment and drops a late receipt o
     await route.fulfill({ response, json: envelope });
   });
 
-  const host = await openManage(page, projectId);
+  const workspace = await request.post(`${api}/projects/${projectId}/workspaces`, {
+    headers,
+    data: { name: 'Publication receipt workspace' },
+  });
+  expect(workspace.status()).toBe(201);
+
+  const workspaceId: string = (await workspace.json()).workspace.id;
+  const host = await openManage(page, projectId, workspaceId);
   const form = host.locator('.vc-managed-publish-form');
   const mode = form.locator('input[name=deployModeOverride][value=static]');
 
@@ -401,6 +409,7 @@ test('Publish copies only its acknowledged deployment and drops a late receipt o
     }
 
     await mode.check();
+    await expect(form.locator('input[name=workspaceId]')).toHaveValue(workspaceId);
 
     const submit = form.locator('button[type=submit]');
     await expect(submit).toBeEnabled();
