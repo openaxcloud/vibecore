@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PendingComposerShell } from './PendingComposerShell';
 import { TerminalInteractionHandoffProvider } from '~/components/workbench/terminal/TerminalInteractionHandoff';
 
+import { workbenchStore } from '~/lib/stores/workbench';
+
 const scope = { projectId: 'p', workspaceId: 'workspace', windowId: 'main', instance: 'pending' };
 const ShellContext = createContext(scope);
 const path = '/projects/p/ide?panel=editor';
@@ -46,7 +48,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function openProblems() {
+function openProblems(quotaWarning?: string) {
   const router = createMemoryRouter([{ path: '*', Component: Route }], { initialEntries: [path] });
 
   const tree = (value: typeof scope) => (
@@ -59,9 +61,11 @@ function openProblems() {
   const drawer = () => view.container.querySelector('.bolt-project-bottom-terminal');
   const problems = () => drawer()?.querySelector('.bolt-project-problems-panel');
 
-  const trigger = view.container.querySelector<HTMLButtonElement>(
-    '.bolt-project-statusbar-pill:has(.bolt-project-statusbar-warning-count)',
-  )!;
+  const trigger = quotaWarning
+    ? view.getByRole('button', { name: quotaWarning, exact: true })
+    : view.container.querySelector<HTMLButtonElement>(
+        '.bolt-project-statusbar-pill:has(.bolt-project-statusbar-warning-count)',
+      )!;
   fireEvent.click(trigger);
   expect(problems()).toBeTruthy();
 
@@ -77,6 +81,20 @@ it('keeps Problems in the open drawer when the IDE shell is replaced', () => {
   const { problems, replace } = openProblems();
   replace();
   expect(problems()).toBeTruthy();
+});
+
+it('opens the diagnostic for a quota rejection from the workspace status button', () => {
+  const warning = 'Workspace quota reached for this test project';
+  const previous = workbenchStore.quotaWarning.get();
+  workbenchStore.quotaWarning.set(warning);
+
+  try {
+    const { problems } = openProblems(warning);
+    expect(problems()?.textContent).toContain(warning);
+  } finally {
+    cleanup();
+    workbenchStore.quotaWarning.set(previous);
+  }
 });
 
 it('keeps the drawer closed after explicit dismissal', () => {

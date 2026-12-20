@@ -28,6 +28,12 @@ import { describe, expect, it } from 'vitest';
 
 const racine = join(__dirname, '..', '..', '..');
 const baseChat = readFileSync(join(racine, 'app/components/chat/BaseChat.tsx'), 'utf8');
+
+const terminalHandoff = readFileSync(
+  join(racine, 'app/components/workbench/terminal/TerminalInteractionHandoff.tsx'),
+  'utf8',
+);
+
 const diagnostics = readFileSync(join(racine, 'app/lib/stores/diagnostics.ts'), 'utf8');
 
 /** Le bouton entier, sans plafond arbitraire : jusqu'à sa balise fermante. */
@@ -161,7 +167,7 @@ describe('BUG-CREATE-002 — le rejet de quota mène quelque part', () => {
      * `'problems'` du fichier la satisfaisait. On vérifie maintenant que la vue
      * est un membre déclaré du type, et qu'un chemin la traite réellement.
      */
-    expect(baseChat).toMatch(/type ProjectBottomTerminalView =[^;]*'problems'/);
+    expect(terminalHandoff).toMatch(/type ProjectBottomTerminalView =[^;]*'problems'/);
     expect(baseChat, 'un chemin doit distinguer la vue « problems »').toContain("view === 'problems'");
   });
 
