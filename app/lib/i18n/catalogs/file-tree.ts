@@ -52,6 +52,7 @@ export interface FileTreeCopy {
     lockedCannotRename: string;
     renameIntoSelf: string;
     renamed: string;
+    changeUnconfirmed: string;
     renameFailed: string;
     duplicated: string;
     duplicateFailed: string;
@@ -193,6 +194,8 @@ export const fileTreeEn: FileTreeCopy = {
     lockedCannotRename: 'This {{entityLower}} is locked and cannot be renamed. Unlock it first.',
     renameIntoSelf: 'Cannot rename a folder into a path inside itself',
     renamed: '{{entityTitle}} renamed',
+    changeUnconfirmed:
+      'The workspace changed, but saving is unconfirmed. Check the files before making another change.',
     renameFailed: 'Failed to rename {{entityLower}}',
     duplicated: '{{entityTitle}} duplicated',
     duplicateFailed: 'Failed to duplicate {{entityLower}}',
@@ -335,6 +338,8 @@ export const fileTreeFr: FileTreeCopy = {
     lockedCannotRename: 'Ce {{entityLower}} est verrouillé et ne peut pas être renommé. Déverrouillez-le d’abord.',
     renameIntoSelf: 'Impossible de déplacer un dossier dans l’un de ses propres sous-dossiers',
     renamed: '{{entityTitle}} renommé',
+    changeUnconfirmed:
+      'L’espace de travail a été modifié, mais la sauvegarde reste à confirmer. Vérifiez les fichiers avant toute autre modification.',
     renameFailed: 'Impossible de renommer le {{entityLower}}',
     duplicated: '{{entityTitle}} dupliqué',
     duplicateFailed: 'Impossible de dupliquer le {{entityLower}}',
