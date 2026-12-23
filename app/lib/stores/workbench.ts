@@ -4,7 +4,13 @@ import { requireMaterializedPreviewManifest } from './preview-manifest-materiali
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
 import { createSingleFlight } from '~/lib/ide/single-flight';
 import { requestProjectArchive, takeInitialProjectArchive } from '~/lib/ide/initial-project-archive';
-import type { CommandEvent, CommandRequest, RuntimeAdapter, WorkspaceSession } from '@vibecore/runtime-contract';
+import type {
+  CommandEvent,
+  CommandRequest,
+  FileWriteReceipt,
+  RuntimeAdapter,
+  WorkspaceSession,
+} from '@vibecore/runtime-contract';
 import fileSaver from 'file-saver';
 import Cookies from 'js-cookie';
 import JSZip from 'jszip';
@@ -3058,10 +3064,23 @@ export class WorkbenchStore {
     const currentDocument = this.currentDocument.get();
 
     if (currentDocument === undefined) {
-      return;
+      return undefined;
     }
 
-    await this.saveFile(currentDocument.filePath);
+    const binding = this.#projectStorageBinding;
+    const receipt: FileWriteReceipt = {};
+    const content = await this.saveFile(currentDocument.filePath, { receipt });
+
+    if (
+      binding !== this.#projectStorageBinding ||
+      content === undefined ||
+      this.currentDocument.get()?.filePath !== currentDocument.filePath ||
+      this.currentDocument.get()?.value !== currentDocument.value
+    ) {
+      return undefined;
+    }
+
+    return { filePath: currentDocument.filePath, persistence: receipt.persistence };
   }
 
   resetCurrentDocument() {

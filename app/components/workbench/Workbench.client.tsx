@@ -29,7 +29,7 @@ import {
 import { IconButton } from '~/components/ui/IconButton';
 import { useChatHistory } from '~/lib/persistence';
 import {
-  formatWorkbenchSurfaceCopy,
+  fileSaveNotice,
   formatWorkbenchSurfaceNumber,
   getWorkbenchSurfaceCopy,
   type WorkbenchSurfaceKey,
@@ -501,11 +501,12 @@ export const Workbench = memo(
     );
 
     const onFileSave = useCallback(() => {
-      const filePath = workbenchStore.currentDocument.get()?.filePath;
-
       workbenchStore
         .saveCurrentDocument()
-        .then(() => {
+        .then((receipt) => {
+          if (!receipt) {
+            return;
+          }
           /*
            * Refresh all previews via the workbench's own previews store. Using
            * the standalone usePreviewStore() singleton instead spun up a SECOND
@@ -513,14 +514,9 @@ export const Workbench = memo(
            * store bound to a stale runtime after a project switch.
            */
           workbenchStore.refreshAllPreviews();
-          toast.success(
-            filePath
-              ? formatWorkbenchSurfaceCopy(copy['workbenchSurface.files.savedNamed'], {
-                  file: filePath.split('/').pop() ?? filePath,
-                })
-              : copy['workbenchSurface.files.saved'],
-            { toastId: 'file-saved' },
-          );
+
+          const notify = receipt.persistence ? toast.success : toast.info;
+          notify(fileSaveNotice(copy, receipt), { toastId: 'file-saved' });
         })
         .catch(() => {
           toast.error(copy['workbenchSurface.files.saveFailed']);

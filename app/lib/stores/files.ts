@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import type { FileChange, FileNode, RuntimeAdapter } from '@vibecore/runtime-contract';
+import type { FileChange, FileNode, FileWriteReceipt, RuntimeAdapter } from '@vibecore/runtime-contract';
 import { map, type MapStore } from 'nanostores';
 import { resolveContentlessCreate } from './files.watch-create';
 import { reconcileRemoteWrite } from './reconcile-remote-write';
@@ -31,6 +31,7 @@ const utf8TextDecoder = new TextDecoder('utf8', { fatal: true });
 export const CODE_CONFLIT_DISTANT = 'REMOTE_FILE_CHANGED';
 
 export interface SaveFileOptions {
+  receipt?: FileWriteReceipt;
   /*
    * How to handle a remote-kubernetes optimistic-concurrency conflict (the file
    * changed on disk since it was loaded). 'throw' (default) surfaces the
@@ -1118,7 +1119,12 @@ export class FilesStore {
       }
 
       assertScope();
-      await runtime.writeFile(relativePath, effectiveContent);
+
+      if (options?.receipt) {
+        await runtime.writeFile(relativePath, effectiveContent, undefined, options.receipt);
+      } else {
+        await runtime.writeFile(relativePath, effectiveContent);
+      }
       assertScope();
 
       if (!this.#modifiedFiles.has(filePath)) {
