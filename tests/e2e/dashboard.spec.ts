@@ -1274,23 +1274,14 @@ async function ouvrirPanneauIde(page: Page, projectId: string, panel: string): P
   const shell = page.locator('.bolt-project-ide-panels');
   const debut = Date.now();
 
-  const start = performance.now();
-  const elapsed = () => Math.round(performance.now() - start);
-  const attempts: { startMs: number; status: number | null; domContentLoadedMs: number | null }[] = [];
-  let pageErrors = 0;
-  const countError = () => {
-    pageErrors += 1;
-  };
-  page.on('pageerror', countError);
+  const diagnostic = observeIdeNavigation(page);
 
   try {
     for (let tentative = 1; tentative <= 2; tentative += 1) {
-      const attempt = { startMs: elapsed(), status: null as number | null, domContentLoadedMs: null as number | null };
-      attempts.push(attempt);
+      const finishAttempt = diagnostic.beginAttempt();
       const response = await page.goto(`/projects/${projectId}/ide?panel=${panel}`, { waitUntil: 'domcontentloaded' });
 
-      attempt.status = response?.status() ?? null;
-      attempt.domContentLoadedMs = elapsed();
+      finishAttempt(response?.status() ?? null);
 
       try {
         await expect(shell).toBeVisible({ timeout: 30_000 });
@@ -1307,6 +1298,36 @@ async function ouvrirPanneauIde(page: Page, projectId: string, panel: string): P
     }
   } catch (error) {
     try {
+      await diagnostic.attach(projectId, shell);
+    } catch {
+      // Diagnostic collection must preserve the original navigation or visibility failure.
+    }
+    throw error;
+  } finally {
+    diagnostic.stop();
+  }
+}
+
+function observeIdeNavigation(page: Page) {
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  const attempts: { startMs: number; status: number | null; domContentLoadedMs: number | null }[] = [];
+  let pageErrors = 0;
+  const countError = () => {
+    pageErrors += 1;
+  };
+  page.on('pageerror', countError);
+
+  return {
+    beginAttempt() {
+      const attempt = { startMs: elapsed(), status: null as number | null, domContentLoadedMs: null as number | null };
+      attempts.push(attempt);
+      return (status: number | null) => {
+        attempt.status = status;
+        attempt.domContentLoadedMs = elapsed();
+      };
+    },
+    async attach(projectId: string, shell: ReturnType<Page['locator']>) {
       const failedMs = elapsed();
       const path = new URL(page.url()).pathname;
       const finalPath =
@@ -1316,13 +1337,11 @@ async function ouvrirPanneauIde(page: Page, projectId: string, panel: string): P
         contentType: 'application/json',
         body: JSON.stringify({ attempts, failedMs, finalPath, pageErrors, shellVisible }),
       });
-    } catch {
-      // Diagnostic collection must preserve the original navigation or visibility failure.
-    }
-    throw error;
-  } finally {
-    page.off('pageerror', countError);
-  }
+    },
+    stop() {
+      page.off('pageerror', countError);
+    },
+  };
 }
 
 test('all IDE service panels keep light theme containers readable', async ({ page, isMobile }) => {
