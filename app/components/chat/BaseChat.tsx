@@ -21769,9 +21769,7 @@ function ProjectIntegrationsPanel({
                       </>
                     )}
                     <PanelButton disabled={busy} variant={selected.configured ? 'outline' : undefined}>
-                      {selected.configured
-                        ? t('chat.copy.remove_e963907d')
-                        : t('chat.copy.save_efc007a3')}
+                      {selected.configured ? t('chat.copy.remove_e963907d') : t('chat.copy.save_efc007a3')}
                     </PanelButton>
                   </form>
                   <PanelRows
@@ -21814,9 +21812,7 @@ function ProjectIntegrationsPanel({
                       <strong>{item.name}</strong>
                       <p>{item.description}</p>
                     </div>
-                    {item.configured && (
-                      <em data-status="idle">{t('baseChatAst.integrations.syncUnverified')}</em>
-                    )}
+                    {item.configured && <em data-status="idle">{t('baseChatAst.integrations.syncUnverified')}</em>}
                   </div>
                   <footer>
                     <small>{integrationCategoryLabel(item.category)}</small>

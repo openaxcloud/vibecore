@@ -292,13 +292,17 @@ describe('Sync boundaries and non-Sync behavior', () => {
 
 describe('local integration configuration', () => {
   it('stores the supplied fixture without reporting provider verification', async () => {
-    const result = unpack(await action(args('en', { intent: 'connect', integrationId: 'gitlab', apiToken: 'fixture' })));
+    const result = unpack(
+      await action(args('en', { intent: 'connect', integrationId: 'gitlab', apiToken: 'fixture' })),
+    );
     expect(result.data).toEqual({ ok: true });
     expect(fixtureToken).toBe('fixture');
     expect(state.integrations).toMatchObject({ gitlab: { configured: true, connected: false, status: 'unverified' } });
     expect(JSON.stringify(state)).not.toContain('"fixture"');
 
-    expect(unpack(await action(args('en', { intent: 'disconnect', integrationId: 'gitlab' }))).data).toEqual({ ok: true });
+    expect(unpack(await action(args('en', { intent: 'disconnect', integrationId: 'gitlab' }))).data).toEqual({
+      ok: true,
+    });
     expect(fixtureToken).toBeUndefined();
     expect(state.integrations).toMatchObject({ gitlab: { configured: false, connected: false } });
   });

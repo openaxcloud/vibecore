@@ -4337,9 +4337,12 @@ async function deleteOptionalIntegrationSecret(request: Request, projectId: stri
     await apiRequest(request, `/projects/${projectId}/secrets`, { method: 'DELETE', body: JSON.stringify({ key }) });
   } catch (error) {
     if (error instanceof Response && error.status === 404) {
-      const detail = await error.clone().json().catch(() => null);
+      const detail = await error
+        .clone()
+        .json()
+        .catch(() => null);
 
-      if (detail?.code === 'PROJECT_SECRET_NOT_FOUND') {
+      if (detail && typeof detail === 'object' && 'code' in detail && detail.code === 'PROJECT_SECRET_NOT_FOUND') {
         return;
       }
     }
