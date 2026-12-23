@@ -65,5 +65,6 @@ export async function drainRegisteredWorkload(
   if (before === 'running') await driver.stop(row.uid, row.generation, { ...scope });
   if ((await driver.observe(row.uid, row.generation)) !== 'terminated')
     throw new DatabaseRestoreError('RESTORE_WORKLOAD_STOP_UNCONFIRMED');
+
   await registry.confirmDrained(scope, row, observedPodUid);
 }

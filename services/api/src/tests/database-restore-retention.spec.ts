@@ -8,12 +8,15 @@ const migration = (name: string) =>
     'utf8',
   );
 
-// SQL effects of workspace termination, project soft deletion/restoration and final project/organization deletion.
-// Use only fixture tables; the parent foreign keys come from the actual migration files.
+/*
+ * SQL effects of workspace termination, project soft deletion/restoration and final project/organization deletion.
+ * Use only fixture tables; the parent foreign keys come from the actual migration files.
+ */
 it.each([false, true])(
   'checks scoped parent cleanup with 0096 installed = %s',
   async (installed) => {
     const db = new PGlite();
+
     try {
       await db.exec(`
       CREATE TABLE "Organization" (id text PRIMARY KEY);
@@ -23,8 +26,10 @@ it.each([false, true])(
       CREATE TABLE "DatabaseRestore" (id text PRIMARY KEY, "databaseInstanceId" text REFERENCES "DatabaseInstance" ON DELETE CASCADE);
       CREATE TABLE "DatabaseRestoreExecution" ("restoreId" text REFERENCES "DatabaseRestore" ON DELETE CASCADE, "activeLock" text, phase text, "pendingFenceTokens" text[]);
     `);
+
       const init = await migration('0001_init');
       const scaffold = await migration('0040_database_pitr_scaffold');
+
       for (const [ddl, constraint] of [
         [init, 'Project_organizationId_fkey'],
         [init, 'Workspace_projectId_fkey'],
@@ -34,8 +39,11 @@ it.each([false, true])(
         expect(statement).toBeTruthy();
         await db.exec(statement![0]);
       }
-      for (const m of ['0094_database_restore_admitted_work', '0095_database_restore_consumers'])
+
+      for (const m of ['0094_database_restore_admitted_work', '0095_database_restore_consumers']) {
         await db.exec(await migration(m));
+      }
+
       for (const id of ['a', 'b']) {
         await db.query('INSERT INTO "Organization" VALUES ($1)', [id]);
         await db.query('INSERT INTO "Project" VALUES ($1,$1,NULL)', [id]);
@@ -53,6 +61,7 @@ it.each([false, true])(
           [id],
         );
       }
+
       if (installed) {
         await db.exec(await migration('0096_restore_workspace_pod_binding'));
         await db.exec(`UPDATE "DatabaseRestoreConsumer" SET "workspacePodBinding"='{"podUid":"pod-a"}' WHERE id='a'`);
@@ -60,8 +69,10 @@ it.each([false, true])(
           db.exec(`UPDATE "DatabaseRestoreConsumer" SET "workspacePodBinding"=NULL WHERE id='a'`),
         ).rejects.toThrow('immutable');
       }
+
       await db.exec(`UPDATE "Workspace" SET status='DELETED' WHERE id='a';
 `);
+
       const counts = async (id: string) =>
         Promise.all(
           ['DatabaseRestoreConsumer', 'DatabaseRestoreConsumerFreeze', 'DatabaseRestoreAdmittedWork'].map(
@@ -69,6 +80,7 @@ it.each([false, true])(
           ),
         );
       expect(await counts('a')).toEqual([1, 1, 1]);
+
       for (const [id, parent] of [
         ['a', 'Project'],
         ['b', 'Organization'],
@@ -92,6 +104,7 @@ it.each([false, true])(
         await expect(db.query('DELETE FROM "DatabaseInstance" WHERE id=$1', [id])).rejects.toMatchObject({
           code: '23503',
         });
+
         if (installed) {
           await db.query(
             `UPDATE "DatabaseRestoreExecution" SET "pendingFenceTokens"=ARRAY['pending'] WHERE "restoreId"=$1`,
@@ -101,24 +114,31 @@ it.each([false, true])(
           await db.query(`UPDATE "DatabaseRestoreExecution" SET "pendingFenceTokens"='{}' WHERE "restoreId"=$1`, [id]);
           expect(await counts(id)).toEqual([1, 1, 1]);
         }
+
         if (installed && id === 'a') {
           // A logical data replay inserts the saved row, including its bound UID.
           await db.exec(`CREATE TEMP TABLE saved_consumer AS SELECT * FROM "DatabaseRestoreConsumer" WHERE id='a'`);
         }
-        if (installed) await remove();
-        else {
+
+        if (installed) {
+          await remove();
+        } else {
           await expect(remove()).rejects.toMatchObject({ code: '23503' });
+
           // Existing synthetic repository cleanup explicitly deletes scoped children before the parent.
           for (const table of [
             'DatabaseRestoreConsumerFreeze',
             'DatabaseRestoreConsumer',
             'DatabaseRestoreAdmittedWork',
-          ])
+          ]) {
             await db.query('DELETE FROM "' + table + '" WHERE "instanceId"=$1', [id]);
+          }
           await remove();
         }
+
         expect(await counts(id)).toEqual([0, 0, 0]);
         expect((await db.query('SELECT id FROM "Workspace" WHERE id=$1', [id])).rows).toEqual([]);
+
         if (installed && id === 'a') {
           await db.exec(`INSERT INTO "Project" VALUES ('a','a',NULL);
             INSERT INTO "DatabaseInstance" VALUES ('a','a','a',NULL);
@@ -131,7 +151,10 @@ it.each([false, true])(
             ).rows,
           ).toEqual([{ uid: 'pod-a' }]);
         }
-        if (id === 'a') expect(await counts('b')).toEqual([1, 1, 1]);
+
+        if (id === 'a') {
+          expect(await counts('b')).toEqual([1, 1, 1]);
+        }
       }
     } finally {
       await db.close();

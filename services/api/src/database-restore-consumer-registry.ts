@@ -90,7 +90,8 @@ export class RestoreConsumerRegistry {
     });
   }
 
-  /** Trusted lifecycle observer supplies the incarnation it actually observed.
+  /**
+   * Trusted lifecycle observer supplies the incarnation it actually observed.
    * Renewal only extends admission. It cannot acknowledge work or drainage.
    */
   async renew(
@@ -103,19 +104,24 @@ export class RestoreConsumerRegistry {
     const ownerScope = { ...scope };
     const deadline = new Date(leaseUntil.getTime());
     const observation = await observe();
+
     if (
       !Number.isFinite(deadline.getTime()) ||
       observation.state !== 'running' ||
       observation.uid !== expected.uid ||
       observation.generation !== expected.generation ||
       expected.instanceId !== ownerScope.instanceId
-    )
+    ) {
       throw new DatabaseRestoreError('RESTORE_CONSUMER_RENEWAL_REFUSED');
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const binding = await this.scope(tx, ownerScope);
-      if (binding.bindingVersion !== expected.bindingVersion || binding.targetRef !== expected.targetRef)
+
+      if (binding.bindingVersion !== expected.bindingVersion || binding.targetRef !== expected.targetRef) {
         throw new DatabaseRestoreError('RESTORE_CONSUMER_BINDING_MISMATCH');
+      }
+
       const rows = await tx.$queryRaw<RegisteredRestoreConsumer[]>`
         UPDATE "DatabaseRestoreConsumer" SET "leaseUntil"=${deadline}
         WHERE id=${expected.id} AND "instanceId"=${ownerScope.instanceId}
@@ -124,7 +130,11 @@ export class RestoreConsumerRegistry {
           AND state='ACTIVE' AND "leaseUntil" > clock_timestamp() AND "leaseUntil" < ${deadline}
           AND NOT EXISTS (SELECT 1 FROM "DatabaseRestoreExecution" WHERE "activeLock"=${ownerScope.instanceId})
         RETURNING *`;
-      if (rows.length !== 1) throw new DatabaseRestoreError('RESTORE_CONSUMER_RENEWAL_REFUSED');
+
+      if (rows.length !== 1) {
+        throw new DatabaseRestoreError('RESTORE_CONSUMER_RENEWAL_REFUSED');
+      }
+
       return rows[0];
     });
   }
@@ -134,8 +144,11 @@ export class RestoreConsumerRegistry {
     const row = { ...consumer };
     const { projectId, instanceId, organizationId, environment } = scope;
     const owner = { projectId, instanceId, organizationId, environment };
-    if (!podUid || row.instanceId !== instanceId || row.kind !== 'workload')
+
+    if (!podUid || row.instanceId !== instanceId || row.kind !== 'workload') {
       throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
+    }
+
     const evidence = JSON.stringify({
       ...owner,
       consumerId: row.id,
@@ -147,24 +160,32 @@ export class RestoreConsumerRegistry {
     });
     await this.prisma.$transaction(async (tx) => {
       const binding = await this.scope(tx, owner);
-      if (binding.bindingVersion !== row.bindingVersion || binding.targetRef !== row.targetRef)
+
+      if (binding.bindingVersion !== row.bindingVersion || binding.targetRef !== row.targetRef) {
         throw new DatabaseRestoreError('RESTORE_CONSUMER_BINDING_MISMATCH');
+      }
+
       const changed = await tx.$executeRaw`UPDATE "DatabaseRestoreConsumer" SET "workspacePodBinding"=${evidence}::jsonb
         WHERE id=${row.id} AND "instanceId"=${instanceId} AND uid=${row.uid} AND generation=${row.generation}
           AND kind='workload' AND "bindingVersion"=${row.bindingVersion} AND "targetRef" IS NOT DISTINCT FROM ${row.targetRef}
           AND state='ACTIVE' AND "leaseUntil">clock_timestamp()
           AND ("workspacePodBinding" IS NULL OR "workspacePodBinding"=${evidence}::jsonb)
           AND NOT EXISTS (SELECT 1 FROM "DatabaseRestoreExecution" WHERE "activeLock"=${instanceId})`;
-      if (changed !== 1) throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
+
+      if (changed !== 1) {
+        throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
+      }
     });
   }
 
   async readWorkspaceDrainPod(scope: RestoreScope, consumer: RegisteredRestoreConsumer) {
     const attempt = { ...scope };
     const row = { ...consumer };
+
     return this.prisma.$transaction(async (tx) => {
       const binding = await this.scope(tx, attempt);
       await this.owner(tx, attempt);
+
       const expected = JSON.stringify({
         projectId: attempt.projectId,
         instanceId: attempt.instanceId,
@@ -183,7 +204,11 @@ export class RestoreConsumerRegistry {
           AND "targetRef" IS NOT DISTINCT FROM ${binding.targetRef} AND "workspacePodBinding" @> ${expected}::jsonb
           AND "drainRestoreId"=${attempt.operationId} AND "drainAttemptToken"=${attempt.attemptToken}
           AND state IN ('DRAIN_REQUESTED','DRAINED') AND "leaseUntil">clock_timestamp()`;
-      if (!rows[0]?.podUid) throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
+
+      if (!rows[0]?.podUid) {
+        throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
+      }
+
       return rows[0].podUid;
     });
   }

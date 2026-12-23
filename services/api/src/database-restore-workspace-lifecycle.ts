@@ -1,10 +1,10 @@
-import { DatabaseRestoreError, type RestoreScope } from './database-restore-contract.js';
 import { drainRegisteredWorkload, type ManagedWorkloadDrainDriver } from './database-restore-consumer-drain.js';
 import type {
   ManagedConsumerScope,
   RegisteredRestoreConsumer,
   RestoreConsumerRegistry,
 } from './database-restore-consumer-registry.js';
+import { DatabaseRestoreError, type RestoreScope } from './database-restore-contract.js';
 
 type PodObservation = {
   admissionGeneration: string;
@@ -14,7 +14,8 @@ type PodObservation = {
 type FenceScope = RestoreScope & { bindingVersion: number; targetRef: string | null };
 type StartFence = Awaited<ReturnType<ManagedWorkloadDrainDriver['excludeStarts']>>;
 
-/** Trusted fixture boundary. Observation must pair the manager's admission generation with
+/**
+ * Trusted fixture boundary. Observation must pair the manager's admission generation with
  * the actual pod metadata. A fence must cover controller replacements until explicit release.
  * stop must enforce both the attempt and pod UID at the effect boundary.
  */
@@ -49,14 +50,17 @@ export async function bindWorkspaceConsumer(
   const row = { ...admitted };
   const initial = await lifecycle.observe();
   const podUid = initial.metadata.uid;
+
   if (
     row.kind !== 'workload' ||
     row.instanceId !== owner.instanceId ||
     !podUid ||
     initial.state !== 'running' ||
     !matches(initial, owner, row)
-  )
+  ) {
     throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
+  }
+
   await registry.bindWorkspacePod(owner, row, podUid);
 }
 
@@ -76,8 +80,11 @@ export async function drainWorkspaceConsumer(
     {
       excludeStarts: async (uid, generation, scope) => {
         const fence = await lifecycle.excludeStarts(uid, generation, podUid, scope);
-        if (fence.podUid !== podUid || fence.replacementsExcluded !== true)
+
+        if (fence.podUid !== podUid || fence.replacementsExcluded !== true) {
           throw new DatabaseRestoreError('RESTORE_WORKLOAD_START_FENCE_UNCONFIRMED');
+        }
+
         return fence;
       },
       observe: async () => {
@@ -88,8 +95,12 @@ export async function drainWorkspaceConsumer(
     },
     podUid,
   );
-  // Public evidence only after the registry also confirms the full set and independent 0094 debt.
-  // A retry after settlement re-observes the already terminated incarnation under its fence.
+
+  /*
+   * Public evidence only after the registry also confirms the full set and independent 0094 debt.
+   * A retry after settlement re-observes the already terminated incarnation under its fence.
+   */
   const receipt = await registry.assertRegisteredConsumersDrained(attempt);
+
   return { ...receipt, podUid, consumerId: frozen.id };
 }

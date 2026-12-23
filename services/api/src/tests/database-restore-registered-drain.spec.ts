@@ -7,7 +7,7 @@ import {
   bindWorkspaceConsumer,
   drainWorkspaceConsumer,
   type WorkspaceLifecyclePort,
-} from '../database-restore-workspace-lifecycle.js';
+} from '#test-source/database-restore-workspace-lifecycle';
 import { drainRegisteredWorkload } from '../database-restore-consumer-drain.js';
 
 async function withRegistry(
@@ -23,6 +23,7 @@ async function withRegistry(
       INSERT INTO "Project" VALUES ('p','org',null,false);
       INSERT INTO "DatabaseInstance" VALUES ('i','p','org','development','ACTIVE',3,'source');
     `);
+
     for (const migration of [
       '0094_database_restore_admitted_work',
       '0095_database_restore_consumers',
@@ -242,6 +243,7 @@ it('keeps both instance receipts and their work debts independent while A is fro
     const admittedA = await registry.admit(a, first);
     const aliveA = { uid: first.uid, generation: first.generation, state: 'running' as const };
     const nextLease = new Date(first.leaseUntil.getTime() + 60_000);
+
     for (const observation of [
       { ...aliveA, state: 'unknown' as const },
       { ...aliveA, generation: 'retired' },
@@ -250,13 +252,16 @@ it('keeps both instance receipts and their work debts independent while A is fro
         code: 'RESTORE_CONSUMER_RENEWAL_REFUSED',
       });
     }
+
     const retired = { ...admittedA, generation: 'retired' };
     await expect(
       registry.renew(a, retired, async () => ({ ...aliveA, generation: retired.generation }), nextLease),
     ).rejects.toMatchObject({ code: 'RESTORE_CONSUMER_RENEWAL_REFUSED' });
+
     const workerA = await registry.renew(a, admittedA, async () => aliveA, nextLease);
     expect(workerA).toMatchObject({ ...admittedA, leaseUntil: nextLease });
     await registry.assertCanServe(a, workerA);
+
     const labels = {
       'vibecore.ai/workspace-id': workerA.uid,
       'vibecore.ai/org-id': a.organizationId,
@@ -267,8 +272,10 @@ it('keeps both instance receipts and their work debts independent while A is fro
       metadata: { uid: 'synthetic-pod-a', labels },
       state: 'running' as 'running' | 'terminated' | 'unknown',
     };
+
     let replacementsExcluded = false;
     let stops = 0;
+
     const lifecycle: WorkspaceLifecyclePort = {
       observe: async () => pod,
       excludeStarts: async (uid, generation, podUid, scope) => ({
@@ -301,7 +308,9 @@ it('keeps both instance receipts and their work debts independent while A is fro
     ).rejects.toMatchObject({
       code: 'RESTORE_CONSUMER_RENEWAL_REFUSED',
     });
+
     const admittedB = await registry.admit(b, second);
+
     const workerB = await registry.renew(
       b,
       admittedB,
@@ -332,6 +341,7 @@ it('keeps both instance receipts and their work debts independent while A is fro
     await expect(drain()).rejects.toMatchObject({ code: 'RESTORE_ADMITTED_WORK_PENDING' });
     expect(await outstanding()).toEqual(['a-held', 'b-held']);
     await settle('a-held', a);
+
     const { podUid, consumerId, ...receiptA } = await drain();
     expect({ podUid, consumerId, stops }).toEqual({ podUid: 'synthetic-pod-a', consumerId: workerA.id, stops: 1 });
     expect(await outstanding()).toEqual(['b-held']);

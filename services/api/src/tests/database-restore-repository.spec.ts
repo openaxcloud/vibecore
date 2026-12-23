@@ -12,7 +12,6 @@ import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
 import type { DatabaseRestorePorts, RestoreExecution, RestoreScope } from '../database-restore-contract.js';
-import { NoopProvisioner } from '../database-provisioner.js';
 import { RestoreConsumerRegistry } from '../database-restore-consumer-registry.js';
 import { lockRestoreAdmissionScope } from '../database-restore-admission.js';
 import { DatabaseRestoreCoordinator } from '../database-restore-executor.js';
@@ -24,6 +23,7 @@ import {
 } from '../database-restore-work-admission.js';
 import { encryptionCorpusStatus, rotateEncryptedCorpus } from '../encryption-rotation.js';
 import { PrismaApiStore } from '../prisma-store.js';
+import { NoopProvisioner } from '#test-source/database-provisioner';
 
 const dedicatedUrl = process.env.RESTORE_TEST_DATABASE_URL;
 const run = dedicatedUrl ? describe : describe.skip;
@@ -152,21 +152,26 @@ run('restore repository (dedicated local PostgreSQL)', () => {
 
   it('retains terminal evidence on HTTP soft delete and purges it on confirmed permanent deletion', async () => {
     const { project, instance } = await seed();
+
     const user = await store.createUser({
       email: `retention-${randomUUID()}@example.invalid`,
       passwordHash: 'disabled-fixture',
     });
     users.push(user.id);
     await store.addMember({ organizationId: project.organizationId, userId: user.id, roleKey: 'owner' });
+
     const token = randomUUID();
     await store.createSession({ userId: user.id, token, expiresAt: new Date(Date.now() + 60000) });
+
     const where = { instanceId: instance.id };
+
     const counts = () =>
       Promise.all([
         prisma.databaseRestoreConsumer.count({ where }),
         prisma.databaseRestoreConsumerFreeze.count({ where }),
         prisma.databaseRestoreAdmittedWork.count({ where }),
       ]);
+
     // Completed control-plane history only. No restore, provider, or filesystem call.
     const restore = await prisma.databaseRestore.create({
       data: {
@@ -182,13 +187,18 @@ run('restore repository (dedicated local PostgreSQL)', () => {
         },
       },
     });
+
     const oldStorage = process.env.OBJECT_STORAGE_ENABLED;
     const oldRollback = process.env.DB_ROLLBACK_ENABLED;
+
     let app: Awaited<ReturnType<typeof buildApiApp>> | undefined;
+
     try {
       process.env.OBJECT_STORAGE_ENABLED = 'false';
       process.env.DB_ROLLBACK_ENABLED = 'false';
+
       const consumerId = randomUUID();
+
       const consumer = await prisma.databaseRestoreConsumer.create({
         data: {
           ...where,
@@ -237,21 +247,23 @@ run('restore repository (dedicated local PostgreSQL)', () => {
           settledAt: new Date(),
         },
       });
+
       const provisioner = new NoopProvisioner();
       const teardown = vi.spyOn(provisioner, 'teardown').mockResolvedValue(undefined);
-      const files = vi.fn(async () => {});
+      const files = vi.fn(async () => undefined);
       app = await buildApiApp({
         store,
         databaseProvisioner: provisioner,
         supprimerFichiersDuProjet: files,
-        demonterWorkspace: async () => {},
-        demonterApplicationPubliee: async () => {},
+        demonterWorkspace: async () => undefined,
+        demonterApplicationPubliee: async () => undefined,
         emailProvider: {
           send: async () => {
             throw new Error('Unexpected fixture email');
           },
         },
       });
+
       const headers = { authorization: `Bearer ${token}` };
       const url = `/projects/${project.id}`;
       const soft = await app.inject({ method: 'DELETE', url, headers });
@@ -263,6 +275,7 @@ run('restore repository (dedicated local PostgreSQL)', () => {
       ).toEqual(consumer.workspacePodBinding);
       expect(files).not.toHaveBeenCalled();
       expect(teardown).not.toHaveBeenCalled();
+
       const permanent = await app.inject({
         method: 'DELETE',
         url: url + '/permanent',
@@ -280,10 +293,18 @@ run('restore repository (dedicated local PostgreSQL)', () => {
       expect(await counts()).toEqual([0, 0, 0]);
       expect(await prisma.organization.count({ where: { id: project.organizationId } })).toBe(1);
     } finally {
-      if (oldStorage === undefined) delete process.env.OBJECT_STORAGE_ENABLED;
-      else process.env.OBJECT_STORAGE_ENABLED = oldStorage;
-      if (oldRollback === undefined) delete process.env.DB_ROLLBACK_ENABLED;
-      else process.env.DB_ROLLBACK_ENABLED = oldRollback;
+      if (oldStorage === undefined) {
+        delete process.env.OBJECT_STORAGE_ENABLED;
+      } else {
+        process.env.OBJECT_STORAGE_ENABLED = oldStorage;
+      }
+
+      if (oldRollback === undefined) {
+        delete process.env.DB_ROLLBACK_ENABLED;
+      } else {
+        process.env.DB_ROLLBACK_ENABLED = oldRollback;
+      }
+
       try {
         await app?.close();
       } finally {

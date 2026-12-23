@@ -2,6 +2,9 @@
   "name": "@vibecore/api",
   "private": true,
   "type": "module",
+  "imports": {
+    "#test-source/*": "./src/*.ts"
+  },
   "dependencies": {
     "@fastify/websocket": "^11.2.0",
     "@google-cloud/storage": "^7.14.0",
