@@ -6763,7 +6763,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      */
     const saveProjectEditorFile = useCallback(
       (filePath: string) => {
-        workbenchStore.saveFile(filePath).catch((error) => handleSaveError(error, filePath));
+        workbenchStore.saveExplicitTab(filePath).catch((error) => handleSaveError(error, filePath));
       },
       [handleSaveError],
     );

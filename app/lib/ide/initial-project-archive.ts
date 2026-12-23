@@ -1,4 +1,4 @@
-export type ProjectArchiveResponse = { archive?: { base64?: string } };
+export type ProjectArchiveResponse = { archive?: { base64?: string }; manifestVersion?: number };
 
 /** Only a successful IDE loader may opt the server document into archive transport. */
 export function initialArchiveProject(matches: ReadonlyArray<{ id: string; data: unknown }>) {

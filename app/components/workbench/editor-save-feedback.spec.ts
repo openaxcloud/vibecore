@@ -52,6 +52,7 @@ it.each(['project', 'workbench'] as const)('%s reports failures only in the orig
     await pending;
     expect(toast.error).toHaveBeenCalledTimes(switchDuringWrite ? 0 : 1);
     expect(f.store.saveCurrentDocument).toHaveBeenCalledTimes(1);
+    expect(f.store.saveCurrentDocument).toHaveBeenCalledWith('explicit-save');
     expect(f.store.refreshAllPreviews).not.toHaveBeenCalled();
   }
 });
@@ -71,4 +72,5 @@ it.each([false, true])('checks the scope on an acknowledged legacy write (switch
   expect(toast.success).not.toHaveBeenCalled();
   expect(toast.error).not.toHaveBeenCalled();
   expect(f.store.saveCurrentDocument).toHaveBeenCalledTimes(1);
+  expect(f.store.saveCurrentDocument).toHaveBeenCalledWith('explicit-save');
 });

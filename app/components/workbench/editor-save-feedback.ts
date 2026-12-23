@@ -8,7 +8,7 @@ export async function saveProjectEditor(store: EditorStore, onError: (error: unk
   const scopeIsCurrent = store.captureRuntimeScope();
 
   try {
-    await store.saveCurrentDocument();
+    await store.saveCurrentDocument('explicit-save');
   } catch (error) {
     if (scopeIsCurrent()) {
       onError(error);
@@ -23,7 +23,7 @@ export async function saveWorkbenchEditor(
   const scopeIsCurrent = store.captureRuntimeScope();
 
   try {
-    const receipt = await store.saveCurrentDocument();
+    const receipt = await store.saveCurrentDocument('explicit-save');
 
     if (!scopeIsCurrent() || !receipt) {
       return;
