@@ -754,8 +754,8 @@ jobs:
           # attributes a build by coincidence of prefix: a re-run, a concurrent
           # submission, or another tier sharing the sha could all match, and the
           # manifest would then name a build that did not produce the image.
-          # Logs still stream; --format only shapes the final resource line.
-          WEB_BUILD_ID="$(gcloud builds submit \
+          # Preserve the blocking submit verdict. Report only scoped metadata on failure.
+          WEB_BUILD_ID="$(python3 scripts/ci/web-build-result.py gcloud builds submit \
             --format='value(id)' \
             --project="${GCP_PROJECT_ID}" \
             --region="${GAR_LOCATION}" \
