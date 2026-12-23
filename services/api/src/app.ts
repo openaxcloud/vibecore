@@ -37003,6 +37003,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       'projects:write',
     );
 
+    const authorizedOrganizationId = project.organizationId;
     const body = parse(
       z.object({
         label: z.string().max(200).optional(),
@@ -37015,6 +37016,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     if (!instance) {
       return reply.code(409).send({ error: appPublicEnglish('DATABASE_PROJECT_MISSING'), code: 'NO_DATABASE' });
     }
+    await assertDatabaseRequestScope(project.id, authorizedOrganizationId, instance);
     if (instance.activeTargetRef) {
       return reply.code(503).send({
         error: appPublicEnglish('RESTORE_BACKUP_TARGET_UNAVAILABLE'),
@@ -37026,6 +37028,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const snapshot = await store.createDatabaseSnapshot({
       databaseInstanceId: instance.id,
+      expectedScope: { projectId: project.id, organizationId: authorizedOrganizationId },
       kind: 'manual',
       label: body.label,
       createdByUserId: request.currentUser?.id,
@@ -37073,12 +37076,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       'projects:read',
     );
 
+    const authorizedOrganizationId = project.organizationId;
     const environment = parse(databaseEnvironmentQuery, request.query ?? {}).environment;
     const state = await billingState(project.organizationId).catch(() => undefined);
     const entitlement = databaseRollbackEntitlement(toCreditPlanKey(state?.plan.key));
 
     const instance = await store.getDatabaseInstanceByProject(project.id, environment);
 
+    await assertDatabaseRequestScope(project.id, authorizedOrganizationId, instance);
     const restoreAvailable = Boolean(
       instance && options.databaseRestoreCoordinator && (await options.databaseRestoreCoordinator.available(instance)),
     );
@@ -37092,7 +37097,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const nowMs = Date.now();
     const floorMs = retentionFloorMs(entitlement.retentionDays, nowMs);
-    const snapshots = await store.listDatabaseSnapshots(instance.id);
+    const snapshots = await store.listDatabaseSnapshots(instance.id, { projectId: project.id, organizationId: authorizedOrganizationId });
 
     /*
      * These are retained snapshot records, not verified physical archives.
