@@ -56,6 +56,24 @@ for (const width of [1440, 768]) {
         await page.clock.install();
       }
 
+      const observations: Record<string, unknown> = {};
+      async function observe(stage: 'returned' | 'beforeUndo' | 'afterUndo') {
+        observations[stage] = await page
+          .evaluate(() => {
+            const element = Array.from(
+              document.querySelectorAll<HTMLElement>('.cm-content,.monaco-editor .view-lines'),
+            ).find((node) => node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+            if (!element) return { engine: 'unavailable' };
+            const text = element.innerText;
+            return {
+              engine: element.matches('.cm-content') ? 'codemirror' : 'monaco',
+              firstMarker: text.includes('keyboard-run-marker'),
+              returnMarker: text.includes('return-marker'),
+            };
+          })
+          .catch(() => ({ engine: 'unavailable' }));
+      }
+
       await run.press('Enter');
 
       if (width === 768) {
@@ -116,14 +134,30 @@ for (const width of [1440, 768]) {
         });
         await file.click();
         await expect(editor).toBeVisible();
+        await observe('returned');
         await editor.click();
         await page.keyboard.type(' return-marker');
         await expect(editor).toContainText('return-marker');
         expect(await page.locator('body').getAttribute('data-preview-refocused')).toBeNull();
+        await observe('beforeUndo');
         await page.keyboard.press('Control+z');
+        await observe('afterUndo');
       }
 
-      await expect.poll(() => editor.innerText()).toBe(contents);
+      try {
+        await expect.poll(() => editor.innerText()).toBe(contents);
+      } catch (error) {
+        if (width === 1440) {
+          await test
+            .info()
+            .attach('editor-undo-observations', {
+              contentType: 'application/json',
+              body: JSON.stringify(observations),
+            })
+            .catch(() => {});
+        }
+        throw error;
+      }
     });
   }
 }

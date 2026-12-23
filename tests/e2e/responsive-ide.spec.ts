@@ -1836,9 +1836,10 @@ createServer((request, response) => {
       await expect(page.locator('.bolt-responsive-ide')).toHaveAttribute('data-mobile-panel', 'search');
       await query.fill('alpha');
       await expect(query).toHaveValue('alpha');
-      await query.evaluate((input: HTMLInputElement) => {
+      const beforeReplacement = await query.evaluate((input: HTMLInputElement) => {
         input.focus();
         input.setSelectionRange(1, 4, 'backward');
+        return [input.selectionStart, input.selectionEnd, input.selectionDirection];
       });
 
       const original = await query.elementHandle();
@@ -1847,15 +1848,31 @@ createServer((request, response) => {
       await expect.poll(() => original!.evaluate((input) => !input.isConnected), { timeout: 30_000 }).toBe(true);
       await expect(query).toBeFocused();
       await expect(query).toHaveValue('alpha');
-      await expect
-        .poll(() =>
-          query.evaluate((input: HTMLInputElement) => [
-            input.selectionStart,
-            input.selectionEnd,
-            input.selectionDirection,
-          ]),
-        )
-        .toEqual([1, 4, 'backward']);
+      let firstObserved: typeof beforeReplacement | undefined;
+      let lastObserved: typeof beforeReplacement | undefined;
+
+      try {
+        await expect
+          .poll(async () => {
+            const selection = await query.evaluate((input: HTMLInputElement) => [
+              input.selectionStart,
+              input.selectionEnd,
+              input.selectionDirection,
+            ]);
+            firstObserved ??= selection;
+            lastObserved = selection;
+            return selection;
+          })
+          .toEqual([1, 4, 'backward']);
+      } catch (error) {
+        await testInfo
+          .attach('search-handoff-selection', {
+            contentType: 'application/json',
+            body: JSON.stringify({ beforeReplacement, firstObserved, lastObserved }),
+          })
+          .catch(() => {});
+        throw error;
+      }
       await mobileBottomNavigation(page).getByTestId('tab-agent').click();
       await expect(page.getByTestId('ide-agent-panel')).toBeVisible();
 
