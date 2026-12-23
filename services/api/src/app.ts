@@ -16171,10 +16171,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        */
       const failureCode = (error as { code?: string } | undefined)?.code;
 
-      if (
-        agentDeliveryUnknown(error) ||
-        (failureCode !== 'WORKSPACE_AGENT_REQUEST_FAILED' && failureCode !== 'WORKSPACE_NOT_STARTED')
-      ) {
+      if (agentDeliveryUnknown(error)) {
+        throw error;
+      }
+
+      if (failureCode !== 'WORKSPACE_AGENT_REQUEST_FAILED' && failureCode !== 'WORKSPACE_NOT_STARTED') {
         throw error;
       }
 
