@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import type { DatabaseClient } from '@vibecore/database';
 import { expect, it } from 'vitest';
 import { RestoreConsumerRegistry } from '../database-restore-consumer-registry.js';
+import { bindWorkspaceConsumer, type WorkspaceLifecyclePort } from '../database-restore-workspace-lifecycle.js';
 import { drainRegisteredWorkload } from '../database-restore-consumer-drain.js';
 
 async function withRegistry(run: (db: PGlite, registry: RestoreConsumerRegistry) => Promise<void>) {
@@ -246,6 +247,36 @@ it('keeps both instance receipts and their work debts independent while A is fro
     const workerA = await registry.renew(a, admittedA, async () => aliveA, nextLease);
     expect(workerA).toMatchObject({ ...admittedA, leaseUntil: nextLease });
     await registry.assertCanServe(a, workerA);
+    const labels = {
+      'vibecore.ai/workspace-id': workerA.uid,
+      'vibecore.ai/org-id': a.organizationId,
+      'vibecore.ai/project-id': a.projectId,
+    };
+    const pod = {
+      admissionGeneration: workerA.generation,
+      metadata: { uid: 'synthetic-pod-a', labels },
+      state: 'running' as 'running' | 'terminated' | 'unknown',
+    };
+    let replacementsExcluded = false;
+    let stops = 0;
+    const lifecycle: WorkspaceLifecyclePort = {
+      observe: async () => pod,
+      excludeStarts: async (uid, generation, podUid, scope) => ({
+        ...scope,
+        uid,
+        generation,
+        podUid,
+        startsExcluded: true,
+        replacementsExcluded,
+      }),
+      stop: async (podUid, attempt) => {
+        expect(podUid).toBe(pod.metadata.uid);
+        expect(attempt).toEqual(a);
+        stops++;
+        pod.state = 'terminated';
+      },
+    };
+    const handle = await bindWorkspaceConsumer(registry, a, workerA, lifecycle);
     await recordWork('a-held', a, first);
     expect((await beginFreeze(a, first)).map((row) => row.id)).toEqual([workerA.id]);
 
@@ -268,19 +299,20 @@ it('keeps both instance receipts and their work debts independent while A is fro
     expect(await outstanding()).toEqual(['a-held', 'b-held']);
 
     const [frozenA] = await registry.freeze(a);
-    let observed: 'running' | 'terminated' = 'running';
-    await drainRegisteredWorkload(registry, a, frozenA, {
-      excludeStarts: async (uid, generation, scope) => ({ ...scope, uid, generation, startsExcluded: true }),
-      observe: async () => observed,
-      stop: async () => {
-        observed = 'terminated';
-      },
-    });
-    await expect(registry.assertRegisteredConsumersDrained(a)).rejects.toMatchObject({
-      code: 'RESTORE_ADMITTED_WORK_PENDING',
-    });
+    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_START_FENCE_UNCONFIRMED' });
+    replacementsExcluded = true;
+    pod.metadata.uid = 'replacement-pod';
+    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_STOP_UNCONFIRMED' });
+    pod.metadata.uid = 'synthetic-pod-a';
+    pod.state = 'unknown';
+    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_STOP_UNCONFIRMED' });
+    expect(stops).toBe(0);
+    pod.state = 'running';
+    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_ADMITTED_WORK_PENDING' });
+    expect(await outstanding()).toEqual(['a-held', 'b-held']);
     await settle('a-held', a);
-    const receiptA = await registry.assertRegisteredConsumersDrained(a);
+    const { podUid, consumerId, ...receiptA } = await handle.drain(a, frozenA);
+    expect({ podUid, consumerId, stops }).toEqual({ podUid: 'synthetic-pod-a', consumerId: workerA.id, stops: 1 });
     expect(await outstanding()).toEqual(['b-held']);
     await registry.assertCanServe(b, workerB);
     expect((await beginFreeze(b, second)).map((row) => row.id)).toEqual([workerB.id]);
