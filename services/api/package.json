@@ -2,6 +2,9 @@
   "name": "@vibecore/api",
   "private": true,
   "type": "module",
+  "imports": {
+    "#test-source/*": "./src/*.ts"
+  },
   "dependencies": {
     "@fastify/websocket": "^11.2.0",
     "@google-cloud/storage": "^7.14.0",
@@ -24,6 +27,9 @@
     "tsx": "^4.21.0",
     "xml-crypto": "^6.1.2",
     "@e-code/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.4.1"
   },
   "optionalDependencies": {
     "re2": "^1.24.1"

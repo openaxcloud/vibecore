@@ -629,6 +629,16 @@ export type DatabaseRestoreAdmittedWork = $Result.DefaultSelection<Prisma.$Datab
  */
 export type DatabaseBackupProvenance = $Result.DefaultSelection<Prisma.$DatabaseBackupProvenancePayload>
 /**
+ * Model DatabaseRestoreConsumer
+ * Durable identity for one cooperating consumer on an exact database binding.
+ */
+export type DatabaseRestoreConsumer = $Result.DefaultSelection<Prisma.$DatabaseRestoreConsumerPayload>
+/**
+ * Model DatabaseRestoreConsumerFreeze
+ * 
+ */
+export type DatabaseRestoreConsumerFreeze = $Result.DefaultSelection<Prisma.$DatabaseRestoreConsumerFreezePayload>
+/**
  * Model DatabaseSnapshot
  * A recovery point for a DatabaseInstance — either a scheduled automatic
  * snapshot or a user-requested manual one. `lsn` records the Postgres WAL
@@ -2318,6 +2328,26 @@ export class PrismaClient<
   get databaseBackupProvenance(): Prisma.DatabaseBackupProvenanceDelegate<ExtArgs, ClientOptions>;
 
   /**
+   * `prisma.databaseRestoreConsumer`: Exposes CRUD operations for the **DatabaseRestoreConsumer** model.
+    * Example usage:
+    * ```ts
+    * // Fetch zero or more DatabaseRestoreConsumers
+    * const databaseRestoreConsumers = await prisma.databaseRestoreConsumer.findMany()
+    * ```
+    */
+  get databaseRestoreConsumer(): Prisma.DatabaseRestoreConsumerDelegate<ExtArgs, ClientOptions>;
+
+  /**
+   * `prisma.databaseRestoreConsumerFreeze`: Exposes CRUD operations for the **DatabaseRestoreConsumerFreeze** model.
+    * Example usage:
+    * ```ts
+    * // Fetch zero or more DatabaseRestoreConsumerFreezes
+    * const databaseRestoreConsumerFreezes = await prisma.databaseRestoreConsumerFreeze.findMany()
+    * ```
+    */
+  get databaseRestoreConsumerFreeze(): Prisma.DatabaseRestoreConsumerFreezeDelegate<ExtArgs, ClientOptions>;
+
+  /**
    * `prisma.databaseSnapshot`: Exposes CRUD operations for the **DatabaseSnapshot** model.
     * Example usage:
     * ```ts
@@ -3078,6 +3108,8 @@ export namespace Prisma {
     DatabaseInstance: 'DatabaseInstance',
     DatabaseRestoreAdmittedWork: 'DatabaseRestoreAdmittedWork',
     DatabaseBackupProvenance: 'DatabaseBackupProvenance',
+    DatabaseRestoreConsumer: 'DatabaseRestoreConsumer',
+    DatabaseRestoreConsumerFreeze: 'DatabaseRestoreConsumerFreeze',
     DatabaseSnapshot: 'DatabaseSnapshot',
     DatabaseRestore: 'DatabaseRestore',
     DatabaseRestoreExecution: 'DatabaseRestoreExecution',
@@ -3115,7 +3147,7 @@ export namespace Prisma {
       omit: GlobalOmitOptions
     }
     meta: {
-      modelProps: "user" | "accountLockout" | "account" | "session" | "organization" | "organizationMember" | "organizationInvite" | "role" | "permission" | "rolePermission" | "project" | "projectSlugRedirect" | "agentMemory" | "agentMemoryPreference" | "projectIdeState" | "agentPatchProposal" | "agentRepairEvent" | "projectSkill" | "installedSkill" | "skillAuditEvent" | "projectEnvironment" | "projectSecret" | "projectEnvVar" | "projectCollaborator" | "projectActivity" | "collaborationPresence" | "collaborationComment" | "projectShareLink" | "projectTemplate" | "workspace" | "workspaceIdeState" | "workspaceSession" | "workspacePort" | "fileSnapshot" | "projectSnapshot" | "projectStorageObject" | "deployment" | "deploymentEnvironment" | "releaseManifest" | "rateCard" | "auditLog" | "securityEventResolution" | "adminAuditLog" | "billingCustomer" | "subscription" | "plan" | "stripeConfig" | "loginProviderConfig" | "usageEvent" | "quotaLedger" | "quotaOverride" | "stripeEvent" | "stripeWebhookFailure" | "aiConversation" | "aiMessage" | "aiToolCall" | "aiTokenUsage" | "providerRequestMetric" | "aiMessageFeedback" | "aiCostLedger" | "abuseEvent" | "supportTicket" | "ticketMessage" | "featureFlag" | "systemSetting" | "emailVerificationToken" | "samlAssertion" | "passwordResetToken" | "mfaRecoveryCode" | "enterpriseOrganizationSettings" | "verifiedDomain" | "ssoConfiguration" | "scimToken" | "customRole" | "siemWebhook" | "apiKey" | "oAuthConnection" | "mcpCatalogEntry" | "mcpInstall" | "mcpUserConfig" | "mcpGlobalPolicy" | "chatShare" | "agentRun" | "agentRunResult" | "consensusRecord" | "workspaceRuntime" | "connectorCatalog" | "userConnection" | "projectConnectionLink" | "organizationOAuthAppOverride" | "organizationConnectorPolicy" | "reconnectionAlert" | "notification" | "newsletterSubscriber" | "contactRequest" | "integrationFeatureRequest" | "emailDeliveryEvent" | "creditWallet" | "creditReservation" | "creditPack" | "creditLedger" | "agentCheckpoint" | "userSpendLimit" | "providerConfig" | "modelConfig" | "databaseInstance" | "databaseRestoreAdmittedWork" | "databaseBackupProvenance" | "databaseSnapshot" | "databaseRestore" | "databaseRestoreExecution" | "scheduledTask" | "scheduledTaskRun" | "agentRoutingCard" | "agentCallLog" | "projectCheckpoint" | "remixJob" | "importJob" | "importStagedFile" | "galleryListing" | "ledgerAccount" | "ledgerTransaction" | "ledgerEntry" | "ledgerReservation" | "ledgerFxRate" | "ledgerReconciliationRun" | "previewReadinessBeacon" | "workspaceLifecycleEvent" | "workspacePostMortem" | "dBMigrationExecution"
+      modelProps: "user" | "accountLockout" | "account" | "session" | "organization" | "organizationMember" | "organizationInvite" | "role" | "permission" | "rolePermission" | "project" | "projectSlugRedirect" | "agentMemory" | "agentMemoryPreference" | "projectIdeState" | "agentPatchProposal" | "agentRepairEvent" | "projectSkill" | "installedSkill" | "skillAuditEvent" | "projectEnvironment" | "projectSecret" | "projectEnvVar" | "projectCollaborator" | "projectActivity" | "collaborationPresence" | "collaborationComment" | "projectShareLink" | "projectTemplate" | "workspace" | "workspaceIdeState" | "workspaceSession" | "workspacePort" | "fileSnapshot" | "projectSnapshot" | "projectStorageObject" | "deployment" | "deploymentEnvironment" | "releaseManifest" | "rateCard" | "auditLog" | "securityEventResolution" | "adminAuditLog" | "billingCustomer" | "subscription" | "plan" | "stripeConfig" | "loginProviderConfig" | "usageEvent" | "quotaLedger" | "quotaOverride" | "stripeEvent" | "stripeWebhookFailure" | "aiConversation" | "aiMessage" | "aiToolCall" | "aiTokenUsage" | "providerRequestMetric" | "aiMessageFeedback" | "aiCostLedger" | "abuseEvent" | "supportTicket" | "ticketMessage" | "featureFlag" | "systemSetting" | "emailVerificationToken" | "samlAssertion" | "passwordResetToken" | "mfaRecoveryCode" | "enterpriseOrganizationSettings" | "verifiedDomain" | "ssoConfiguration" | "scimToken" | "customRole" | "siemWebhook" | "apiKey" | "oAuthConnection" | "mcpCatalogEntry" | "mcpInstall" | "mcpUserConfig" | "mcpGlobalPolicy" | "chatShare" | "agentRun" | "agentRunResult" | "consensusRecord" | "workspaceRuntime" | "connectorCatalog" | "userConnection" | "projectConnectionLink" | "organizationOAuthAppOverride" | "organizationConnectorPolicy" | "reconnectionAlert" | "notification" | "newsletterSubscriber" | "contactRequest" | "integrationFeatureRequest" | "emailDeliveryEvent" | "creditWallet" | "creditReservation" | "creditPack" | "creditLedger" | "agentCheckpoint" | "userSpendLimit" | "providerConfig" | "modelConfig" | "databaseInstance" | "databaseRestoreAdmittedWork" | "databaseBackupProvenance" | "databaseRestoreConsumer" | "databaseRestoreConsumerFreeze" | "databaseSnapshot" | "databaseRestore" | "databaseRestoreExecution" | "scheduledTask" | "scheduledTaskRun" | "agentRoutingCard" | "agentCallLog" | "projectCheckpoint" | "remixJob" | "importJob" | "importStagedFile" | "galleryListing" | "ledgerAccount" | "ledgerTransaction" | "ledgerEntry" | "ledgerReservation" | "ledgerFxRate" | "ledgerReconciliationRun" | "previewReadinessBeacon" | "workspaceLifecycleEvent" | "workspacePostMortem" | "dBMigrationExecution"
       txIsolationLevel: Prisma.TransactionIsolationLevel
     }
     model: {
@@ -11095,6 +11127,154 @@ export namespace Prisma {
           }
         }
       }
+      DatabaseRestoreConsumer: {
+        payload: Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>
+        fields: Prisma.DatabaseRestoreConsumerFieldRefs
+        operations: {
+          findUnique: {
+            args: Prisma.DatabaseRestoreConsumerFindUniqueArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload> | null
+          }
+          findUniqueOrThrow: {
+            args: Prisma.DatabaseRestoreConsumerFindUniqueOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>
+          }
+          findFirst: {
+            args: Prisma.DatabaseRestoreConsumerFindFirstArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload> | null
+          }
+          findFirstOrThrow: {
+            args: Prisma.DatabaseRestoreConsumerFindFirstOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>
+          }
+          findMany: {
+            args: Prisma.DatabaseRestoreConsumerFindManyArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>[]
+          }
+          create: {
+            args: Prisma.DatabaseRestoreConsumerCreateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>
+          }
+          createMany: {
+            args: Prisma.DatabaseRestoreConsumerCreateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          createManyAndReturn: {
+            args: Prisma.DatabaseRestoreConsumerCreateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>[]
+          }
+          delete: {
+            args: Prisma.DatabaseRestoreConsumerDeleteArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>
+          }
+          update: {
+            args: Prisma.DatabaseRestoreConsumerUpdateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>
+          }
+          deleteMany: {
+            args: Prisma.DatabaseRestoreConsumerDeleteManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateMany: {
+            args: Prisma.DatabaseRestoreConsumerUpdateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateManyAndReturn: {
+            args: Prisma.DatabaseRestoreConsumerUpdateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>[]
+          }
+          upsert: {
+            args: Prisma.DatabaseRestoreConsumerUpsertArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerPayload>
+          }
+          aggregate: {
+            args: Prisma.DatabaseRestoreConsumerAggregateArgs<ExtArgs>
+            result: $Utils.Optional<AggregateDatabaseRestoreConsumer>
+          }
+          groupBy: {
+            args: Prisma.DatabaseRestoreConsumerGroupByArgs<ExtArgs>
+            result: $Utils.Optional<DatabaseRestoreConsumerGroupByOutputType>[]
+          }
+          count: {
+            args: Prisma.DatabaseRestoreConsumerCountArgs<ExtArgs>
+            result: $Utils.Optional<DatabaseRestoreConsumerCountAggregateOutputType> | number
+          }
+        }
+      }
+      DatabaseRestoreConsumerFreeze: {
+        payload: Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>
+        fields: Prisma.DatabaseRestoreConsumerFreezeFieldRefs
+        operations: {
+          findUnique: {
+            args: Prisma.DatabaseRestoreConsumerFreezeFindUniqueArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload> | null
+          }
+          findUniqueOrThrow: {
+            args: Prisma.DatabaseRestoreConsumerFreezeFindUniqueOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>
+          }
+          findFirst: {
+            args: Prisma.DatabaseRestoreConsumerFreezeFindFirstArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload> | null
+          }
+          findFirstOrThrow: {
+            args: Prisma.DatabaseRestoreConsumerFreezeFindFirstOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>
+          }
+          findMany: {
+            args: Prisma.DatabaseRestoreConsumerFreezeFindManyArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>[]
+          }
+          create: {
+            args: Prisma.DatabaseRestoreConsumerFreezeCreateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>
+          }
+          createMany: {
+            args: Prisma.DatabaseRestoreConsumerFreezeCreateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          createManyAndReturn: {
+            args: Prisma.DatabaseRestoreConsumerFreezeCreateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>[]
+          }
+          delete: {
+            args: Prisma.DatabaseRestoreConsumerFreezeDeleteArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>
+          }
+          update: {
+            args: Prisma.DatabaseRestoreConsumerFreezeUpdateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>
+          }
+          deleteMany: {
+            args: Prisma.DatabaseRestoreConsumerFreezeDeleteManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateMany: {
+            args: Prisma.DatabaseRestoreConsumerFreezeUpdateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateManyAndReturn: {
+            args: Prisma.DatabaseRestoreConsumerFreezeUpdateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>[]
+          }
+          upsert: {
+            args: Prisma.DatabaseRestoreConsumerFreezeUpsertArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$DatabaseRestoreConsumerFreezePayload>
+          }
+          aggregate: {
+            args: Prisma.DatabaseRestoreConsumerFreezeAggregateArgs<ExtArgs>
+            result: $Utils.Optional<AggregateDatabaseRestoreConsumerFreeze>
+          }
+          groupBy: {
+            args: Prisma.DatabaseRestoreConsumerFreezeGroupByArgs<ExtArgs>
+            result: $Utils.Optional<DatabaseRestoreConsumerFreezeGroupByOutputType>[]
+          }
+          count: {
+            args: Prisma.DatabaseRestoreConsumerFreezeCountArgs<ExtArgs>
+            result: $Utils.Optional<DatabaseRestoreConsumerFreezeCountAggregateOutputType> | number
+          }
+        }
+      }
       DatabaseSnapshot: {
         payload: Prisma.$DatabaseSnapshotPayload<ExtArgs>
         fields: Prisma.DatabaseSnapshotFieldRefs
@@ -12939,6 +13119,8 @@ export namespace Prisma {
     databaseInstance?: DatabaseInstanceOmit
     databaseRestoreAdmittedWork?: DatabaseRestoreAdmittedWorkOmit
     databaseBackupProvenance?: DatabaseBackupProvenanceOmit
+    databaseRestoreConsumer?: DatabaseRestoreConsumerOmit
+    databaseRestoreConsumerFreeze?: DatabaseRestoreConsumerFreezeOmit
     databaseSnapshot?: DatabaseSnapshotOmit
     databaseRestore?: DatabaseRestoreOmit
     databaseRestoreExecution?: DatabaseRestoreExecutionOmit
@@ -14400,6 +14582,8 @@ export namespace Prisma {
     restores: number
     backupProvenance: number
     admittedWork: number
+    restoreConsumers: number
+    consumerFreezes: number
   }
 
   export type DatabaseInstanceCountOutputTypeSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
@@ -14407,6 +14591,8 @@ export namespace Prisma {
     restores?: boolean | DatabaseInstanceCountOutputTypeCountRestoresArgs
     backupProvenance?: boolean | DatabaseInstanceCountOutputTypeCountBackupProvenanceArgs
     admittedWork?: boolean | DatabaseInstanceCountOutputTypeCountAdmittedWorkArgs
+    restoreConsumers?: boolean | DatabaseInstanceCountOutputTypeCountRestoreConsumersArgs
+    consumerFreezes?: boolean | DatabaseInstanceCountOutputTypeCountConsumerFreezesArgs
   }
 
   // Custom InputTypes
@@ -14446,6 +14632,20 @@ export namespace Prisma {
    */
   export type DatabaseInstanceCountOutputTypeCountAdmittedWorkArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     where?: DatabaseRestoreAdmittedWorkWhereInput
+  }
+
+  /**
+   * DatabaseInstanceCountOutputType without action
+   */
+  export type DatabaseInstanceCountOutputTypeCountRestoreConsumersArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: DatabaseRestoreConsumerWhereInput
+  }
+
+  /**
+   * DatabaseInstanceCountOutputType without action
+   */
+  export type DatabaseInstanceCountOutputTypeCountConsumerFreezesArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: DatabaseRestoreConsumerFreezeWhereInput
   }
 
 
@@ -135520,6 +135720,8 @@ export namespace Prisma {
     restores?: boolean | DatabaseInstance$restoresArgs<ExtArgs>
     backupProvenance?: boolean | DatabaseInstance$backupProvenanceArgs<ExtArgs>
     admittedWork?: boolean | DatabaseInstance$admittedWorkArgs<ExtArgs>
+    restoreConsumers?: boolean | DatabaseInstance$restoreConsumersArgs<ExtArgs>
+    consumerFreezes?: boolean | DatabaseInstance$consumerFreezesArgs<ExtArgs>
     _count?: boolean | DatabaseInstanceCountOutputTypeDefaultArgs<ExtArgs>
   }, ExtArgs["result"]["databaseInstance"]>
 
@@ -135583,6 +135785,8 @@ export namespace Prisma {
     restores?: boolean | DatabaseInstance$restoresArgs<ExtArgs>
     backupProvenance?: boolean | DatabaseInstance$backupProvenanceArgs<ExtArgs>
     admittedWork?: boolean | DatabaseInstance$admittedWorkArgs<ExtArgs>
+    restoreConsumers?: boolean | DatabaseInstance$restoreConsumersArgs<ExtArgs>
+    consumerFreezes?: boolean | DatabaseInstance$consumerFreezesArgs<ExtArgs>
     _count?: boolean | DatabaseInstanceCountOutputTypeDefaultArgs<ExtArgs>
   }
   export type DatabaseInstanceIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
@@ -135600,6 +135804,8 @@ export namespace Prisma {
       restores: Prisma.$DatabaseRestorePayload<ExtArgs>[]
       backupProvenance: Prisma.$DatabaseBackupProvenancePayload<ExtArgs>[]
       admittedWork: Prisma.$DatabaseRestoreAdmittedWorkPayload<ExtArgs>[]
+      restoreConsumers: Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>[]
+      consumerFreezes: Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>[]
     }
     scalars: $Extensions.GetPayloadResult<{
       id: string
@@ -136018,6 +136224,8 @@ export namespace Prisma {
     restores<T extends DatabaseInstance$restoresArgs<ExtArgs> = {}>(args?: Subset<T, DatabaseInstance$restoresArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestorePayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
     backupProvenance<T extends DatabaseInstance$backupProvenanceArgs<ExtArgs> = {}>(args?: Subset<T, DatabaseInstance$backupProvenanceArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseBackupProvenancePayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
     admittedWork<T extends DatabaseInstance$admittedWorkArgs<ExtArgs> = {}>(args?: Subset<T, DatabaseInstance$admittedWorkArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreAdmittedWorkPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+    restoreConsumers<T extends DatabaseInstance$restoreConsumersArgs<ExtArgs> = {}>(args?: Subset<T, DatabaseInstance$restoreConsumersArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+    consumerFreezes<T extends DatabaseInstance$consumerFreezesArgs<ExtArgs> = {}>(args?: Subset<T, DatabaseInstance$consumerFreezesArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
     /**
      * Attaches callbacks for the resolution and/or rejection of the Promise.
      * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -136555,6 +136763,54 @@ export namespace Prisma {
     take?: number
     skip?: number
     distinct?: DatabaseRestoreAdmittedWorkScalarFieldEnum | DatabaseRestoreAdmittedWorkScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseInstance.restoreConsumers
+   */
+  export type DatabaseInstance$restoreConsumersArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    where?: DatabaseRestoreConsumerWhereInput
+    orderBy?: DatabaseRestoreConsumerOrderByWithRelationInput | DatabaseRestoreConsumerOrderByWithRelationInput[]
+    cursor?: DatabaseRestoreConsumerWhereUniqueInput
+    take?: number
+    skip?: number
+    distinct?: DatabaseRestoreConsumerScalarFieldEnum | DatabaseRestoreConsumerScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseInstance.consumerFreezes
+   */
+  export type DatabaseInstance$consumerFreezesArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    orderBy?: DatabaseRestoreConsumerFreezeOrderByWithRelationInput | DatabaseRestoreConsumerFreezeOrderByWithRelationInput[]
+    cursor?: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    take?: number
+    skip?: number
+    distinct?: DatabaseRestoreConsumerFreezeScalarFieldEnum | DatabaseRestoreConsumerFreezeScalarFieldEnum[]
   }
 
   /**
@@ -138936,6 +139192,2322 @@ export namespace Prisma {
      * Choose, which related nodes to fetch as well
      */
     include?: DatabaseBackupProvenanceInclude<ExtArgs> | null
+  }
+
+
+  /**
+   * Model DatabaseRestoreConsumer
+   */
+
+  export type AggregateDatabaseRestoreConsumer = {
+    _count: DatabaseRestoreConsumerCountAggregateOutputType | null
+    _avg: DatabaseRestoreConsumerAvgAggregateOutputType | null
+    _sum: DatabaseRestoreConsumerSumAggregateOutputType | null
+    _min: DatabaseRestoreConsumerMinAggregateOutputType | null
+    _max: DatabaseRestoreConsumerMaxAggregateOutputType | null
+  }
+
+  export type DatabaseRestoreConsumerAvgAggregateOutputType = {
+    bindingVersion: number | null
+  }
+
+  export type DatabaseRestoreConsumerSumAggregateOutputType = {
+    bindingVersion: number | null
+  }
+
+  export type DatabaseRestoreConsumerMinAggregateOutputType = {
+    id: string | null
+    instanceId: string | null
+    bindingVersion: number | null
+    targetRef: string | null
+    kind: string | null
+    uid: string | null
+    generation: string | null
+    state: string | null
+    leaseUntil: Date | null
+    drainRestoreId: string | null
+    drainAttemptToken: string | null
+    drainedAt: Date | null
+    createdAt: Date | null
+  }
+
+  export type DatabaseRestoreConsumerMaxAggregateOutputType = {
+    id: string | null
+    instanceId: string | null
+    bindingVersion: number | null
+    targetRef: string | null
+    kind: string | null
+    uid: string | null
+    generation: string | null
+    state: string | null
+    leaseUntil: Date | null
+    drainRestoreId: string | null
+    drainAttemptToken: string | null
+    drainedAt: Date | null
+    createdAt: Date | null
+  }
+
+  export type DatabaseRestoreConsumerCountAggregateOutputType = {
+    workspacePodBinding: number
+    id: number
+    instanceId: number
+    bindingVersion: number
+    targetRef: number
+    kind: number
+    uid: number
+    generation: number
+    state: number
+    leaseUntil: number
+    drainRestoreId: number
+    drainAttemptToken: number
+    drainedAt: number
+    createdAt: number
+    _all: number
+  }
+
+
+  export type DatabaseRestoreConsumerAvgAggregateInputType = {
+    bindingVersion?: true
+  }
+
+  export type DatabaseRestoreConsumerSumAggregateInputType = {
+    bindingVersion?: true
+  }
+
+  export type DatabaseRestoreConsumerMinAggregateInputType = {
+    id?: true
+    instanceId?: true
+    bindingVersion?: true
+    targetRef?: true
+    kind?: true
+    uid?: true
+    generation?: true
+    state?: true
+    leaseUntil?: true
+    drainRestoreId?: true
+    drainAttemptToken?: true
+    drainedAt?: true
+    createdAt?: true
+  }
+
+  export type DatabaseRestoreConsumerMaxAggregateInputType = {
+    id?: true
+    instanceId?: true
+    bindingVersion?: true
+    targetRef?: true
+    kind?: true
+    uid?: true
+    generation?: true
+    state?: true
+    leaseUntil?: true
+    drainRestoreId?: true
+    drainAttemptToken?: true
+    drainedAt?: true
+    createdAt?: true
+  }
+
+  export type DatabaseRestoreConsumerCountAggregateInputType = {
+    workspacePodBinding?: true
+    id?: true
+    instanceId?: true
+    bindingVersion?: true
+    targetRef?: true
+    kind?: true
+    uid?: true
+    generation?: true
+    state?: true
+    leaseUntil?: true
+    drainRestoreId?: true
+    drainAttemptToken?: true
+    drainedAt?: true
+    createdAt?: true
+    _all?: true
+  }
+
+  export type DatabaseRestoreConsumerAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which DatabaseRestoreConsumer to aggregate.
+     */
+    where?: DatabaseRestoreConsumerWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumers to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerOrderByWithRelationInput | DatabaseRestoreConsumerOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the start position
+     */
+    cursor?: DatabaseRestoreConsumerWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumers from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumers.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Count returned DatabaseRestoreConsumers
+    **/
+    _count?: true | DatabaseRestoreConsumerCountAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to average
+    **/
+    _avg?: DatabaseRestoreConsumerAvgAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to sum
+    **/
+    _sum?: DatabaseRestoreConsumerSumAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the minimum value
+    **/
+    _min?: DatabaseRestoreConsumerMinAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the maximum value
+    **/
+    _max?: DatabaseRestoreConsumerMaxAggregateInputType
+  }
+
+  export type GetDatabaseRestoreConsumerAggregateType<T extends DatabaseRestoreConsumerAggregateArgs> = {
+        [P in keyof T & keyof AggregateDatabaseRestoreConsumer]: P extends '_count' | 'count'
+      ? T[P] extends true
+        ? number
+        : GetScalarType<T[P], AggregateDatabaseRestoreConsumer[P]>
+      : GetScalarType<T[P], AggregateDatabaseRestoreConsumer[P]>
+  }
+
+
+
+
+  export type DatabaseRestoreConsumerGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: DatabaseRestoreConsumerWhereInput
+    orderBy?: DatabaseRestoreConsumerOrderByWithAggregationInput | DatabaseRestoreConsumerOrderByWithAggregationInput[]
+    by: DatabaseRestoreConsumerScalarFieldEnum[] | DatabaseRestoreConsumerScalarFieldEnum
+    having?: DatabaseRestoreConsumerScalarWhereWithAggregatesInput
+    take?: number
+    skip?: number
+    _count?: DatabaseRestoreConsumerCountAggregateInputType | true
+    _avg?: DatabaseRestoreConsumerAvgAggregateInputType
+    _sum?: DatabaseRestoreConsumerSumAggregateInputType
+    _min?: DatabaseRestoreConsumerMinAggregateInputType
+    _max?: DatabaseRestoreConsumerMaxAggregateInputType
+  }
+
+  export type DatabaseRestoreConsumerGroupByOutputType = {
+    workspacePodBinding: JsonValue | null
+    id: string
+    instanceId: string
+    bindingVersion: number
+    targetRef: string | null
+    kind: string
+    uid: string
+    generation: string
+    state: string
+    leaseUntil: Date
+    drainRestoreId: string | null
+    drainAttemptToken: string | null
+    drainedAt: Date | null
+    createdAt: Date
+    _count: DatabaseRestoreConsumerCountAggregateOutputType | null
+    _avg: DatabaseRestoreConsumerAvgAggregateOutputType | null
+    _sum: DatabaseRestoreConsumerSumAggregateOutputType | null
+    _min: DatabaseRestoreConsumerMinAggregateOutputType | null
+    _max: DatabaseRestoreConsumerMaxAggregateOutputType | null
+  }
+
+  type GetDatabaseRestoreConsumerGroupByPayload<T extends DatabaseRestoreConsumerGroupByArgs> = Prisma.PrismaPromise<
+    Array<
+      PickEnumerable<DatabaseRestoreConsumerGroupByOutputType, T['by']> &
+        {
+          [P in ((keyof T) & (keyof DatabaseRestoreConsumerGroupByOutputType))]: P extends '_count'
+            ? T[P] extends boolean
+              ? number
+              : GetScalarType<T[P], DatabaseRestoreConsumerGroupByOutputType[P]>
+            : GetScalarType<T[P], DatabaseRestoreConsumerGroupByOutputType[P]>
+        }
+      >
+    >
+
+
+  export type DatabaseRestoreConsumerSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    workspacePodBinding?: boolean
+    id?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    kind?: boolean
+    uid?: boolean
+    generation?: boolean
+    state?: boolean
+    leaseUntil?: boolean
+    drainRestoreId?: boolean
+    drainAttemptToken?: boolean
+    drainedAt?: boolean
+    createdAt?: boolean
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["databaseRestoreConsumer"]>
+
+  export type DatabaseRestoreConsumerSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    workspacePodBinding?: boolean
+    id?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    kind?: boolean
+    uid?: boolean
+    generation?: boolean
+    state?: boolean
+    leaseUntil?: boolean
+    drainRestoreId?: boolean
+    drainAttemptToken?: boolean
+    drainedAt?: boolean
+    createdAt?: boolean
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["databaseRestoreConsumer"]>
+
+  export type DatabaseRestoreConsumerSelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    workspacePodBinding?: boolean
+    id?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    kind?: boolean
+    uid?: boolean
+    generation?: boolean
+    state?: boolean
+    leaseUntil?: boolean
+    drainRestoreId?: boolean
+    drainAttemptToken?: boolean
+    drainedAt?: boolean
+    createdAt?: boolean
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["databaseRestoreConsumer"]>
+
+  export type DatabaseRestoreConsumerSelectScalar = {
+    workspacePodBinding?: boolean
+    id?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    kind?: boolean
+    uid?: boolean
+    generation?: boolean
+    state?: boolean
+    leaseUntil?: boolean
+    drainRestoreId?: boolean
+    drainAttemptToken?: boolean
+    drainedAt?: boolean
+    createdAt?: boolean
+  }
+
+  export type DatabaseRestoreConsumerOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"workspacePodBinding" | "id" | "instanceId" | "bindingVersion" | "targetRef" | "kind" | "uid" | "generation" | "state" | "leaseUntil" | "drainRestoreId" | "drainAttemptToken" | "drainedAt" | "createdAt", ExtArgs["result"]["databaseRestoreConsumer"]>
+  export type DatabaseRestoreConsumerInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }
+  export type DatabaseRestoreConsumerIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }
+  export type DatabaseRestoreConsumerIncludeUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }
+
+  export type $DatabaseRestoreConsumerPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    name: "DatabaseRestoreConsumer"
+    objects: {
+      instance: Prisma.$DatabaseInstancePayload<ExtArgs>
+    }
+    scalars: $Extensions.GetPayloadResult<{
+      workspacePodBinding: Prisma.JsonValue | null
+      id: string
+      instanceId: string
+      bindingVersion: number
+      targetRef: string | null
+      kind: string
+      uid: string
+      generation: string
+      state: string
+      leaseUntil: Date
+      drainRestoreId: string | null
+      drainAttemptToken: string | null
+      drainedAt: Date | null
+      createdAt: Date
+    }, ExtArgs["result"]["databaseRestoreConsumer"]>
+    composites: {}
+  }
+
+  type DatabaseRestoreConsumerGetPayload<S extends boolean | null | undefined | DatabaseRestoreConsumerDefaultArgs> = $Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload, S>
+
+  type DatabaseRestoreConsumerCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> =
+    Omit<DatabaseRestoreConsumerFindManyArgs, 'select' | 'include' | 'distinct' | 'omit'> & {
+      select?: DatabaseRestoreConsumerCountAggregateInputType | true
+    }
+
+  export interface DatabaseRestoreConsumerDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, GlobalOmitOptions = {}> {
+    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['DatabaseRestoreConsumer'], meta: { name: 'DatabaseRestoreConsumer' } }
+    /**
+     * Find zero or one DatabaseRestoreConsumer that matches the filter.
+     * @param {DatabaseRestoreConsumerFindUniqueArgs} args - Arguments to find a DatabaseRestoreConsumer
+     * @example
+     * // Get one DatabaseRestoreConsumer
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.findUnique({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUnique<T extends DatabaseRestoreConsumerFindUniqueArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFindUniqueArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "findUnique", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find one DatabaseRestoreConsumer that matches the filter or throw an error with `error.code='P2025'`
+     * if no matches were found.
+     * @param {DatabaseRestoreConsumerFindUniqueOrThrowArgs} args - Arguments to find a DatabaseRestoreConsumer
+     * @example
+     * // Get one DatabaseRestoreConsumer
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.findUniqueOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUniqueOrThrow<T extends DatabaseRestoreConsumerFindUniqueOrThrowArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFindUniqueOrThrowArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find the first DatabaseRestoreConsumer that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFindFirstArgs} args - Arguments to find a DatabaseRestoreConsumer
+     * @example
+     * // Get one DatabaseRestoreConsumer
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.findFirst({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirst<T extends DatabaseRestoreConsumerFindFirstArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFindFirstArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "findFirst", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find the first DatabaseRestoreConsumer that matches the filter or
+     * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFindFirstOrThrowArgs} args - Arguments to find a DatabaseRestoreConsumer
+     * @example
+     * // Get one DatabaseRestoreConsumer
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.findFirstOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirstOrThrow<T extends DatabaseRestoreConsumerFindFirstOrThrowArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFindFirstOrThrowArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "findFirstOrThrow", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find zero or more DatabaseRestoreConsumers that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFindManyArgs} args - Arguments to filter and select certain fields only.
+     * @example
+     * // Get all DatabaseRestoreConsumers
+     * const databaseRestoreConsumers = await prisma.databaseRestoreConsumer.findMany()
+     * 
+     * // Get first 10 DatabaseRestoreConsumers
+     * const databaseRestoreConsumers = await prisma.databaseRestoreConsumer.findMany({ take: 10 })
+     * 
+     * // Only select the `workspacePodBinding`
+     * const databaseRestoreConsumerWithWorkspacePodBindingOnly = await prisma.databaseRestoreConsumer.findMany({ select: { workspacePodBinding: true } })
+     * 
+     */
+    findMany<T extends DatabaseRestoreConsumerFindManyArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "findMany", GlobalOmitOptions>>
+
+    /**
+     * Create a DatabaseRestoreConsumer.
+     * @param {DatabaseRestoreConsumerCreateArgs} args - Arguments to create a DatabaseRestoreConsumer.
+     * @example
+     * // Create one DatabaseRestoreConsumer
+     * const DatabaseRestoreConsumer = await prisma.databaseRestoreConsumer.create({
+     *   data: {
+     *     // ... data to create a DatabaseRestoreConsumer
+     *   }
+     * })
+     * 
+     */
+    create<T extends DatabaseRestoreConsumerCreateArgs>(args: SelectSubset<T, DatabaseRestoreConsumerCreateArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "create", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Create many DatabaseRestoreConsumers.
+     * @param {DatabaseRestoreConsumerCreateManyArgs} args - Arguments to create many DatabaseRestoreConsumers.
+     * @example
+     * // Create many DatabaseRestoreConsumers
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.createMany({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     *     
+     */
+    createMany<T extends DatabaseRestoreConsumerCreateManyArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create many DatabaseRestoreConsumers and returns the data saved in the database.
+     * @param {DatabaseRestoreConsumerCreateManyAndReturnArgs} args - Arguments to create many DatabaseRestoreConsumers.
+     * @example
+     * // Create many DatabaseRestoreConsumers
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.createManyAndReturn({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Create many DatabaseRestoreConsumers and only return the `workspacePodBinding`
+     * const databaseRestoreConsumerWithWorkspacePodBindingOnly = await prisma.databaseRestoreConsumer.createManyAndReturn({
+     *   select: { workspacePodBinding: true },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    createManyAndReturn<T extends DatabaseRestoreConsumerCreateManyAndReturnArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "createManyAndReturn", GlobalOmitOptions>>
+
+    /**
+     * Delete a DatabaseRestoreConsumer.
+     * @param {DatabaseRestoreConsumerDeleteArgs} args - Arguments to delete one DatabaseRestoreConsumer.
+     * @example
+     * // Delete one DatabaseRestoreConsumer
+     * const DatabaseRestoreConsumer = await prisma.databaseRestoreConsumer.delete({
+     *   where: {
+     *     // ... filter to delete one DatabaseRestoreConsumer
+     *   }
+     * })
+     * 
+     */
+    delete<T extends DatabaseRestoreConsumerDeleteArgs>(args: SelectSubset<T, DatabaseRestoreConsumerDeleteArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "delete", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Update one DatabaseRestoreConsumer.
+     * @param {DatabaseRestoreConsumerUpdateArgs} args - Arguments to update one DatabaseRestoreConsumer.
+     * @example
+     * // Update one DatabaseRestoreConsumer
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.update({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    update<T extends DatabaseRestoreConsumerUpdateArgs>(args: SelectSubset<T, DatabaseRestoreConsumerUpdateArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "update", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Delete zero or more DatabaseRestoreConsumers.
+     * @param {DatabaseRestoreConsumerDeleteManyArgs} args - Arguments to filter DatabaseRestoreConsumers to delete.
+     * @example
+     * // Delete a few DatabaseRestoreConsumers
+     * const { count } = await prisma.databaseRestoreConsumer.deleteMany({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     * 
+     */
+    deleteMany<T extends DatabaseRestoreConsumerDeleteManyArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more DatabaseRestoreConsumers.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerUpdateManyArgs} args - Arguments to update one or more rows.
+     * @example
+     * // Update many DatabaseRestoreConsumers
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.updateMany({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    updateMany<T extends DatabaseRestoreConsumerUpdateManyArgs>(args: SelectSubset<T, DatabaseRestoreConsumerUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more DatabaseRestoreConsumers and returns the data updated in the database.
+     * @param {DatabaseRestoreConsumerUpdateManyAndReturnArgs} args - Arguments to update many DatabaseRestoreConsumers.
+     * @example
+     * // Update many DatabaseRestoreConsumers
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.updateManyAndReturn({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Update zero or more DatabaseRestoreConsumers and only return the `workspacePodBinding`
+     * const databaseRestoreConsumerWithWorkspacePodBindingOnly = await prisma.databaseRestoreConsumer.updateManyAndReturn({
+     *   select: { workspacePodBinding: true },
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    updateManyAndReturn<T extends DatabaseRestoreConsumerUpdateManyAndReturnArgs>(args: SelectSubset<T, DatabaseRestoreConsumerUpdateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "updateManyAndReturn", GlobalOmitOptions>>
+
+    /**
+     * Create or update one DatabaseRestoreConsumer.
+     * @param {DatabaseRestoreConsumerUpsertArgs} args - Arguments to update or create a DatabaseRestoreConsumer.
+     * @example
+     * // Update or create a DatabaseRestoreConsumer
+     * const databaseRestoreConsumer = await prisma.databaseRestoreConsumer.upsert({
+     *   create: {
+     *     // ... data to create a DatabaseRestoreConsumer
+     *   },
+     *   update: {
+     *     // ... in case it already exists, update
+     *   },
+     *   where: {
+     *     // ... the filter for the DatabaseRestoreConsumer we want to update
+     *   }
+     * })
+     */
+    upsert<T extends DatabaseRestoreConsumerUpsertArgs>(args: SelectSubset<T, DatabaseRestoreConsumerUpsertArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "upsert", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+
+    /**
+     * Count the number of DatabaseRestoreConsumers.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerCountArgs} args - Arguments to filter DatabaseRestoreConsumers to count.
+     * @example
+     * // Count the number of DatabaseRestoreConsumers
+     * const count = await prisma.databaseRestoreConsumer.count({
+     *   where: {
+     *     // ... the filter for the DatabaseRestoreConsumers we want to count
+     *   }
+     * })
+    **/
+    count<T extends DatabaseRestoreConsumerCountArgs>(
+      args?: Subset<T, DatabaseRestoreConsumerCountArgs>,
+    ): Prisma.PrismaPromise<
+      T extends $Utils.Record<'select', any>
+        ? T['select'] extends true
+          ? number
+          : GetScalarType<T['select'], DatabaseRestoreConsumerCountAggregateOutputType>
+        : number
+    >
+
+    /**
+     * Allows you to perform aggregations operations on a DatabaseRestoreConsumer.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
+     * @example
+     * // Ordered by age ascending
+     * // Where email contains prisma.io
+     * // Limited to the 10 users
+     * const aggregations = await prisma.user.aggregate({
+     *   _avg: {
+     *     age: true,
+     *   },
+     *   where: {
+     *     email: {
+     *       contains: "prisma.io",
+     *     },
+     *   },
+     *   orderBy: {
+     *     age: "asc",
+     *   },
+     *   take: 10,
+     * })
+    **/
+    aggregate<T extends DatabaseRestoreConsumerAggregateArgs>(args: Subset<T, DatabaseRestoreConsumerAggregateArgs>): Prisma.PrismaPromise<GetDatabaseRestoreConsumerAggregateType<T>>
+
+    /**
+     * Group by DatabaseRestoreConsumer.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerGroupByArgs} args - Group by arguments.
+     * @example
+     * // Group by city, order by createdAt, get count
+     * const result = await prisma.user.groupBy({
+     *   by: ['city', 'createdAt'],
+     *   orderBy: {
+     *     createdAt: true
+     *   },
+     *   _count: {
+     *     _all: true
+     *   },
+     * })
+     * 
+    **/
+    groupBy<
+      T extends DatabaseRestoreConsumerGroupByArgs,
+      HasSelectOrTake extends Or<
+        Extends<'skip', Keys<T>>,
+        Extends<'take', Keys<T>>
+      >,
+      OrderByArg extends True extends HasSelectOrTake
+        ? { orderBy: DatabaseRestoreConsumerGroupByArgs['orderBy'] }
+        : { orderBy?: DatabaseRestoreConsumerGroupByArgs['orderBy'] },
+      OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
+      ByFields extends MaybeTupleToUnion<T['by']>,
+      ByValid extends Has<ByFields, OrderFields>,
+      HavingFields extends GetHavingFields<T['having']>,
+      HavingValid extends Has<ByFields, HavingFields>,
+      ByEmpty extends T['by'] extends never[] ? True : False,
+      InputErrors extends ByEmpty extends True
+      ? `Error: "by" must not be empty.`
+      : HavingValid extends False
+      ? {
+          [P in HavingFields]: P extends ByFields
+            ? never
+            : P extends string
+            ? `Error: Field "${P}" used in "having" needs to be provided in "by".`
+            : [
+                Error,
+                'Field ',
+                P,
+                ` in "having" needs to be provided in "by"`,
+              ]
+        }[HavingFields]
+      : 'take' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "take", you also need to provide "orderBy"'
+      : 'skip' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "skip", you also need to provide "orderBy"'
+      : ByValid extends True
+      ? {}
+      : {
+          [P in OrderFields]: P extends ByFields
+            ? never
+            : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+        }[OrderFields]
+    >(args: SubsetIntersection<T, DatabaseRestoreConsumerGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetDatabaseRestoreConsumerGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
+  /**
+   * Fields of the DatabaseRestoreConsumer model
+   */
+  readonly fields: DatabaseRestoreConsumerFieldRefs;
+  }
+
+  /**
+   * The delegate class that acts as a "Promise-like" for DatabaseRestoreConsumer.
+   * Why is this prefixed with `Prisma__`?
+   * Because we want to prevent naming conflicts as mentioned in
+   * https://github.com/prisma/prisma-client-js/issues/707
+   */
+  export interface Prisma__DatabaseRestoreConsumerClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, GlobalOmitOptions = {}> extends Prisma.PrismaPromise<T> {
+    readonly [Symbol.toStringTag]: "PrismaPromise"
+    instance<T extends DatabaseInstanceDefaultArgs<ExtArgs> = {}>(args?: Subset<T, DatabaseInstanceDefaultArgs<ExtArgs>>): Prisma__DatabaseInstanceClient<$Result.GetResult<Prisma.$DatabaseInstancePayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | Null, Null, ExtArgs, GlobalOmitOptions>
+    /**
+     * Attaches callbacks for the resolution and/or rejection of the Promise.
+     * @param onfulfilled The callback to execute when the Promise is resolved.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of which ever callback is executed.
+     */
+    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): $Utils.JsPromise<TResult1 | TResult2>
+    /**
+     * Attaches a callback for only the rejection of the Promise.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of the callback.
+     */
+    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): $Utils.JsPromise<T | TResult>
+    /**
+     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The
+     * resolved value cannot be modified from the callback.
+     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).
+     * @returns A Promise for the completion of the callback.
+     */
+    finally(onfinally?: (() => void) | undefined | null): $Utils.JsPromise<T>
+  }
+
+
+
+
+  /**
+   * Fields of the DatabaseRestoreConsumer model
+   */
+  interface DatabaseRestoreConsumerFieldRefs {
+    readonly workspacePodBinding: FieldRef<"DatabaseRestoreConsumer", 'Json'>
+    readonly id: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly instanceId: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly bindingVersion: FieldRef<"DatabaseRestoreConsumer", 'Int'>
+    readonly targetRef: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly kind: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly uid: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly generation: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly state: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly leaseUntil: FieldRef<"DatabaseRestoreConsumer", 'DateTime'>
+    readonly drainRestoreId: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly drainAttemptToken: FieldRef<"DatabaseRestoreConsumer", 'String'>
+    readonly drainedAt: FieldRef<"DatabaseRestoreConsumer", 'DateTime'>
+    readonly createdAt: FieldRef<"DatabaseRestoreConsumer", 'DateTime'>
+  }
+    
+
+  // Custom InputTypes
+  /**
+   * DatabaseRestoreConsumer findUnique
+   */
+  export type DatabaseRestoreConsumerFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumer to fetch.
+     */
+    where: DatabaseRestoreConsumerWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumer findUniqueOrThrow
+   */
+  export type DatabaseRestoreConsumerFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumer to fetch.
+     */
+    where: DatabaseRestoreConsumerWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumer findFirst
+   */
+  export type DatabaseRestoreConsumerFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumer to fetch.
+     */
+    where?: DatabaseRestoreConsumerWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumers to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerOrderByWithRelationInput | DatabaseRestoreConsumerOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for DatabaseRestoreConsumers.
+     */
+    cursor?: DatabaseRestoreConsumerWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumers from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumers.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of DatabaseRestoreConsumers.
+     */
+    distinct?: DatabaseRestoreConsumerScalarFieldEnum | DatabaseRestoreConsumerScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseRestoreConsumer findFirstOrThrow
+   */
+  export type DatabaseRestoreConsumerFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumer to fetch.
+     */
+    where?: DatabaseRestoreConsumerWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumers to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerOrderByWithRelationInput | DatabaseRestoreConsumerOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for DatabaseRestoreConsumers.
+     */
+    cursor?: DatabaseRestoreConsumerWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumers from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumers.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of DatabaseRestoreConsumers.
+     */
+    distinct?: DatabaseRestoreConsumerScalarFieldEnum | DatabaseRestoreConsumerScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseRestoreConsumer findMany
+   */
+  export type DatabaseRestoreConsumerFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumers to fetch.
+     */
+    where?: DatabaseRestoreConsumerWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumers to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerOrderByWithRelationInput | DatabaseRestoreConsumerOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for listing DatabaseRestoreConsumers.
+     */
+    cursor?: DatabaseRestoreConsumerWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumers from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumers.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of DatabaseRestoreConsumers.
+     */
+    distinct?: DatabaseRestoreConsumerScalarFieldEnum | DatabaseRestoreConsumerScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseRestoreConsumer create
+   */
+  export type DatabaseRestoreConsumerCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * The data needed to create a DatabaseRestoreConsumer.
+     */
+    data: XOR<DatabaseRestoreConsumerCreateInput, DatabaseRestoreConsumerUncheckedCreateInput>
+  }
+
+  /**
+   * DatabaseRestoreConsumer createMany
+   */
+  export type DatabaseRestoreConsumerCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to create many DatabaseRestoreConsumers.
+     */
+    data: DatabaseRestoreConsumerCreateManyInput | DatabaseRestoreConsumerCreateManyInput[]
+    skipDuplicates?: boolean
+  }
+
+  /**
+   * DatabaseRestoreConsumer createManyAndReturn
+   */
+  export type DatabaseRestoreConsumerCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelectCreateManyAndReturn<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * The data used to create many DatabaseRestoreConsumers.
+     */
+    data: DatabaseRestoreConsumerCreateManyInput | DatabaseRestoreConsumerCreateManyInput[]
+    skipDuplicates?: boolean
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerIncludeCreateManyAndReturn<ExtArgs> | null
+  }
+
+  /**
+   * DatabaseRestoreConsumer update
+   */
+  export type DatabaseRestoreConsumerUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * The data needed to update a DatabaseRestoreConsumer.
+     */
+    data: XOR<DatabaseRestoreConsumerUpdateInput, DatabaseRestoreConsumerUncheckedUpdateInput>
+    /**
+     * Choose, which DatabaseRestoreConsumer to update.
+     */
+    where: DatabaseRestoreConsumerWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumer updateMany
+   */
+  export type DatabaseRestoreConsumerUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to update DatabaseRestoreConsumers.
+     */
+    data: XOR<DatabaseRestoreConsumerUpdateManyMutationInput, DatabaseRestoreConsumerUncheckedUpdateManyInput>
+    /**
+     * Filter which DatabaseRestoreConsumers to update
+     */
+    where?: DatabaseRestoreConsumerWhereInput
+    /**
+     * Limit how many DatabaseRestoreConsumers to update.
+     */
+    limit?: number
+  }
+
+  /**
+   * DatabaseRestoreConsumer updateManyAndReturn
+   */
+  export type DatabaseRestoreConsumerUpdateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelectUpdateManyAndReturn<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * The data used to update DatabaseRestoreConsumers.
+     */
+    data: XOR<DatabaseRestoreConsumerUpdateManyMutationInput, DatabaseRestoreConsumerUncheckedUpdateManyInput>
+    /**
+     * Filter which DatabaseRestoreConsumers to update
+     */
+    where?: DatabaseRestoreConsumerWhereInput
+    /**
+     * Limit how many DatabaseRestoreConsumers to update.
+     */
+    limit?: number
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerIncludeUpdateManyAndReturn<ExtArgs> | null
+  }
+
+  /**
+   * DatabaseRestoreConsumer upsert
+   */
+  export type DatabaseRestoreConsumerUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * The filter to search for the DatabaseRestoreConsumer to update in case it exists.
+     */
+    where: DatabaseRestoreConsumerWhereUniqueInput
+    /**
+     * In case the DatabaseRestoreConsumer found by the `where` argument doesn't exist, create a new DatabaseRestoreConsumer with this data.
+     */
+    create: XOR<DatabaseRestoreConsumerCreateInput, DatabaseRestoreConsumerUncheckedCreateInput>
+    /**
+     * In case the DatabaseRestoreConsumer was found with the provided `where` argument, update it with this data.
+     */
+    update: XOR<DatabaseRestoreConsumerUpdateInput, DatabaseRestoreConsumerUncheckedUpdateInput>
+  }
+
+  /**
+   * DatabaseRestoreConsumer delete
+   */
+  export type DatabaseRestoreConsumerDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+    /**
+     * Filter which DatabaseRestoreConsumer to delete.
+     */
+    where: DatabaseRestoreConsumerWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumer deleteMany
+   */
+  export type DatabaseRestoreConsumerDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which DatabaseRestoreConsumers to delete
+     */
+    where?: DatabaseRestoreConsumerWhereInput
+    /**
+     * Limit how many DatabaseRestoreConsumers to delete.
+     */
+    limit?: number
+  }
+
+  /**
+   * DatabaseRestoreConsumer without action
+   */
+  export type DatabaseRestoreConsumerDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumer
+     */
+    select?: DatabaseRestoreConsumerSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumer
+     */
+    omit?: DatabaseRestoreConsumerOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerInclude<ExtArgs> | null
+  }
+
+
+  /**
+   * Model DatabaseRestoreConsumerFreeze
+   */
+
+  export type AggregateDatabaseRestoreConsumerFreeze = {
+    _count: DatabaseRestoreConsumerFreezeCountAggregateOutputType | null
+    _avg: DatabaseRestoreConsumerFreezeAvgAggregateOutputType | null
+    _sum: DatabaseRestoreConsumerFreezeSumAggregateOutputType | null
+    _min: DatabaseRestoreConsumerFreezeMinAggregateOutputType | null
+    _max: DatabaseRestoreConsumerFreezeMaxAggregateOutputType | null
+  }
+
+  export type DatabaseRestoreConsumerFreezeAvgAggregateOutputType = {
+    bindingVersion: number | null
+  }
+
+  export type DatabaseRestoreConsumerFreezeSumAggregateOutputType = {
+    bindingVersion: number | null
+  }
+
+  export type DatabaseRestoreConsumerFreezeMinAggregateOutputType = {
+    operationId: string | null
+    attemptToken: string | null
+    instanceId: string | null
+    bindingVersion: number | null
+    targetRef: string | null
+  }
+
+  export type DatabaseRestoreConsumerFreezeMaxAggregateOutputType = {
+    operationId: string | null
+    attemptToken: string | null
+    instanceId: string | null
+    bindingVersion: number | null
+    targetRef: string | null
+  }
+
+  export type DatabaseRestoreConsumerFreezeCountAggregateOutputType = {
+    operationId: number
+    attemptToken: number
+    instanceId: number
+    bindingVersion: number
+    targetRef: number
+    expectedIds: number
+    _all: number
+  }
+
+
+  export type DatabaseRestoreConsumerFreezeAvgAggregateInputType = {
+    bindingVersion?: true
+  }
+
+  export type DatabaseRestoreConsumerFreezeSumAggregateInputType = {
+    bindingVersion?: true
+  }
+
+  export type DatabaseRestoreConsumerFreezeMinAggregateInputType = {
+    operationId?: true
+    attemptToken?: true
+    instanceId?: true
+    bindingVersion?: true
+    targetRef?: true
+  }
+
+  export type DatabaseRestoreConsumerFreezeMaxAggregateInputType = {
+    operationId?: true
+    attemptToken?: true
+    instanceId?: true
+    bindingVersion?: true
+    targetRef?: true
+  }
+
+  export type DatabaseRestoreConsumerFreezeCountAggregateInputType = {
+    operationId?: true
+    attemptToken?: true
+    instanceId?: true
+    bindingVersion?: true
+    targetRef?: true
+    expectedIds?: true
+    _all?: true
+  }
+
+  export type DatabaseRestoreConsumerFreezeAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which DatabaseRestoreConsumerFreeze to aggregate.
+     */
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumerFreezes to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerFreezeOrderByWithRelationInput | DatabaseRestoreConsumerFreezeOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the start position
+     */
+    cursor?: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumerFreezes from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumerFreezes.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Count returned DatabaseRestoreConsumerFreezes
+    **/
+    _count?: true | DatabaseRestoreConsumerFreezeCountAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to average
+    **/
+    _avg?: DatabaseRestoreConsumerFreezeAvgAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to sum
+    **/
+    _sum?: DatabaseRestoreConsumerFreezeSumAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the minimum value
+    **/
+    _min?: DatabaseRestoreConsumerFreezeMinAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the maximum value
+    **/
+    _max?: DatabaseRestoreConsumerFreezeMaxAggregateInputType
+  }
+
+  export type GetDatabaseRestoreConsumerFreezeAggregateType<T extends DatabaseRestoreConsumerFreezeAggregateArgs> = {
+        [P in keyof T & keyof AggregateDatabaseRestoreConsumerFreeze]: P extends '_count' | 'count'
+      ? T[P] extends true
+        ? number
+        : GetScalarType<T[P], AggregateDatabaseRestoreConsumerFreeze[P]>
+      : GetScalarType<T[P], AggregateDatabaseRestoreConsumerFreeze[P]>
+  }
+
+
+
+
+  export type DatabaseRestoreConsumerFreezeGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    orderBy?: DatabaseRestoreConsumerFreezeOrderByWithAggregationInput | DatabaseRestoreConsumerFreezeOrderByWithAggregationInput[]
+    by: DatabaseRestoreConsumerFreezeScalarFieldEnum[] | DatabaseRestoreConsumerFreezeScalarFieldEnum
+    having?: DatabaseRestoreConsumerFreezeScalarWhereWithAggregatesInput
+    take?: number
+    skip?: number
+    _count?: DatabaseRestoreConsumerFreezeCountAggregateInputType | true
+    _avg?: DatabaseRestoreConsumerFreezeAvgAggregateInputType
+    _sum?: DatabaseRestoreConsumerFreezeSumAggregateInputType
+    _min?: DatabaseRestoreConsumerFreezeMinAggregateInputType
+    _max?: DatabaseRestoreConsumerFreezeMaxAggregateInputType
+  }
+
+  export type DatabaseRestoreConsumerFreezeGroupByOutputType = {
+    operationId: string
+    attemptToken: string
+    instanceId: string
+    bindingVersion: number
+    targetRef: string | null
+    expectedIds: string[]
+    _count: DatabaseRestoreConsumerFreezeCountAggregateOutputType | null
+    _avg: DatabaseRestoreConsumerFreezeAvgAggregateOutputType | null
+    _sum: DatabaseRestoreConsumerFreezeSumAggregateOutputType | null
+    _min: DatabaseRestoreConsumerFreezeMinAggregateOutputType | null
+    _max: DatabaseRestoreConsumerFreezeMaxAggregateOutputType | null
+  }
+
+  type GetDatabaseRestoreConsumerFreezeGroupByPayload<T extends DatabaseRestoreConsumerFreezeGroupByArgs> = Prisma.PrismaPromise<
+    Array<
+      PickEnumerable<DatabaseRestoreConsumerFreezeGroupByOutputType, T['by']> &
+        {
+          [P in ((keyof T) & (keyof DatabaseRestoreConsumerFreezeGroupByOutputType))]: P extends '_count'
+            ? T[P] extends boolean
+              ? number
+              : GetScalarType<T[P], DatabaseRestoreConsumerFreezeGroupByOutputType[P]>
+            : GetScalarType<T[P], DatabaseRestoreConsumerFreezeGroupByOutputType[P]>
+        }
+      >
+    >
+
+
+  export type DatabaseRestoreConsumerFreezeSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    operationId?: boolean
+    attemptToken?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    expectedIds?: boolean
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["databaseRestoreConsumerFreeze"]>
+
+  export type DatabaseRestoreConsumerFreezeSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    operationId?: boolean
+    attemptToken?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    expectedIds?: boolean
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["databaseRestoreConsumerFreeze"]>
+
+  export type DatabaseRestoreConsumerFreezeSelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    operationId?: boolean
+    attemptToken?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    expectedIds?: boolean
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }, ExtArgs["result"]["databaseRestoreConsumerFreeze"]>
+
+  export type DatabaseRestoreConsumerFreezeSelectScalar = {
+    operationId?: boolean
+    attemptToken?: boolean
+    instanceId?: boolean
+    bindingVersion?: boolean
+    targetRef?: boolean
+    expectedIds?: boolean
+  }
+
+  export type DatabaseRestoreConsumerFreezeOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"operationId" | "attemptToken" | "instanceId" | "bindingVersion" | "targetRef" | "expectedIds", ExtArgs["result"]["databaseRestoreConsumerFreeze"]>
+  export type DatabaseRestoreConsumerFreezeInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }
+  export type DatabaseRestoreConsumerFreezeIncludeCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }
+  export type DatabaseRestoreConsumerFreezeIncludeUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
+  }
+
+  export type $DatabaseRestoreConsumerFreezePayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    name: "DatabaseRestoreConsumerFreeze"
+    objects: {
+      instance: Prisma.$DatabaseInstancePayload<ExtArgs>
+    }
+    scalars: $Extensions.GetPayloadResult<{
+      operationId: string
+      attemptToken: string
+      instanceId: string
+      bindingVersion: number
+      targetRef: string | null
+      expectedIds: string[]
+    }, ExtArgs["result"]["databaseRestoreConsumerFreeze"]>
+    composites: {}
+  }
+
+  type DatabaseRestoreConsumerFreezeGetPayload<S extends boolean | null | undefined | DatabaseRestoreConsumerFreezeDefaultArgs> = $Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload, S>
+
+  type DatabaseRestoreConsumerFreezeCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> =
+    Omit<DatabaseRestoreConsumerFreezeFindManyArgs, 'select' | 'include' | 'distinct' | 'omit'> & {
+      select?: DatabaseRestoreConsumerFreezeCountAggregateInputType | true
+    }
+
+  export interface DatabaseRestoreConsumerFreezeDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, GlobalOmitOptions = {}> {
+    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['DatabaseRestoreConsumerFreeze'], meta: { name: 'DatabaseRestoreConsumerFreeze' } }
+    /**
+     * Find zero or one DatabaseRestoreConsumerFreeze that matches the filter.
+     * @param {DatabaseRestoreConsumerFreezeFindUniqueArgs} args - Arguments to find a DatabaseRestoreConsumerFreeze
+     * @example
+     * // Get one DatabaseRestoreConsumerFreeze
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.findUnique({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUnique<T extends DatabaseRestoreConsumerFreezeFindUniqueArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeFindUniqueArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "findUnique", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find one DatabaseRestoreConsumerFreeze that matches the filter or throw an error with `error.code='P2025'`
+     * if no matches were found.
+     * @param {DatabaseRestoreConsumerFreezeFindUniqueOrThrowArgs} args - Arguments to find a DatabaseRestoreConsumerFreeze
+     * @example
+     * // Get one DatabaseRestoreConsumerFreeze
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.findUniqueOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUniqueOrThrow<T extends DatabaseRestoreConsumerFreezeFindUniqueOrThrowArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeFindUniqueOrThrowArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find the first DatabaseRestoreConsumerFreeze that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFreezeFindFirstArgs} args - Arguments to find a DatabaseRestoreConsumerFreeze
+     * @example
+     * // Get one DatabaseRestoreConsumerFreeze
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.findFirst({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirst<T extends DatabaseRestoreConsumerFreezeFindFirstArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFreezeFindFirstArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "findFirst", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find the first DatabaseRestoreConsumerFreeze that matches the filter or
+     * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFreezeFindFirstOrThrowArgs} args - Arguments to find a DatabaseRestoreConsumerFreeze
+     * @example
+     * // Get one DatabaseRestoreConsumerFreeze
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.findFirstOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirstOrThrow<T extends DatabaseRestoreConsumerFreezeFindFirstOrThrowArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFreezeFindFirstOrThrowArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "findFirstOrThrow", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Find zero or more DatabaseRestoreConsumerFreezes that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFreezeFindManyArgs} args - Arguments to filter and select certain fields only.
+     * @example
+     * // Get all DatabaseRestoreConsumerFreezes
+     * const databaseRestoreConsumerFreezes = await prisma.databaseRestoreConsumerFreeze.findMany()
+     * 
+     * // Get first 10 DatabaseRestoreConsumerFreezes
+     * const databaseRestoreConsumerFreezes = await prisma.databaseRestoreConsumerFreeze.findMany({ take: 10 })
+     * 
+     * // Only select the `operationId`
+     * const databaseRestoreConsumerFreezeWithOperationIdOnly = await prisma.databaseRestoreConsumerFreeze.findMany({ select: { operationId: true } })
+     * 
+     */
+    findMany<T extends DatabaseRestoreConsumerFreezeFindManyArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFreezeFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "findMany", GlobalOmitOptions>>
+
+    /**
+     * Create a DatabaseRestoreConsumerFreeze.
+     * @param {DatabaseRestoreConsumerFreezeCreateArgs} args - Arguments to create a DatabaseRestoreConsumerFreeze.
+     * @example
+     * // Create one DatabaseRestoreConsumerFreeze
+     * const DatabaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.create({
+     *   data: {
+     *     // ... data to create a DatabaseRestoreConsumerFreeze
+     *   }
+     * })
+     * 
+     */
+    create<T extends DatabaseRestoreConsumerFreezeCreateArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeCreateArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "create", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Create many DatabaseRestoreConsumerFreezes.
+     * @param {DatabaseRestoreConsumerFreezeCreateManyArgs} args - Arguments to create many DatabaseRestoreConsumerFreezes.
+     * @example
+     * // Create many DatabaseRestoreConsumerFreezes
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.createMany({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     *     
+     */
+    createMany<T extends DatabaseRestoreConsumerFreezeCreateManyArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFreezeCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create many DatabaseRestoreConsumerFreezes and returns the data saved in the database.
+     * @param {DatabaseRestoreConsumerFreezeCreateManyAndReturnArgs} args - Arguments to create many DatabaseRestoreConsumerFreezes.
+     * @example
+     * // Create many DatabaseRestoreConsumerFreezes
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.createManyAndReturn({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Create many DatabaseRestoreConsumerFreezes and only return the `operationId`
+     * const databaseRestoreConsumerFreezeWithOperationIdOnly = await prisma.databaseRestoreConsumerFreeze.createManyAndReturn({
+     *   select: { operationId: true },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    createManyAndReturn<T extends DatabaseRestoreConsumerFreezeCreateManyAndReturnArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFreezeCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "createManyAndReturn", GlobalOmitOptions>>
+
+    /**
+     * Delete a DatabaseRestoreConsumerFreeze.
+     * @param {DatabaseRestoreConsumerFreezeDeleteArgs} args - Arguments to delete one DatabaseRestoreConsumerFreeze.
+     * @example
+     * // Delete one DatabaseRestoreConsumerFreeze
+     * const DatabaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.delete({
+     *   where: {
+     *     // ... filter to delete one DatabaseRestoreConsumerFreeze
+     *   }
+     * })
+     * 
+     */
+    delete<T extends DatabaseRestoreConsumerFreezeDeleteArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeDeleteArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "delete", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Update one DatabaseRestoreConsumerFreeze.
+     * @param {DatabaseRestoreConsumerFreezeUpdateArgs} args - Arguments to update one DatabaseRestoreConsumerFreeze.
+     * @example
+     * // Update one DatabaseRestoreConsumerFreeze
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.update({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    update<T extends DatabaseRestoreConsumerFreezeUpdateArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeUpdateArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "update", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+    /**
+     * Delete zero or more DatabaseRestoreConsumerFreezes.
+     * @param {DatabaseRestoreConsumerFreezeDeleteManyArgs} args - Arguments to filter DatabaseRestoreConsumerFreezes to delete.
+     * @example
+     * // Delete a few DatabaseRestoreConsumerFreezes
+     * const { count } = await prisma.databaseRestoreConsumerFreeze.deleteMany({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     * 
+     */
+    deleteMany<T extends DatabaseRestoreConsumerFreezeDeleteManyArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFreezeDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more DatabaseRestoreConsumerFreezes.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFreezeUpdateManyArgs} args - Arguments to update one or more rows.
+     * @example
+     * // Update many DatabaseRestoreConsumerFreezes
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.updateMany({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    updateMany<T extends DatabaseRestoreConsumerFreezeUpdateManyArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more DatabaseRestoreConsumerFreezes and returns the data updated in the database.
+     * @param {DatabaseRestoreConsumerFreezeUpdateManyAndReturnArgs} args - Arguments to update many DatabaseRestoreConsumerFreezes.
+     * @example
+     * // Update many DatabaseRestoreConsumerFreezes
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.updateManyAndReturn({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Update zero or more DatabaseRestoreConsumerFreezes and only return the `operationId`
+     * const databaseRestoreConsumerFreezeWithOperationIdOnly = await prisma.databaseRestoreConsumerFreeze.updateManyAndReturn({
+     *   select: { operationId: true },
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    updateManyAndReturn<T extends DatabaseRestoreConsumerFreezeUpdateManyAndReturnArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeUpdateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "updateManyAndReturn", GlobalOmitOptions>>
+
+    /**
+     * Create or update one DatabaseRestoreConsumerFreeze.
+     * @param {DatabaseRestoreConsumerFreezeUpsertArgs} args - Arguments to update or create a DatabaseRestoreConsumerFreeze.
+     * @example
+     * // Update or create a DatabaseRestoreConsumerFreeze
+     * const databaseRestoreConsumerFreeze = await prisma.databaseRestoreConsumerFreeze.upsert({
+     *   create: {
+     *     // ... data to create a DatabaseRestoreConsumerFreeze
+     *   },
+     *   update: {
+     *     // ... in case it already exists, update
+     *   },
+     *   where: {
+     *     // ... the filter for the DatabaseRestoreConsumerFreeze we want to update
+     *   }
+     * })
+     */
+    upsert<T extends DatabaseRestoreConsumerFreezeUpsertArgs>(args: SelectSubset<T, DatabaseRestoreConsumerFreezeUpsertArgs<ExtArgs>>): Prisma__DatabaseRestoreConsumerFreezeClient<$Result.GetResult<Prisma.$DatabaseRestoreConsumerFreezePayload<ExtArgs>, T, "upsert", GlobalOmitOptions>, never, ExtArgs, GlobalOmitOptions>
+
+
+    /**
+     * Count the number of DatabaseRestoreConsumerFreezes.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFreezeCountArgs} args - Arguments to filter DatabaseRestoreConsumerFreezes to count.
+     * @example
+     * // Count the number of DatabaseRestoreConsumerFreezes
+     * const count = await prisma.databaseRestoreConsumerFreeze.count({
+     *   where: {
+     *     // ... the filter for the DatabaseRestoreConsumerFreezes we want to count
+     *   }
+     * })
+    **/
+    count<T extends DatabaseRestoreConsumerFreezeCountArgs>(
+      args?: Subset<T, DatabaseRestoreConsumerFreezeCountArgs>,
+    ): Prisma.PrismaPromise<
+      T extends $Utils.Record<'select', any>
+        ? T['select'] extends true
+          ? number
+          : GetScalarType<T['select'], DatabaseRestoreConsumerFreezeCountAggregateOutputType>
+        : number
+    >
+
+    /**
+     * Allows you to perform aggregations operations on a DatabaseRestoreConsumerFreeze.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFreezeAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
+     * @example
+     * // Ordered by age ascending
+     * // Where email contains prisma.io
+     * // Limited to the 10 users
+     * const aggregations = await prisma.user.aggregate({
+     *   _avg: {
+     *     age: true,
+     *   },
+     *   where: {
+     *     email: {
+     *       contains: "prisma.io",
+     *     },
+     *   },
+     *   orderBy: {
+     *     age: "asc",
+     *   },
+     *   take: 10,
+     * })
+    **/
+    aggregate<T extends DatabaseRestoreConsumerFreezeAggregateArgs>(args: Subset<T, DatabaseRestoreConsumerFreezeAggregateArgs>): Prisma.PrismaPromise<GetDatabaseRestoreConsumerFreezeAggregateType<T>>
+
+    /**
+     * Group by DatabaseRestoreConsumerFreeze.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {DatabaseRestoreConsumerFreezeGroupByArgs} args - Group by arguments.
+     * @example
+     * // Group by city, order by createdAt, get count
+     * const result = await prisma.user.groupBy({
+     *   by: ['city', 'createdAt'],
+     *   orderBy: {
+     *     createdAt: true
+     *   },
+     *   _count: {
+     *     _all: true
+     *   },
+     * })
+     * 
+    **/
+    groupBy<
+      T extends DatabaseRestoreConsumerFreezeGroupByArgs,
+      HasSelectOrTake extends Or<
+        Extends<'skip', Keys<T>>,
+        Extends<'take', Keys<T>>
+      >,
+      OrderByArg extends True extends HasSelectOrTake
+        ? { orderBy: DatabaseRestoreConsumerFreezeGroupByArgs['orderBy'] }
+        : { orderBy?: DatabaseRestoreConsumerFreezeGroupByArgs['orderBy'] },
+      OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
+      ByFields extends MaybeTupleToUnion<T['by']>,
+      ByValid extends Has<ByFields, OrderFields>,
+      HavingFields extends GetHavingFields<T['having']>,
+      HavingValid extends Has<ByFields, HavingFields>,
+      ByEmpty extends T['by'] extends never[] ? True : False,
+      InputErrors extends ByEmpty extends True
+      ? `Error: "by" must not be empty.`
+      : HavingValid extends False
+      ? {
+          [P in HavingFields]: P extends ByFields
+            ? never
+            : P extends string
+            ? `Error: Field "${P}" used in "having" needs to be provided in "by".`
+            : [
+                Error,
+                'Field ',
+                P,
+                ` in "having" needs to be provided in "by"`,
+              ]
+        }[HavingFields]
+      : 'take' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "take", you also need to provide "orderBy"'
+      : 'skip' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "skip", you also need to provide "orderBy"'
+      : ByValid extends True
+      ? {}
+      : {
+          [P in OrderFields]: P extends ByFields
+            ? never
+            : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+        }[OrderFields]
+    >(args: SubsetIntersection<T, DatabaseRestoreConsumerFreezeGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetDatabaseRestoreConsumerFreezeGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
+  /**
+   * Fields of the DatabaseRestoreConsumerFreeze model
+   */
+  readonly fields: DatabaseRestoreConsumerFreezeFieldRefs;
+  }
+
+  /**
+   * The delegate class that acts as a "Promise-like" for DatabaseRestoreConsumerFreeze.
+   * Why is this prefixed with `Prisma__`?
+   * Because we want to prevent naming conflicts as mentioned in
+   * https://github.com/prisma/prisma-client-js/issues/707
+   */
+  export interface Prisma__DatabaseRestoreConsumerFreezeClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, GlobalOmitOptions = {}> extends Prisma.PrismaPromise<T> {
+    readonly [Symbol.toStringTag]: "PrismaPromise"
+    instance<T extends DatabaseInstanceDefaultArgs<ExtArgs> = {}>(args?: Subset<T, DatabaseInstanceDefaultArgs<ExtArgs>>): Prisma__DatabaseInstanceClient<$Result.GetResult<Prisma.$DatabaseInstancePayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | Null, Null, ExtArgs, GlobalOmitOptions>
+    /**
+     * Attaches callbacks for the resolution and/or rejection of the Promise.
+     * @param onfulfilled The callback to execute when the Promise is resolved.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of which ever callback is executed.
+     */
+    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): $Utils.JsPromise<TResult1 | TResult2>
+    /**
+     * Attaches a callback for only the rejection of the Promise.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of the callback.
+     */
+    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): $Utils.JsPromise<T | TResult>
+    /**
+     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The
+     * resolved value cannot be modified from the callback.
+     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).
+     * @returns A Promise for the completion of the callback.
+     */
+    finally(onfinally?: (() => void) | undefined | null): $Utils.JsPromise<T>
+  }
+
+
+
+
+  /**
+   * Fields of the DatabaseRestoreConsumerFreeze model
+   */
+  interface DatabaseRestoreConsumerFreezeFieldRefs {
+    readonly operationId: FieldRef<"DatabaseRestoreConsumerFreeze", 'String'>
+    readonly attemptToken: FieldRef<"DatabaseRestoreConsumerFreeze", 'String'>
+    readonly instanceId: FieldRef<"DatabaseRestoreConsumerFreeze", 'String'>
+    readonly bindingVersion: FieldRef<"DatabaseRestoreConsumerFreeze", 'Int'>
+    readonly targetRef: FieldRef<"DatabaseRestoreConsumerFreeze", 'String'>
+    readonly expectedIds: FieldRef<"DatabaseRestoreConsumerFreeze", 'String[]'>
+  }
+    
+
+  // Custom InputTypes
+  /**
+   * DatabaseRestoreConsumerFreeze findUnique
+   */
+  export type DatabaseRestoreConsumerFreezeFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumerFreeze to fetch.
+     */
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze findUniqueOrThrow
+   */
+  export type DatabaseRestoreConsumerFreezeFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumerFreeze to fetch.
+     */
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze findFirst
+   */
+  export type DatabaseRestoreConsumerFreezeFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumerFreeze to fetch.
+     */
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumerFreezes to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerFreezeOrderByWithRelationInput | DatabaseRestoreConsumerFreezeOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for DatabaseRestoreConsumerFreezes.
+     */
+    cursor?: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumerFreezes from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumerFreezes.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of DatabaseRestoreConsumerFreezes.
+     */
+    distinct?: DatabaseRestoreConsumerFreezeScalarFieldEnum | DatabaseRestoreConsumerFreezeScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze findFirstOrThrow
+   */
+  export type DatabaseRestoreConsumerFreezeFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumerFreeze to fetch.
+     */
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumerFreezes to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerFreezeOrderByWithRelationInput | DatabaseRestoreConsumerFreezeOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for DatabaseRestoreConsumerFreezes.
+     */
+    cursor?: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumerFreezes from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumerFreezes.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of DatabaseRestoreConsumerFreezes.
+     */
+    distinct?: DatabaseRestoreConsumerFreezeScalarFieldEnum | DatabaseRestoreConsumerFreezeScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze findMany
+   */
+  export type DatabaseRestoreConsumerFreezeFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * Filter, which DatabaseRestoreConsumerFreezes to fetch.
+     */
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of DatabaseRestoreConsumerFreezes to fetch.
+     */
+    orderBy?: DatabaseRestoreConsumerFreezeOrderByWithRelationInput | DatabaseRestoreConsumerFreezeOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for listing DatabaseRestoreConsumerFreezes.
+     */
+    cursor?: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` DatabaseRestoreConsumerFreezes from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` DatabaseRestoreConsumerFreezes.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of DatabaseRestoreConsumerFreezes.
+     */
+    distinct?: DatabaseRestoreConsumerFreezeScalarFieldEnum | DatabaseRestoreConsumerFreezeScalarFieldEnum[]
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze create
+   */
+  export type DatabaseRestoreConsumerFreezeCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * The data needed to create a DatabaseRestoreConsumerFreeze.
+     */
+    data: XOR<DatabaseRestoreConsumerFreezeCreateInput, DatabaseRestoreConsumerFreezeUncheckedCreateInput>
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze createMany
+   */
+  export type DatabaseRestoreConsumerFreezeCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to create many DatabaseRestoreConsumerFreezes.
+     */
+    data: DatabaseRestoreConsumerFreezeCreateManyInput | DatabaseRestoreConsumerFreezeCreateManyInput[]
+    skipDuplicates?: boolean
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze createManyAndReturn
+   */
+  export type DatabaseRestoreConsumerFreezeCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelectCreateManyAndReturn<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * The data used to create many DatabaseRestoreConsumerFreezes.
+     */
+    data: DatabaseRestoreConsumerFreezeCreateManyInput | DatabaseRestoreConsumerFreezeCreateManyInput[]
+    skipDuplicates?: boolean
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeIncludeCreateManyAndReturn<ExtArgs> | null
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze update
+   */
+  export type DatabaseRestoreConsumerFreezeUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * The data needed to update a DatabaseRestoreConsumerFreeze.
+     */
+    data: XOR<DatabaseRestoreConsumerFreezeUpdateInput, DatabaseRestoreConsumerFreezeUncheckedUpdateInput>
+    /**
+     * Choose, which DatabaseRestoreConsumerFreeze to update.
+     */
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze updateMany
+   */
+  export type DatabaseRestoreConsumerFreezeUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to update DatabaseRestoreConsumerFreezes.
+     */
+    data: XOR<DatabaseRestoreConsumerFreezeUpdateManyMutationInput, DatabaseRestoreConsumerFreezeUncheckedUpdateManyInput>
+    /**
+     * Filter which DatabaseRestoreConsumerFreezes to update
+     */
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    /**
+     * Limit how many DatabaseRestoreConsumerFreezes to update.
+     */
+    limit?: number
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze updateManyAndReturn
+   */
+  export type DatabaseRestoreConsumerFreezeUpdateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelectUpdateManyAndReturn<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * The data used to update DatabaseRestoreConsumerFreezes.
+     */
+    data: XOR<DatabaseRestoreConsumerFreezeUpdateManyMutationInput, DatabaseRestoreConsumerFreezeUncheckedUpdateManyInput>
+    /**
+     * Filter which DatabaseRestoreConsumerFreezes to update
+     */
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    /**
+     * Limit how many DatabaseRestoreConsumerFreezes to update.
+     */
+    limit?: number
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeIncludeUpdateManyAndReturn<ExtArgs> | null
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze upsert
+   */
+  export type DatabaseRestoreConsumerFreezeUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * The filter to search for the DatabaseRestoreConsumerFreeze to update in case it exists.
+     */
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    /**
+     * In case the DatabaseRestoreConsumerFreeze found by the `where` argument doesn't exist, create a new DatabaseRestoreConsumerFreeze with this data.
+     */
+    create: XOR<DatabaseRestoreConsumerFreezeCreateInput, DatabaseRestoreConsumerFreezeUncheckedCreateInput>
+    /**
+     * In case the DatabaseRestoreConsumerFreeze was found with the provided `where` argument, update it with this data.
+     */
+    update: XOR<DatabaseRestoreConsumerFreezeUpdateInput, DatabaseRestoreConsumerFreezeUncheckedUpdateInput>
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze delete
+   */
+  export type DatabaseRestoreConsumerFreezeDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
+    /**
+     * Filter which DatabaseRestoreConsumerFreeze to delete.
+     */
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze deleteMany
+   */
+  export type DatabaseRestoreConsumerFreezeDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which DatabaseRestoreConsumerFreezes to delete
+     */
+    where?: DatabaseRestoreConsumerFreezeWhereInput
+    /**
+     * Limit how many DatabaseRestoreConsumerFreezes to delete.
+     */
+    limit?: number
+  }
+
+  /**
+   * DatabaseRestoreConsumerFreeze without action
+   */
+  export type DatabaseRestoreConsumerFreezeDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the DatabaseRestoreConsumerFreeze
+     */
+    select?: DatabaseRestoreConsumerFreezeSelect<ExtArgs> | null
+    /**
+     * Omit specific fields from the DatabaseRestoreConsumerFreeze
+     */
+    omit?: DatabaseRestoreConsumerFreezeOmit<ExtArgs> | null
+    /**
+     * Choose, which related nodes to fetch as well
+     */
+    include?: DatabaseRestoreConsumerFreezeInclude<ExtArgs> | null
   }
 
 
@@ -166843,6 +169415,38 @@ export namespace Prisma {
   export type DatabaseBackupProvenanceScalarFieldEnum = (typeof DatabaseBackupProvenanceScalarFieldEnum)[keyof typeof DatabaseBackupProvenanceScalarFieldEnum]
 
 
+  export const DatabaseRestoreConsumerScalarFieldEnum: {
+    workspacePodBinding: 'workspacePodBinding',
+    id: 'id',
+    instanceId: 'instanceId',
+    bindingVersion: 'bindingVersion',
+    targetRef: 'targetRef',
+    kind: 'kind',
+    uid: 'uid',
+    generation: 'generation',
+    state: 'state',
+    leaseUntil: 'leaseUntil',
+    drainRestoreId: 'drainRestoreId',
+    drainAttemptToken: 'drainAttemptToken',
+    drainedAt: 'drainedAt',
+    createdAt: 'createdAt'
+  };
+
+  export type DatabaseRestoreConsumerScalarFieldEnum = (typeof DatabaseRestoreConsumerScalarFieldEnum)[keyof typeof DatabaseRestoreConsumerScalarFieldEnum]
+
+
+  export const DatabaseRestoreConsumerFreezeScalarFieldEnum: {
+    operationId: 'operationId',
+    attemptToken: 'attemptToken',
+    instanceId: 'instanceId',
+    bindingVersion: 'bindingVersion',
+    targetRef: 'targetRef',
+    expectedIds: 'expectedIds'
+  };
+
+  export type DatabaseRestoreConsumerFreezeScalarFieldEnum = (typeof DatabaseRestoreConsumerFreezeScalarFieldEnum)[keyof typeof DatabaseRestoreConsumerFreezeScalarFieldEnum]
+
+
   export const DatabaseSnapshotScalarFieldEnum: {
     id: 'id',
     databaseInstanceId: 'databaseInstanceId',
@@ -176084,6 +178688,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreListRelationFilter
     backupProvenance?: DatabaseBackupProvenanceListRelationFilter
     admittedWork?: DatabaseRestoreAdmittedWorkListRelationFilter
+    restoreConsumers?: DatabaseRestoreConsumerListRelationFilter
+    consumerFreezes?: DatabaseRestoreConsumerFreezeListRelationFilter
   }
 
   export type DatabaseInstanceOrderByWithRelationInput = {
@@ -176106,6 +178712,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreOrderByRelationAggregateInput
     backupProvenance?: DatabaseBackupProvenanceOrderByRelationAggregateInput
     admittedWork?: DatabaseRestoreAdmittedWorkOrderByRelationAggregateInput
+    restoreConsumers?: DatabaseRestoreConsumerOrderByRelationAggregateInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeOrderByRelationAggregateInput
   }
 
   export type DatabaseInstanceWhereUniqueInput = Prisma.AtLeast<{
@@ -176132,6 +178740,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreListRelationFilter
     backupProvenance?: DatabaseBackupProvenanceListRelationFilter
     admittedWork?: DatabaseRestoreAdmittedWorkListRelationFilter
+    restoreConsumers?: DatabaseRestoreConsumerListRelationFilter
+    consumerFreezes?: DatabaseRestoreConsumerFreezeListRelationFilter
   }, "id" | "projectId_environment">
 
   export type DatabaseInstanceOrderByWithAggregationInput = {
@@ -176354,6 +178964,172 @@ export namespace Prisma {
     backupName?: StringWithAggregatesFilter<"DatabaseBackupProvenance"> | string
     backupUid?: StringNullableWithAggregatesFilter<"DatabaseBackupProvenance"> | string | null
     createdAt?: DateTimeWithAggregatesFilter<"DatabaseBackupProvenance"> | Date | string
+  }
+
+  export type DatabaseRestoreConsumerWhereInput = {
+    AND?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
+    OR?: DatabaseRestoreConsumerWhereInput[]
+    NOT?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
+    workspacePodBinding?: JsonNullableFilter<"DatabaseRestoreConsumer">
+    id?: StringFilter<"DatabaseRestoreConsumer"> | string
+    instanceId?: StringFilter<"DatabaseRestoreConsumer"> | string
+    bindingVersion?: IntFilter<"DatabaseRestoreConsumer"> | number
+    targetRef?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    kind?: StringFilter<"DatabaseRestoreConsumer"> | string
+    uid?: StringFilter<"DatabaseRestoreConsumer"> | string
+    generation?: StringFilter<"DatabaseRestoreConsumer"> | string
+    state?: StringFilter<"DatabaseRestoreConsumer"> | string
+    leaseUntil?: DateTimeFilter<"DatabaseRestoreConsumer"> | Date | string
+    drainRestoreId?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    drainAttemptToken?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    drainedAt?: DateTimeNullableFilter<"DatabaseRestoreConsumer"> | Date | string | null
+    createdAt?: DateTimeFilter<"DatabaseRestoreConsumer"> | Date | string
+    instance?: XOR<DatabaseInstanceScalarRelationFilter, DatabaseInstanceWhereInput>
+  }
+
+  export type DatabaseRestoreConsumerOrderByWithRelationInput = {
+    workspacePodBinding?: SortOrderInput | SortOrder
+    id?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrderInput | SortOrder
+    kind?: SortOrder
+    uid?: SortOrder
+    generation?: SortOrder
+    state?: SortOrder
+    leaseUntil?: SortOrder
+    drainRestoreId?: SortOrderInput | SortOrder
+    drainAttemptToken?: SortOrderInput | SortOrder
+    drainedAt?: SortOrderInput | SortOrder
+    createdAt?: SortOrder
+    instance?: DatabaseInstanceOrderByWithRelationInput
+  }
+
+  export type DatabaseRestoreConsumerWhereUniqueInput = Prisma.AtLeast<{
+    id?: string
+    instanceId_kind_uid?: DatabaseRestoreConsumerInstanceIdKindUidCompoundUniqueInput
+    AND?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
+    OR?: DatabaseRestoreConsumerWhereInput[]
+    NOT?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
+    workspacePodBinding?: JsonNullableFilter<"DatabaseRestoreConsumer">
+    instanceId?: StringFilter<"DatabaseRestoreConsumer"> | string
+    bindingVersion?: IntFilter<"DatabaseRestoreConsumer"> | number
+    targetRef?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    kind?: StringFilter<"DatabaseRestoreConsumer"> | string
+    uid?: StringFilter<"DatabaseRestoreConsumer"> | string
+    generation?: StringFilter<"DatabaseRestoreConsumer"> | string
+    state?: StringFilter<"DatabaseRestoreConsumer"> | string
+    leaseUntil?: DateTimeFilter<"DatabaseRestoreConsumer"> | Date | string
+    drainRestoreId?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    drainAttemptToken?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    drainedAt?: DateTimeNullableFilter<"DatabaseRestoreConsumer"> | Date | string | null
+    createdAt?: DateTimeFilter<"DatabaseRestoreConsumer"> | Date | string
+    instance?: XOR<DatabaseInstanceScalarRelationFilter, DatabaseInstanceWhereInput>
+  }, "id" | "instanceId_kind_uid">
+
+  export type DatabaseRestoreConsumerOrderByWithAggregationInput = {
+    workspacePodBinding?: SortOrderInput | SortOrder
+    id?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrderInput | SortOrder
+    kind?: SortOrder
+    uid?: SortOrder
+    generation?: SortOrder
+    state?: SortOrder
+    leaseUntil?: SortOrder
+    drainRestoreId?: SortOrderInput | SortOrder
+    drainAttemptToken?: SortOrderInput | SortOrder
+    drainedAt?: SortOrderInput | SortOrder
+    createdAt?: SortOrder
+    _count?: DatabaseRestoreConsumerCountOrderByAggregateInput
+    _avg?: DatabaseRestoreConsumerAvgOrderByAggregateInput
+    _max?: DatabaseRestoreConsumerMaxOrderByAggregateInput
+    _min?: DatabaseRestoreConsumerMinOrderByAggregateInput
+    _sum?: DatabaseRestoreConsumerSumOrderByAggregateInput
+  }
+
+  export type DatabaseRestoreConsumerScalarWhereWithAggregatesInput = {
+    AND?: DatabaseRestoreConsumerScalarWhereWithAggregatesInput | DatabaseRestoreConsumerScalarWhereWithAggregatesInput[]
+    OR?: DatabaseRestoreConsumerScalarWhereWithAggregatesInput[]
+    NOT?: DatabaseRestoreConsumerScalarWhereWithAggregatesInput | DatabaseRestoreConsumerScalarWhereWithAggregatesInput[]
+    workspacePodBinding?: JsonNullableWithAggregatesFilter<"DatabaseRestoreConsumer">
+    id?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
+    instanceId?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
+    bindingVersion?: IntWithAggregatesFilter<"DatabaseRestoreConsumer"> | number
+    targetRef?: StringNullableWithAggregatesFilter<"DatabaseRestoreConsumer"> | string | null
+    kind?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
+    uid?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
+    generation?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
+    state?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
+    leaseUntil?: DateTimeWithAggregatesFilter<"DatabaseRestoreConsumer"> | Date | string
+    drainRestoreId?: StringNullableWithAggregatesFilter<"DatabaseRestoreConsumer"> | string | null
+    drainAttemptToken?: StringNullableWithAggregatesFilter<"DatabaseRestoreConsumer"> | string | null
+    drainedAt?: DateTimeNullableWithAggregatesFilter<"DatabaseRestoreConsumer"> | Date | string | null
+    createdAt?: DateTimeWithAggregatesFilter<"DatabaseRestoreConsumer"> | Date | string
+  }
+
+  export type DatabaseRestoreConsumerFreezeWhereInput = {
+    AND?: DatabaseRestoreConsumerFreezeWhereInput | DatabaseRestoreConsumerFreezeWhereInput[]
+    OR?: DatabaseRestoreConsumerFreezeWhereInput[]
+    NOT?: DatabaseRestoreConsumerFreezeWhereInput | DatabaseRestoreConsumerFreezeWhereInput[]
+    operationId?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    attemptToken?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    instanceId?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    bindingVersion?: IntFilter<"DatabaseRestoreConsumerFreeze"> | number
+    targetRef?: StringNullableFilter<"DatabaseRestoreConsumerFreeze"> | string | null
+    expectedIds?: StringNullableListFilter<"DatabaseRestoreConsumerFreeze">
+    instance?: XOR<DatabaseInstanceScalarRelationFilter, DatabaseInstanceWhereInput>
+  }
+
+  export type DatabaseRestoreConsumerFreezeOrderByWithRelationInput = {
+    operationId?: SortOrder
+    attemptToken?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrderInput | SortOrder
+    expectedIds?: SortOrder
+    instance?: DatabaseInstanceOrderByWithRelationInput
+  }
+
+  export type DatabaseRestoreConsumerFreezeWhereUniqueInput = Prisma.AtLeast<{
+    operationId_attemptToken?: DatabaseRestoreConsumerFreezeOperationIdAttemptTokenCompoundUniqueInput
+    AND?: DatabaseRestoreConsumerFreezeWhereInput | DatabaseRestoreConsumerFreezeWhereInput[]
+    OR?: DatabaseRestoreConsumerFreezeWhereInput[]
+    NOT?: DatabaseRestoreConsumerFreezeWhereInput | DatabaseRestoreConsumerFreezeWhereInput[]
+    operationId?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    attemptToken?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    instanceId?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    bindingVersion?: IntFilter<"DatabaseRestoreConsumerFreeze"> | number
+    targetRef?: StringNullableFilter<"DatabaseRestoreConsumerFreeze"> | string | null
+    expectedIds?: StringNullableListFilter<"DatabaseRestoreConsumerFreeze">
+    instance?: XOR<DatabaseInstanceScalarRelationFilter, DatabaseInstanceWhereInput>
+  }, "operationId_attemptToken">
+
+  export type DatabaseRestoreConsumerFreezeOrderByWithAggregationInput = {
+    operationId?: SortOrder
+    attemptToken?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrderInput | SortOrder
+    expectedIds?: SortOrder
+    _count?: DatabaseRestoreConsumerFreezeCountOrderByAggregateInput
+    _avg?: DatabaseRestoreConsumerFreezeAvgOrderByAggregateInput
+    _max?: DatabaseRestoreConsumerFreezeMaxOrderByAggregateInput
+    _min?: DatabaseRestoreConsumerFreezeMinOrderByAggregateInput
+    _sum?: DatabaseRestoreConsumerFreezeSumOrderByAggregateInput
+  }
+
+  export type DatabaseRestoreConsumerFreezeScalarWhereWithAggregatesInput = {
+    AND?: DatabaseRestoreConsumerFreezeScalarWhereWithAggregatesInput | DatabaseRestoreConsumerFreezeScalarWhereWithAggregatesInput[]
+    OR?: DatabaseRestoreConsumerFreezeScalarWhereWithAggregatesInput[]
+    NOT?: DatabaseRestoreConsumerFreezeScalarWhereWithAggregatesInput | DatabaseRestoreConsumerFreezeScalarWhereWithAggregatesInput[]
+    operationId?: StringWithAggregatesFilter<"DatabaseRestoreConsumerFreeze"> | string
+    attemptToken?: StringWithAggregatesFilter<"DatabaseRestoreConsumerFreeze"> | string
+    instanceId?: StringWithAggregatesFilter<"DatabaseRestoreConsumerFreeze"> | string
+    bindingVersion?: IntWithAggregatesFilter<"DatabaseRestoreConsumerFreeze"> | number
+    targetRef?: StringNullableWithAggregatesFilter<"DatabaseRestoreConsumerFreeze"> | string | null
+    expectedIds?: StringNullableListFilter<"DatabaseRestoreConsumerFreeze">
   }
 
   export type DatabaseSnapshotWhereInput = {
@@ -187640,6 +190416,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceUncheckedCreateInput = {
@@ -187661,6 +190439,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceUpdateInput = {
@@ -187682,6 +190462,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceUncheckedUpdateInput = {
@@ -187703,6 +190485,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceCreateManyInput = {
@@ -187954,6 +190738,186 @@ export namespace Prisma {
     backupName?: StringFieldUpdateOperationsInput | string
     backupUid?: NullableStringFieldUpdateOperationsInput | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type DatabaseRestoreConsumerCreateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id: string
+    bindingVersion: number
+    targetRef?: string | null
+    kind: string
+    uid: string
+    generation: string
+    state?: string
+    leaseUntil: Date | string
+    drainRestoreId?: string | null
+    drainAttemptToken?: string | null
+    drainedAt?: Date | string | null
+    createdAt?: Date | string
+    instance: DatabaseInstanceCreateNestedOneWithoutRestoreConsumersInput
+  }
+
+  export type DatabaseRestoreConsumerUncheckedCreateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id: string
+    instanceId: string
+    bindingVersion: number
+    targetRef?: string | null
+    kind: string
+    uid: string
+    generation: string
+    state?: string
+    leaseUntil: Date | string
+    drainRestoreId?: string | null
+    drainAttemptToken?: string | null
+    drainedAt?: Date | string | null
+    createdAt?: Date | string
+  }
+
+  export type DatabaseRestoreConsumerUpdateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    kind?: StringFieldUpdateOperationsInput | string
+    uid?: StringFieldUpdateOperationsInput | string
+    generation?: StringFieldUpdateOperationsInput | string
+    state?: StringFieldUpdateOperationsInput | string
+    leaseUntil?: DateTimeFieldUpdateOperationsInput | Date | string
+    drainRestoreId?: NullableStringFieldUpdateOperationsInput | string | null
+    drainAttemptToken?: NullableStringFieldUpdateOperationsInput | string | null
+    drainedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    instance?: DatabaseInstanceUpdateOneRequiredWithoutRestoreConsumersNestedInput
+  }
+
+  export type DatabaseRestoreConsumerUncheckedUpdateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id?: StringFieldUpdateOperationsInput | string
+    instanceId?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    kind?: StringFieldUpdateOperationsInput | string
+    uid?: StringFieldUpdateOperationsInput | string
+    generation?: StringFieldUpdateOperationsInput | string
+    state?: StringFieldUpdateOperationsInput | string
+    leaseUntil?: DateTimeFieldUpdateOperationsInput | Date | string
+    drainRestoreId?: NullableStringFieldUpdateOperationsInput | string | null
+    drainAttemptToken?: NullableStringFieldUpdateOperationsInput | string | null
+    drainedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type DatabaseRestoreConsumerCreateManyInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id: string
+    instanceId: string
+    bindingVersion: number
+    targetRef?: string | null
+    kind: string
+    uid: string
+    generation: string
+    state?: string
+    leaseUntil: Date | string
+    drainRestoreId?: string | null
+    drainAttemptToken?: string | null
+    drainedAt?: Date | string | null
+    createdAt?: Date | string
+  }
+
+  export type DatabaseRestoreConsumerUpdateManyMutationInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    kind?: StringFieldUpdateOperationsInput | string
+    uid?: StringFieldUpdateOperationsInput | string
+    generation?: StringFieldUpdateOperationsInput | string
+    state?: StringFieldUpdateOperationsInput | string
+    leaseUntil?: DateTimeFieldUpdateOperationsInput | Date | string
+    drainRestoreId?: NullableStringFieldUpdateOperationsInput | string | null
+    drainAttemptToken?: NullableStringFieldUpdateOperationsInput | string | null
+    drainedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type DatabaseRestoreConsumerUncheckedUpdateManyInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id?: StringFieldUpdateOperationsInput | string
+    instanceId?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    kind?: StringFieldUpdateOperationsInput | string
+    uid?: StringFieldUpdateOperationsInput | string
+    generation?: StringFieldUpdateOperationsInput | string
+    state?: StringFieldUpdateOperationsInput | string
+    leaseUntil?: DateTimeFieldUpdateOperationsInput | Date | string
+    drainRestoreId?: NullableStringFieldUpdateOperationsInput | string | null
+    drainAttemptToken?: NullableStringFieldUpdateOperationsInput | string | null
+    drainedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateInput = {
+    operationId: string
+    attemptToken: string
+    bindingVersion: number
+    targetRef?: string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeCreateexpectedIdsInput | string[]
+    instance: DatabaseInstanceCreateNestedOneWithoutConsumerFreezesInput
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedCreateInput = {
+    operationId: string
+    attemptToken: string
+    instanceId: string
+    bindingVersion: number
+    targetRef?: string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeCreateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpdateInput = {
+    operationId?: StringFieldUpdateOperationsInput | string
+    attemptToken?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput | string[]
+    instance?: DatabaseInstanceUpdateOneRequiredWithoutConsumerFreezesNestedInput
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedUpdateInput = {
+    operationId?: StringFieldUpdateOperationsInput | string
+    attemptToken?: StringFieldUpdateOperationsInput | string
+    instanceId?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateManyInput = {
+    operationId: string
+    attemptToken: string
+    instanceId: string
+    bindingVersion: number
+    targetRef?: string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeCreateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpdateManyMutationInput = {
+    operationId?: StringFieldUpdateOperationsInput | string
+    attemptToken?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedUpdateManyInput = {
+    operationId?: StringFieldUpdateOperationsInput | string
+    attemptToken?: StringFieldUpdateOperationsInput | string
+    instanceId?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput | string[]
   }
 
   export type DatabaseSnapshotCreateInput = {
@@ -196092,6 +199056,18 @@ export namespace Prisma {
     none?: DatabaseRestoreAdmittedWorkWhereInput
   }
 
+  export type DatabaseRestoreConsumerListRelationFilter = {
+    every?: DatabaseRestoreConsumerWhereInput
+    some?: DatabaseRestoreConsumerWhereInput
+    none?: DatabaseRestoreConsumerWhereInput
+  }
+
+  export type DatabaseRestoreConsumerFreezeListRelationFilter = {
+    every?: DatabaseRestoreConsumerFreezeWhereInput
+    some?: DatabaseRestoreConsumerFreezeWhereInput
+    none?: DatabaseRestoreConsumerFreezeWhereInput
+  }
+
   export type DatabaseSnapshotOrderByRelationAggregateInput = {
     _count?: SortOrder
   }
@@ -196105,6 +199081,14 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreAdmittedWorkOrderByRelationAggregateInput = {
+    _count?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerOrderByRelationAggregateInput = {
+    _count?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerFreezeOrderByRelationAggregateInput = {
     _count?: SortOrder
   }
 
@@ -196313,6 +199297,107 @@ export namespace Prisma {
   }
 
   export type DatabaseBackupProvenanceSumOrderByAggregateInput = {
+    bindingVersion?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerInstanceIdKindUidCompoundUniqueInput = {
+    instanceId: string
+    kind: string
+    uid: string
+  }
+
+  export type DatabaseRestoreConsumerCountOrderByAggregateInput = {
+    workspacePodBinding?: SortOrder
+    id?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrder
+    kind?: SortOrder
+    uid?: SortOrder
+    generation?: SortOrder
+    state?: SortOrder
+    leaseUntil?: SortOrder
+    drainRestoreId?: SortOrder
+    drainAttemptToken?: SortOrder
+    drainedAt?: SortOrder
+    createdAt?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerAvgOrderByAggregateInput = {
+    bindingVersion?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerMaxOrderByAggregateInput = {
+    id?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrder
+    kind?: SortOrder
+    uid?: SortOrder
+    generation?: SortOrder
+    state?: SortOrder
+    leaseUntil?: SortOrder
+    drainRestoreId?: SortOrder
+    drainAttemptToken?: SortOrder
+    drainedAt?: SortOrder
+    createdAt?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerMinOrderByAggregateInput = {
+    id?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrder
+    kind?: SortOrder
+    uid?: SortOrder
+    generation?: SortOrder
+    state?: SortOrder
+    leaseUntil?: SortOrder
+    drainRestoreId?: SortOrder
+    drainAttemptToken?: SortOrder
+    drainedAt?: SortOrder
+    createdAt?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerSumOrderByAggregateInput = {
+    bindingVersion?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerFreezeOperationIdAttemptTokenCompoundUniqueInput = {
+    operationId: string
+    attemptToken: string
+  }
+
+  export type DatabaseRestoreConsumerFreezeCountOrderByAggregateInput = {
+    operationId?: SortOrder
+    attemptToken?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrder
+    expectedIds?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerFreezeAvgOrderByAggregateInput = {
+    bindingVersion?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerFreezeMaxOrderByAggregateInput = {
+    operationId?: SortOrder
+    attemptToken?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerFreezeMinOrderByAggregateInput = {
+    operationId?: SortOrder
+    attemptToken?: SortOrder
+    instanceId?: SortOrder
+    bindingVersion?: SortOrder
+    targetRef?: SortOrder
+  }
+
+  export type DatabaseRestoreConsumerFreezeSumOrderByAggregateInput = {
     bindingVersion?: SortOrder
   }
 
@@ -204463,6 +207548,20 @@ export namespace Prisma {
     connect?: DatabaseRestoreAdmittedWorkWhereUniqueInput | DatabaseRestoreAdmittedWorkWhereUniqueInput[]
   }
 
+  export type DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput = {
+    create?: XOR<DatabaseRestoreConsumerCreateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerCreateWithoutInstanceInput[] | DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerCreateManyInstanceInputEnvelope
+    connect?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput = {
+    create?: XOR<DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput[] | DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerFreezeCreateManyInstanceInputEnvelope
+    connect?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+  }
+
   export type DatabaseSnapshotUncheckedCreateNestedManyWithoutDatabaseInstanceInput = {
     create?: XOR<DatabaseSnapshotCreateWithoutDatabaseInstanceInput, DatabaseSnapshotUncheckedCreateWithoutDatabaseInstanceInput> | DatabaseSnapshotCreateWithoutDatabaseInstanceInput[] | DatabaseSnapshotUncheckedCreateWithoutDatabaseInstanceInput[]
     connectOrCreate?: DatabaseSnapshotCreateOrConnectWithoutDatabaseInstanceInput | DatabaseSnapshotCreateOrConnectWithoutDatabaseInstanceInput[]
@@ -204489,6 +207588,20 @@ export namespace Prisma {
     connectOrCreate?: DatabaseRestoreAdmittedWorkCreateOrConnectWithoutInstanceInput | DatabaseRestoreAdmittedWorkCreateOrConnectWithoutInstanceInput[]
     createMany?: DatabaseRestoreAdmittedWorkCreateManyInstanceInputEnvelope
     connect?: DatabaseRestoreAdmittedWorkWhereUniqueInput | DatabaseRestoreAdmittedWorkWhereUniqueInput[]
+  }
+
+  export type DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput = {
+    create?: XOR<DatabaseRestoreConsumerCreateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerCreateWithoutInstanceInput[] | DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerCreateManyInstanceInputEnvelope
+    connect?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput = {
+    create?: XOR<DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput[] | DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerFreezeCreateManyInstanceInputEnvelope
+    connect?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
   }
 
   export type EnumDatabaseInstanceStatusFieldUpdateOperationsInput = {
@@ -204567,6 +207680,34 @@ export namespace Prisma {
     deleteMany?: DatabaseRestoreAdmittedWorkScalarWhereInput | DatabaseRestoreAdmittedWorkScalarWhereInput[]
   }
 
+  export type DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput = {
+    create?: XOR<DatabaseRestoreConsumerCreateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerCreateWithoutInstanceInput[] | DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput[]
+    upsert?: DatabaseRestoreConsumerUpsertWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerUpsertWithWhereUniqueWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerCreateManyInstanceInputEnvelope
+    set?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    disconnect?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    delete?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    connect?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    update?: DatabaseRestoreConsumerUpdateWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerUpdateWithWhereUniqueWithoutInstanceInput[]
+    updateMany?: DatabaseRestoreConsumerUpdateManyWithWhereWithoutInstanceInput | DatabaseRestoreConsumerUpdateManyWithWhereWithoutInstanceInput[]
+    deleteMany?: DatabaseRestoreConsumerScalarWhereInput | DatabaseRestoreConsumerScalarWhereInput[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput = {
+    create?: XOR<DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput[] | DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput[]
+    upsert?: DatabaseRestoreConsumerFreezeUpsertWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerFreezeUpsertWithWhereUniqueWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerFreezeCreateManyInstanceInputEnvelope
+    set?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    disconnect?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    delete?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    connect?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    update?: DatabaseRestoreConsumerFreezeUpdateWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerFreezeUpdateWithWhereUniqueWithoutInstanceInput[]
+    updateMany?: DatabaseRestoreConsumerFreezeUpdateManyWithWhereWithoutInstanceInput | DatabaseRestoreConsumerFreezeUpdateManyWithWhereWithoutInstanceInput[]
+    deleteMany?: DatabaseRestoreConsumerFreezeScalarWhereInput | DatabaseRestoreConsumerFreezeScalarWhereInput[]
+  }
+
   export type DatabaseSnapshotUncheckedUpdateManyWithoutDatabaseInstanceNestedInput = {
     create?: XOR<DatabaseSnapshotCreateWithoutDatabaseInstanceInput, DatabaseSnapshotUncheckedCreateWithoutDatabaseInstanceInput> | DatabaseSnapshotCreateWithoutDatabaseInstanceInput[] | DatabaseSnapshotUncheckedCreateWithoutDatabaseInstanceInput[]
     connectOrCreate?: DatabaseSnapshotCreateOrConnectWithoutDatabaseInstanceInput | DatabaseSnapshotCreateOrConnectWithoutDatabaseInstanceInput[]
@@ -204623,6 +207764,34 @@ export namespace Prisma {
     deleteMany?: DatabaseRestoreAdmittedWorkScalarWhereInput | DatabaseRestoreAdmittedWorkScalarWhereInput[]
   }
 
+  export type DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput = {
+    create?: XOR<DatabaseRestoreConsumerCreateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerCreateWithoutInstanceInput[] | DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput[]
+    upsert?: DatabaseRestoreConsumerUpsertWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerUpsertWithWhereUniqueWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerCreateManyInstanceInputEnvelope
+    set?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    disconnect?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    delete?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    connect?: DatabaseRestoreConsumerWhereUniqueInput | DatabaseRestoreConsumerWhereUniqueInput[]
+    update?: DatabaseRestoreConsumerUpdateWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerUpdateWithWhereUniqueWithoutInstanceInput[]
+    updateMany?: DatabaseRestoreConsumerUpdateManyWithWhereWithoutInstanceInput | DatabaseRestoreConsumerUpdateManyWithWhereWithoutInstanceInput[]
+    deleteMany?: DatabaseRestoreConsumerScalarWhereInput | DatabaseRestoreConsumerScalarWhereInput[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput = {
+    create?: XOR<DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput> | DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput[] | DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput[]
+    connectOrCreate?: DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput | DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput[]
+    upsert?: DatabaseRestoreConsumerFreezeUpsertWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerFreezeUpsertWithWhereUniqueWithoutInstanceInput[]
+    createMany?: DatabaseRestoreConsumerFreezeCreateManyInstanceInputEnvelope
+    set?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    disconnect?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    delete?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    connect?: DatabaseRestoreConsumerFreezeWhereUniqueInput | DatabaseRestoreConsumerFreezeWhereUniqueInput[]
+    update?: DatabaseRestoreConsumerFreezeUpdateWithWhereUniqueWithoutInstanceInput | DatabaseRestoreConsumerFreezeUpdateWithWhereUniqueWithoutInstanceInput[]
+    updateMany?: DatabaseRestoreConsumerFreezeUpdateManyWithWhereWithoutInstanceInput | DatabaseRestoreConsumerFreezeUpdateManyWithWhereWithoutInstanceInput[]
+    deleteMany?: DatabaseRestoreConsumerFreezeScalarWhereInput | DatabaseRestoreConsumerFreezeScalarWhereInput[]
+  }
+
   export type DatabaseInstanceCreateNestedOneWithoutAdmittedWorkInput = {
     create?: XOR<DatabaseInstanceCreateWithoutAdmittedWorkInput, DatabaseInstanceUncheckedCreateWithoutAdmittedWorkInput>
     connectOrCreate?: DatabaseInstanceCreateOrConnectWithoutAdmittedWorkInput
@@ -204649,6 +207818,43 @@ export namespace Prisma {
     upsert?: DatabaseInstanceUpsertWithoutBackupProvenanceInput
     connect?: DatabaseInstanceWhereUniqueInput
     update?: XOR<XOR<DatabaseInstanceUpdateToOneWithWhereWithoutBackupProvenanceInput, DatabaseInstanceUpdateWithoutBackupProvenanceInput>, DatabaseInstanceUncheckedUpdateWithoutBackupProvenanceInput>
+  }
+
+  export type DatabaseInstanceCreateNestedOneWithoutRestoreConsumersInput = {
+    create?: XOR<DatabaseInstanceCreateWithoutRestoreConsumersInput, DatabaseInstanceUncheckedCreateWithoutRestoreConsumersInput>
+    connectOrCreate?: DatabaseInstanceCreateOrConnectWithoutRestoreConsumersInput
+    connect?: DatabaseInstanceWhereUniqueInput
+  }
+
+  export type DatabaseInstanceUpdateOneRequiredWithoutRestoreConsumersNestedInput = {
+    create?: XOR<DatabaseInstanceCreateWithoutRestoreConsumersInput, DatabaseInstanceUncheckedCreateWithoutRestoreConsumersInput>
+    connectOrCreate?: DatabaseInstanceCreateOrConnectWithoutRestoreConsumersInput
+    upsert?: DatabaseInstanceUpsertWithoutRestoreConsumersInput
+    connect?: DatabaseInstanceWhereUniqueInput
+    update?: XOR<XOR<DatabaseInstanceUpdateToOneWithWhereWithoutRestoreConsumersInput, DatabaseInstanceUpdateWithoutRestoreConsumersInput>, DatabaseInstanceUncheckedUpdateWithoutRestoreConsumersInput>
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateexpectedIdsInput = {
+    set: string[]
+  }
+
+  export type DatabaseInstanceCreateNestedOneWithoutConsumerFreezesInput = {
+    create?: XOR<DatabaseInstanceCreateWithoutConsumerFreezesInput, DatabaseInstanceUncheckedCreateWithoutConsumerFreezesInput>
+    connectOrCreate?: DatabaseInstanceCreateOrConnectWithoutConsumerFreezesInput
+    connect?: DatabaseInstanceWhereUniqueInput
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput = {
+    set?: string[]
+    push?: string | string[]
+  }
+
+  export type DatabaseInstanceUpdateOneRequiredWithoutConsumerFreezesNestedInput = {
+    create?: XOR<DatabaseInstanceCreateWithoutConsumerFreezesInput, DatabaseInstanceUncheckedCreateWithoutConsumerFreezesInput>
+    connectOrCreate?: DatabaseInstanceCreateOrConnectWithoutConsumerFreezesInput
+    upsert?: DatabaseInstanceUpsertWithoutConsumerFreezesInput
+    connect?: DatabaseInstanceWhereUniqueInput
+    update?: XOR<XOR<DatabaseInstanceUpdateToOneWithWhereWithoutConsumerFreezesInput, DatabaseInstanceUpdateWithoutConsumerFreezesInput>, DatabaseInstanceUncheckedUpdateWithoutConsumerFreezesInput>
   }
 
   export type DatabaseInstanceCreateNestedOneWithoutSnapshotsInput = {
@@ -212291,6 +215497,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceUncheckedCreateWithoutProjectInput = {
@@ -212311,6 +215519,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceCreateOrConnectWithoutProjectInput = {
@@ -232074,6 +235284,74 @@ export namespace Prisma {
     skipDuplicates?: boolean
   }
 
+  export type DatabaseRestoreConsumerCreateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id: string
+    bindingVersion: number
+    targetRef?: string | null
+    kind: string
+    uid: string
+    generation: string
+    state?: string
+    leaseUntil: Date | string
+    drainRestoreId?: string | null
+    drainAttemptToken?: string | null
+    drainedAt?: Date | string | null
+    createdAt?: Date | string
+  }
+
+  export type DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id: string
+    bindingVersion: number
+    targetRef?: string | null
+    kind: string
+    uid: string
+    generation: string
+    state?: string
+    leaseUntil: Date | string
+    drainRestoreId?: string | null
+    drainAttemptToken?: string | null
+    drainedAt?: Date | string | null
+    createdAt?: Date | string
+  }
+
+  export type DatabaseRestoreConsumerCreateOrConnectWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerWhereUniqueInput
+    create: XOR<DatabaseRestoreConsumerCreateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerCreateManyInstanceInputEnvelope = {
+    data: DatabaseRestoreConsumerCreateManyInstanceInput | DatabaseRestoreConsumerCreateManyInstanceInput[]
+    skipDuplicates?: boolean
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput = {
+    operationId: string
+    attemptToken: string
+    bindingVersion: number
+    targetRef?: string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeCreateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput = {
+    operationId: string
+    attemptToken: string
+    bindingVersion: number
+    targetRef?: string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeCreateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateOrConnectWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    create: XOR<DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateManyInstanceInputEnvelope = {
+    data: DatabaseRestoreConsumerFreezeCreateManyInstanceInput | DatabaseRestoreConsumerFreezeCreateManyInstanceInput[]
+    skipDuplicates?: boolean
+  }
+
   export type ProjectUpsertWithoutDatabaseInstancesInput = {
     update: XOR<ProjectUpdateWithoutDatabaseInstancesInput, ProjectUncheckedUpdateWithoutDatabaseInstancesInput>
     create: XOR<ProjectCreateWithoutDatabaseInstancesInput, ProjectUncheckedCreateWithoutDatabaseInstancesInput>
@@ -232302,6 +235580,70 @@ export namespace Prisma {
     settledAt?: DateTimeNullableFilter<"DatabaseRestoreAdmittedWork"> | Date | string | null
   }
 
+  export type DatabaseRestoreConsumerUpsertWithWhereUniqueWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerWhereUniqueInput
+    update: XOR<DatabaseRestoreConsumerUpdateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedUpdateWithoutInstanceInput>
+    create: XOR<DatabaseRestoreConsumerCreateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerUpdateWithWhereUniqueWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerWhereUniqueInput
+    data: XOR<DatabaseRestoreConsumerUpdateWithoutInstanceInput, DatabaseRestoreConsumerUncheckedUpdateWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerUpdateManyWithWhereWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerScalarWhereInput
+    data: XOR<DatabaseRestoreConsumerUpdateManyMutationInput, DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerScalarWhereInput = {
+    AND?: DatabaseRestoreConsumerScalarWhereInput | DatabaseRestoreConsumerScalarWhereInput[]
+    OR?: DatabaseRestoreConsumerScalarWhereInput[]
+    NOT?: DatabaseRestoreConsumerScalarWhereInput | DatabaseRestoreConsumerScalarWhereInput[]
+    workspacePodBinding?: JsonNullableFilter<"DatabaseRestoreConsumer">
+    id?: StringFilter<"DatabaseRestoreConsumer"> | string
+    instanceId?: StringFilter<"DatabaseRestoreConsumer"> | string
+    bindingVersion?: IntFilter<"DatabaseRestoreConsumer"> | number
+    targetRef?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    kind?: StringFilter<"DatabaseRestoreConsumer"> | string
+    uid?: StringFilter<"DatabaseRestoreConsumer"> | string
+    generation?: StringFilter<"DatabaseRestoreConsumer"> | string
+    state?: StringFilter<"DatabaseRestoreConsumer"> | string
+    leaseUntil?: DateTimeFilter<"DatabaseRestoreConsumer"> | Date | string
+    drainRestoreId?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    drainAttemptToken?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
+    drainedAt?: DateTimeNullableFilter<"DatabaseRestoreConsumer"> | Date | string | null
+    createdAt?: DateTimeFilter<"DatabaseRestoreConsumer"> | Date | string
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpsertWithWhereUniqueWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    update: XOR<DatabaseRestoreConsumerFreezeUpdateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedUpdateWithoutInstanceInput>
+    create: XOR<DatabaseRestoreConsumerFreezeCreateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedCreateWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpdateWithWhereUniqueWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerFreezeWhereUniqueInput
+    data: XOR<DatabaseRestoreConsumerFreezeUpdateWithoutInstanceInput, DatabaseRestoreConsumerFreezeUncheckedUpdateWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpdateManyWithWhereWithoutInstanceInput = {
+    where: DatabaseRestoreConsumerFreezeScalarWhereInput
+    data: XOR<DatabaseRestoreConsumerFreezeUpdateManyMutationInput, DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceInput>
+  }
+
+  export type DatabaseRestoreConsumerFreezeScalarWhereInput = {
+    AND?: DatabaseRestoreConsumerFreezeScalarWhereInput | DatabaseRestoreConsumerFreezeScalarWhereInput[]
+    OR?: DatabaseRestoreConsumerFreezeScalarWhereInput[]
+    NOT?: DatabaseRestoreConsumerFreezeScalarWhereInput | DatabaseRestoreConsumerFreezeScalarWhereInput[]
+    operationId?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    attemptToken?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    instanceId?: StringFilter<"DatabaseRestoreConsumerFreeze"> | string
+    bindingVersion?: IntFilter<"DatabaseRestoreConsumerFreeze"> | number
+    targetRef?: StringNullableFilter<"DatabaseRestoreConsumerFreeze"> | string | null
+    expectedIds?: StringNullableListFilter<"DatabaseRestoreConsumerFreeze">
+  }
+
   export type DatabaseInstanceCreateWithoutAdmittedWorkInput = {
     id?: string
     organizationId: string
@@ -232320,6 +235662,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotCreateNestedManyWithoutDatabaseInstanceInput
     restores?: DatabaseRestoreCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceUncheckedCreateWithoutAdmittedWorkInput = {
@@ -232340,6 +235684,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     restores?: DatabaseRestoreUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceCreateOrConnectWithoutAdmittedWorkInput = {
@@ -232376,6 +235722,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUpdateManyWithoutDatabaseInstanceNestedInput
     restores?: DatabaseRestoreUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceUncheckedUpdateWithoutAdmittedWorkInput = {
@@ -232396,6 +235744,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     restores?: DatabaseRestoreUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceCreateWithoutBackupProvenanceInput = {
@@ -232416,6 +235766,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotCreateNestedManyWithoutDatabaseInstanceInput
     restores?: DatabaseRestoreCreateNestedManyWithoutDatabaseInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceUncheckedCreateWithoutBackupProvenanceInput = {
@@ -232436,6 +235788,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     restores?: DatabaseRestoreUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceCreateOrConnectWithoutBackupProvenanceInput = {
@@ -232472,6 +235826,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUpdateManyWithoutDatabaseInstanceNestedInput
     restores?: DatabaseRestoreUpdateManyWithoutDatabaseInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceUncheckedUpdateWithoutBackupProvenanceInput = {
@@ -232492,6 +235848,216 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     restores?: DatabaseRestoreUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput
+  }
+
+  export type DatabaseInstanceCreateWithoutRestoreConsumersInput = {
+    id?: string
+    organizationId: string
+    environment?: string
+    status?: $Enums.DatabaseInstanceStatus
+    engine?: string
+    region?: string | null
+    sizeBytes?: bigint | number
+    retentionDays?: number
+    pitrEnabled?: boolean
+    activeTargetRef?: string | null
+    bindingVersion?: number
+    createdAt?: Date | string
+    updatedAt?: Date | string
+    project: ProjectCreateNestedOneWithoutDatabaseInstancesInput
+    snapshots?: DatabaseSnapshotCreateNestedManyWithoutDatabaseInstanceInput
+    restores?: DatabaseRestoreCreateNestedManyWithoutDatabaseInstanceInput
+    backupProvenance?: DatabaseBackupProvenanceCreateNestedManyWithoutInstanceInput
+    admittedWork?: DatabaseRestoreAdmittedWorkCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput
+  }
+
+  export type DatabaseInstanceUncheckedCreateWithoutRestoreConsumersInput = {
+    id?: string
+    projectId: string
+    organizationId: string
+    environment?: string
+    status?: $Enums.DatabaseInstanceStatus
+    engine?: string
+    region?: string | null
+    sizeBytes?: bigint | number
+    retentionDays?: number
+    pitrEnabled?: boolean
+    activeTargetRef?: string | null
+    bindingVersion?: number
+    createdAt?: Date | string
+    updatedAt?: Date | string
+    snapshots?: DatabaseSnapshotUncheckedCreateNestedManyWithoutDatabaseInstanceInput
+    restores?: DatabaseRestoreUncheckedCreateNestedManyWithoutDatabaseInstanceInput
+    backupProvenance?: DatabaseBackupProvenanceUncheckedCreateNestedManyWithoutInstanceInput
+    admittedWork?: DatabaseRestoreAdmittedWorkUncheckedCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput
+  }
+
+  export type DatabaseInstanceCreateOrConnectWithoutRestoreConsumersInput = {
+    where: DatabaseInstanceWhereUniqueInput
+    create: XOR<DatabaseInstanceCreateWithoutRestoreConsumersInput, DatabaseInstanceUncheckedCreateWithoutRestoreConsumersInput>
+  }
+
+  export type DatabaseInstanceUpsertWithoutRestoreConsumersInput = {
+    update: XOR<DatabaseInstanceUpdateWithoutRestoreConsumersInput, DatabaseInstanceUncheckedUpdateWithoutRestoreConsumersInput>
+    create: XOR<DatabaseInstanceCreateWithoutRestoreConsumersInput, DatabaseInstanceUncheckedCreateWithoutRestoreConsumersInput>
+    where?: DatabaseInstanceWhereInput
+  }
+
+  export type DatabaseInstanceUpdateToOneWithWhereWithoutRestoreConsumersInput = {
+    where?: DatabaseInstanceWhereInput
+    data: XOR<DatabaseInstanceUpdateWithoutRestoreConsumersInput, DatabaseInstanceUncheckedUpdateWithoutRestoreConsumersInput>
+  }
+
+  export type DatabaseInstanceUpdateWithoutRestoreConsumersInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    organizationId?: StringFieldUpdateOperationsInput | string
+    environment?: StringFieldUpdateOperationsInput | string
+    status?: EnumDatabaseInstanceStatusFieldUpdateOperationsInput | $Enums.DatabaseInstanceStatus
+    engine?: StringFieldUpdateOperationsInput | string
+    region?: NullableStringFieldUpdateOperationsInput | string | null
+    sizeBytes?: BigIntFieldUpdateOperationsInput | bigint | number
+    retentionDays?: IntFieldUpdateOperationsInput | number
+    pitrEnabled?: BoolFieldUpdateOperationsInput | boolean
+    activeTargetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    project?: ProjectUpdateOneRequiredWithoutDatabaseInstancesNestedInput
+    snapshots?: DatabaseSnapshotUpdateManyWithoutDatabaseInstanceNestedInput
+    restores?: DatabaseRestoreUpdateManyWithoutDatabaseInstanceNestedInput
+    backupProvenance?: DatabaseBackupProvenanceUpdateManyWithoutInstanceNestedInput
+    admittedWork?: DatabaseRestoreAdmittedWorkUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput
+  }
+
+  export type DatabaseInstanceUncheckedUpdateWithoutRestoreConsumersInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    projectId?: StringFieldUpdateOperationsInput | string
+    organizationId?: StringFieldUpdateOperationsInput | string
+    environment?: StringFieldUpdateOperationsInput | string
+    status?: EnumDatabaseInstanceStatusFieldUpdateOperationsInput | $Enums.DatabaseInstanceStatus
+    engine?: StringFieldUpdateOperationsInput | string
+    region?: NullableStringFieldUpdateOperationsInput | string | null
+    sizeBytes?: BigIntFieldUpdateOperationsInput | bigint | number
+    retentionDays?: IntFieldUpdateOperationsInput | number
+    pitrEnabled?: BoolFieldUpdateOperationsInput | boolean
+    activeTargetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    snapshots?: DatabaseSnapshotUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
+    restores?: DatabaseRestoreUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
+    backupProvenance?: DatabaseBackupProvenanceUncheckedUpdateManyWithoutInstanceNestedInput
+    admittedWork?: DatabaseRestoreAdmittedWorkUncheckedUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput
+  }
+
+  export type DatabaseInstanceCreateWithoutConsumerFreezesInput = {
+    id?: string
+    organizationId: string
+    environment?: string
+    status?: $Enums.DatabaseInstanceStatus
+    engine?: string
+    region?: string | null
+    sizeBytes?: bigint | number
+    retentionDays?: number
+    pitrEnabled?: boolean
+    activeTargetRef?: string | null
+    bindingVersion?: number
+    createdAt?: Date | string
+    updatedAt?: Date | string
+    project: ProjectCreateNestedOneWithoutDatabaseInstancesInput
+    snapshots?: DatabaseSnapshotCreateNestedManyWithoutDatabaseInstanceInput
+    restores?: DatabaseRestoreCreateNestedManyWithoutDatabaseInstanceInput
+    backupProvenance?: DatabaseBackupProvenanceCreateNestedManyWithoutInstanceInput
+    admittedWork?: DatabaseRestoreAdmittedWorkCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput
+  }
+
+  export type DatabaseInstanceUncheckedCreateWithoutConsumerFreezesInput = {
+    id?: string
+    projectId: string
+    organizationId: string
+    environment?: string
+    status?: $Enums.DatabaseInstanceStatus
+    engine?: string
+    region?: string | null
+    sizeBytes?: bigint | number
+    retentionDays?: number
+    pitrEnabled?: boolean
+    activeTargetRef?: string | null
+    bindingVersion?: number
+    createdAt?: Date | string
+    updatedAt?: Date | string
+    snapshots?: DatabaseSnapshotUncheckedCreateNestedManyWithoutDatabaseInstanceInput
+    restores?: DatabaseRestoreUncheckedCreateNestedManyWithoutDatabaseInstanceInput
+    backupProvenance?: DatabaseBackupProvenanceUncheckedCreateNestedManyWithoutInstanceInput
+    admittedWork?: DatabaseRestoreAdmittedWorkUncheckedCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput
+  }
+
+  export type DatabaseInstanceCreateOrConnectWithoutConsumerFreezesInput = {
+    where: DatabaseInstanceWhereUniqueInput
+    create: XOR<DatabaseInstanceCreateWithoutConsumerFreezesInput, DatabaseInstanceUncheckedCreateWithoutConsumerFreezesInput>
+  }
+
+  export type DatabaseInstanceUpsertWithoutConsumerFreezesInput = {
+    update: XOR<DatabaseInstanceUpdateWithoutConsumerFreezesInput, DatabaseInstanceUncheckedUpdateWithoutConsumerFreezesInput>
+    create: XOR<DatabaseInstanceCreateWithoutConsumerFreezesInput, DatabaseInstanceUncheckedCreateWithoutConsumerFreezesInput>
+    where?: DatabaseInstanceWhereInput
+  }
+
+  export type DatabaseInstanceUpdateToOneWithWhereWithoutConsumerFreezesInput = {
+    where?: DatabaseInstanceWhereInput
+    data: XOR<DatabaseInstanceUpdateWithoutConsumerFreezesInput, DatabaseInstanceUncheckedUpdateWithoutConsumerFreezesInput>
+  }
+
+  export type DatabaseInstanceUpdateWithoutConsumerFreezesInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    organizationId?: StringFieldUpdateOperationsInput | string
+    environment?: StringFieldUpdateOperationsInput | string
+    status?: EnumDatabaseInstanceStatusFieldUpdateOperationsInput | $Enums.DatabaseInstanceStatus
+    engine?: StringFieldUpdateOperationsInput | string
+    region?: NullableStringFieldUpdateOperationsInput | string | null
+    sizeBytes?: BigIntFieldUpdateOperationsInput | bigint | number
+    retentionDays?: IntFieldUpdateOperationsInput | number
+    pitrEnabled?: BoolFieldUpdateOperationsInput | boolean
+    activeTargetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    project?: ProjectUpdateOneRequiredWithoutDatabaseInstancesNestedInput
+    snapshots?: DatabaseSnapshotUpdateManyWithoutDatabaseInstanceNestedInput
+    restores?: DatabaseRestoreUpdateManyWithoutDatabaseInstanceNestedInput
+    backupProvenance?: DatabaseBackupProvenanceUpdateManyWithoutInstanceNestedInput
+    admittedWork?: DatabaseRestoreAdmittedWorkUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput
+  }
+
+  export type DatabaseInstanceUncheckedUpdateWithoutConsumerFreezesInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    projectId?: StringFieldUpdateOperationsInput | string
+    organizationId?: StringFieldUpdateOperationsInput | string
+    environment?: StringFieldUpdateOperationsInput | string
+    status?: EnumDatabaseInstanceStatusFieldUpdateOperationsInput | $Enums.DatabaseInstanceStatus
+    engine?: StringFieldUpdateOperationsInput | string
+    region?: NullableStringFieldUpdateOperationsInput | string | null
+    sizeBytes?: BigIntFieldUpdateOperationsInput | bigint | number
+    retentionDays?: IntFieldUpdateOperationsInput | number
+    pitrEnabled?: BoolFieldUpdateOperationsInput | boolean
+    activeTargetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    snapshots?: DatabaseSnapshotUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
+    restores?: DatabaseRestoreUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
+    backupProvenance?: DatabaseBackupProvenanceUncheckedUpdateManyWithoutInstanceNestedInput
+    admittedWork?: DatabaseRestoreAdmittedWorkUncheckedUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceCreateWithoutSnapshotsInput = {
@@ -232512,6 +236078,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceUncheckedCreateWithoutSnapshotsInput = {
@@ -232532,6 +236100,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceCreateOrConnectWithoutSnapshotsInput = {
@@ -232568,6 +236138,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceUncheckedUpdateWithoutSnapshotsInput = {
@@ -232588,6 +236160,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceCreateWithoutRestoresInput = {
@@ -232608,6 +236182,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceUncheckedCreateWithoutRestoresInput = {
@@ -232628,6 +236204,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUncheckedCreateNestedManyWithoutDatabaseInstanceInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedCreateNestedManyWithoutInstanceInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedCreateNestedManyWithoutInstanceInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedCreateNestedManyWithoutInstanceInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedCreateNestedManyWithoutInstanceInput
   }
 
   export type DatabaseInstanceCreateOrConnectWithoutRestoresInput = {
@@ -232715,6 +236293,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceUncheckedUpdateWithoutRestoresInput = {
@@ -232735,6 +236315,8 @@ export namespace Prisma {
     snapshots?: DatabaseSnapshotUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseRestoreExecutionUpsertWithoutRestoreInput = {
@@ -238488,6 +242070,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceUncheckedUpdateWithoutProjectInput = {
@@ -238508,6 +242092,8 @@ export namespace Prisma {
     restores?: DatabaseRestoreUncheckedUpdateManyWithoutDatabaseInstanceNestedInput
     backupProvenance?: DatabaseBackupProvenanceUncheckedUpdateManyWithoutInstanceNestedInput
     admittedWork?: DatabaseRestoreAdmittedWorkUncheckedUpdateManyWithoutInstanceNestedInput
+    restoreConsumers?: DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceNestedInput
+    consumerFreezes?: DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceNestedInput
   }
 
   export type DatabaseInstanceUncheckedUpdateManyWithoutProjectInput = {
@@ -239509,6 +243095,30 @@ export namespace Prisma {
     settledAt?: Date | string | null
   }
 
+  export type DatabaseRestoreConsumerCreateManyInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id: string
+    bindingVersion: number
+    targetRef?: string | null
+    kind: string
+    uid: string
+    generation: string
+    state?: string
+    leaseUntil: Date | string
+    drainRestoreId?: string | null
+    drainAttemptToken?: string | null
+    drainedAt?: Date | string | null
+    createdAt?: Date | string
+  }
+
+  export type DatabaseRestoreConsumerFreezeCreateManyInstanceInput = {
+    operationId: string
+    attemptToken: string
+    bindingVersion: number
+    targetRef?: string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeCreateexpectedIdsInput | string[]
+  }
+
   export type DatabaseSnapshotUpdateWithoutDatabaseInstanceInput = {
     id?: StringFieldUpdateOperationsInput | string
     kind?: StringFieldUpdateOperationsInput | string
@@ -239662,6 +243272,78 @@ export namespace Prisma {
     ownerIncarnation?: StringFieldUpdateOperationsInput | string
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     settledAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  }
+
+  export type DatabaseRestoreConsumerUpdateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    kind?: StringFieldUpdateOperationsInput | string
+    uid?: StringFieldUpdateOperationsInput | string
+    generation?: StringFieldUpdateOperationsInput | string
+    state?: StringFieldUpdateOperationsInput | string
+    leaseUntil?: DateTimeFieldUpdateOperationsInput | Date | string
+    drainRestoreId?: NullableStringFieldUpdateOperationsInput | string | null
+    drainAttemptToken?: NullableStringFieldUpdateOperationsInput | string | null
+    drainedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type DatabaseRestoreConsumerUncheckedUpdateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    kind?: StringFieldUpdateOperationsInput | string
+    uid?: StringFieldUpdateOperationsInput | string
+    generation?: StringFieldUpdateOperationsInput | string
+    state?: StringFieldUpdateOperationsInput | string
+    leaseUntil?: DateTimeFieldUpdateOperationsInput | Date | string
+    drainRestoreId?: NullableStringFieldUpdateOperationsInput | string | null
+    drainAttemptToken?: NullableStringFieldUpdateOperationsInput | string | null
+    drainedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
+    id?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    kind?: StringFieldUpdateOperationsInput | string
+    uid?: StringFieldUpdateOperationsInput | string
+    generation?: StringFieldUpdateOperationsInput | string
+    state?: StringFieldUpdateOperationsInput | string
+    leaseUntil?: DateTimeFieldUpdateOperationsInput | Date | string
+    drainRestoreId?: NullableStringFieldUpdateOperationsInput | string | null
+    drainAttemptToken?: NullableStringFieldUpdateOperationsInput | string | null
+    drainedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type DatabaseRestoreConsumerFreezeUpdateWithoutInstanceInput = {
+    operationId?: StringFieldUpdateOperationsInput | string
+    attemptToken?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedUpdateWithoutInstanceInput = {
+    operationId?: StringFieldUpdateOperationsInput | string
+    attemptToken?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput | string[]
+  }
+
+  export type DatabaseRestoreConsumerFreezeUncheckedUpdateManyWithoutInstanceInput = {
+    operationId?: StringFieldUpdateOperationsInput | string
+    attemptToken?: StringFieldUpdateOperationsInput | string
+    bindingVersion?: IntFieldUpdateOperationsInput | number
+    targetRef?: NullableStringFieldUpdateOperationsInput | string | null
+    expectedIds?: DatabaseRestoreConsumerFreezeUpdateexpectedIdsInput | string[]
   }
 
   export type ScheduledTaskRunCreateManyTaskInput = {

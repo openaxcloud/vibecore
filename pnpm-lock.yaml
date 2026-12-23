@@ -1003,6 +1003,10 @@ importers:
       re2:
         specifier: ^1.24.1
         version: 1.24.1
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.4.1
+        version: 0.4.1
 
   services/connector-proxy:
     dependencies:
