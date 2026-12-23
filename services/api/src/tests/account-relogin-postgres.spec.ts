@@ -9,11 +9,27 @@ import { PrismaApiStore } from '../prisma-store.js';
 
 const ciDatabase = 'postgresql://vibecore:vibecore@127.0.0.1:55432/vibecore';
 
-it.skipIf(process.env.DATABASE_URL !== ciDatabase)(
+function decision(workflow?: string, runner?: string, database?: string) {
+  if (workflow !== 'Production CI') return 'skip';
+  if (runner !== 'github-hosted' || database !== ciDatabase) return 'deny';
+  return 'run';
+}
+
+it('requires the disposable hosted database in Production CI only', () => {
+  expect(decision(undefined)).toBe('skip');
+  expect(decision('Other', 'github-hosted', ciDatabase)).toBe('skip');
+  expect(decision('Production CI', 'github-hosted', ciDatabase)).toBe('run');
+  expect(decision('Production CI', 'self-hosted', ciDatabase)).toBe('deny');
+  expect(decision('Production CI', undefined, ciDatabase)).toBe('deny');
+  expect(decision('Production CI', 'github-hosted')).toBe('deny');
+  expect(decision('Production CI', 'github-hosted', ciDatabase + '_other')).toBe('deny');
+});
+
+const admission = decision(process.env.GITHUB_WORKFLOW, process.env.RUNNER_ENVIRONMENT, process.env.DATABASE_URL);
+it.skipIf(admission === 'skip')(
   'reopens the verified owner project in a new password session',
   async () => {
-    expect(process.env.RUNNER_ENVIRONMENT).toBe('github-hosted');
-    expect(process.env.GITHUB_WORKFLOW).toBe('Production CI');
+    expect(admission, 'Production CI requires its disposable database and hosted runner').toBe('run');
     const schema = 'account_' + randomUUID().replaceAll('-', '');
     const email = schema + '@example.test';
     const password = randomUUID() + 'Qa!';
