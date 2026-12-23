@@ -530,6 +530,7 @@ import { packageInstallResult } from './package-install-result.js';
 import { ReconciliationUneFois } from './reconciliation-une-fois.js';
 import { doitEcrireDansWorkspace, espaceStabilise } from './portee-reconciliation.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
+import { saveImportedGeneration, validateGenerationImportPaths } from './saved-generation.js';
 import { monthlyUsagePeriodStart } from './usage-period.js';
 import { WorkspaceAdmissionClient, type WorkspaceAdmission } from './workspace-admission.js';
 import {
@@ -709,6 +710,9 @@ export interface ApiAppOptions {
    * async workspace-pod path).
    */
   enqueueDeployJob?: typeof enqueueDeployBuildJob;
+
+  /** Explicit test wiring only. Ordinary imports have no generation writer. */
+  importGenerationDb?: Parameters<typeof saveImportedGeneration>[0];
 
   /**
    * Force the workspace-pod build on/off, decoupled from `staticBuildRunner`
@@ -25519,6 +25523,57 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       request.body,
     );
 
+    const generationDb = options.importGenerationDb;
+
+    const params = generationDb
+      ? parse(
+          z.object({
+            workspaceId: z.string().min(1).optional(),
+            expectedVersion: z.number().int().positive().optional(),
+          }),
+          request.body,
+        )
+      : undefined;
+
+    let admission: { workspaceId: string; projectId: string; version: number; state: unknown } | undefined;
+    let generation: Awaited<ReturnType<typeof saveImportedGeneration>> | undefined;
+
+    if (params && (params.workspaceId !== undefined || params.expectedVersion !== undefined)) {
+      if (
+        !params.workspaceId ||
+        params.expectedVersion === undefined ||
+        !body.replaceExisting ||
+        body.previousContents ||
+        body.sourceVersion !== undefined
+      ) {
+        return reply.code(400).send({ code: 'SAVED_GENERATION_FULL_REPLACEMENT_REQUIRED' });
+      }
+
+      const authorized = await authorizeRuntimeWorkspace(request, params.workspaceId, 'workspaces:write');
+
+      if (
+        authorized.workspaceId !== params.workspaceId ||
+        authorized.projectId !== project.id ||
+        (await resolveGitWorkspaceId(store, project.id, authorized.workspaceId)) !== undefined
+      ) {
+        return reply.code(409).send({ code: 'SAVED_GENERATION_IMPORT_SCOPE_MISMATCH' });
+      }
+
+      const head = await store.getWorkspaceIdeState(authorized.workspaceId);
+
+      if (!head || head.version !== params.expectedVersion) {
+        return reply.code(412).send({ code: 'IDE_STATE_PRECONDITION_FAILED' });
+      }
+
+      await validateGenerationImportPaths(body.zipBase64);
+      admission = {
+        projectId: project.id,
+        workspaceId: authorized.workspaceId,
+        version: head.version,
+        state: head.state,
+      };
+    }
+
     let files: ProjectFile[] = [];
     let skipped: string[] = [];
 
@@ -25581,11 +25636,38 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       files = await projectStorage.importZip(project.id, body.zipBase64, {
         replaceExisting: body.replaceExisting === true,
       });
-      await persistProjectFileManifest(store, project.id, files, request.currentUser!.id, {
-        clearRecoveredChatFiles: body.replaceExisting === true,
-        ecrit: true,
-        writtenPaths,
-      });
+
+      try {
+        await persistProjectFileManifest(store, project.id, files, request.currentUser!.id, {
+          clearRecoveredChatFiles: body.replaceExisting === true,
+          ecrit: true,
+          writtenPaths,
+        });
+
+        if (admission && generationDb) {
+          const state = { ...ideStateRecord(admission.state), files: projectFileManifestState(files, { ecrit: true }) };
+          generation = await saveImportedGeneration(
+            generationDb,
+            { projectId: admission.projectId, workspaceId: admission.workspaceId },
+            admission.version,
+            state,
+            {
+              projectId: admission.projectId,
+              workspaceId: admission.workspaceId,
+              replaceExisting: true,
+              zipBase64: body.zipBase64,
+            },
+          );
+        }
+      } catch (error) {
+        if (!admission) {
+          throw error;
+        }
+
+        return reply
+          .code(409)
+          .send({ code: 'SAVED_GENERATION_IMPORT_UNCONFIRMED', importApplied: true, retryable: false });
+      }
     }
 
     await store.recordProjectActivity({
@@ -25606,7 +25688,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return reply.code(409).send({ files: publicFiles(files), skipped });
     }
 
-    return { files: publicFiles(files) };
+    return { files: publicFiles(files), ...(generation ? { generation } : {}) };
   });
   app.get('/projects/:projectId/export/zip', async (request) => {
     const started = performance.now();

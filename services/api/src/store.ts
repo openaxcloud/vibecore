@@ -262,7 +262,7 @@ export interface ProjectStorageObjectRecord {
   id: string;
   projectId?: string;
   key: string;
-  kind: 'export' | 'snapshot' | 'before-ai-change' | 'runtime';
+  kind: 'export' | 'snapshot' | 'before-ai-change' | 'runtime' | 'saved-workspace-generation';
   contentBase64: string;
   byteLength: number;
   contentHash: string;

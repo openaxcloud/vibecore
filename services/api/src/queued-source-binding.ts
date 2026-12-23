@@ -1,5 +1,6 @@
 // Internal preparation only. Call after workspace authorization and before enqueue.
 // The worker must enter this reader from an explicit pinned job kind even if metadata disappears.
+import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseClient, Prisma } from '@vibecore/database';
 import { serverDeployRevisionObjectKey } from './server-deploy-transfer.js';
 
@@ -89,6 +90,25 @@ export async function dispatchPendingSource(db: Db, scope: Scope, enqueue: Enque
   await replaceQueuedMetadata(db, scope, metadata as Prisma.InputJsonObject, { queuedDispatch: 'dispatching' });
   // A crash on either side of this call is ambiguous. Never reset the claim on retry.
   await enqueue({ ...scope, sourceMode: 'queued' });
+}
+
+// Inactive. Only the winner may start effects; an ambiguous claim must never be reset on retry.
+export async function claimQueuedExecution(db: Db, scope: Scope, expectedRevision: Scope & Input) {
+  const { metadata, status } = await rowFor(db, scope);
+
+  if (status !== 'QUEUED' || metadata.queuedDispatch !== 'dispatching') {
+    throw new QueuedSourceError('QUEUED_SOURCE_PINNED_EXECUTION_IS_NOT_CLAIMABLE');
+  }
+
+  const revision = decode(scope, metadata.queuedSource);
+
+  if (!isDeepStrictEqual(revision, decode(scope, expectedRevision))) {
+    throw new QueuedSourceError('QUEUED_SOURCE_PINNED_EXECUTION_REVISION_MISMATCH');
+  }
+
+  await replaceQueuedMetadata(db, scope, metadata as Prisma.InputJsonObject, { queuedDispatch: 'execution-claimed' });
+
+  return { mode: 'queued' as const, revision };
 }
 
 export async function readQueuedSource(db: Db, scope: Scope) {

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
 import {
   bindBeforeEnqueue,
+  claimQueuedExecution,
   dispatchPendingSource,
   enqueueBoundSource,
   readQueuedSource,
@@ -146,4 +147,33 @@ it('rejects a pending intent with a binding from another workspace before claimi
   });
   expect(f.updateMany).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
+});
+
+const expectedRevision = { ...scope, ...input };
+const dispatchMetadata = { queuedDispatch: 'dispatching', queuedSource: expectedRevision };
+
+it('grants only one execution against a dispatched binding and refuses it after restart', async () => {
+  const f = fixture(dispatchMetadata);
+  const effect = vi.fn();
+  const run = async () => effect(await claimQueuedExecution(f.db, scope, expectedRevision));
+  const results = await Promise.allSettled([run(), run()]);
+  expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+  expect(effect).toHaveBeenCalledExactlyOnceWith({ mode: 'queued', revision: expectedRevision });
+  expect(f.metadata()).toEqual({ ...dispatchMetadata, queuedDispatch: 'execution-claimed' });
+
+  const restarted = fixture(f.metadata());
+  await expect(claimQueuedExecution(restarted.db, scope, expectedRevision)).rejects.toThrow();
+  expect(restarted.updateMany).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['unknown dispatch state', { ...dispatchMetadata, queuedDispatch: 'unknown' }, expectedRevision],
+  ['binding absent', { queuedDispatch: 'dispatching' }, expectedRevision],
+  ['other workspace', dispatchMetadata, { ...expectedRevision, workspaceId: 'other' }],
+  ['other digest', dispatchMetadata, { ...expectedRevision, sha256: 'c'.repeat(64) }],
+  ['other plan', dispatchMetadata, { ...expectedRevision, buildCommand: 'build C' }],
+] as const)('rejects %s without claiming', async (_name, metadata, expected) => {
+  const f = fixture(metadata);
+  await expect(claimQueuedExecution(f.db, scope, expected)).rejects.toThrow();
+  expect(f.updateMany).not.toHaveBeenCalled();
 });
