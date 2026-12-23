@@ -18,6 +18,7 @@
 import {
   serverDeployContextObjectKey,
   snapshotWorkspaceRevision,
+  serverDeployRevisionObjectKey,
   type ImageContextResult,
   type ImageContextStorage,
   type SnapshotAgent,
@@ -84,6 +85,8 @@ export type RevisionImageContextResult = ImageContextResult & {
   revisionObject?: string;
   revisionSha256?: string;
   revisionBytes?: number;
+  /** Expected input sent to the runner; no independent observation of consumed bytes. */
+  expectedQueuedSha256?: string;
 };
 
 /**
@@ -92,6 +95,18 @@ export type RevisionImageContextResult = ImageContextResult & {
  * snapshotWorkspaceImageContext so the caller's downstream is identical.
  */
 export async function buildImageContextFromRevision(opts: {
+  /** Only an internal caller with an authorized persisted binding may select this mode. */
+  source?: {
+    mode: 'queued';
+    revision: {
+      deploymentId: string;
+      projectId: string;
+      object: string;
+      sha256: string;
+      installCommand: string;
+      buildCommand: string | null;
+    } | null;
+  };
   agent: SnapshotAgent;
   deploymentId: string;
   projectId: string;
@@ -125,13 +140,32 @@ export async function buildImageContextFromRevision(opts: {
     };
   }
 
-  const revision = await snapshotWorkspaceRevision({
-    agent: opts.agent,
-    deploymentId: opts.deploymentId,
-    objectStorage: opts.objectStorage,
-    projectId: opts.projectId,
-    onLog,
-  });
+  const pinned = opts.source?.revision;
+  if (
+    opts.source &&
+    (!pinned ||
+      pinned.projectId !== opts.projectId ||
+      pinned.deploymentId !== opts.deploymentId ||
+      pinned.object !== serverDeployRevisionObjectKey(opts.deploymentId) ||
+      !/^[a-f0-9]{64}$/.test(pinned.sha256))
+  ) {
+    return { ok: false, error: 'SNAPSHOT_FAILED', message: appPublicEnglish('SERVER_REVISION_BUILD_FAILED') };
+  }
+  const revision = pinned
+    ? {
+        ok: true as const,
+        bucket: (await opts.objectStorage.ensureBucket(opts.projectId)).bucket,
+        object: pinned.object,
+        sha256: pinned.sha256,
+        bytes: undefined,
+      }
+    : await snapshotWorkspaceRevision({
+        agent: opts.agent,
+        deploymentId: opts.deploymentId,
+        objectStorage: opts.objectStorage,
+        projectId: opts.projectId,
+        onLog,
+      });
 
   if (!revision.ok || !revision.bucket || !revision.object) {
     return revision;
@@ -158,7 +192,8 @@ export async function buildImageContextFromRevision(opts: {
 
   // ONE shell command: install then build. All per-language knowledge stays in
   // the caller's detection / .ecode/deploy.json — the build pod is generic.
-  const buildCommand = [opts.installCommand, opts.buildCommand].filter(Boolean).join(' && ');
+  const plan = pinned ?? opts;
+  const buildCommand = [plan.installCommand, plan.buildCommand].filter(Boolean).join(' && ');
 
   onLog('info', `[build] isolated build starting (revision ${revision.sha256?.slice(0, 12) ?? 'unhashed'})`);
 
@@ -216,7 +251,7 @@ export async function buildImageContextFromRevision(opts: {
     object: contextKey,
     bytes: revision.bytes,
     revisionObject: revision.object,
-    revisionSha256: revision.sha256,
+    ...(pinned ? { expectedQueuedSha256: pinned.sha256 } : { revisionSha256: revision.sha256 }),
     revisionBytes: revision.bytes,
   };
 }

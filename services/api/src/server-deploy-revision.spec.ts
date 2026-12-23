@@ -239,3 +239,36 @@ describe('describeEcodeLockFailure (typed code survives into the artifact)', () 
     expect(failure.logLine).toBe('ECODE_LOCK_INVALID: boom');
   });
 });
+
+it('resumes the queued revision B after the workspace becomes C', async () => {
+  const opts = baseOpts({ buildCommand: 'build C' });
+  const source = JSON.parse(
+    JSON.stringify({
+      projectId: 'proj1',
+      deploymentId: 'dep1',
+      object: serverDeployRevisionObjectKey('dep1'),
+      sha256: SHA,
+      installCommand: 'install B',
+      buildCommand: 'build B',
+    }),
+  );
+  const result = await buildImageContextFromRevision({ ...opts, source: { mode: 'queued', revision: source } });
+  expect(opts.agent.runStep).not.toHaveBeenCalled();
+  expect(opts.runAppBuild).toHaveBeenCalledWith(
+    expect.objectContaining({
+      buildCommand: 'install B && build B',
+      revisionSha256: SHA,
+    }),
+  );
+  // This runner double never downloads bytes. Its success cannot attest their digest.
+  expect(result.expectedQueuedSha256).toBe(SHA);
+  expect(result.revisionSha256).toBeUndefined();
+});
+
+it('rejects an absent queued revision without reading the workspace', async () => {
+  const opts = baseOpts();
+  const result = await buildImageContextFromRevision({ ...opts, source: { mode: 'queued', revision: null } });
+  expect(result.ok).toBe(false);
+  expect(opts.agent.runStep).not.toHaveBeenCalled();
+  expect(opts.runAppBuild).not.toHaveBeenCalled();
+});
