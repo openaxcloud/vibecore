@@ -70,6 +70,17 @@ it('freezes two admitted workloads and requires both bound receipts and settled 
           `UPDATE "DatabaseRestoreConsumer" SET "leaseUntil"=clock_timestamp() - interval '1 second' WHERE id=$1`,
           [consumer.id],
         );
+        await expect(
+          registry.renew(
+            scope,
+            consumer,
+            async () => ({ uid, generation: consumer.generation, state: 'running' }),
+            new Date(input.leaseUntil.getTime() + 60_000),
+          ),
+        ).rejects.toMatchObject({ code: 'RESTORE_CONSUMER_RENEWAL_REFUSED' });
+        expect(
+          (await db.query('SELECT state,"drainedAt" FROM "DatabaseRestoreConsumer" WHERE id=$1', [consumer.id])).rows,
+        ).toEqual([{ state: 'ACTIVE', drainedAt: null }]);
         await expect(registry.assertCanServe(scope, consumer)).rejects.toThrow('QUIESCED');
         await db.query('UPDATE "DatabaseRestoreConsumer" SET "leaseUntil"=$1 WHERE id=$2', [
           input.leaseUntil,
@@ -217,19 +228,54 @@ it('keeps both instance receipts and their work debts independent while A is fro
       return result.rows.map((row) => row.id);
     }
 
-    const workerA = await registry.admit(a, first);
+    const admittedA = await registry.admit(a, first);
+    const aliveA = { uid: first.uid, generation: first.generation, state: 'running' as const };
+    const nextLease = new Date(first.leaseUntil.getTime() + 60_000);
+    for (const observation of [
+      { ...aliveA, state: 'unknown' as const },
+      { ...aliveA, generation: 'retired' },
+    ]) {
+      await expect(registry.renew(a, admittedA, async () => observation, nextLease)).rejects.toMatchObject({
+        code: 'RESTORE_CONSUMER_RENEWAL_REFUSED',
+      });
+    }
+    const retired = { ...admittedA, generation: 'retired' };
+    await expect(
+      registry.renew(a, retired, async () => ({ ...aliveA, generation: retired.generation }), nextLease),
+    ).rejects.toMatchObject({ code: 'RESTORE_CONSUMER_RENEWAL_REFUSED' });
+    const workerA = await registry.renew(a, admittedA, async () => aliveA, nextLease);
+    expect(workerA).toMatchObject({ ...admittedA, leaseUntil: nextLease });
     await registry.assertCanServe(a, workerA);
     await recordWork('a-held', a, first);
     expect((await beginFreeze(a, first)).map((row) => row.id)).toEqual([workerA.id]);
 
-    const workerB = await registry.admit(b, second);
+    await expect(
+      registry.renew(a, workerA, async () => aliveA, new Date(nextLease.getTime() + 1)),
+    ).rejects.toMatchObject({
+      code: 'RESTORE_CONSUMER_RENEWAL_REFUSED',
+    });
+    const admittedB = await registry.admit(b, second);
+    const workerB = await registry.renew(
+      b,
+      admittedB,
+      async () => ({ uid: second.uid, generation: second.generation, state: 'running' }),
+      nextLease,
+    );
     await registry.assertCanServe(b, workerB);
     await recordWork('b-held', b, second);
     await recordWork('b-completed', b, second);
     await settle('b-completed', b);
     expect(await outstanding()).toEqual(['a-held', 'b-held']);
 
-    await registry.confirmDrained(a, workerA);
+    const [frozenA] = await registry.freeze(a);
+    let observed: 'running' | 'terminated' = 'running';
+    await drainRegisteredWorkload(registry, a, frozenA, {
+      excludeStarts: async (uid, generation, scope) => ({ ...scope, uid, generation, startsExcluded: true }),
+      observe: async () => observed,
+      stop: async () => {
+        observed = 'terminated';
+      },
+    });
     await expect(registry.assertRegisteredConsumersDrained(a)).rejects.toMatchObject({
       code: 'RESTORE_ADMITTED_WORK_PENDING',
     });

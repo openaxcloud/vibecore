@@ -90,6 +90,45 @@ export class RestoreConsumerRegistry {
     });
   }
 
+  /** Trusted lifecycle observer supplies the incarnation it actually observed.
+   * Renewal only extends admission. It cannot acknowledge work or drainage.
+   */
+  async renew(
+    scope: ManagedConsumerScope,
+    consumer: RegisteredRestoreConsumer,
+    observe: () => Promise<{ uid: string; generation: string; state: 'running' | 'terminated' | 'unknown' }>,
+    leaseUntil: Date,
+  ): Promise<RegisteredRestoreConsumer> {
+    const expected = { ...consumer };
+    const ownerScope = { ...scope };
+    const deadline = new Date(leaseUntil.getTime());
+    const observation = await observe();
+    if (
+      !Number.isFinite(deadline.getTime()) ||
+      observation.state !== 'running' ||
+      observation.uid !== expected.uid ||
+      observation.generation !== expected.generation ||
+      expected.instanceId !== ownerScope.instanceId
+    )
+      throw new DatabaseRestoreError('RESTORE_CONSUMER_RENEWAL_REFUSED');
+
+    return this.prisma.$transaction(async (tx) => {
+      const binding = await this.scope(tx, ownerScope);
+      if (binding.bindingVersion !== expected.bindingVersion || binding.targetRef !== expected.targetRef)
+        throw new DatabaseRestoreError('RESTORE_CONSUMER_BINDING_MISMATCH');
+      const rows = await tx.$queryRaw<RegisteredRestoreConsumer[]>`
+        UPDATE "DatabaseRestoreConsumer" SET "leaseUntil"=${deadline}
+        WHERE id=${expected.id} AND "instanceId"=${ownerScope.instanceId}
+          AND kind=${expected.kind} AND uid=${expected.uid} AND generation=${expected.generation}
+          AND "bindingVersion"=${binding.bindingVersion} AND "targetRef" IS NOT DISTINCT FROM ${binding.targetRef}
+          AND state='ACTIVE' AND "leaseUntil" > clock_timestamp() AND "leaseUntil" < ${deadline}
+          AND NOT EXISTS (SELECT 1 FROM "DatabaseRestoreExecution" WHERE "activeLock"=${ownerScope.instanceId})
+        RETURNING *`;
+      if (rows.length !== 1) throw new DatabaseRestoreError('RESTORE_CONSUMER_RENEWAL_REFUSED');
+      return rows[0];
+    });
+  }
+
   async freeze(scope: RestoreScope): Promise<RegisteredRestoreConsumer[]> {
     return this.prisma.$transaction(async (tx) => {
       await this.scope(tx, scope);
