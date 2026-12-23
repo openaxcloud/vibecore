@@ -99,16 +99,21 @@ def main(args):
         ids, clean_stdout = candidates(proc.stdout, re.compile("(" + UUID + ")"))
         created_ids, _ = notices.result()
     code = proc.wait()
+    # Noise can disqualify stdout as evidence, but cannot erase a conflicting ID.
+    observed = ids | created_ids
+    build_id = None
+    if len(observed) == 1 and (clean_stdout or created_ids):
+        build_id = next(iter(observed))
+
     if code == 0:
-        if len(ids) == 1:
-            print(next(iter(ids)))
-        # The existing manifest gate rejects an empty successful build ID.
+        if build_id and build_id in ids:
+            print(build_id)
+        else:
+            # Leave WEB_BUILD_ID empty for the existing rebuilt-tier gate.
+            print("Web submit succeeded without an unambiguous result ID.", file=sys.stderr)
     else:
-        if not clean_stdout:
-            ids.clear()
-        ids.update(created_ids)
         try:
-            report(next(iter(ids)) if len(ids) == 1 else None, project, region)
+            report(build_id, project, region)
         except Exception:  # Presentation must never replace the blocking submit verdict.
             print("Web build diagnostic unavailable.", file=sys.stderr)
     return code if code >= 0 else 128 - code

@@ -12,6 +12,10 @@ OTHER = "00000000-0000-4000-8000-000000000002"
 WORKFLOW = (ROOT / ".github/workflows/deploy-main.yml").read_text()
 BLOCK = WORKFLOW[WORKFLOW.index('          WEB_BUILD_ID="$('):WORKFLOW.index(
     '          echo "::endgroup::"', WORKFLOW.index('          WEB_BUILD_ID="$('))]
+guard_start = WORKFLOW.index('          for pair in "runtime:')
+GUARD = WORKFLOW[guard_start:WORKFLOW.index("          done", guard_start) + len("          done")]
+for tier in ("runtime", "web", "wsagent", "admin"):
+    GUARD = GUARD.replace("${{ steps.tiers.outputs." + tier + " }}", "true" if tier == "web" else "false")
 FAKE = r'''#!/usr/bin/env python3
 import json, os, sys
 a=sys.argv[1:]
@@ -20,6 +24,12 @@ mode=os.environ["MODE"]
 bid=os.environ["BUILD"]
 if a[:2]==["builds","submit"]:
     print("PRIVATE_MARKER",file=sys.stderr)
+    if mode in ("conflict", "success-conflict"):
+        print("unrelated output"); print(os.environ["OTHER"])
+        print(f"Created [https://cloudbuild.googleapis.com/v1/projects/test/locations/local/builds/{bid}].",file=sys.stderr)
+        sys.exit(0 if mode=="success-conflict" else 37)
+    if mode=="success-empty":
+        sys.exit(0)
     if mode=="success":
         print(bid); sys.exit(0)
     if mode=="noisy":
@@ -42,7 +52,7 @@ print(json.dumps(dict(id=bid,status="INTERNAL_ERROR",createTime="2026-01-01T00:0
 
 
 class WebBuild(unittest.TestCase):
-    def check(self, mode, expected, calls, broken_summary=False):
+    def check(self, mode, expected, calls, broken_summary=False, accepted=True):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             exe = d / "gcloud"
@@ -63,13 +73,25 @@ class WebBuild(unittest.TestCase):
             self.assertNotIn("--async", args[0])
             self.assertIn("--config=infra/cloudbuild/single-web.yaml", args[0])
             self.assertEqual(envfile.read_text() if envfile.exists() else "",
-                             "WEB_BUILD_ID=" + BUILD + "\n" if expected == 0 else "")
+                             "WEB_BUILD_ID=" + (BUILD if accepted else "") + "\n" if expected == 0 else "")
+            if expected == 0:
+                guard = subprocess.run(["bash", "-eu", "-c", GUARD], capture_output=True, text=True,
+                    env=dict(WEB_BUILD_ID=envfile.read_text().strip().split("=", 1)[1]))
+                self.assertEqual(guard.returncode, 0 if accepted else 1)
             body = summary.read_text() if summary.exists() else ""
             self.assertNotIn("PRIVATE_MARKER", body + result.stdout + result.stderr)
             return body
 
     def test_success(self):
         self.assertEqual(self.check("success", 0, ["submit"]), "")
+
+    def test_conflicting_noisy_stdout(self):
+        self.assertIn("ID unavailable", self.check("conflict", 37, ["submit"]))
+
+    def test_success_requires_traceable_identity(self):
+        for mode in ("success-conflict", "success-empty"):
+            with self.subTest(mode=mode):
+                self.check(mode, 0, ["submit"], accepted=False)
 
     def test_failure(self):
         body = self.check("failure", 37, ["submit","describe"])
