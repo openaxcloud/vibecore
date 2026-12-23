@@ -330,7 +330,7 @@ export const serverDeployRevisionObjectKey = (deploymentId: string) => `revision
  * deliberately NOT excluded: an app that ships a prebuilt dist with no build
  * command must keep working.
  */
-const REVISION_EXCLUDES = [
+export const REVISION_EXCLUDES = [
   './.git',
   './node_modules',
   './.venv',
@@ -344,7 +344,7 @@ const REVISION_EXCLUDES = [
   './.turbo',
   './.vibecore-deploy-*',
   './.vibecore-src-*',
-];
+] as const;
 
 export interface RevisionSnapshotResult {
   ok: boolean;

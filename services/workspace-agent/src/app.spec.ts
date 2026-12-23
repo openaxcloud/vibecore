@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { chmod, stat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { once } from 'node:events';
@@ -571,6 +572,45 @@ describe('workspace-agent', () => {
 
     const read = await app.inject({ method: 'GET', url: '/files/read?path=src/index.ts', headers });
     expect(read.json()).toMatchObject({ content: 'export const ok = true;', encoding: 'utf8' });
+  });
+
+  it('attests only a new regular file written through the tracked file API', async () => {
+    const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId, observeNewRegularFiles: true });
+
+    const write = (path: string, content: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/files/write',
+        headers: { authorization: 'Bearer ' + token },
+        payload: { path, content },
+      });
+
+    try {
+      const b = await write('src/app.txt', 'B');
+      expect(b.statusCode).toBe(200);
+      expect(b.json()).toEqual({
+        path: 'src/app.txt',
+        bytes: 1,
+        newRegularFile: {
+          workspaceId,
+          mode: '0644',
+          sha256: createHash('sha256').update('B').digest('hex'),
+        },
+      });
+      expect((await stat(join(root, 'src/app.txt'))).mode & 0o7777).toBe(0o644);
+      expect(await readFile(join(root, 'src/app.txt'), 'utf8')).toBe('B');
+      await writeFile(join(root, 'outside.txt'), 'terminal fixture');
+      await chmod(join(root, 'outside.txt'), 0o700);
+
+      for (const path of ['outside.txt', 'src/app.txt']) {
+        const updated = await write(path, 'C');
+        expect(updated.statusCode).toBe(200);
+        expect(updated.json()).toEqual({ path, bytes: 1 });
+      }
+      expect((await stat(join(root, 'outside.txt'))).mode & 0o7777).toBe(0o700);
+    } finally {
+      await app.close();
+    }
   });
 
   it('reports an existing path on /files/create as 409 EEXIST, not an uncoded 500', async () => {
