@@ -3135,6 +3135,7 @@ export class WorkbenchStore {
     const sameScope = this.captureRuntimeScope();
 
     let generation: EditorGeneration | undefined;
+
     const receipt: FileWriteReceipt = {};
     const content = await this.saveFile(currentDocument.filePath, { receipt });
 
@@ -3227,6 +3228,7 @@ export class WorkbenchStore {
           if (origin.editorObservationId && isEditorGeneration(data?.generation, projectId, session.id)) {
             generation = data.generation;
           }
+
           receipt.persistence = 'manifest';
         }
       } catch {

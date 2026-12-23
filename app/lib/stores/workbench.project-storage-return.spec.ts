@@ -460,6 +460,7 @@ describe('project storage hydration after returning to the IDE', () => {
         contentHash: '0'.repeat(64),
         modeTableHash: null,
       };
+
       const requests: Record<string, any>[] = [];
       vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
         if (url.endsWith('/export/zip')) {
@@ -515,6 +516,7 @@ describe('project storage hydration after returning to the IDE', () => {
       if (observed && !lost) {
         expect(saved?.generation).toEqual(generation);
       }
+
       expect(requests).toHaveLength(1);
       expect(requests[0]).toMatchObject({
         sourceVersion: 7,
