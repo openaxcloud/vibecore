@@ -1274,22 +1274,74 @@ async function ouvrirPanneauIde(page: Page, projectId: string, panel: string): P
   const shell = page.locator('.bolt-project-ide-panels');
   const debut = Date.now();
 
-  for (let tentative = 1; tentative <= 2; tentative += 1) {
-    await page.goto(`/projects/${projectId}/ide?panel=${panel}`, { waitUntil: 'domcontentloaded' });
+  const diagnostic = observeIdeNavigation(page);
 
-    try {
-      await expect(shell).toBeVisible({ timeout: 30_000 });
-      return;
-    } catch {
-      if (tentative === 2) {
-        throw new Error(
-          `Le shell IDE (.bolt-project-ide-panels) n'est pas apparu pour le panneau « ${panel} » ` +
-            `après 2 navigations et ${Math.round((Date.now() - debut) / 1000)} s. ` +
-            `Ce n'est pas un défaut de thème : l'assertion de couleur n'a pas été atteinte.`,
-        );
+  try {
+    for (let tentative = 1; tentative <= 2; tentative += 1) {
+      const finishAttempt = diagnostic.beginAttempt();
+      const response = await page.goto(`/projects/${projectId}/ide?panel=${panel}`, { waitUntil: 'domcontentloaded' });
+
+      finishAttempt(response?.status() ?? null);
+
+      try {
+        await expect(shell).toBeVisible({ timeout: 30_000 });
+        return;
+      } catch {
+        if (tentative === 2) {
+          throw new Error(
+            `Le shell IDE (.bolt-project-ide-panels) n'est pas apparu pour le panneau « ${panel} » ` +
+              `après 2 navigations et ${Math.round((Date.now() - debut) / 1000)} s. ` +
+              `Ce n'est pas un défaut de thème : l'assertion de couleur n'a pas été atteinte.`,
+          );
+        }
       }
     }
+  } catch (error) {
+    try {
+      await diagnostic.attach(projectId, shell);
+    } catch {
+      // Diagnostic collection must preserve the original navigation or visibility failure.
+    }
+    throw error;
+  } finally {
+    diagnostic.stop();
   }
+}
+
+function observeIdeNavigation(page: Page) {
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  const attempts: { startMs: number; status: number | null; domContentLoadedMs: number | null }[] = [];
+  let pageErrors = 0;
+  const countError = () => {
+    pageErrors += 1;
+  };
+  page.on('pageerror', countError);
+
+  return {
+    beginAttempt() {
+      const attempt = { startMs: elapsed(), status: null as number | null, domContentLoadedMs: null as number | null };
+      attempts.push(attempt);
+      return (status: number | null) => {
+        attempt.status = status;
+        attempt.domContentLoadedMs = elapsed();
+      };
+    },
+    async attach(projectId: string, shell: ReturnType<Page['locator']>) {
+      const failedMs = elapsed();
+      const path = new URL(page.url()).pathname;
+      const finalPath =
+        path === `/projects/${projectId}/ide` ? '/projects/:project/ide' : path === '/login' ? '/login' : 'other';
+      const shellVisible = await shell.isVisible().catch(() => null);
+      await test.info().attach('ide-shell-navigation', {
+        contentType: 'application/json',
+        body: JSON.stringify({ attempts, failedMs, finalPath, pageErrors, shellVisible }),
+      });
+    },
+    stop() {
+      page.off('pageerror', countError);
+    },
+  };
 }
 
 test('all IDE service panels keep light theme containers readable', async ({ page, isMobile }) => {
