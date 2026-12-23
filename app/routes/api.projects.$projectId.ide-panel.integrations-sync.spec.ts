@@ -10,6 +10,8 @@ let server: Server;
 let state: Record<string, unknown>;
 let calls: Array<{ path: string; method: string }>;
 let denyRead: boolean;
+let deleteFailure: { status: number; code: string } | undefined;
+let fixtureToken: string | undefined;
 
 const originalFetch = globalThis.fetch;
 
@@ -24,6 +26,8 @@ beforeEach(async () => {
   state = structuredClone(initial);
   calls = [];
   denyRead = false;
+  deleteFailure = undefined;
+  fixtureToken = undefined;
   server = createServer(async (request, response) => {
     const path = request.url ?? '';
     const method = request.method ?? 'GET';
@@ -50,6 +54,31 @@ beforeEach(async () => {
           body += String(chunk);
         }
         state = JSON.parse(JSON.parse(body).value);
+        response.end('{}');
+
+        return;
+      }
+    }
+
+    if (path === '/projects/proj-fixture/secrets') {
+      if (method === 'DELETE') {
+        if (deleteFailure) {
+          response.writeHead(deleteFailure.status).end(JSON.stringify({ code: deleteFailure.code }));
+        } else {
+          fixtureToken = undefined;
+          response.end('{}');
+        }
+
+        return;
+      }
+
+      if (method === 'PUT') {
+        let raw = '';
+
+        for await (const chunk of request) {
+          raw += String(chunk);
+        }
+        fixtureToken = JSON.parse(raw).value;
         response.end('{}');
 
         return;
@@ -259,4 +288,47 @@ describe('Sync boundaries and non-Sync behavior', () => {
       initial.integrations.github.lastSync,
     );
   });
+});
+
+describe('local integration configuration', () => {
+  it('stores the supplied fixture without reporting provider verification', async () => {
+    const result = unpack(await action(args('en', { intent: 'connect', integrationId: 'gitlab', apiToken: 'fixture' })));
+    expect(result.data).toEqual({ ok: true });
+    expect(fixtureToken).toBe('fixture');
+    expect(state.integrations).toMatchObject({ gitlab: { configured: true, connected: false, status: 'unverified' } });
+    expect(JSON.stringify(state)).not.toContain('"fixture"');
+
+    expect(unpack(await action(args('en', { intent: 'disconnect', integrationId: 'gitlab' }))).data).toEqual({ ok: true });
+    expect(fixtureToken).toBeUndefined();
+    expect(state.integrations).toMatchObject({ gitlab: { configured: false, connected: false } });
+  });
+
+  for (const fields of [
+    { intent: 'disconnect', integrationId: 'gitlab' },
+    { intent: 'delete-webhook', webhookId: 'hook' },
+  ] as Record<string, string>[]) {
+    it.each([
+      [500, 'STORAGE_UNAVAILABLE'],
+      [404, 'PROJECT_NOT_FOUND'],
+      [404, 'PROJECT_SECRET_NOT_FOUND'],
+    ] as const)(fields.intent + ' handles %i %s', async (status, code) => {
+      state.integrations = { gitlab: { configured: true } };
+      state.webhooks = [{ id: 'hook' }];
+
+      const before = structuredClone(state);
+      deleteFailure = { status, code };
+
+      const result = unpack(await action(args('fr', fields)).catch((error: unknown) => error));
+
+      if (code === 'PROJECT_SECRET_NOT_FOUND') {
+        expect(result.data).toEqual({ ok: true });
+        expect(state).not.toEqual(before);
+      } else {
+        expect(result.init?.status).toBeGreaterThanOrEqual(400);
+        expect(result.data.ok).not.toBe(true);
+        expect(state).toEqual(before);
+        expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+      }
+    });
+  }
 });

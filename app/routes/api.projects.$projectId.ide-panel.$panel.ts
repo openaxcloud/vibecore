@@ -3015,8 +3015,9 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
 
       state.integrations[integrationId] = {
         ...(state.integrations[integrationId] ?? {}),
-        connected: intent === 'connect',
-        status: intent === 'connect' ? 'active' : undefined,
+        configured: intent === 'connect',
+        connected: false,
+        status: intent === 'connect' ? 'unverified' : undefined,
         config: { organization: body.organization ?? '' },
       };
 
@@ -3032,10 +3033,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
          * Remove the stored integration token on disconnect — otherwise the
          * credential lingers in project secrets after the integration is gone.
          */
-        await apiRequest(request, `/projects/${projectId}/secrets`, {
-          method: 'DELETE',
-          body: JSON.stringify({ key: integrationSecretKey(integrationId) }),
-        }).catch(() => undefined);
+        await deleteOptionalIntegrationSecret(request, projectId, integrationSecretKey(integrationId));
       }
     } else if (intent === 'create-webhook') {
       const id = randomUUID();
@@ -3072,10 +3070,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
        * secrets keeps a live signing key for a webhook that no longer exists.
        */
       if (body.webhookId) {
-        await apiRequest(request, `/projects/${projectId}/secrets`, {
-          method: 'DELETE',
-          body: JSON.stringify({ key: `INTEGRATION_WEBHOOK_SECRET_${body.webhookId}` }),
-        }).catch(() => undefined);
+        await deleteOptionalIntegrationSecret(request, projectId, `INTEGRATION_WEBHOOK_SECRET_${body.webhookId}`);
       }
     } else if (intent === 'create-api-key') {
       const id = randomUUID();
@@ -4334,6 +4329,22 @@ function readIntegrationsState(envVarsResponse: unknown) {
     };
   } catch {
     return defaultIntegrationsState();
+  }
+}
+
+async function deleteOptionalIntegrationSecret(request: Request, projectId: string, key: string) {
+  try {
+    await apiRequest(request, `/projects/${projectId}/secrets`, { method: 'DELETE', body: JSON.stringify({ key }) });
+  } catch (error) {
+    if (error instanceof Response && error.status === 404) {
+      const detail = await error.clone().json().catch(() => null);
+
+      if (detail?.code === 'PROJECT_SECRET_NOT_FOUND') {
+        return;
+      }
+    }
+
+    throw error;
   }
 }
 
