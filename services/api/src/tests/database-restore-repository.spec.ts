@@ -12,6 +12,8 @@ import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
 import type { DatabaseRestorePorts, RestoreExecution, RestoreScope } from '../database-restore-contract.js';
+import { RestoreConsumerRegistry } from '../database-restore-consumer-registry.js';
+import { lockRestoreAdmissionScope } from '../database-restore-admission.js';
 import { DatabaseRestoreCoordinator } from '../database-restore-executor.js';
 import { PrismaDatabaseRestoreRepository } from '../database-restore-repository.js';
 import {
@@ -146,6 +148,94 @@ run('restore repository (dedicated local PostgreSQL)', () => {
       targetTimestamp: new Date(Date.now() - 60_000).toISOString(),
     };
   }
+
+  it('coordinates registered drain receipts and work debt across two PostgreSQL sessions', async () => {
+    const fixture = await seed();
+    const { instance } = fixture;
+    const scope = {
+      instanceId: instance.id,
+      projectId: instance.projectId,
+      organizationId: instance.organizationId,
+      environment: instance.environment,
+    };
+    const binding = { bindingVersion: instance.bindingVersion ?? 0, targetRef: instance.activeTargetRef ?? null };
+    const first = createDatabaseClient({ poolMax: 1 });
+    const second = createDatabaseClient({ poolMax: 1 });
+    const a = new RestoreConsumerRegistry(first);
+    const b = new RestoreConsumerRegistry(second);
+    const identity = (uid: string) => ({
+      ...binding,
+      uid,
+      generation: 'synthetic-generation',
+      kind: 'workload' as const,
+      leaseUntil: new Date(Date.now() + 300_000),
+    });
+    try {
+      const backend = (client: DatabaseClient) =>
+        client.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const [[left], [right]] = await Promise.all([backend(first), backend(second)]);
+      expect(left.pid).not.toBe(right.pid);
+
+      const alpha = await a.admit(scope, identity('alpha'));
+      await first.$transaction(async (tx) => {
+        await lockRestoreAdmissionScope(tx, scope.projectId, scope.instanceId);
+        await expect(b.admit(scope, identity('beta'))).rejects.toMatchObject({ code: 'RESTORE_ADMISSION_BUSY' });
+      });
+      const beta = await b.admit(scope, identity('beta'));
+      const work = new PrismaRestoreWorkAdmission(first);
+      const ticket = await work.admit({ ...scope, ...binding, ownerIncarnation: 'synthetic-worker' });
+      const journal = await repository.admit(fixture);
+      const attempt = { ...scope, operationId: journal.restore.id, attemptToken: randomUUID() };
+      expect(await repository.claim(attempt.operationId, attempt.attemptToken)).toBeDefined();
+      expect(
+        await repository.checkpoint(attempt.operationId, attempt.attemptToken, 'PENDING', { phase: 'QUIESCING' }),
+      ).toBe(true);
+
+      const frozen = await a.freeze(attempt);
+      expect(frozen.map((row) => row.id).sort()).toEqual([alpha.id, beta.id].sort());
+      await expect(b.admit(scope, identity('later'))).rejects.toMatchObject({ code: 'RESTORE_ALREADY_RUNNING' });
+      await a.confirmDrained(attempt, alpha);
+      await expect(b.assertRegisteredConsumersDrained(attempt)).rejects.toMatchObject({
+        code: 'RESTORE_CONSUMERS_NOT_DRAINED',
+      });
+      await b.confirmDrained(attempt, beta);
+      await expect(a.assertRegisteredConsumersDrained(attempt)).rejects.toMatchObject({
+        code: 'RESTORE_ADMITTED_WORK_PENDING',
+      });
+      await work.acknowledgeSettledWork(ticket);
+      const receipt = await b.assertRegisteredConsumersDrained(attempt);
+      expect(receipt).toMatchObject({
+        ...attempt,
+        ...binding,
+        registeredConsumersDrained: true,
+        globalQuiescenceProven: false,
+      });
+      expect(receipt.consumers).toHaveLength(2);
+      for (const member of [alpha, beta]) {
+        expect(receipt.consumers).toContainEqual(
+          expect.objectContaining({
+            id: member.id,
+            uid: member.uid,
+            generation: member.generation,
+            kind: member.kind,
+            instanceId: instance.id,
+            ...binding,
+            drainRestoreId: attempt.operationId,
+            drainAttemptToken: attempt.attemptToken,
+            state: 'DRAINED',
+          }),
+        );
+      }
+      expect(await a.assertRegisteredConsumersDrained(attempt)).toEqual(receipt);
+    } finally {
+      try {
+        await prisma.databaseRestoreConsumerFreeze.deleteMany({ where: { instanceId: instance.id } });
+        await prisma.databaseRestoreConsumer.deleteMany({ where: { instanceId: instance.id } });
+      } finally {
+        await Promise.all([first.$disconnect(), second.$disconnect()]);
+      }
+    }
+  });
 
   for (const environment of ['development', 'production'] as const) {
     it(`${environment}: refuses a fresh transferred instance under the previously authorized organization`, async () => {
