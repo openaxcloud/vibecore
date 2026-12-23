@@ -1,7 +1,19 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -31,6 +43,8 @@ import { TerminalSessionManager, type TerminalSession } from './terminal-session
 import { readWorkspaceResources } from './workspace-resources.js';
 
 export interface WorkspaceAgentOptions {
+  /** Internal recipe only. Observe exclusive creation through the file API. */
+  observeNewRegularFiles?: true;
   workspaceRoot?: string;
   tokenSecret?: string;
   workspaceId?: string;
@@ -1137,6 +1151,67 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     await assertRealPathContained(root, safePath);
 
     const writeBuffer = decodeWriteContent(body.content, body.encoding);
+
+    if (options.observeNewRegularFiles && workspaceId) {
+      const file = await open(safePath, 'wx+', 0o600).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'EEXIST') {
+          return undefined;
+        }
+
+        return rethrowFsError(error);
+      });
+
+      if (file) {
+        try {
+          await file.writeFile(writeBuffer);
+          await file.chmod(0o644);
+
+          const observed = Buffer.alloc(writeBuffer.length);
+
+          let offset = 0;
+
+          while (offset < observed.length) {
+            const { bytesRead } = await file.read(observed, offset, observed.length - offset, offset);
+
+            if (!bytesRead) {
+              break;
+            }
+
+            offset += bytesRead;
+          }
+
+          const info = await file.stat();
+          const named = await lstat(safePath);
+
+          if (
+            offset === observed.length &&
+            observed.equals(writeBuffer) &&
+            info.size === observed.length &&
+            info.isFile() &&
+            info.nlink === 1 &&
+            (info.mode & 0o7777) === 0o644 &&
+            named.ino === info.ino &&
+            named.dev === info.dev
+          ) {
+            return {
+              path: body.path,
+              bytes: observed.length,
+              newRegularFile: {
+                workspaceId,
+                mode: '0644',
+                sha256: createHash('sha256').update(observed).digest('hex'),
+              },
+            };
+          }
+
+          // The write happened. Never retry it or attest an unconfirmed mode.
+          return { path: body.path, bytes: writeBuffer.length };
+        } finally {
+          await file.close();
+        }
+      }
+    }
+
     await writeFile(safePath, writeBuffer).catch(rethrowFsError);
 
     return { path: body.path, bytes: writeBuffer.byteLength };

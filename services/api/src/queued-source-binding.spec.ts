@@ -177,3 +177,54 @@ it.each([
   await expect(claimQueuedExecution(f.db, scope, expected)).rejects.toThrow();
   expect(f.updateMany).not.toHaveBeenCalled();
 });
+
+it('consumes the emitted job once at the internal build route and refuses promotion without observed bytes', async () => {
+  const { buildApiApp } = await import('./app.js');
+  const { TestApiStore: testApiStore } = await import('./tests/test-api-store.js');
+  const f = fixture();
+  const store = new testApiStore();
+  const livePlan = { ...input };
+
+  let job = '';
+  await enqueueBoundSource(f.db, scope, livePlan, async (payload) => {
+    job = JSON.stringify(payload);
+  });
+  livePlan.buildCommand = 'build C';
+
+  const build = vi.fn(async (claim: Awaited<ReturnType<typeof claimQueuedExecution>>) => {
+    expect(f.metadata()).toMatchObject({ queuedDispatch: 'execution-claimed' });
+    expect(claim.revision).toEqual({ ...scope, ...input });
+    expect(claim.revision.buildCommand).not.toBe(livePlan.buildCommand);
+
+    return { exitCode: 0, output: '', timedOut: false, phase: 'Succeeded' };
+  });
+  vi.stubEnv('INTERNAL_API_SHARED_SECRET', 'local-fixture-only');
+
+  try {
+    const app = await buildApiApp({ store, queuedBuildRecipe: { db: f.db, build } });
+
+    try {
+      const send = () =>
+        app.inject({
+          method: 'POST',
+          url: '/internal/deployments/build',
+          headers: {
+            authorization: 'Bearer local-fixture-only',
+            'content-type': 'application/json',
+          },
+          payload: job,
+        });
+
+      const result = await send();
+      expect(result.statusCode).toBe(409);
+      expect(result.json()).toEqual({ code: 'SOURCE_OBSERVATION_MISSING_TRUSTED_BYTE_OBSERVATION' });
+      expect((await send()).statusCode).toBeGreaterThanOrEqual(400);
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(f.metadata()).toMatchObject({ queuedDispatch: 'execution-claimed' });
+    } finally {
+      await app.close();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

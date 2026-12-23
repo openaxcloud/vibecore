@@ -122,3 +122,26 @@ export async function enqueueBoundSource(db: Db, scope: Scope, source: Input, en
   await bindBeforeEnqueue(db, scope, source);
   await dispatchPendingSource(db, scope, enqueue);
 }
+
+export async function transitionSavedGeneration(
+  db: Db,
+  scope: Scope,
+  ref: Awaited<ReturnType<typeof import('./saved-generation.js').saveWorkspaceGeneration>>,
+  from: 'pending' | 'dispatching',
+) {
+  const { metadata, status } = await rowFor(db, scope);
+
+  if (
+    status !== 'QUEUED' ||
+    metadata.queuedDispatch !== from ||
+    ref.projectId !== scope.projectId ||
+    ref.workspaceId !== scope.workspaceId ||
+    !isDeepStrictEqual(metadata.savedGeneration, ref)
+  ) {
+    throw new QueuedSourceError('QUEUED_SOURCE_ADMISSION_CONFLICT');
+  }
+
+  await replaceQueuedMetadata(db, scope, metadata as Prisma.InputJsonObject, {
+    queuedDispatch: from === 'pending' ? 'dispatching' : 'execution-claimed',
+  });
+}

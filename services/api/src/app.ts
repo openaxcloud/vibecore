@@ -178,6 +178,7 @@ import {
   buildImageContextFromRevision,
   describeEcodeLockFailure,
   type AppBuildRunPayload,
+  type AppBuildRunResult,
   type RevisionImageContextResult,
 } from './server-deploy-revision.js';
 import {
@@ -393,6 +394,7 @@ import {
   filesFromZip,
   filesFromZipBase64,
   GitCliProvider,
+  importedProjectCheckout,
   LocalProjectStorage,
   type FileEncoding,
   type GitProvider,
@@ -529,8 +531,14 @@ import { packageAgentHop } from './package-agent-hop.js';
 import { packageInstallResult } from './package-install-result.js';
 import { ReconciliationUneFois } from './reconciliation-une-fois.js';
 import { doitEcrireDansWorkspace, espaceStabilise } from './portee-reconciliation.js';
+import { claimQueuedExecution, readQueuedSource, transitionSavedGeneration } from './queued-source-binding.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
-import { saveImportedGeneration, validateGenerationImportPaths } from './saved-generation.js';
+import {
+  readWorkspaceGeneration,
+  saveGitGeneration,
+  saveImportedGeneration,
+  validateGenerationImportPaths,
+} from './saved-generation.js';
 import { monthlyUsagePeriodStart } from './usage-period.js';
 import { WorkspaceAdmissionClient, type WorkspaceAdmission } from './workspace-admission.js';
 import {
@@ -638,7 +646,33 @@ export type WorkspacePodStaticBuild = (
   | { handled: true; result: RunStaticBuildResult; tempDir: string }
 >;
 
+const savedGenerationReceipt = z
+  .object({
+    projectId: z.string().min(1),
+    workspaceId: z.string().min(1),
+    version: z.number().int().positive(),
+    key: z.string().min(1),
+    byteLength: z.number().int().positive(),
+    contentHash: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict();
+const savedGenerationJob = z
+  .object({
+    projectId: z.string().min(1),
+    workspaceId: z.string().min(1),
+    deploymentId: z.string().min(1),
+    sourceMode: z.literal('saved-generation'),
+    savedGeneration: savedGenerationReceipt,
+  })
+  .strict();
+
 export interface ApiAppOptions {
+  savedGenerationRecipe?: {
+    db: Parameters<typeof readWorkspaceGeneration>[0] & Parameters<typeof transitionSavedGeneration>[0];
+    enqueue(job: z.infer<typeof savedGenerationJob>): Promise<void>;
+    inspectArchive(bytes: Buffer): Promise<void>;
+  };
+
   store?: ApiStore;
   agentMemory?: AgentMemoryService;
   mcpMarketplace?: McpMarketplaceService;
@@ -711,7 +745,14 @@ export interface ApiAppOptions {
    */
   enqueueDeployJob?: typeof enqueueDeployBuildJob;
 
+  /** Recipe-only build boundary. No promotion or automatic binding to a live runner. */
+  queuedBuildRecipe?: {
+    db: Parameters<typeof readQueuedSource>[0];
+    build(source: Awaited<ReturnType<typeof claimQueuedExecution>>): Promise<AppBuildRunResult>;
+  };
+
   /** Explicit test wiring only. Ordinary imports have no generation writer. */
+  gitImportGenerationDb?: Parameters<typeof saveGitGeneration>[0];
   importGenerationDb?: Parameters<typeof saveImportedGeneration>[0];
 
   /**
@@ -23889,10 +23930,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     request: FastifyRequest,
     body: { repositoryUrl: string; branch?: string },
     projectId: string,
+    captureCommit?: true,
   ): Promise<CloneDImport> {
     try {
       return {
         imported: await gitProvider.importRepository({
+          ...(captureCommit ? { captureCommit } : {}),
           repositoryUrl: body.repositoryUrl,
           branch: body.branch,
           projectId,
@@ -23923,7 +23966,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     await ensureQuota(request, orgId, 'projects.count');
 
     const projectId = randomUUID();
-    const clone = await clonerLeDepotPourImport(request, body, projectId);
+
+    const clone = await clonerLeDepotPourImport(
+      request,
+      body,
+      projectId,
+      options.gitImportGenerationDb ? true : undefined,
+    );
 
     if (clone.echec) {
       return reply
@@ -23968,6 +24017,36 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       resourceId: project.id,
       metadata: { repositoryUrl: imported.remoteUrl },
     });
+
+    if (
+      options.gitImportGenerationDb &&
+      imported.importedCommit &&
+      /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(imported.importedCommit)
+    ) {
+      const bytes = Buffer.from(imported.importedCommit, 'ascii');
+
+      try {
+        await options.gitImportGenerationDb.$transaction(async (tx) => {
+          await tx.projectStorageObject.create({
+            data: {
+              projectId: project.id,
+              key: 'git-import-commit/' + project.id,
+              kind: 'git-import-commit',
+              contentBase64: bytes.toString('base64'),
+              byteLength: bytes.length,
+              contentHash: createHash('sha256').update(bytes).digest('hex'),
+            },
+          });
+        });
+      } catch {
+        return reply.code(409).send({
+          code: 'SAVED_GENERATION_IMPORT_UNCONFIRMED',
+          projectId: project.id,
+          importApplied: true,
+          retryable: false,
+        });
+      }
+    }
 
     return reply.code(201).send({ project, files: publicFiles(files) });
   });
@@ -24605,6 +24684,66 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return { ideState };
   });
+
+  // Recipe-only initialization after the primary workspace has persisted its first manifest.
+  const gitGenerationDb = options.gitImportGenerationDb;
+
+  if (gitGenerationDb) {
+    app.post('/workspaces/:workspaceId/git-import-generation', async (request, reply) => {
+      const { workspaceId } = parse(workspaceParams, request.params);
+      const { expectedVersion } = parse(z.object({ expectedVersion: z.literal(1) }).strict(), request.body);
+      const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+      const { projectId } = authorized;
+
+      if (
+        authorized.workspaceId !== workspaceId ||
+        (await resolveGitWorkspaceId(store, projectId, workspaceId)) !== undefined
+      ) {
+        return reply.code(409).send({ code: 'SAVED_GENERATION_IMPORT_SCOPE_MISMATCH' });
+      }
+
+      const head = await store.getWorkspaceIdeState(workspaceId);
+
+      if (head?.version !== expectedVersion) {
+        return reply.code(412).send({ code: 'IDE_STATE_PRECONDITION_FAILED' });
+      }
+
+      const key = 'git-import-commit/' + projectId;
+      const object = await store.getProjectStorageObject(key);
+      const bytes = Buffer.from(object?.contentBase64 ?? '', 'base64');
+
+      if (
+        object?.key !== key ||
+        object.projectId !== projectId ||
+        object.kind !== 'git-import-commit' ||
+        bytes.length !== object.byteLength ||
+        createHash('sha256').update(bytes).digest('hex') !== object.contentHash
+      ) {
+        return reply.code(409).send({ code: 'SAVED_GENERATION_IMPORT_UNCONFIRMED' });
+      }
+
+      try {
+        const scope = { projectId, workspaceId };
+
+        const generation = await saveGitGeneration(
+          gitGenerationDb,
+          scope,
+          expectedVersion,
+          ideStateRecord(head.state),
+          {
+            ...scope,
+            checkout: await importedProjectCheckout(projectId),
+            commit: bytes.toString('utf8'),
+          },
+        );
+
+        return reply.code(201).send({ generation });
+      } catch {
+        return reply.code(409).send({ code: 'SAVED_GENERATION_IMPORT_UNCONFIRMED' });
+      }
+    });
+  }
+
   app.put('/workspaces/:workspaceId/ide-state', async (request, reply) => {
     const workspace = await requireWorkspace(
       request,
@@ -38888,6 +39027,44 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     const secondaryWorkspaceId = await resolveGitWorkspaceId(store, project.id, body.workspaceId);
     const persistedWorkspaceId = body.workspaceId ?? undefined;
+    const savedRecipe = options.savedGenerationRecipe;
+
+    let saved: z.infer<typeof savedGenerationReceipt> | undefined;
+
+    if (request.body && typeof request.body === 'object' && 'savedGeneration' in request.body) {
+      if (!savedRecipe || body.provider !== 'server' || !persistedWorkspaceId) {
+        return reply.code(409).send({ code: 'SAVED_GENERATION_PUBLICATION_UNAVAILABLE' });
+      }
+
+      saved = parse(savedGenerationReceipt, request.body.savedGeneration);
+
+      const authorized = await authorizeRuntimeWorkspace(request, persistedWorkspaceId, 'workspaces:write');
+
+      if (
+        authorized.projectId !== project.id ||
+        saved.projectId !== project.id ||
+        authorized.workspaceId !== persistedWorkspaceId ||
+        saved.workspaceId !== persistedWorkspaceId
+      ) {
+        return reply.code(409).send({ code: 'SAVED_GENERATION_IMPORT_SCOPE_MISMATCH' });
+      }
+
+      try {
+        await readWorkspaceGeneration(savedRecipe.db, saved);
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+
+        if (
+          code === 'P2025' ||
+          code === 'SAVED_GENERATION_GENERATION_KEY_MISMATCH' ||
+          code === 'SAVED_GENERATION_GENERATION_BYTES_MISMATCH'
+        ) {
+          return reply.code(409).send({ code: 'SAVED_GENERATION_PUBLICATION_UNCONFIRMED' });
+        }
+
+        throw error;
+      }
+    }
 
     /*
      * Serialize the deploy quota check + in-flight guard + create at the ORG
@@ -38926,6 +39103,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           customDomain: body.customDomain,
           machineSize: deployMachineSize,
           metadata: {
+            ...(saved ? { savedGeneration: saved, queuedDispatch: 'pending' } : {}),
             previewDeployment: body.previewDeployment,
             timeoutSeconds: body.timeoutSeconds,
             artifactSizeLimitMb: body.artifactSizeLimitMb,
@@ -38961,6 +39139,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     const queued = createResult.queued;
+
+    if (saved && savedRecipe) {
+      const scope = { projectId: project.id, workspaceId: saved.workspaceId, deploymentId: queued.id };
+      await transitionSavedGeneration(savedRecipe.db, scope, saved, 'pending');
+      await savedRecipe.enqueue({ ...scope, sourceMode: 'saved-generation', savedGeneration: saved });
+
+      return reply
+        .code(202)
+        .send({ deployment: localizeDeploymentRecord(queued, transactionalLocaleForRequest(request)) });
+    }
 
     /*
      * Durable path (#26). Static deploys build in the workspace pod, which can
@@ -39047,6 +39235,71 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   app.post('/internal/deployments/build', async (request, reply) => {
     requireInternalSecret(request);
 
+    if (
+      request.body &&
+      typeof request.body === 'object' &&
+      'sourceMode' in request.body &&
+      request.body.sourceMode === 'saved-generation'
+    ) {
+      const savedRecipe = options.savedGenerationRecipe;
+
+      if (!savedRecipe) {
+        return reply.code(409).send({ code: 'SAVED_GENERATION_PUBLICATION_UNAVAILABLE' });
+      }
+
+      const job = parse(savedGenerationJob, request.body);
+      const scope = { projectId: job.projectId, workspaceId: job.workspaceId, deploymentId: job.deploymentId };
+
+      try {
+        await transitionSavedGeneration(savedRecipe.db, scope, job.savedGeneration, 'dispatching');
+      } catch (error) {
+        if (
+          error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          error.code === 'QUEUED_SOURCE_ADMISSION_CONFLICT'
+        ) {
+          return reply.code(409).send({ code: error.code });
+        }
+
+        throw error;
+      }
+
+      const bytes = await readWorkspaceGeneration(savedRecipe.db, job.savedGeneration);
+      await savedRecipe.inspectArchive(bytes);
+
+      return reply.code(409).send({ code: 'SOURCE_OBSERVATION_MISSING_TRUSTED_BYTE_OBSERVATION' });
+    }
+
+    const recipe = options.queuedBuildRecipe;
+
+    if (recipe && request.body && typeof request.body === 'object' && 'sourceMode' in request.body) {
+      const job = parse(
+        z
+          .object({
+            projectId: z.string().min(1),
+            workspaceId: z.string().min(1),
+            deploymentId: z.string().min(1),
+            sourceMode: z.literal('queued'),
+          })
+          .strict(),
+        request.body,
+      );
+
+      const { projectId, workspaceId, deploymentId } = job;
+      const scope = { projectId, workspaceId, deploymentId };
+      const source = await readQueuedSource(recipe.db, scope);
+      const claim = await claimQueuedExecution(recipe.db, scope, source.revision);
+      const result = await recipe.build(claim);
+
+      if (result.timedOut || result.exitCode !== 0) {
+        return reply.code(409).send({ code: 'QUEUED_SOURCE_BUILD_FAILED' });
+      }
+
+      // AppBuildRunResult has no trusted observation of the bytes consumed by extraction.
+      return reply.code(409).send({ code: 'SOURCE_OBSERVATION_MISSING_TRUSTED_BYTE_OBSERVATION' });
+    }
+
     const data = parse(internalDeployBuildSchema, request.body ?? {});
     const deployment = await store.getDeployment(data.projectId, data.deploymentId);
 
@@ -39059,6 +39312,18 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * (READY/FAILED/CANCELED) — e.g. reaped, canceled, or a duplicate job — is a
      * no-op returned as-is.
      */
+    if (deployment.metadata && Object.hasOwn(deployment.metadata, 'savedGeneration')) {
+      return reply.code(409).send({ code: 'QUEUED_SOURCE_PINNED_JOB_REQUIRED' });
+    }
+
+    if (
+      recipe &&
+      deployment.metadata &&
+      (Object.hasOwn(deployment.metadata, 'queuedSource') || Object.hasOwn(deployment.metadata, 'queuedDispatch'))
+    ) {
+      return reply.code(409).send({ code: 'QUEUED_SOURCE_PINNED_JOB_REQUIRED' });
+    }
+
     if (deployment.status !== 'QUEUED' && deployment.status !== 'BUILDING') {
       return { deployment };
     }

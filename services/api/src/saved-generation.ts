@@ -1,5 +1,7 @@
 // Internal candidate for a complete, already authorized save of an existing workspace.
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
 import type { DatabaseClient, Prisma } from '@vibecore/database';
 import { archiveFiles, filesFromZipBase64, decodeFileContent, SECONDARY_WORKSPACES_DIR } from './project-storage.js';
 
@@ -69,6 +71,94 @@ export async function saveWorkspaceGeneration(
   expectedVersion: number,
   nextState: Prisma.InputJsonObject,
 ) {
+  return persistGeneration(db, scope, expectedVersion, nextState);
+}
+
+type Mode = '100644' | '100755';
+type Modes = Map<string, Mode>;
+
+const git = promisify(execFile);
+const invalidModes = () => new SavedGenerationError('SAVED_GENERATION_INVALID_MODE_EVIDENCE');
+
+// Internal only: checkout and commit must come from the authorized importer, never the request.
+export async function saveGitGeneration(
+  db: Pick<Db, '$transaction'>,
+  authorized: Scope,
+  expectedVersion: number,
+  nextState: Prisma.InputJsonObject,
+  imported: Scope & { checkout: string; commit: string },
+) {
+  const scope = { ...authorized };
+  const state = structuredClone(nextState);
+  const { projectId, workspaceId, commit, checkout } = imported;
+
+  if (
+    projectId !== scope.projectId ||
+    workspaceId !== scope.workspaceId ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)
+  ) {
+    throw invalidModes();
+  }
+
+  const run = async (...args: string[]) =>
+    (
+      await git('git', ['--no-replace-objects', '--git-dir', checkout + '/.git', ...args], {
+        encoding: 'buffer',
+        maxBuffer: 64 * 1024 * 1024,
+        env: {
+          PATH: '/usr/bin:/bin',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_NO_LAZY_FETCH: '1',
+          GIT_ALLOW_PROTOCOL: '',
+        },
+      })
+    ).stdout;
+
+  if ((await run('cat-file', '-t', commit)).toString().trim() !== 'commit') {
+    throw invalidModes();
+  }
+
+  const tree = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+    await run('ls-tree', '-rz', '--full-tree', commit),
+  );
+
+  const files = new Map(archiveEntries(state).map((file) => [file.path, file]));
+  const modes: Modes = new Map();
+
+  for (const entry of tree.split('\0').slice(0, -1)) {
+    const tab = entry.indexOf('\t');
+    const path = entry.slice(tab + 1);
+    requireMutablePath(path);
+
+    const [mode, kind, oid] = entry.slice(0, tab).split(' ');
+    const file = files.get(path);
+
+    if ((mode !== '100644' && mode !== '100755') || kind !== 'blob' || !file || modes.has(path)) {
+      throw invalidModes();
+    }
+
+    if (!(await run('cat-file', 'blob', oid)).equals(decodeFileContent(file.content, file.encoding))) {
+      throw invalidModes();
+    }
+
+    modes.set(path, mode);
+  }
+
+  if (modes.size !== files.size) {
+    throw invalidModes();
+  }
+
+  return persistGeneration(db, scope, expectedVersion, state, modes);
+}
+
+async function persistGeneration(
+  db: Pick<Db, '$transaction'>,
+  scope: Scope,
+  expectedVersion: number,
+  nextState: Prisma.InputJsonObject,
+  modes?: Modes,
+) {
   const { projectId, workspaceId } = scope;
   generationKey(scope, expectedVersion);
 
@@ -92,6 +182,20 @@ export async function saveWorkspaceGeneration(
     await tx.projectStorageObject.create({
       data: { projectId, key, kind, contentBase64: zip.toString('base64'), byteLength, contentHash },
     });
+
+    if (modes) {
+      const table = Buffer.from(JSON.stringify({ key, contentHash, entries: [...modes] }));
+      await tx.projectStorageObject.create({
+        data: {
+          projectId,
+          key: key + '/modes',
+          kind: 'git-generation-modes',
+          contentBase64: table.toString('base64'),
+          byteLength: table.length,
+          contentHash: createHash('sha256').update(table).digest('hex'),
+        },
+      });
+    }
 
     return { projectId, workspaceId, version, key, byteLength, contentHash };
   });
@@ -119,10 +223,65 @@ export async function readWorkspaceGeneration(db: Db, ref: Awaited<ReturnType<ty
   return bytes;
 }
 
-export async function validateGenerationImportPaths(zipBase64: string) {
-  for (const file of await filesFromZipBase64(zipBase64)) {
+export async function readGitGenerationModes(
+  db: Db,
+  ref: Awaited<ReturnType<typeof saveWorkspaceGeneration>>,
+  paths: string[],
+) {
+  if (generationKey(ref, ref.version) !== ref.key) {
+    throw invalidModes();
+  }
+
+  const object = await db.projectStorageObject.findFirstOrThrow({
+    where: { key: ref.key + '/modes', projectId: ref.projectId, kind: 'git-generation-modes' },
+  });
+
+  const bytes = Buffer.from(object.contentBase64, 'base64');
+
+  if (object.byteLength !== bytes.length || object.contentHash !== createHash('sha256').update(bytes).digest('hex')) {
+    throw invalidModes();
+  }
+
+  const data = JSON.parse(bytes.toString());
+
+  if (data.key !== ref.key || data.contentHash !== ref.contentHash || !Array.isArray(data.entries)) {
+    throw invalidModes();
+  }
+
+  const modes: Modes = new Map();
+
+  for (const entry of data.entries) {
+    if (
+      !Array.isArray(entry) ||
+      entry.length !== 2 ||
+      (entry[1] !== '100644' && entry[1] !== '100755') ||
+      modes.has(entry[0])
+    ) {
+      throw invalidModes();
+    }
+
+    modes.set(entry[0], entry[1]);
+  }
+
+  if (modes.size !== paths.length || paths.some((path) => !modes.has(path))) {
+    throw invalidModes();
+  }
+
+  return modes;
+}
+
+export async function validatedGenerationFiles(zipBase64: string) {
+  const files = await filesFromZipBase64(zipBase64);
+
+  for (const file of files) {
     requireMutablePath(file.path);
   }
+
+  return files;
+}
+
+export async function validateGenerationImportPaths(zipBase64: string) {
+  await validatedGenerationFiles(zipBase64);
 }
 
 /*
@@ -198,6 +357,7 @@ export async function advanceSavedGeneration(
   authorized: Scope,
   previous: Awaited<ReturnType<typeof saveWorkspaceGeneration>>,
   operation: FileMutation,
+  modePolicy?: 'verified-git',
 ) {
   const scope = { ...authorized };
   const ref = { ...previous };
@@ -238,6 +398,12 @@ export async function advanceSavedGeneration(
     throw new SavedGenerationError('SAVED_GENERATION_PARENT_MANIFEST_MISMATCH');
   }
 
+  const modes = modePolicy === 'verified-git' ? await readGitGenerationModes(db, ref, [...byPath.keys()]) : undefined;
+
+  if (modes && op.kind === 'create') {
+    throw invalidModes();
+  }
+
   const metadata = state.files as Prisma.InputJsonObject;
   const oldEntries = metadata.entries as Prisma.InputJsonObject[];
   const extras = new Map(oldEntries.map((entry) => [entry.path as string, entry]));
@@ -266,8 +432,16 @@ export async function advanceSavedGeneration(
       for (const file of affected) {
         byPath.delete(file.path);
 
+        const mode = modes?.get(file.path);
+        modes?.delete(file.path);
+
         if (op.kind === 'move') {
           const path = op.newPath + file.path.slice(op.path.length);
+
+          if (mode) {
+            modes?.set(path, mode);
+          }
+
           byPath.set(path, { ...file, path });
           extras.set(path, { ...extras.get(file.path), ecrit: true });
         }
@@ -280,5 +454,5 @@ export async function advanceSavedGeneration(
 
   const entries = Array.from(byPath.values(), (f) => ({ ...extras.get(f.path), ...f }));
 
-  return saveWorkspaceGeneration(db, scope, ref.version, { ...state, files: { ...metadata, entries } });
+  return persistGeneration(db, scope, ref.version, { ...state, files: { ...metadata, entries } }, modes);
 }
