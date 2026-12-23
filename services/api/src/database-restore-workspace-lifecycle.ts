@@ -29,7 +29,16 @@ export interface WorkspaceLifecyclePort {
   stop(podUid: string, scope: RestoreScope): Promise<void>;
 }
 
-/** Process-local handle for one admitted start. Loss of this handle supplies no evidence of termination. */
+function matches(observation: PodObservation, owner: ManagedConsumerScope, row: RegisteredRestoreConsumer) {
+  const labels = observation.metadata.labels;
+  return (
+    observation.admissionGeneration === row.generation &&
+    labels?.['vibecore.ai/workspace-id'] === row.uid &&
+    labels['vibecore.ai/org-id'] === owner.organizationId &&
+    labels['vibecore.ai/project-id'] === owner.projectId
+  );
+}
+
 export async function bindWorkspaceConsumer(
   registry: RestoreConsumerRegistry,
   scope: ManagedConsumerScope,
@@ -38,15 +47,6 @@ export async function bindWorkspaceConsumer(
 ) {
   const owner = { ...scope };
   const row = { ...admitted };
-  function matches(observation: PodObservation) {
-    const labels = observation.metadata.labels;
-    return (
-      observation.admissionGeneration === row.generation &&
-      labels?.['vibecore.ai/workspace-id'] === row.uid &&
-      labels['vibecore.ai/org-id'] === owner.organizationId &&
-      labels['vibecore.ai/project-id'] === owner.projectId
-    );
-  }
   const initial = await lifecycle.observe();
   const podUid = initial.metadata.uid;
   if (
@@ -54,43 +54,42 @@ export async function bindWorkspaceConsumer(
     row.instanceId !== owner.instanceId ||
     !podUid ||
     initial.state !== 'running' ||
-    !matches(initial)
+    !matches(initial, owner, row)
   )
     throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
-  await registry.assertCanServe(owner, row);
+  await registry.bindWorkspacePod(owner, row, podUid);
+}
 
-  return {
-    async drain(input: RestoreScope, frozen: RegisteredRestoreConsumer) {
-      const attempt = { ...input };
-      if (
-        attempt.instanceId !== owner.instanceId ||
-        attempt.projectId !== owner.projectId ||
-        attempt.organizationId !== owner.organizationId ||
-        attempt.environment !== owner.environment ||
-        frozen.id !== row.id ||
-        frozen.uid !== row.uid ||
-        frozen.generation !== row.generation ||
-        frozen.bindingVersion !== row.bindingVersion ||
-        frozen.targetRef !== row.targetRef
-      )
-        throw new DatabaseRestoreError('RESTORE_CONSUMER_HANDLE_MISMATCH');
-      await drainRegisteredWorkload(registry, attempt, frozen, {
-        excludeStarts: async (uid, generation, scope) => {
-          const fence = await lifecycle.excludeStarts(uid, generation, podUid, scope);
-          if (fence.podUid !== podUid || fence.replacementsExcluded !== true)
-            throw new DatabaseRestoreError('RESTORE_WORKLOAD_START_FENCE_UNCONFIRMED');
-          return fence;
-        },
-        observe: async () => {
-          const current = await lifecycle.observe();
-          return current.metadata.uid === podUid && matches(current) ? current.state : 'unknown';
-        },
-        stop: (_uid, _generation, scope) => lifecycle.stop(podUid, scope),
-      });
-      // Public evidence only after the registry also confirms the full set and independent 0094 debt.
-      // A retry after settlement re-observes the already terminated incarnation under its fence.
-      const receipt = await registry.assertRegisteredConsumersDrained(attempt);
-      return { ...receipt, podUid, consumerId: row.id };
+export async function drainWorkspaceConsumer(
+  registry: RestoreConsumerRegistry,
+  input: RestoreScope,
+  consumer: RegisteredRestoreConsumer,
+  lifecycle: WorkspaceLifecyclePort,
+) {
+  const attempt = { ...input };
+  const frozen = { ...consumer };
+  const podUid = await registry.readWorkspaceDrainPod(attempt, frozen);
+  await drainRegisteredWorkload(
+    registry,
+    attempt,
+    frozen,
+    {
+      excludeStarts: async (uid, generation, scope) => {
+        const fence = await lifecycle.excludeStarts(uid, generation, podUid, scope);
+        if (fence.podUid !== podUid || fence.replacementsExcluded !== true)
+          throw new DatabaseRestoreError('RESTORE_WORKLOAD_START_FENCE_UNCONFIRMED');
+        return fence;
+      },
+      observe: async () => {
+        const current = await lifecycle.observe();
+        return current.metadata.uid === podUid && matches(current, attempt, frozen) ? current.state : 'unknown';
+      },
+      stop: (_uid, _generation, scope) => lifecycle.stop(podUid, scope),
     },
-  };
+    podUid,
+  );
+  // Public evidence only after the registry also confirms the full set and independent 0094 debt.
+  // A retry after settlement re-observes the already terminated incarnation under its fence.
+  const receipt = await registry.assertRegisteredConsumersDrained(attempt);
+  return { ...receipt, podUid, consumerId: frozen.id };
 }

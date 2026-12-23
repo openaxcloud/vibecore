@@ -1429,6 +1429,7 @@ exports.Prisma.DatabaseBackupProvenanceScalarFieldEnum = {
 };
 
 exports.Prisma.DatabaseRestoreConsumerScalarFieldEnum = {
+  workspacePodBinding: 'workspacePodBinding',
   id: 'id',
   instanceId: 'instanceId',
   bindingVersion: 'bindingVersion',

@@ -3,10 +3,16 @@ import { PGlite } from '@electric-sql/pglite';
 import type { DatabaseClient } from '@vibecore/database';
 import { expect, it } from 'vitest';
 import { RestoreConsumerRegistry } from '../database-restore-consumer-registry.js';
-import { bindWorkspaceConsumer, type WorkspaceLifecyclePort } from '../database-restore-workspace-lifecycle.js';
+import {
+  bindWorkspaceConsumer,
+  drainWorkspaceConsumer,
+  type WorkspaceLifecyclePort,
+} from '../database-restore-workspace-lifecycle.js';
 import { drainRegisteredWorkload } from '../database-restore-consumer-drain.js';
 
-async function withRegistry(run: (db: PGlite, registry: RestoreConsumerRegistry) => Promise<void>) {
+async function withRegistry(
+  run: (db: PGlite, registry: RestoreConsumerRegistry, recreate: () => RestoreConsumerRegistry) => Promise<void>,
+) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -17,7 +23,11 @@ async function withRegistry(run: (db: PGlite, registry: RestoreConsumerRegistry)
       INSERT INTO "Project" VALUES ('p','org',null,false);
       INSERT INTO "DatabaseInstance" VALUES ('i','p','org','development','ACTIVE',3,'source');
     `);
-    for (const migration of ['0094_database_restore_admitted_work', '0095_database_restore_consumers']) {
+    for (const migration of [
+      '0094_database_restore_admitted_work',
+      '0095_database_restore_consumers',
+      '0096_restore_workspace_pod_binding',
+    ]) {
       await db.exec(
         await readFile(
           new URL('../../../../packages/database/prisma/migrations/' + migration + '/migration.sql', import.meta.url),
@@ -41,7 +51,7 @@ async function withRegistry(run: (db: PGlite, registry: RestoreConsumerRegistry)
         }),
     };
     const registry = new RestoreConsumerRegistry(client as unknown as DatabaseClient);
-    await run(db, registry);
+    await run(db, registry, () => new RestoreConsumerRegistry(client as unknown as DatabaseClient));
   } finally {
     await db.close();
   }
@@ -144,7 +154,7 @@ it('freezes two admitted workloads and requires both bound receipts and settled 
 }, 30000);
 
 it('keeps both instance receipts and their work debts independent while A is frozen', async () => {
-  await withRegistry(async (db, registry) => {
+  await withRegistry(async (db, registry, recreate) => {
     const a = {
       instanceId: 'i',
       projectId: 'p',
@@ -276,7 +286,13 @@ it('keeps both instance receipts and their work debts independent while A is fro
         pod.state = 'terminated';
       },
     };
-    const handle = await bindWorkspaceConsumer(registry, a, workerA, lifecycle);
+    await bindWorkspaceConsumer(registry, a, workerA, lifecycle);
+    await bindWorkspaceConsumer(registry, a, workerA, lifecycle);
+    pod.metadata.uid = 'replacement-pod';
+    await expect(bindWorkspaceConsumer(registry, a, workerA, lifecycle)).rejects.toMatchObject({
+      code: 'RESTORE_CONSUMER_HANDLE_MISMATCH',
+    });
+    pod.metadata.uid = 'synthetic-pod-a';
     await recordWork('a-held', a, first);
     expect((await beginFreeze(a, first)).map((row) => row.id)).toEqual([workerA.id]);
 
@@ -298,20 +314,25 @@ it('keeps both instance receipts and their work debts independent while A is fro
     await settle('b-completed', b);
     expect(await outstanding()).toEqual(['a-held', 'b-held']);
 
-    const [frozenA] = await registry.freeze(a);
-    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_START_FENCE_UNCONFIRMED' });
+    const restartedRegistry = recreate();
+    const [frozenA] = await restartedRegistry.freeze(a);
+    const drain = () => drainWorkspaceConsumer(restartedRegistry, a, frozenA, { ...lifecycle });
+    await expect(restartedRegistry.confirmDrained(a, frozenA)).rejects.toMatchObject({
+      code: 'RESTORE_CONSUMER_DRAIN_MISMATCH',
+    });
+    await expect(drain()).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_START_FENCE_UNCONFIRMED' });
     replacementsExcluded = true;
     pod.metadata.uid = 'replacement-pod';
-    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_STOP_UNCONFIRMED' });
+    await expect(drain()).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_STOP_UNCONFIRMED' });
     pod.metadata.uid = 'synthetic-pod-a';
     pod.state = 'unknown';
-    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_STOP_UNCONFIRMED' });
+    await expect(drain()).rejects.toMatchObject({ code: 'RESTORE_WORKLOAD_STOP_UNCONFIRMED' });
     expect(stops).toBe(0);
     pod.state = 'running';
-    await expect(handle.drain(a, frozenA)).rejects.toMatchObject({ code: 'RESTORE_ADMITTED_WORK_PENDING' });
+    await expect(drain()).rejects.toMatchObject({ code: 'RESTORE_ADMITTED_WORK_PENDING' });
     expect(await outstanding()).toEqual(['a-held', 'b-held']);
     await settle('a-held', a);
-    const { podUid, consumerId, ...receiptA } = await handle.drain(a, frozenA);
+    const { podUid, consumerId, ...receiptA } = await drain();
     expect({ podUid, consumerId, stops }).toEqual({ podUid: 'synthetic-pod-a', consumerId: workerA.id, stops: 1 });
     expect(await outstanding()).toEqual(['b-held']);
     await registry.assertCanServe(b, workerB);
@@ -335,7 +356,13 @@ it('keeps both instance receipts and their work debts independent while A is fro
       });
       expect(receipt.consumers).toEqual([
         expect.objectContaining({
-          ...worker,
+          id: worker.id,
+          uid: worker.uid,
+          generation: worker.generation,
+          instanceId: worker.instanceId,
+          bindingVersion: worker.bindingVersion,
+          targetRef: worker.targetRef,
+          kind: worker.kind,
           drainedAt: expect.any(Date),
           state: 'DRAINED',
           drainRestoreId: scope.operationId,

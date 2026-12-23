@@ -2327,6 +2327,7 @@ model DatabaseBackupProvenance {
 
 /// Durable identity for one cooperating consumer on an exact database binding.
 model DatabaseRestoreConsumer {
+  workspacePodBinding Json?
   id                String @id
   instanceId        String
   bindingVersion    Int

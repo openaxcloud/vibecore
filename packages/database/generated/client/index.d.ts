@@ -139248,6 +139248,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerCountAggregateOutputType = {
+    workspacePodBinding: number
     id: number
     instanceId: number
     bindingVersion: number
@@ -139306,6 +139307,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerCountAggregateInputType = {
+    workspacePodBinding?: true
     id?: true
     instanceId?: true
     bindingVersion?: true
@@ -139409,6 +139411,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerGroupByOutputType = {
+    workspacePodBinding: JsonValue | null
     id: string
     instanceId: string
     bindingVersion: number
@@ -139444,6 +139447,7 @@ export namespace Prisma {
 
 
   export type DatabaseRestoreConsumerSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    workspacePodBinding?: boolean
     id?: boolean
     instanceId?: boolean
     bindingVersion?: boolean
@@ -139461,6 +139465,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["databaseRestoreConsumer"]>
 
   export type DatabaseRestoreConsumerSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    workspacePodBinding?: boolean
     id?: boolean
     instanceId?: boolean
     bindingVersion?: boolean
@@ -139478,6 +139483,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["databaseRestoreConsumer"]>
 
   export type DatabaseRestoreConsumerSelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    workspacePodBinding?: boolean
     id?: boolean
     instanceId?: boolean
     bindingVersion?: boolean
@@ -139495,6 +139501,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["databaseRestoreConsumer"]>
 
   export type DatabaseRestoreConsumerSelectScalar = {
+    workspacePodBinding?: boolean
     id?: boolean
     instanceId?: boolean
     bindingVersion?: boolean
@@ -139510,7 +139517,7 @@ export namespace Prisma {
     createdAt?: boolean
   }
 
-  export type DatabaseRestoreConsumerOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "instanceId" | "bindingVersion" | "targetRef" | "kind" | "uid" | "generation" | "state" | "leaseUntil" | "drainRestoreId" | "drainAttemptToken" | "drainedAt" | "createdAt", ExtArgs["result"]["databaseRestoreConsumer"]>
+  export type DatabaseRestoreConsumerOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"workspacePodBinding" | "id" | "instanceId" | "bindingVersion" | "targetRef" | "kind" | "uid" | "generation" | "state" | "leaseUntil" | "drainRestoreId" | "drainAttemptToken" | "drainedAt" | "createdAt", ExtArgs["result"]["databaseRestoreConsumer"]>
   export type DatabaseRestoreConsumerInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     instance?: boolean | DatabaseInstanceDefaultArgs<ExtArgs>
   }
@@ -139527,6 +139534,7 @@ export namespace Prisma {
       instance: Prisma.$DatabaseInstancePayload<ExtArgs>
     }
     scalars: $Extensions.GetPayloadResult<{
+      workspacePodBinding: Prisma.JsonValue | null
       id: string
       instanceId: string
       bindingVersion: number
@@ -139623,8 +139631,8 @@ export namespace Prisma {
      * // Get first 10 DatabaseRestoreConsumers
      * const databaseRestoreConsumers = await prisma.databaseRestoreConsumer.findMany({ take: 10 })
      * 
-     * // Only select the `id`
-     * const databaseRestoreConsumerWithIdOnly = await prisma.databaseRestoreConsumer.findMany({ select: { id: true } })
+     * // Only select the `workspacePodBinding`
+     * const databaseRestoreConsumerWithWorkspacePodBindingOnly = await prisma.databaseRestoreConsumer.findMany({ select: { workspacePodBinding: true } })
      * 
      */
     findMany<T extends DatabaseRestoreConsumerFindManyArgs>(args?: SelectSubset<T, DatabaseRestoreConsumerFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$DatabaseRestoreConsumerPayload<ExtArgs>, T, "findMany", GlobalOmitOptions>>
@@ -139668,9 +139676,9 @@ export namespace Prisma {
      *   ]
      * })
      * 
-     * // Create many DatabaseRestoreConsumers and only return the `id`
-     * const databaseRestoreConsumerWithIdOnly = await prisma.databaseRestoreConsumer.createManyAndReturn({
-     *   select: { id: true },
+     * // Create many DatabaseRestoreConsumers and only return the `workspacePodBinding`
+     * const databaseRestoreConsumerWithWorkspacePodBindingOnly = await prisma.databaseRestoreConsumer.createManyAndReturn({
+     *   select: { workspacePodBinding: true },
      *   data: [
      *     // ... provide data here
      *   ]
@@ -139759,9 +139767,9 @@ export namespace Prisma {
      *   ]
      * })
      * 
-     * // Update zero or more DatabaseRestoreConsumers and only return the `id`
-     * const databaseRestoreConsumerWithIdOnly = await prisma.databaseRestoreConsumer.updateManyAndReturn({
-     *   select: { id: true },
+     * // Update zero or more DatabaseRestoreConsumers and only return the `workspacePodBinding`
+     * const databaseRestoreConsumerWithWorkspacePodBindingOnly = await prisma.databaseRestoreConsumer.updateManyAndReturn({
+     *   select: { workspacePodBinding: true },
      *   where: {
      *     // ... provide filter here
      *   },
@@ -139964,6 +139972,7 @@ export namespace Prisma {
    * Fields of the DatabaseRestoreConsumer model
    */
   interface DatabaseRestoreConsumerFieldRefs {
+    readonly workspacePodBinding: FieldRef<"DatabaseRestoreConsumer", 'Json'>
     readonly id: FieldRef<"DatabaseRestoreConsumer", 'String'>
     readonly instanceId: FieldRef<"DatabaseRestoreConsumer", 'String'>
     readonly bindingVersion: FieldRef<"DatabaseRestoreConsumer", 'Int'>
@@ -169407,6 +169416,7 @@ export namespace Prisma {
 
 
   export const DatabaseRestoreConsumerScalarFieldEnum: {
+    workspacePodBinding: 'workspacePodBinding',
     id: 'id',
     instanceId: 'instanceId',
     bindingVersion: 'bindingVersion',
@@ -178960,6 +178970,7 @@ export namespace Prisma {
     AND?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
     OR?: DatabaseRestoreConsumerWhereInput[]
     NOT?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
+    workspacePodBinding?: JsonNullableFilter<"DatabaseRestoreConsumer">
     id?: StringFilter<"DatabaseRestoreConsumer"> | string
     instanceId?: StringFilter<"DatabaseRestoreConsumer"> | string
     bindingVersion?: IntFilter<"DatabaseRestoreConsumer"> | number
@@ -178977,6 +178988,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerOrderByWithRelationInput = {
+    workspacePodBinding?: SortOrderInput | SortOrder
     id?: SortOrder
     instanceId?: SortOrder
     bindingVersion?: SortOrder
@@ -178999,6 +179011,7 @@ export namespace Prisma {
     AND?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
     OR?: DatabaseRestoreConsumerWhereInput[]
     NOT?: DatabaseRestoreConsumerWhereInput | DatabaseRestoreConsumerWhereInput[]
+    workspacePodBinding?: JsonNullableFilter<"DatabaseRestoreConsumer">
     instanceId?: StringFilter<"DatabaseRestoreConsumer"> | string
     bindingVersion?: IntFilter<"DatabaseRestoreConsumer"> | number
     targetRef?: StringNullableFilter<"DatabaseRestoreConsumer"> | string | null
@@ -179015,6 +179028,7 @@ export namespace Prisma {
   }, "id" | "instanceId_kind_uid">
 
   export type DatabaseRestoreConsumerOrderByWithAggregationInput = {
+    workspacePodBinding?: SortOrderInput | SortOrder
     id?: SortOrder
     instanceId?: SortOrder
     bindingVersion?: SortOrder
@@ -179039,6 +179053,7 @@ export namespace Prisma {
     AND?: DatabaseRestoreConsumerScalarWhereWithAggregatesInput | DatabaseRestoreConsumerScalarWhereWithAggregatesInput[]
     OR?: DatabaseRestoreConsumerScalarWhereWithAggregatesInput[]
     NOT?: DatabaseRestoreConsumerScalarWhereWithAggregatesInput | DatabaseRestoreConsumerScalarWhereWithAggregatesInput[]
+    workspacePodBinding?: JsonNullableWithAggregatesFilter<"DatabaseRestoreConsumer">
     id?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
     instanceId?: StringWithAggregatesFilter<"DatabaseRestoreConsumer"> | string
     bindingVersion?: IntWithAggregatesFilter<"DatabaseRestoreConsumer"> | number
@@ -190726,6 +190741,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerCreateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id: string
     bindingVersion: number
     targetRef?: string | null
@@ -190742,6 +190758,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUncheckedCreateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id: string
     instanceId: string
     bindingVersion: number
@@ -190758,6 +190775,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUpdateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id?: StringFieldUpdateOperationsInput | string
     bindingVersion?: IntFieldUpdateOperationsInput | number
     targetRef?: NullableStringFieldUpdateOperationsInput | string | null
@@ -190774,6 +190792,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUncheckedUpdateInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id?: StringFieldUpdateOperationsInput | string
     instanceId?: StringFieldUpdateOperationsInput | string
     bindingVersion?: IntFieldUpdateOperationsInput | number
@@ -190790,6 +190809,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerCreateManyInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id: string
     instanceId: string
     bindingVersion: number
@@ -190806,6 +190826,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUpdateManyMutationInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id?: StringFieldUpdateOperationsInput | string
     bindingVersion?: IntFieldUpdateOperationsInput | number
     targetRef?: NullableStringFieldUpdateOperationsInput | string | null
@@ -190821,6 +190842,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUncheckedUpdateManyInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id?: StringFieldUpdateOperationsInput | string
     instanceId?: StringFieldUpdateOperationsInput | string
     bindingVersion?: IntFieldUpdateOperationsInput | number
@@ -199285,6 +199307,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerCountOrderByAggregateInput = {
+    workspacePodBinding?: SortOrder
     id?: SortOrder
     instanceId?: SortOrder
     bindingVersion?: SortOrder
@@ -235262,6 +235285,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerCreateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id: string
     bindingVersion: number
     targetRef?: string | null
@@ -235277,6 +235301,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUncheckedCreateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id: string
     bindingVersion: number
     targetRef?: string | null
@@ -235575,6 +235600,7 @@ export namespace Prisma {
     AND?: DatabaseRestoreConsumerScalarWhereInput | DatabaseRestoreConsumerScalarWhereInput[]
     OR?: DatabaseRestoreConsumerScalarWhereInput[]
     NOT?: DatabaseRestoreConsumerScalarWhereInput | DatabaseRestoreConsumerScalarWhereInput[]
+    workspacePodBinding?: JsonNullableFilter<"DatabaseRestoreConsumer">
     id?: StringFilter<"DatabaseRestoreConsumer"> | string
     instanceId?: StringFilter<"DatabaseRestoreConsumer"> | string
     bindingVersion?: IntFilter<"DatabaseRestoreConsumer"> | number
@@ -243070,6 +243096,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerCreateManyInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id: string
     bindingVersion: number
     targetRef?: string | null
@@ -243248,6 +243275,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUpdateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id?: StringFieldUpdateOperationsInput | string
     bindingVersion?: IntFieldUpdateOperationsInput | number
     targetRef?: NullableStringFieldUpdateOperationsInput | string | null
@@ -243263,6 +243291,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUncheckedUpdateWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id?: StringFieldUpdateOperationsInput | string
     bindingVersion?: IntFieldUpdateOperationsInput | number
     targetRef?: NullableStringFieldUpdateOperationsInput | string | null
@@ -243278,6 +243307,7 @@ export namespace Prisma {
   }
 
   export type DatabaseRestoreConsumerUncheckedUpdateManyWithoutInstanceInput = {
+    workspacePodBinding?: NullableJsonNullValueInput | InputJsonValue
     id?: StringFieldUpdateOperationsInput | string
     bindingVersion?: IntFieldUpdateOperationsInput | number
     targetRef?: NullableStringFieldUpdateOperationsInput | string | null

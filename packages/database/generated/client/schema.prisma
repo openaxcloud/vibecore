@@ -2327,20 +2327,21 @@ model DatabaseBackupProvenance {
 
 /// Durable identity for one cooperating consumer on an exact database binding.
 model DatabaseRestoreConsumer {
-  id                String           @id
-  instanceId        String
-  bindingVersion    Int
-  targetRef         String?
-  kind              String
-  uid               String
-  generation        String
-  state             String           @default("ACTIVE")
-  leaseUntil        DateTime
-  drainRestoreId    String?
-  drainAttemptToken String?
-  drainedAt         DateTime?
-  createdAt         DateTime         @default(now())
-  instance          DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict)
+  workspacePodBinding Json?
+  id                  String           @id
+  instanceId          String
+  bindingVersion      Int
+  targetRef           String?
+  kind                String
+  uid                 String
+  generation          String
+  state               String           @default("ACTIVE")
+  leaseUntil          DateTime
+  drainRestoreId      String?
+  drainAttemptToken   String?
+  drainedAt           DateTime?
+  createdAt           DateTime         @default(now())
+  instance            DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict)
 
   @@unique([instanceId, kind, uid])
   @@index([instanceId, state])
