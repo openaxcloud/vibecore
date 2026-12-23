@@ -252,6 +252,7 @@ import {
 import { CODE_CONFLIT_DISTANT, type FileMap } from '~/lib/stores/files';
 import { buildRuntimeDiagnostics, useDiagnosticsStore, type Diagnostic } from '~/lib/stores/diagnostics';
 import { parseProblemLocation, type ProblemLocation } from '~/lib/stores/problem-location';
+import { saveProjectEditor } from '~/components/workbench/editor-save-feedback';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { DEFAULT_THEME, applyThemeToDocument, kTheme, themeStore, toggleTheme, type Theme } from '~/lib/stores/theme';
 import { resolveProjectThemePreference } from '~/lib/stores/project-theme';
@@ -6751,7 +6752,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
 
     const onProjectEditorSave = useCallback(() => {
-      workbenchStore.saveCurrentDocument().catch(handleSaveError);
+      void saveProjectEditor(workbenchStore, handleSaveError);
     }, [handleSaveError]);
 
     /*

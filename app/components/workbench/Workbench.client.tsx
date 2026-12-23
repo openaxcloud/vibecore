@@ -10,6 +10,7 @@ import { memo, useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { DiffView } from './DiffView';
+import { saveWorkbenchEditor } from './editor-save-feedback';
 import { workbenchStore, type WorkbenchViewType } from '~/lib/stores/workbench';
 import { cubicEasingFn } from '~/utils/easings';
 import { renderLogger } from '~/utils/logger';
@@ -29,7 +30,6 @@ import {
 import { IconButton } from '~/components/ui/IconButton';
 import { useChatHistory } from '~/lib/persistence';
 import {
-  fileSaveNotice,
   formatWorkbenchSurfaceNumber,
   getWorkbenchSurfaceCopy,
   type WorkbenchSurfaceKey,
@@ -501,26 +501,7 @@ export const Workbench = memo(
     );
 
     const onFileSave = useCallback(() => {
-      workbenchStore
-        .saveCurrentDocument()
-        .then((receipt) => {
-          if (!receipt) {
-            return;
-          }
-          /*
-           * Refresh all previews via the workbench's own previews store. Using
-           * the standalone usePreviewStore() singleton instead spun up a SECOND
-           * PreviewsStore — double-patching localStorage.setItem and refreshing a
-           * store bound to a stale runtime after a project switch.
-           */
-          workbenchStore.refreshAllPreviews();
-
-          const notify = receipt.persistence ? toast.success : toast.info;
-          notify(fileSaveNotice(copy, receipt), { toastId: 'file-saved' });
-        })
-        .catch(() => {
-          toast.error(copy['workbenchSurface.files.saveFailed']);
-        });
+      void saveWorkbenchEditor(workbenchStore, copy);
     }, [copy]);
 
     const onFileReset = useCallback(() => {

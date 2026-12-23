@@ -32,6 +32,7 @@ export const CODE_CONFLIT_DISTANT = 'REMOTE_FILE_CHANGED';
 
 export interface SaveFileOptions {
   receipt?: FileWriteReceipt;
+
   /*
    * How to handle a remote-kubernetes optimistic-concurrency conflict (the file
    * changed on disk since it was loaded). 'throw' (default) surfaces the
@@ -1125,6 +1126,7 @@ export class FilesStore {
       } else {
         await runtime.writeFile(relativePath, effectiveContent);
       }
+
       assertScope();
 
       if (!this.#modifiedFiles.has(filePath)) {
