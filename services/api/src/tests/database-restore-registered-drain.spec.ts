@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { RestoreConsumerRegistry } from '../database-restore-consumer-registry.js';
 import { drainRegisteredWorkload } from '../database-restore-consumer-drain.js';
 
-it('freezes two admitted workloads and requires both bound receipts and settled work', async () => {
+async function withRegistry(run: (db: PGlite, registry: RestoreConsumerRegistry) => Promise<void>) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -40,6 +40,14 @@ it('freezes two admitted workloads and requires both bound receipts and settled 
         }),
     };
     const registry = new RestoreConsumerRegistry(client as unknown as DatabaseClient);
+    await run(db, registry);
+  } finally {
+    await db.close();
+  }
+}
+
+it('freezes two admitted workloads and requires both bound receipts and settled work', async () => {
+  await withRegistry(async (db, registry) => {
     const scope = {
       operationId: 'op',
       instanceId: 'i',
@@ -120,7 +128,144 @@ it('freezes two admitted workloads and requires both bound receipts and settled 
         }),
       ),
     );
-  } finally {
-    await db.close();
-  }
+  });
+}, 30000);
+
+it('keeps both instance receipts and their work debts independent while A is frozen', async () => {
+  await withRegistry(async (db, registry) => {
+    const a = {
+      instanceId: 'i',
+      projectId: 'p',
+      organizationId: 'org',
+      environment: 'development',
+      operationId: 'restore-a',
+      attemptToken: 'attempt-a',
+    } as const;
+    const b = {
+      ...a,
+      instanceId: 'i-b',
+      environment: 'production',
+      operationId: 'restore-b',
+      attemptToken: 'attempt-b',
+    } as const;
+    type Scope = typeof a | typeof b;
+    const first = {
+      bindingVersion: 3,
+      targetRef: 'source',
+      uid: 'worker-a',
+      generation: 'gen-a',
+      kind: 'workload',
+      leaseUntil: new Date(Date.now() + 300_000),
+    } as const;
+    const second = {
+      ...first,
+      bindingVersion: 7,
+      targetRef: 'source-b',
+      uid: 'worker-b',
+      generation: 'gen-b',
+    } as const;
+    await db.query(`INSERT INTO "DatabaseInstance" VALUES ($1,$2,$3,$4,'ACTIVE',$5,$6)`, [
+      b.instanceId,
+      b.projectId,
+      b.organizationId,
+      b.environment,
+      second.bindingVersion,
+      second.targetRef,
+    ]);
+
+    // Synthetic journal, work-owner and lifecycle observations. Registry decisions use its actual SQL.
+    async function beginFreeze(scope: Scope, binding: typeof first | typeof second) {
+      await db.query('INSERT INTO "DatabaseRestore" VALUES ($1,$2)', [scope.operationId, scope.instanceId]);
+      await db.query(`INSERT INTO "DatabaseRestoreExecution" VALUES ($1,$2,$3,'QUIESCING','{}',$4,$5)`, [
+        scope.operationId,
+        scope.instanceId,
+        scope.attemptToken,
+        binding.bindingVersion,
+        binding.targetRef,
+      ]);
+      return registry.freeze(scope);
+    }
+    async function recordWork(id: string, scope: Scope, binding: typeof first | typeof second) {
+      await db.query(
+        `INSERT INTO "DatabaseRestoreAdmittedWork"
+        (id,"instanceId","projectId","organizationId",environment,"bindingVersion","targetRef","ownerIncarnation")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          id,
+          scope.instanceId,
+          scope.projectId,
+          scope.organizationId,
+          scope.environment,
+          binding.bindingVersion,
+          binding.targetRef,
+          binding.uid,
+        ],
+      );
+    }
+    async function settle(id: string, scope: Scope) {
+      const result = await db.query(
+        `UPDATE "DatabaseRestoreAdmittedWork" SET "settledAt"=CURRENT_TIMESTAMP
+        WHERE id=$1 AND "instanceId"=$2 AND "settledAt" IS NULL RETURNING id`,
+        [id, scope.instanceId],
+      );
+      expect(result.rows).toEqual([{ id }]);
+    }
+    async function outstanding() {
+      const result = await db.query<{ id: string }>(
+        'SELECT id FROM "DatabaseRestoreAdmittedWork" WHERE "settledAt" IS NULL ORDER BY id',
+      );
+      return result.rows.map((row) => row.id);
+    }
+
+    const workerA = await registry.admit(a, first);
+    await registry.assertCanServe(a, workerA);
+    await recordWork('a-held', a, first);
+    expect((await beginFreeze(a, first)).map((row) => row.id)).toEqual([workerA.id]);
+
+    const workerB = await registry.admit(b, second);
+    await registry.assertCanServe(b, workerB);
+    await recordWork('b-held', b, second);
+    await recordWork('b-completed', b, second);
+    await settle('b-completed', b);
+    expect(await outstanding()).toEqual(['a-held', 'b-held']);
+
+    await registry.confirmDrained(a, workerA);
+    await expect(registry.assertRegisteredConsumersDrained(a)).rejects.toMatchObject({
+      code: 'RESTORE_ADMITTED_WORK_PENDING',
+    });
+    await settle('a-held', a);
+    const receiptA = await registry.assertRegisteredConsumersDrained(a);
+    expect(await outstanding()).toEqual(['b-held']);
+    await registry.assertCanServe(b, workerB);
+    expect((await beginFreeze(b, second)).map((row) => row.id)).toEqual([workerB.id]);
+    await registry.confirmDrained(b, workerB);
+    await expect(registry.assertRegisteredConsumersDrained(b)).rejects.toMatchObject({
+      code: 'RESTORE_ADMITTED_WORK_PENDING',
+    });
+    await settle('b-held', b);
+    const receiptB = await registry.assertRegisteredConsumersDrained(b);
+    for (const [scope, worker, receipt] of [
+      [a, workerA, receiptA],
+      [b, workerB, receiptB],
+    ] as const) {
+      expect(receipt).toMatchObject({
+        ...scope,
+        bindingVersion: worker.bindingVersion,
+        targetRef: worker.targetRef,
+        registeredConsumersDrained: true,
+        globalQuiescenceProven: false,
+      });
+      expect(receipt.consumers).toEqual([
+        expect.objectContaining({
+          ...worker,
+          drainedAt: expect.any(Date),
+          state: 'DRAINED',
+          drainRestoreId: scope.operationId,
+          drainAttemptToken: scope.attemptToken,
+        }),
+      ]);
+    }
+    expect(await registry.assertRegisteredConsumersDrained(a)).toEqual(receiptA);
+    expect(await outstanding()).toEqual([]);
+  });
 }, 30000);
