@@ -1,4 +1,45 @@
-export type ProjectArchiveResponse = { archive?: { base64?: string } };
+export interface EditorGeneration {
+  projectId: string;
+  workspaceId: string;
+  version: number;
+  key: string;
+  byteLength: number;
+  contentHash: string;
+  modeTableHash: string | null;
+}
+
+export function isEditorGeneration(value: unknown, projectId: string, workspaceId: string): value is EditorGeneration {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const ref = value as Partial<EditorGeneration>;
+
+  return (
+    ref.projectId === projectId &&
+    ref.workspaceId === workspaceId &&
+    typeof ref.version === 'number' &&
+    Number.isSafeInteger(ref.version) &&
+    ref.version > 0 &&
+    ref.key ===
+      ['saved-workspace-generation', encodeURIComponent(projectId), encodeURIComponent(workspaceId), ref.version].join(
+        '/',
+      ) &&
+    typeof ref.byteLength === 'number' &&
+    Number.isSafeInteger(ref.byteLength) &&
+    ref.byteLength > 0 &&
+    (ref.modeTableHash === null ||
+      (typeof ref.modeTableHash === 'string' && /^[0-9a-f]{64}$/.test(ref.modeTableHash))) &&
+    typeof ref.contentHash === 'string' &&
+    /^[a-f0-9]{64}$/.test(ref.contentHash)
+  );
+}
+
+export type ProjectArchiveResponse = {
+  archive?: { base64?: string };
+  manifestVersion?: number;
+  editorObservationId?: string;
+};
 
 /** Only a successful IDE loader may opt the server document into archive transport. */
 export function initialArchiveProject(matches: ReadonlyArray<{ id: string; data: unknown }>) {

@@ -299,6 +299,17 @@ export class PrismaApiStore implements ApiStore {
     this.backupProvenance = new PrismaDatabaseBackupProvenanceRepository(prisma);
   }
 
+  projectAuthorizationReader(prisma: Prisma.TransactionClient) {
+    const reader = { prisma };
+    return {
+      getProject: this.getProject.bind(reader),
+      getMembership: this.getMembership.bind(reader),
+      listCustomRoles: this.listCustomRoles.bind(reader),
+      listProjectCollaborators: this.listProjectCollaborators.bind(reader),
+      listSystemSettings: this.listSystemSettings.bind(reader),
+    };
+  }
+
   async ping(): Promise<void> {
     // Trivial round-trip to confirm the database connection is live.
     await this.prisma.$queryRaw`SELECT 1`;
@@ -809,7 +820,11 @@ export class PrismaApiStore implements ApiStore {
     return mapMembership(membership);
   }
 
-  async getMembership(userId: string, organizationId: string) {
+  async getMembership(
+    this: { prisma: Pick<DatabaseClient, 'organizationMember'> },
+    userId: string,
+    organizationId: string,
+  ) {
     const membership = await this.prisma.organizationMember.findUnique({
       where: { organizationId_userId: { organizationId, userId } },
       include: { role: true },
@@ -970,7 +985,7 @@ export class PrismaApiStore implements ApiStore {
     return candidate;
   }
 
-  async getProject(id: string) {
+  async getProject(this: { prisma: Pick<DatabaseClient, 'project'> }, id: string) {
     // Count deployments so callers (e.g. the IDE top bar) can show Publish vs
     // Republish without a second query; mapProject surfaces it as deploymentCount.
     const project = await this.prisma.project.findUnique({
@@ -2046,7 +2061,7 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
-  async listProjectCollaborators(projectId: string) {
+  async listProjectCollaborators(this: { prisma: Pick<DatabaseClient, 'projectCollaborator'> }, projectId: string) {
     return (await this.prisma.projectCollaborator.findMany({ where: { projectId } })).map(mapProjectCollaborator);
   }
 
@@ -2154,15 +2169,8 @@ export class PrismaApiStore implements ApiStore {
     expectedVersion?: number;
   }) {
     if (input.expectedVersion !== undefined) {
-      /*
-       * Atomic optimistic-concurrency write: only succeed if the row's version
-       * still equals what the caller read. The handler's separate
-       * read-then-version-check was not atomic, so two concurrent writers who
-       * both passed the check would both increment and last-write-wins clobbered
-       * one. A conditional updateMany closes that race — count===0 means another
-       * writer won, which the caller surfaces as 412.
-       */
-      const result = await this.prisma.projectIdeState.updateMany({
+      // Return the row from this CAS. A later SELECT can already see the next writer.
+      const [updated] = await this.prisma.projectIdeState.updateManyAndReturn({
         where: { projectId: input.projectId, version: input.expectedVersion },
         data: {
           state: input.state as any,
@@ -2171,17 +2179,10 @@ export class PrismaApiStore implements ApiStore {
         },
       });
 
-      if (result.count === 0) {
+      if (!updated) {
         throw Object.assign(new Error(appPublicEnglish('IDE_STATE_VERSION_CONFLICT')), {
           code: 'IDE_STATE_VERSION_CONFLICT',
         });
-      }
-
-      const updated = await this.prisma.projectIdeState.findUnique({ where: { projectId: input.projectId } });
-
-      if (!updated) {
-        // The row was deleted/archived between the updateMany and this read.
-        throw Object.assign(new Error(appPublicEnglish('IDE_STATE_NOT_FOUND')), { code: 'IDE_STATE_NOT_FOUND' });
       }
 
       return mapProjectIdeState(updated);
@@ -4438,7 +4439,7 @@ export class PrismaApiStore implements ApiStore {
     });
   }
 
-  async listSystemSettings() {
+  async listSystemSettings(this: { prisma: Pick<DatabaseClient, 'systemSetting'> }) {
     return (await this.prisma.systemSetting.findMany()).map(mapSystemSetting);
   }
 
@@ -4768,7 +4769,7 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
-  async listCustomRoles(organizationId: string) {
+  async listCustomRoles(this: { prisma: Pick<DatabaseClient, 'customRole'> }, organizationId: string) {
     return (await this.prisma.customRole.findMany({ where: { organizationId } })).map(mapCustomRole);
   }
 

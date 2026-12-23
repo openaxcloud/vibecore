@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 
+import type { FileWriteReceipt } from '@vibecore/runtime-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilesStore } from './files';
 import { WorkbenchStore } from './workbench';
@@ -29,7 +30,7 @@ const { runtimeAdapterMock, runtimeFiles } = vi.hoisted(() => {
         content: runtimeFiles.get(filePath) ?? '',
         encoding: 'utf8' as const,
       })),
-      writeFile: vi.fn(async (filePath: string, content: string) => {
+      writeFile: vi.fn(async (filePath: string, content: string, _options?: undefined, _receipt?: FileWriteReceipt) => {
         runtimeFiles.set(filePath, content);
       }),
       createFile: vi.fn(async (filePath: string, content: string) => {
@@ -127,6 +128,41 @@ describe('runtime listing against a newer successful save', () => {
 
     return store;
   }
+
+  it('returns no save notification without an open document', async () => {
+    expect(await new WorkbenchStore().saveCurrentDocument()).toBeUndefined();
+    expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('returns no success notification after a project switch during the write', async () => {
+    const store = await publicationDraft();
+    runtimeAdapterMock.writeFile.mockImplementationOnce(async () => {
+      store.configureProject('project-b');
+    });
+    await expect(store.saveCurrentDocument()).rejects.toMatchObject({ code: 'FILE_SAVE_SCOPE_CHANGED' });
+    expect(runtimeAdapterMock.writeFile).toHaveBeenCalledOnce();
+  });
+
+  it.each(['manifest', 'runtime-only'] as const)(
+    'returns the receipt from the exact write: %s',
+    async (persistence) => {
+      const store = await publicationDraft();
+      runtimeAdapterMock.writeFile.mockImplementationOnce(async (filePath, content, _options, receipt) => {
+        runtimeFiles.set(filePath, content);
+
+        if (receipt) {
+          receipt.persistence = persistence;
+        }
+      });
+      expect(await store.saveCurrentDocument()).toEqual({ filePath: path, persistence });
+      expect(runtimeAdapterMock.writeFile).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('does not infer durable persistence from a completed legacy write', async () => {
+    const store = await publicationDraft();
+    expect(await store.saveCurrentDocument()).toEqual({ filePath: path, persistence: undefined });
+  });
 
   it('publication waits for the save receipt before sending the request', async () => {
     const store = await publicationDraft();

@@ -3,8 +3,19 @@ import { PublicationSaveError } from '~/lib/publication-save-error';
 import { requireMaterializedPreviewManifest } from './preview-manifest-materialization';
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
 import { createSingleFlight } from '~/lib/ide/single-flight';
-import { requestProjectArchive, takeInitialProjectArchive } from '~/lib/ide/initial-project-archive';
-import type { CommandEvent, CommandRequest, RuntimeAdapter, WorkspaceSession } from '@vibecore/runtime-contract';
+import {
+  type EditorGeneration,
+  isEditorGeneration,
+  requestProjectArchive,
+  takeInitialProjectArchive,
+} from '~/lib/ide/initial-project-archive';
+import type {
+  CommandEvent,
+  CommandRequest,
+  FileWriteReceipt,
+  RuntimeAdapter,
+  WorkspaceSession,
+} from '@vibecore/runtime-contract';
 import fileSaver from 'file-saver';
 import Cookies from 'js-cookie';
 import JSZip from 'jszip';
@@ -302,6 +313,18 @@ export class WorkbenchStore {
   #runtime: RuntimeAdapter = getRuntimeAdapter();
   #runtimeWriteDestination: string | undefined;
   #projectStorageBinding = 0;
+  #editorOrigins = new Map<
+    string,
+    {
+      binding: number;
+      version: number;
+      editorObservationId?: string;
+      content: string;
+      localContent: string;
+      epoch: number;
+      path: string;
+    }
+  >();
   #snapshotFileViewEpoch = 0;
   #selectedFileReadVersion = 0;
   #snapshotRefreshScope?: () => boolean;
@@ -1028,6 +1051,26 @@ export class WorkbenchStore {
         .filter(([path, version]) => savesBeforeRequest.get(path) !== version)
         .map(([path]) => path),
     );
+
+    this.#editorOrigins.clear();
+
+    if (this.#runtime.mode === 'webcontainer' && Number.isSafeInteger(payload.manifestVersion)) {
+      for (const file of files) {
+        const fullPath = path.join(WORK_DIR, file.path);
+
+        if (!file.isBinary && !concurrentSavedPaths.has(fullPath) && !this.unsavedFiles.get().has(fullPath)) {
+          this.#editorOrigins.set(fullPath, {
+            binding,
+            version: payload.manifestVersion!,
+            editorObservationId: payload.editorObservationId,
+            content: file.content,
+            localContent: file.content,
+            epoch: viewEpoch,
+            path: file.path,
+          });
+        }
+      }
+    }
 
     this.#filesStore.replaceWithProjectStorageFiles(files, concurrentSavedPaths);
     this.setDocuments(this.files.get());
@@ -2955,6 +2998,9 @@ export class WorkbenchStore {
     const saveKey = `${binding}:${filePath}`;
     this.#pendingFileSaves.set(saveKey, (this.#pendingFileSaves.get(saveKey) ?? 0) + 1);
 
+    const hydratedOrigin = this.#editorOrigins.get(filePath);
+    const previousLocal = this.#filesStore.getFile(filePath)?.content;
+
     let effectiveContent: string;
 
     try {
@@ -2971,6 +3017,16 @@ export class WorkbenchStore {
 
     if (binding !== this.#projectStorageBinding) {
       return undefined;
+    }
+
+    if (
+      hydratedOrigin &&
+      hydratedOrigin.binding === binding &&
+      this.#editorOrigins.get(filePath) === hydratedOrigin &&
+      hydratedOrigin.localContent === previousLocal &&
+      !this.#enregistrementsDeLAgent.has(filePath)
+    ) {
+      hydratedOrigin.localContent = effectiveContent;
     }
 
     if (binding === this.#projectStorageBinding) {
@@ -3054,14 +3110,147 @@ export class WorkbenchStore {
     return version;
   }
 
-  async saveCurrentDocument() {
-    const currentDocument = this.currentDocument.get();
+  async saveCurrentDocument(intent?: 'explicit-save') {
+    return this.#saveEditorDocument(() => this.currentDocument.get(), intent);
+  }
+
+  async saveExplicitTab(filePath: string) {
+    return this.#saveEditorDocument(() => this.#editorStore.documents.get()[filePath], 'explicit-save');
+  }
+
+  async #saveEditorDocument(readTarget: () => ReturnType<typeof this.currentDocument.get>, intent?: 'explicit-save') {
+    const currentDocument = readTarget();
 
     if (currentDocument === undefined) {
-      return;
+      return undefined;
     }
 
-    await this.saveFile(currentDocument.filePath);
+    const binding = this.#projectStorageBinding;
+    const origin = this.#editorOrigins.get(currentDocument.filePath);
+    const priorLocal = origin?.localContent;
+    const initialContent = this.#filesStore.getFile(currentDocument.filePath)?.content;
+    const epoch = this.#snapshotFileViewEpoch;
+    const projectId = this.#projectId;
+    const session = this.workspaceStatus.get();
+    const sameScope = this.captureRuntimeScope();
+
+    let generation: EditorGeneration | undefined;
+
+    const receipt: FileWriteReceipt = {};
+    const content = await this.saveFile(currentDocument.filePath, { receipt });
+
+    if (
+      binding !== this.#projectStorageBinding ||
+      content === undefined ||
+      readTarget()?.filePath !== currentDocument.filePath ||
+      readTarget()?.value !== currentDocument.value
+    ) {
+      return undefined;
+    }
+
+    if (
+      intent === 'explicit-save' &&
+      this.#runtime.mode === 'webcontainer' &&
+      receipt.persistence === 'runtime-only' &&
+      origin?.binding === binding &&
+      origin.epoch === epoch &&
+      priorLocal === initialContent &&
+      projectId &&
+      session?.runtimeMode === 'webcontainer' &&
+      session.metadata?.projectId === projectId &&
+      session.id === (session.metadata.workspaceId ?? projectId) &&
+      this.#editorOrigins.get(currentDocument.filePath) === origin
+    ) {
+      this.#editorOrigins.delete(currentDocument.filePath);
+
+      try {
+        const zip = new JSZip();
+        zip.file(origin.path, content);
+
+        const zipBase64 = await zip.generateAsync({ type: 'base64' });
+
+        if (!sameScope() || epoch !== this.#snapshotFileViewEpoch || this.workspaceStatus.get()?.id !== session.id) {
+          return undefined;
+        }
+
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
+          method: 'POST',
+          redirect: 'error',
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            editorSessionId: session.id,
+            editorObservationId: origin.editorObservationId,
+            sourceVersion: origin.version,
+            previousContents: { [origin.path]: origin.content },
+            zipBase64,
+          }),
+        });
+        const data = response.ok
+          ? ((await response.json()) as {
+              generation?: unknown;
+              editorSave?: {
+                projectId?: unknown;
+                sessionId?: unknown;
+                path?: unknown;
+                version?: unknown;
+                editorObservationId?: unknown;
+              };
+            } | null)
+          : undefined;
+
+        const ack = data?.editorSave;
+
+        if (
+          ack?.projectId === projectId &&
+          ack.sessionId === session.id &&
+          ack.path === origin.path &&
+          typeof ack.version === 'number' &&
+          Number.isSafeInteger(ack.version) &&
+          ack.version > origin.version &&
+          (!origin.editorObservationId ||
+            (typeof ack.editorObservationId === 'string' &&
+              !!ack.editorObservationId &&
+              isEditorGeneration(data?.generation, projectId, session.id))) &&
+          sameScope() &&
+          epoch === this.#snapshotFileViewEpoch &&
+          this.workspaceStatus.get()?.id === session.id &&
+          !this.#editorOrigins.has(currentDocument.filePath)
+        ) {
+          this.#editorOrigins.set(currentDocument.filePath, {
+            ...origin,
+            editorObservationId: typeof ack.editorObservationId === 'string' ? ack.editorObservationId : undefined,
+            version: ack.version,
+            content,
+            localContent: content,
+          });
+
+          if (origin.editorObservationId && isEditorGeneration(data?.generation, projectId, session.id)) {
+            generation = data.generation;
+          }
+
+          receipt.persistence = 'manifest';
+        }
+      } catch {
+        // Keep the completed local write. Only fresh hydration can establish a new origin.
+      }
+
+      if (
+        !sameScope() ||
+        epoch !== this.#snapshotFileViewEpoch ||
+        this.workspaceStatus.get()?.id !== session.id ||
+        readTarget()?.filePath !== currentDocument.filePath ||
+        readTarget()?.value !== currentDocument.value
+      ) {
+        return undefined;
+      }
+    }
+
+    return {
+      filePath: currentDocument.filePath,
+      persistence: receipt.persistence,
+      ...(generation ? { generation } : {}),
+    };
   }
 
   resetCurrentDocument() {

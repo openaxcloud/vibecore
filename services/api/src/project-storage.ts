@@ -107,10 +107,11 @@ export interface GitBlameLine {
 
 export interface GitProvider {
   importRepository(input: {
+    captureCommit?: true;
     repositoryUrl: string;
     branch?: string;
     projectId?: string;
-  }): Promise<{ files: ProjectFile[]; defaultBranch: string; remoteUrl: string }>;
+  }): Promise<{ files: ProjectFile[]; defaultBranch: string; remoteUrl: string; importedCommit?: string }>;
   status(
     projectId: string,
     workspaceId?: string,
@@ -421,6 +422,28 @@ export async function supprimerFichiersDuProjet(projectId: string): Promise<void
 
   await rm(join(racine, projectId), { recursive: true, force: true });
   await rm(join(racine, '_objects', 'snapshots', projectId), { recursive: true, force: true });
+}
+
+class ImportedCheckoutError extends Error {
+  readonly code = 'SAVED_GENERATION_INVALID_MODE_EVIDENCE';
+}
+
+export async function importedProjectCheckout(projectId: string) {
+  if (!SAFE_PROJECT_ID.test(projectId)) {
+    throw new ImportedCheckoutError();
+  }
+
+  const checkout = safeProjectPath(projectId);
+  await assertContainedRealPath(storageRoot(), checkout);
+
+  const git = join(checkout, '.git');
+  await assertContainedRealPath(checkout, git);
+
+  if (!(await lstat(git)).isDirectory()) {
+    throw new ImportedCheckoutError();
+  }
+
+  return checkout;
 }
 
 function safeProjectPath(projectId: string, filePath = '') {
@@ -1217,7 +1240,7 @@ export class GitCliProvider implements GitProvider {
     return raw ? commandStdout(result) : commandStdout(result).trim();
   }
 
-  async importRepository(input: { repositoryUrl: string; branch?: string; projectId?: string }) {
+  async importRepository(input: { repositoryUrl: string; branch?: string; projectId?: string; captureCommit?: true }) {
     const projectId = `import-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
     return withProjectLock(projectId, async () => {
@@ -1293,6 +1316,8 @@ export class GitCliProvider implements GitProvider {
 
         const files = await walkFiles(target);
 
+        let importedCommit: string | undefined;
+
         const defaultBranch =
           input.branch ??
           commandStdout(
@@ -1350,6 +1375,10 @@ export class GitCliProvider implements GitProvider {
               await run(dest, ['update-ref', 'refs/remotes/origin/' + defaultBranch, head]);
               await run(dest, ['read-tree', head]);
 
+              if (input.captureCommit) {
+                importedCommit = head;
+              }
+
               // Only mark files already admitted by walkFiles and tracked as regular executables in HEAD.
               const { stdout } = await execFile('git', ['ls-files', '--stage', '-z'], {
                 cwd: dest,
@@ -1378,7 +1407,7 @@ export class GitCliProvider implements GitProvider {
           }
         }
 
-        return { files, defaultBranch, remoteUrl: remote.href };
+        return { files, defaultBranch, remoteUrl: remote.href, ...(importedCommit ? { importedCommit } : {}) };
       } finally {
         // Release the temporary checkout on both success and failure.
         await rm(target, { recursive: true, force: true }).catch(() => {});

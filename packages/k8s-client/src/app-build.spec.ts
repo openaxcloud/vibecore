@@ -1,3 +1,7 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { appBuildPod, appBuildPodName, appBuildScript, type AppBuildInput } from './app-build';
 
@@ -39,6 +43,66 @@ describe('appBuildScript', () => {
       const at = script.indexOf(marker);
       expect(at, marker).toBeGreaterThan(last);
       last = at;
+    }
+  });
+
+  it('extracts the staged B tarball and rejects C with B’s digest before extraction', () => {
+    const root = mkdtempSync(join(tmpdir(), 'app-build-tar-'));
+
+    try {
+      const script = appBuildScript({});
+      const lines = script.split('\n');
+      const download = lines.indexOf('curl -fsS -o revision.tgz "$REVISION_URL"');
+      const end = lines.indexOf('rm revision.tgz');
+
+      expect(lines[0]).toBe('set -eu');
+      expect(download).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(download);
+
+      // Exercise the generated post-download fragment; the fixture stages the archive locally.
+      const verifyAndExtract = [lines[0], ...lines.slice(download + 1, end + 1)].join('\n');
+
+      const archives = ['B', 'C'].map((version) => {
+        const dir = join(root, version);
+        mkdirSync(dir);
+        writeFileSync(join(dir, 'source.bin'), Buffer.from([0, version.charCodeAt(0), 255]));
+
+        const archive = join(root, version + '.tgz');
+        execFileSync('tar', ['czf', archive, '-C', dir, 'source.bin']);
+
+        return archive;
+      });
+
+      const digest = execFileSync('sha256sum', [archives[0]], { encoding: 'utf8' }).split(' ')[0];
+
+      const run = (archive: string, attempt: string) => {
+        const cwd = join(root, attempt);
+        mkdirSync(cwd);
+        copyFileSync(archive, join(cwd, 'revision.tgz'));
+
+        const result = spawnSync('sh', ['-c', verifyAndExtract], {
+          cwd,
+          env: { PATH: '/usr/bin:/bin', REVISION_SHA256: digest },
+          encoding: 'utf8',
+        });
+
+        if (result.error) {
+          throw result.error;
+        }
+
+        return { cwd, result };
+      };
+
+      const b = run(archives[0], 'valid');
+      expect(b.result.status).toBe(0);
+      expect(readFileSync(join(b.cwd, 'app', 'source.bin'))).toEqual(Buffer.from([0, 66, 255]));
+
+      const c = run(archives[1], 'mismatch');
+      expect(c.result.status).toBe(1);
+      expect(existsSync(join(c.cwd, 'app'))).toBe(false);
+      expect(readFileSync(join(c.cwd, 'revision.tgz'))).toEqual(readFileSync(archives[1]));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

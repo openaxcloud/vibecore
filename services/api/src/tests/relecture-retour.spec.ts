@@ -1,6 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
 import { TestApiStore } from './test-api-store.js';
 
@@ -100,14 +103,20 @@ async function demarrerRuntime() {
 }
 
 async function contexte() {
+  const storage = await mkdtemp(join(tmpdir(), 'vc-editor-save-'));
+  const oldStorage = process.env.PROJECT_STORAGE_DIR;
+  process.env.PROJECT_STORAGE_DIR = storage;
+
   const runtime = await demarrerRuntime();
-  const app = await buildApiApp({ store: new TestApiStore() });
+  const app = await buildApiApp({ store: new TestApiStore(), emailProvider: { send: async () => undefined } });
+
+  const email = `manifeste-${Math.random().toString(36).slice(2, 10)}@example.com`;
 
   const inscription = await app.inject({
     method: 'POST',
     url: '/auth/register',
     payload: {
-      email: `manifeste-${Math.random().toString(36).slice(2, 10)}@example.com`,
+      email,
       password: 'password123',
       name: 'Manifeste',
       organizationName: 'Manifeste Org',
@@ -171,6 +180,8 @@ async function contexte() {
   return {
     app,
     runtime,
+    email,
+    organizationId,
     token,
     projectId,
     cheminsDeLArchive,
@@ -251,6 +262,14 @@ async function contexte() {
     fermer: async () => {
       await app.close();
       await runtime.fermer();
+
+      if (oldStorage === undefined) {
+        delete process.env.PROJECT_STORAGE_DIR;
+      } else {
+        process.env.PROJECT_STORAGE_DIR = oldStorage;
+      }
+
+      await rm(storage, { recursive: true, force: true });
     },
   };
 }
@@ -350,4 +369,155 @@ describe('relecture — cas limites', () => {
       await c.fermer();
     }
   });
+});
+
+it('serves the acknowledged file bytes to a new authenticated session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reopen-proof-'));
+  vi.stubEnv('PROJECT_STORAGE_DIR', root);
+  vi.stubEnv('LOG_LEVEL', 'silent');
+
+  let c: Awaited<ReturnType<typeof contexte>> | undefined;
+
+  try {
+    c = await contexte();
+
+    const path = 'src/reopen.txt';
+    const before = 'A-é\r\n';
+    const after = 'B-é\r\n';
+    expect((await c.ecrire(path, before)).statusCode).toBe(204);
+    expect((await c.contenuDeLArchive(path)) === before).toBe(true);
+
+    const saved = await c.ecrire(path, after);
+    expect(saved.statusCode).toBe(204);
+    expect(saved.headers['x-vc-file-persistence']).toBe('manifest');
+    expect(c.runtime.fichiers.get(path) === after).toBe(true);
+
+    const login = await c.app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      headers: { 'x-org-id': c.organizationId },
+      payload: { email: c.email, password: 'password123' },
+    });
+    expect(login.statusCode).toBe(200);
+
+    const token = login.json().token;
+    expect(typeof token === 'string' && token.length > 0 && token !== c.token).toBe(true);
+
+    const exported = await c.app.inject({
+      method: 'GET',
+      url: `/projects/${c.projectId}/export/zip`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(exported.statusCode).toBe(200);
+
+    const zip = await JSZip.loadAsync(Buffer.from(exported.json().archive.base64, 'base64'));
+    const bytes = await zip.file(path)?.async('nodebuffer');
+    expect(bytes?.equals(Buffer.from(after))).toBe(true);
+  } finally {
+    try {
+      await c?.fermer();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+it('exports the actual manifest version together with the exact starting bytes', async () => {
+  const c = await contexte();
+
+  try {
+    const path = 'src/baseline.txt';
+
+    const exportCurrent = async (expected: string) => {
+      const version = await c.versionDeLEtat();
+      expect(Number.isSafeInteger(version)).toBe(true);
+
+      const response = await c.app.inject({
+        method: 'GET',
+        url: `/projects/${c.projectId}/export/zip`,
+        headers: { authorization: `Bearer ${c.token}` },
+      });
+      expect(response.statusCode).toBe(200);
+
+      const { archive, manifestVersion } = response.json();
+      expect(manifestVersion).toBe(version);
+
+      const zip = await JSZip.loadAsync(Buffer.from(archive.base64, 'base64'));
+      const bytes = await zip.file(path)?.async('nodebuffer');
+      expect(bytes?.equals(Buffer.from(expected))).toBe(true);
+
+      return manifestVersion as number;
+    };
+    expect((await c.ecrire(path, 'A-é\r\n')).statusCode).toBe(204);
+
+    const first = await exportCurrent('A-é\r\n');
+    expect((await c.ecrire(path, 'C-é\r\n')).statusCode).toBe(204);
+    expect(await exportCurrent('C-é\r\n')).toBeGreaterThan(first);
+  } finally {
+    await c.fermer();
+  }
+});
+
+it('commits one editor file, exports it after login and refuses a stale save', async () => {
+  const c = await contexte();
+
+  try {
+    const path = 'src/editor.txt';
+    const headers = { authorization: `Bearer ${c.token}` };
+
+    const exportZip = (auth: typeof headers) =>
+      c.app.inject({ method: 'GET', url: `/projects/${c.projectId}/export/zip`, headers: auth });
+    expect((await c.ecrire(path, 'A')).statusCode).toBe(204);
+    expect((await c.ecrire('other.txt', 'keep')).statusCode).toBe(204);
+
+    const initial = (await exportZip(headers)).json();
+
+    const save = async (before: string, after: string, version: number, editorSessionId = c.projectId) => {
+      const zip = new JSZip();
+      zip.file(path, after);
+
+      return c.app.inject({
+        method: 'POST',
+        url: `/projects/${c.projectId}/files/import/zip`,
+        headers,
+        payload: {
+          editorSessionId,
+          previousContents: { [path]: before },
+          sourceVersion: version,
+          zipBase64: await zip.generateAsync({ type: 'base64' }),
+        },
+      });
+    };
+    const other = await c.app.inject({
+      method: 'POST',
+      url: `/orgs/${c.organizationId}/projects`,
+      headers,
+      payload: { name: 'Second fixture' },
+    });
+    expect((await save('A', 'wrong scope', initial.manifestVersion, other.json().project.id)).statusCode).toBe(409);
+    expect(await c.versionDeLEtat()).toBe(initial.manifestVersion);
+
+    const saved = await save('A', 'B-é\r\n', initial.manifestVersion);
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().editorSave.version).toBeGreaterThan(initial.manifestVersion);
+
+    const login = await c.app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email: c.email, password: 'password123' },
+    });
+    expect(login.json().token).toBeTruthy();
+    expect(login.json().token).not.toBe(c.token);
+
+    const reopened = await exportZip({ authorization: `Bearer ${login.json().token}` });
+    const zip = await JSZip.loadAsync(reopened.json().archive.base64, { base64: true });
+    expect(await zip.file(path)?.async('nodebuffer')).toEqual(Buffer.from('B-é\r\n'));
+    expect(await zip.file('other.txt')?.async('string')).toBe('keep');
+    expect((await c.ecrire(path, 'C')).statusCode).toBe(204);
+    expect((await save('B-é\r\n', 'stale', saved.json().editorSave.version)).statusCode).toBe(409);
+    expect(await c.contenuDuManifeste(path)).toBe('C');
+  } finally {
+    await c.fermer();
+  }
 });
