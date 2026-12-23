@@ -84,7 +84,9 @@ it('does not dispatch again when enqueue acknowledgement was lost', async () => 
     throw new Error('acknowledgement unavailable');
   });
   await expect(enqueueBoundSource(f.db, scope, input, dispatch)).rejects.toThrow('acknowledgement');
-  await expect(enqueueBoundSource(f.db, scope, input, dispatch)).rejects.toThrow('already bound');
+  await expect(enqueueBoundSource(f.db, scope, input, dispatch)).rejects.toMatchObject({
+    code: 'QUEUED_SOURCE_ALREADY_BOUND_OR_STARTED',
+  });
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect((await readQueuedSource(f.db, scope)).revision.sha256).toBe(input.sha256);
 });
@@ -130,14 +132,18 @@ it('leaves an unobserved dispatch in doubt after restart', async () => {
   });
   await expect(enqueueBoundSource(f.db, scope, input, send)).rejects.toThrow('unknown outcome');
   const restarted = fixture(f.metadata());
-  await expect(dispatchPendingSource(restarted.db, scope, send)).rejects.toThrow('not pending');
+  await expect(dispatchPendingSource(restarted.db, scope, send)).rejects.toMatchObject({
+    code: 'QUEUED_SOURCE_DISPATCH_NOT_PENDING',
+  });
   expect(send).toHaveBeenCalledTimes(1);
   expect(restarted.updateMany).not.toHaveBeenCalled();
 });
 it('rejects a pending intent with a binding from another workspace before claiming it', async () => {
   const f = fixture({ queuedSource: { ...input, ...scope, workspaceId: 'other' }, queuedDispatch: 'pending' });
   const send = vi.fn();
-  await expect(dispatchPendingSource(f.db, scope, send)).rejects.toThrow('Invalid revision binding');
+  await expect(dispatchPendingSource(f.db, scope, send)).rejects.toMatchObject({
+    code: 'QUEUED_SOURCE_BINDING_INVALID',
+  });
   expect(f.updateMany).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });

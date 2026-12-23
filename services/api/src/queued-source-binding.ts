@@ -7,8 +7,14 @@ type Db = Pick<DatabaseClient, 'deployment'>;
 type Scope = { projectId: string; workspaceId: string; deploymentId: string };
 type Input = { object: string; sha256: string; installCommand: string; buildCommand: string | null };
 
+class QueuedSourceError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
 function decode(scope: Scope, value: unknown) {
-  if (!value || typeof value !== 'object') throw new Error('Missing revision binding');
+  if (!value || typeof value !== 'object') throw new QueuedSourceError('QUEUED_SOURCE_BINDING_MISSING');
   const v = value as Record<string, unknown>;
   if (
     !scope.workspaceId ||
@@ -21,7 +27,7 @@ function decode(scope: Scope, value: unknown) {
     typeof v.installCommand !== 'string' ||
     !(v.buildCommand === null || typeof v.buildCommand === 'string')
   ) {
-    throw new Error('Invalid revision binding');
+    throw new QueuedSourceError('QUEUED_SOURCE_BINDING_INVALID');
   }
   return {
     ...scope,
@@ -38,7 +44,7 @@ async function rowFor(db: Db, scope: Scope) {
     select: { metadata: true, status: true },
   });
   if (!row.metadata || typeof row.metadata !== 'object' || Array.isArray(row.metadata))
-    throw new Error('Invalid metadata');
+    throw new QueuedSourceError('QUEUED_SOURCE_METADATA_INVALID');
   return { metadata: row.metadata, status: row.status };
 }
 
@@ -59,14 +65,14 @@ async function replaceQueuedMetadata(
     },
     data: { metadata: { ...original, ...changes } },
   });
-  if (result.count !== 1) throw new Error('Deployment changed before admission');
+  if (result.count !== 1) throw new QueuedSourceError('QUEUED_SOURCE_ADMISSION_CONFLICT');
 }
 
 export async function bindBeforeEnqueue(db: Db, scope: Scope, source: Input) {
   const binding = decode(scope, { ...source, ...scope });
   const { metadata, status } = await rowFor(db, scope);
   if (status !== 'QUEUED' || Object.hasOwn(metadata, 'queuedSource') || Object.hasOwn(metadata, 'queuedDispatch'))
-    throw new Error('Deployment already bound or started');
+    throw new QueuedSourceError('QUEUED_SOURCE_ALREADY_BOUND_OR_STARTED');
   await replaceQueuedMetadata(db, scope, metadata as Prisma.InputJsonObject, {
     queuedSource: binding,
     queuedDispatch: 'pending',
@@ -78,7 +84,7 @@ type Enqueue = (job: Scope & { sourceMode: 'queued' }) => Promise<void>;
 export async function dispatchPendingSource(db: Db, scope: Scope, enqueue: Enqueue) {
   const { metadata, status } = await rowFor(db, scope);
   if (status !== 'QUEUED' || metadata.queuedDispatch !== 'pending')
-    throw new Error('Deployment dispatch is not pending');
+    throw new QueuedSourceError('QUEUED_SOURCE_DISPATCH_NOT_PENDING');
   decode(scope, metadata.queuedSource);
   await replaceQueuedMetadata(db, scope, metadata as Prisma.InputJsonObject, { queuedDispatch: 'dispatching' });
   // A crash on either side of this call is ambiguous. Never reset the claim on retry.
@@ -87,7 +93,7 @@ export async function dispatchPendingSource(db: Db, scope: Scope, enqueue: Enque
 
 export async function readQueuedSource(db: Db, scope: Scope) {
   const { metadata, status } = await rowFor(db, scope);
-  if (status !== 'QUEUED' && status !== 'BUILDING') throw new Error('Deployment is not buildable');
+  if (status !== 'QUEUED' && status !== 'BUILDING') throw new QueuedSourceError('QUEUED_SOURCE_NOT_BUILDABLE');
   return { mode: 'queued' as const, revision: decode(scope, metadata.queuedSource) };
 }
 
