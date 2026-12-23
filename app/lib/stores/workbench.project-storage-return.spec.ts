@@ -424,6 +424,86 @@ describe('project storage hydration after returning to the IDE', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['confirmed', 'lost', 'revert', 'tab'] as const)(
+    'explicit WebContainer save with %s response',
+    async (outcome) => {
+      const { store, projectId } = setup();
+
+      const adapter = {
+        ...runtimeAdapterMock,
+        mode: 'webcontainer',
+        writeFile: async (filePath: string, value: string, _options: unknown, receipt?: { persistence?: string }) => {
+          runtimeFiles.set(filePath, value);
+
+          if (receipt) {
+            receipt.persistence = 'runtime-only';
+          }
+        },
+      };
+      store.configureRuntime(adapter as never, projectId);
+      store.workspaceStatus.set({
+        ...(await runtimeAdapterMock.startWorkspace()),
+        runtimeMode: 'webcontainer',
+        id: projectId,
+        metadata: { projectId },
+      });
+
+      const requests: Record<string, any>[] = [];
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/export/zip')) {
+          return Response.json({ archive: { base64: await archiveBytes('A') }, manifestVersion: 7 });
+        }
+
+        if (!url.endsWith('/files/import/zip')) {
+          return Response.json({ proposals: [] });
+        }
+
+        const body = JSON.parse(String(init?.body));
+        requests.push(body);
+
+        if (outcome === 'lost') {
+          throw new Error('fixture disconnected');
+        }
+
+        return Response.json({ editorSave: { projectId, sessionId: projectId, path: 'audit.txt', version: 8 } });
+      });
+      await store.loadProjectStorageFiles();
+      store.setSelectedFile(path);
+      store.setCurrentDocumentContent('B');
+      await store.saveFile(path); // A completed workspace autosave never sends a durable write.
+      expect(requests).toHaveLength(0);
+
+      if (outcome === 'revert') {
+        store.setCurrentDocumentContent('A');
+        await store.saveCurrentDocument();
+        expect(runtimeFiles.get('audit.txt')).toBe('A');
+        expect(requests).toHaveLength(0);
+
+        return;
+      }
+
+      const saved =
+        outcome === 'tab' ? await store.saveExplicitTab(path) : await store.saveCurrentDocument('explicit-save');
+      expect(runtimeFiles.get('audit.txt')).toBe('B');
+      expect(saved?.persistence).toBe(outcome === 'lost' ? 'runtime-only' : 'manifest');
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        sourceVersion: 7,
+        editorSessionId: projectId,
+        previousContents: { 'audit.txt': 'A' },
+      });
+
+      const zip = await JSZip.loadAsync(requests[0]!.zipBase64, { base64: true });
+      expect(Object.keys(zip.files)).toEqual(['audit.txt']);
+      expect(await zip.file('audit.txt')?.async('string')).toBe('B');
+
+      if (outcome === 'lost') {
+        await store.saveCurrentDocument('explicit-save');
+        expect(requests).toHaveLength(1);
+      }
+    },
+  );
+
   describe('after a verified project checkpoint restore', () => {
     it('replaces stale bytes with an empty file while it stays selected, without an editor write', async () => {
       const { store, projectId } = setup();
