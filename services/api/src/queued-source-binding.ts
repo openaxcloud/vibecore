@@ -42,13 +42,12 @@ async function rowFor(db: Db, scope: Scope) {
   return { metadata: row.metadata, status: row.status };
 }
 
-export async function bindBeforeEnqueue(db: Db, scope: Scope, source: Input) {
-  const binding = decode(scope, { ...source, ...scope });
-  const { metadata, status } = await rowFor(db, scope);
-  if (status !== 'QUEUED' || Object.hasOwn(metadata, 'queuedSource'))
-    throw new Error('Deployment already bound or started');
-  // Compare the entire original metadata to prevent clobbering a simultaneous access/configuration edit.
-  const original = metadata as Prisma.InputJsonObject;
+async function replaceQueuedMetadata(
+  db: Db,
+  scope: Scope,
+  original: Prisma.InputJsonObject,
+  changes: Prisma.InputJsonObject,
+) {
   const result = await db.deployment.updateMany({
     where: {
       id: scope.deploymentId,
@@ -58,9 +57,32 @@ export async function bindBeforeEnqueue(db: Db, scope: Scope, source: Input) {
       status: 'QUEUED',
       metadata: { equals: original },
     },
-    data: { metadata: { ...original, queuedSource: binding } },
+    data: { metadata: { ...original, ...changes } },
   });
   if (result.count !== 1) throw new Error('Deployment changed before admission');
+}
+
+export async function bindBeforeEnqueue(db: Db, scope: Scope, source: Input) {
+  const binding = decode(scope, { ...source, ...scope });
+  const { metadata, status } = await rowFor(db, scope);
+  if (status !== 'QUEUED' || Object.hasOwn(metadata, 'queuedSource') || Object.hasOwn(metadata, 'queuedDispatch'))
+    throw new Error('Deployment already bound or started');
+  await replaceQueuedMetadata(db, scope, metadata as Prisma.InputJsonObject, {
+    queuedSource: binding,
+    queuedDispatch: 'pending',
+  });
+}
+
+type Enqueue = (job: Scope & { sourceMode: 'queued' }) => Promise<void>;
+
+export async function dispatchPendingSource(db: Db, scope: Scope, enqueue: Enqueue) {
+  const { metadata, status } = await rowFor(db, scope);
+  if (status !== 'QUEUED' || metadata.queuedDispatch !== 'pending')
+    throw new Error('Deployment dispatch is not pending');
+  decode(scope, metadata.queuedSource);
+  await replaceQueuedMetadata(db, scope, metadata as Prisma.InputJsonObject, { queuedDispatch: 'dispatching' });
+  // A crash on either side of this call is ambiguous. Never reset the claim on retry.
+  await enqueue({ ...scope, sourceMode: 'queued' });
 }
 
 export async function readQueuedSource(db: Db, scope: Scope) {
@@ -70,12 +92,7 @@ export async function readQueuedSource(db: Db, scope: Scope) {
 }
 
 // Scheduling is deliberately outside the database write. A failed admission never dispatches.
-export async function enqueueBoundSource(
-  db: Db,
-  scope: Scope,
-  source: Input,
-  enqueue: (job: Scope & { sourceMode: 'queued' }) => Promise<void>,
-) {
+export async function enqueueBoundSource(db: Db, scope: Scope, source: Input, enqueue: Enqueue) {
   await bindBeforeEnqueue(db, scope, source);
-  await enqueue({ ...scope, sourceMode: 'queued' });
+  await dispatchPendingSource(db, scope, enqueue);
 }

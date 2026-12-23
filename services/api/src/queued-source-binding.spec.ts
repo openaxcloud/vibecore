@@ -1,10 +1,16 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
-import { enqueueBoundSource, readQueuedSource } from './queued-source-binding.js';
+import {
+  bindBeforeEnqueue,
+  dispatchPendingSource,
+  enqueueBoundSource,
+  readQueuedSource,
+} from './queued-source-binding.js';
 import { serverDeployRevisionObjectKey } from './server-deploy-transfer.js';
 import type { DatabaseClient } from '@vibecore/database';
 const scope = { deploymentId: 'd', projectId: 'p', workspaceId: 'w' };
@@ -15,8 +21,8 @@ const input = {
   installCommand: '',
   buildCommand: 'build B',
 };
-function fixture() {
-  let metadata: Record<string, unknown> = { access: { protected: true } };
+function fixture(initial: Record<string, unknown> = { access: { protected: true } }) {
+  let metadata: Record<string, unknown> = structuredClone(initial);
   const findFirstOrThrow = vi.fn(async () => ({ metadata: structuredClone(metadata), status: 'QUEUED' }));
   const updateMany = vi.fn(async ({ data, where }) => {
     expect(where).toMatchObject({
@@ -25,8 +31,9 @@ function fixture() {
       workspaceId: 'w',
       status: 'QUEUED',
       provider: 'server',
-      metadata: { equals: metadata },
+      metadata: { equals: expect.any(Object) },
     });
+    if (!isDeepStrictEqual(where.metadata.equals, metadata)) return { count: 0 };
     metadata = structuredClone(data.metadata);
     return { count: 1 };
   });
@@ -80,4 +87,57 @@ it('does not dispatch again when enqueue acknowledgement was lost', async () => 
   await expect(enqueueBoundSource(f.db, scope, input, dispatch)).rejects.toThrow('already bound');
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect((await readQueuedSource(f.db, scope)).revision.sha256).toBe(input.sha256);
+});
+
+it('resumes a retained job after a lost acknowledgement without a second enqueue', async () => {
+  const before = fixture();
+  const queue: string[] = [];
+  const enqueue = vi.fn(async (job) => {
+    queue.push(JSON.stringify(job));
+    throw new Error('ack lost after acceptance');
+  });
+  await expect(enqueueBoundSource(before.db, scope, input, enqueue)).rejects.toThrow('ack lost');
+  const restarted = fixture(JSON.parse(JSON.stringify(before.metadata())));
+  expect(queue).toHaveLength(1);
+  const job = JSON.parse(queue[0]);
+  expect(job).toMatchObject({ ...scope, sourceMode: 'queued' });
+  const resumed = await readQueuedSource(restarted.db, job);
+  expect(resumed.revision).toMatchObject({ ...scope, ...input });
+  expect(enqueue).toHaveBeenCalledTimes(1);
+  expect(restarted.updateMany).not.toHaveBeenCalled();
+});
+
+it('recovers a committed pending intent once across competing dispatchers', async () => {
+  const before = fixture();
+  await bindBeforeEnqueue(before.db, scope, input);
+  expect(before.metadata().queuedDispatch).toBe('pending');
+  const restarted = fixture(before.metadata());
+  const send = vi.fn(async () => {
+    expect(restarted.metadata().queuedDispatch).toBe('dispatching');
+  });
+  const results = await Promise.allSettled([
+    dispatchPendingSource(restarted.db, scope, send),
+    dispatchPendingSource(restarted.db, scope, send),
+  ]);
+  expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(restarted.metadata()).toMatchObject({ access: { protected: true }, queuedSource: input });
+});
+it('leaves an unobserved dispatch in doubt after restart', async () => {
+  const f = fixture();
+  const send = vi.fn(async () => {
+    throw new Error('unknown outcome');
+  });
+  await expect(enqueueBoundSource(f.db, scope, input, send)).rejects.toThrow('unknown outcome');
+  const restarted = fixture(f.metadata());
+  await expect(dispatchPendingSource(restarted.db, scope, send)).rejects.toThrow('not pending');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(restarted.updateMany).not.toHaveBeenCalled();
+});
+it('rejects a pending intent with a binding from another workspace before claiming it', async () => {
+  const f = fixture({ queuedSource: { ...input, ...scope, workspaceId: 'other' }, queuedDispatch: 'pending' });
+  const send = vi.fn();
+  await expect(dispatchPendingSource(f.db, scope, send)).rejects.toThrow('Invalid revision binding');
+  expect(f.updateMany).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
