@@ -3,7 +3,12 @@ import { PublicationSaveError } from '~/lib/publication-save-error';
 import { requireMaterializedPreviewManifest } from './preview-manifest-materialization';
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
 import { createSingleFlight } from '~/lib/ide/single-flight';
-import { requestProjectArchive, takeInitialProjectArchive } from '~/lib/ide/initial-project-archive';
+import {
+  type EditorGeneration,
+  isEditorGeneration,
+  requestProjectArchive,
+  takeInitialProjectArchive,
+} from '~/lib/ide/initial-project-archive';
 import type {
   CommandEvent,
   CommandRequest,
@@ -310,7 +315,15 @@ export class WorkbenchStore {
   #projectStorageBinding = 0;
   #editorOrigins = new Map<
     string,
-    { binding: number; version: number; content: string; localContent: string; epoch: number; path: string }
+    {
+      binding: number;
+      version: number;
+      editorObservationId?: string;
+      content: string;
+      localContent: string;
+      epoch: number;
+      path: string;
+    }
   >();
   #snapshotFileViewEpoch = 0;
   #selectedFileReadVersion = 0;
@@ -1049,6 +1062,7 @@ export class WorkbenchStore {
           this.#editorOrigins.set(fullPath, {
             binding,
             version: payload.manifestVersion!,
+            editorObservationId: payload.editorObservationId,
             content: file.content,
             localContent: file.content,
             epoch: viewEpoch,
@@ -3119,6 +3133,8 @@ export class WorkbenchStore {
     const projectId = this.#projectId;
     const session = this.workspaceStatus.get();
     const sameScope = this.captureRuntimeScope();
+
+    let generation: EditorGeneration | undefined;
     const receipt: FileWriteReceipt = {};
     const content = await this.saveFile(currentDocument.filePath, { receipt });
 
@@ -3163,6 +3179,7 @@ export class WorkbenchStore {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             editorSessionId: session.id,
+            editorObservationId: origin.editorObservationId,
             sourceVersion: origin.version,
             previousContents: { [origin.path]: origin.content },
             zipBase64,
@@ -3170,7 +3187,14 @@ export class WorkbenchStore {
         });
         const data = response.ok
           ? ((await response.json()) as {
-              editorSave?: { projectId?: unknown; sessionId?: unknown; path?: unknown; version?: unknown };
+              generation?: unknown;
+              editorSave?: {
+                projectId?: unknown;
+                sessionId?: unknown;
+                path?: unknown;
+                version?: unknown;
+                editorObservationId?: unknown;
+              };
             } | null)
           : undefined;
 
@@ -3183,6 +3207,10 @@ export class WorkbenchStore {
           typeof ack.version === 'number' &&
           Number.isSafeInteger(ack.version) &&
           ack.version > origin.version &&
+          (!origin.editorObservationId ||
+            (typeof ack.editorObservationId === 'string' &&
+              !!ack.editorObservationId &&
+              isEditorGeneration(data?.generation, projectId, session.id))) &&
           sameScope() &&
           epoch === this.#snapshotFileViewEpoch &&
           this.workspaceStatus.get()?.id === session.id &&
@@ -3190,10 +3218,15 @@ export class WorkbenchStore {
         ) {
           this.#editorOrigins.set(currentDocument.filePath, {
             ...origin,
+            editorObservationId: typeof ack.editorObservationId === 'string' ? ack.editorObservationId : undefined,
             version: ack.version,
             content,
             localContent: content,
           });
+
+          if (origin.editorObservationId && isEditorGeneration(data?.generation, projectId, session.id)) {
+            generation = data.generation;
+          }
           receipt.persistence = 'manifest';
         }
       } catch {
@@ -3211,7 +3244,11 @@ export class WorkbenchStore {
       }
     }
 
-    return { filePath: currentDocument.filePath, persistence: receipt.persistence };
+    return {
+      filePath: currentDocument.filePath,
+      persistence: receipt.persistence,
+      ...(generation ? { generation } : {}),
+    };
   }
 
   resetCurrentDocument() {

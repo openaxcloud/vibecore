@@ -12,6 +12,13 @@ class SavedGenerationError extends Error {
 }
 
 type Scope = { projectId: string; workspaceId: string };
+type GenerationReference = Scope & {
+  version: number;
+  key: string;
+  byteLength: number;
+  contentHash: string;
+  modeTableHash: string | null;
+};
 type Db = Pick<DatabaseClient, '$transaction' | 'projectStorageObject'>;
 
 const kind = 'saved-workspace-generation';
@@ -158,50 +165,145 @@ async function persistGeneration(
   expectedVersion: number,
   nextState: Prisma.InputJsonObject,
   modes?: Modes,
+  parent?: GenerationReference,
 ) {
-  const { projectId, workspaceId } = scope;
   generationKey(scope, expectedVersion);
 
-  const version = expectedVersion + 1;
-  const key = generationKey(scope, version);
   const state = structuredClone(nextState);
   const zip = await archiveFiles(archiveEntries(state));
+
+  if (parent) {
+    return db.$transaction(
+      async (tx) => {
+        await readWorkspaceGeneration(tx, parent);
+        return commitGeneration(tx, scope, expectedVersion, state, zip, modes);
+      },
+      { isolationLevel: 'Serializable' },
+    );
+  }
+
+  return db.$transaction((tx) => commitGeneration(tx, scope, expectedVersion, state, zip, modes));
+}
+
+async function commitGeneration(
+  tx: Prisma.TransactionClient,
+  scope: Scope,
+  expectedVersion: number,
+  state: Prisma.InputJsonObject,
+  zip: Buffer,
+  modes?: Modes,
+): Promise<GenerationReference> {
+  const { projectId, workspaceId } = scope;
+  const version = expectedVersion + 1;
+  const key = generationKey(scope, version);
   const byteLength = zip.length;
   const contentHash = createHash('sha256').update(zip).digest('hex');
 
-  return db.$transaction(async (tx) => {
-    const result = await tx.workspaceIdeState.updateMany({
-      where: { workspaceId, workspace: { projectId }, version: expectedVersion },
-      data: { state, version: { increment: 1 } },
-    });
+  if (modes) {
+    const entries = archiveEntries(state);
 
-    if (result.count !== 1) {
-      throw new SavedGenerationError('SAVED_GENERATION_GENERATION_CONFLICT');
+    if (
+      modes.size !== entries.length ||
+      entries.some((entry) => !['100644', '100755'].includes(modes.get(entry.path) ?? ''))
+    ) {
+      throw invalidModes();
     }
+  }
 
-    await tx.projectStorageObject.create({
-      data: { projectId, key, kind, contentBase64: zip.toString('base64'), byteLength, contentHash },
-    });
-
-    if (modes) {
-      const table = Buffer.from(JSON.stringify({ key, contentHash, entries: [...modes] }));
-      await tx.projectStorageObject.create({
-        data: {
-          projectId,
-          key: key + '/modes',
-          kind: 'git-generation-modes',
-          contentBase64: table.toString('base64'),
-          byteLength: table.length,
-          contentHash: createHash('sha256').update(table).digest('hex'),
-        },
-      });
-    }
-
-    return { projectId, workspaceId, version, key, byteLength, contentHash };
+  const result = await tx.workspaceIdeState.updateMany({
+    where: { workspaceId, workspace: { projectId }, version: expectedVersion },
+    data: { state, version: { increment: 1 } },
   });
+
+  if (result.count !== 1) {
+    throw new SavedGenerationError('SAVED_GENERATION_GENERATION_CONFLICT');
+  }
+
+  await tx.projectStorageObject.create({
+    data: { projectId, key, kind, contentBase64: zip.toString('base64'), byteLength, contentHash },
+  });
+
+  const table = modes ? Buffer.from(JSON.stringify({ key, contentHash, entries: [...modes] })) : undefined;
+  const modeTableHash = table ? createHash('sha256').update(table).digest('hex') : null;
+  const reference = { projectId, workspaceId, version, key, byteLength, contentHash, modeTableHash };
+  const descriptor = Buffer.from(JSON.stringify(reference));
+
+  await tx.projectStorageObject.create({
+    data: {
+      projectId,
+      key: key + '/reference-v1',
+      kind: 'saved-generation-reference-v1',
+      contentBase64: descriptor.toString('base64'),
+      byteLength: descriptor.length,
+      contentHash: createHash('sha256').update(descriptor).digest('hex'),
+    },
+  });
+
+  if (table && modeTableHash) {
+    await tx.projectStorageObject.create({
+      data: {
+        projectId,
+        key: key + '/modes',
+        kind: 'git-generation-modes',
+        contentBase64: table.toString('base64'),
+        byteLength: table.length,
+        contentHash: modeTableHash,
+      },
+    });
+  }
+
+  return reference;
 }
 
-export async function readWorkspaceGeneration(db: Db, ref: Awaited<ReturnType<typeof saveWorkspaceGeneration>>) {
+async function readGenerationReference(
+  db: Pick<Db, 'projectStorageObject'>,
+  base: Omit<Awaited<ReturnType<typeof saveWorkspaceGeneration>>, 'modeTableHash'>,
+) {
+  const { projectId, workspaceId, version, key, byteLength, contentHash } = base;
+
+  const object = await db.projectStorageObject.findFirstOrThrow({
+    where: { projectId, key: key + '/reference-v1', kind: 'saved-generation-reference-v1' },
+  });
+
+  const bytes = Buffer.from(object.contentBase64, 'base64');
+
+  if (bytes.length !== object.byteLength || createHash('sha256').update(bytes).digest('hex') !== object.contentHash) {
+    throw invalidModes();
+  }
+
+  const descriptor = JSON.parse(bytes.toString());
+
+  if (
+    !descriptor ||
+    descriptor.key !== key ||
+    descriptor.projectId !== projectId ||
+    descriptor.workspaceId !== workspaceId ||
+    descriptor.version !== version ||
+    descriptor.byteLength !== byteLength ||
+    descriptor.contentHash !== contentHash ||
+    !(
+      descriptor.modeTableHash === null ||
+      (typeof descriptor.modeTableHash === 'string' && /^[0-9a-f]{64}$/.test(descriptor.modeTableHash))
+    )
+  ) {
+    throw invalidModes();
+  }
+
+  return {
+    projectId,
+    workspaceId,
+    version,
+    key,
+    byteLength,
+    contentHash,
+    modeTableHash: descriptor.modeTableHash as string | null,
+  };
+}
+
+export async function readWorkspaceGeneration(
+  db: Pick<Db, 'projectStorageObject'>,
+  ref: Awaited<ReturnType<typeof saveWorkspaceGeneration>>,
+) {
   const { key, projectId, workspaceId, version, byteLength, contentHash } = ref;
 
   if (key !== generationKey({ projectId, workspaceId }, version)) {
@@ -220,15 +322,36 @@ export async function readWorkspaceGeneration(db: Db, ref: Awaited<ReturnType<ty
     throw new SavedGenerationError('SAVED_GENERATION_GENERATION_BYTES_MISMATCH');
   }
 
+  const reference = await readGenerationReference(db, ref);
+
+  if (ref.modeTableHash !== reference.modeTableHash) {
+    throw invalidModes();
+  }
+
+  if (reference.modeTableHash !== null) {
+    const files = await validatedGenerationFiles(bytes.toString('base64'));
+    await readGitGenerationModes(
+      db,
+      reference,
+      files.map((file) => file.path),
+    );
+  }
+
   return bytes;
 }
 
 export async function readGitGenerationModes(
-  db: Db,
+  db: Pick<Db, 'projectStorageObject'>,
   ref: Awaited<ReturnType<typeof saveWorkspaceGeneration>>,
   paths: string[],
 ) {
   if (generationKey(ref, ref.version) !== ref.key) {
+    throw invalidModes();
+  }
+
+  const reference = await readGenerationReference(db, ref);
+
+  if (reference.modeTableHash === null || reference.modeTableHash !== ref.modeTableHash) {
     throw invalidModes();
   }
 
@@ -238,7 +361,11 @@ export async function readGitGenerationModes(
 
   const bytes = Buffer.from(object.contentBase64, 'base64');
 
-  if (object.byteLength !== bytes.length || object.contentHash !== createHash('sha256').update(bytes).digest('hex')) {
+  if (
+    object.contentHash !== ref.modeTableHash ||
+    object.byteLength !== bytes.length ||
+    object.contentHash !== createHash('sha256').update(bytes).digest('hex')
+  ) {
     throw invalidModes();
   }
 
@@ -398,7 +525,10 @@ export async function advanceSavedGeneration(
     throw new SavedGenerationError('SAVED_GENERATION_PARENT_MANIFEST_MISMATCH');
   }
 
-  const modes = modePolicy === 'verified-git' ? await readGitGenerationModes(db, ref, [...byPath.keys()]) : undefined;
+  const modes =
+    modePolicy === 'verified-git' || ref.modeTableHash !== null
+      ? await readGitGenerationModes(db, ref, [...byPath.keys()])
+      : undefined;
 
   if (modes && op.kind === 'create') {
     throw invalidModes();
@@ -454,5 +584,257 @@ export async function advanceSavedGeneration(
 
   const entries = Array.from(byPath.values(), (f) => ({ ...extras.get(f.path), ...f }));
 
-  return persistGeneration(db, scope, ref.version, { ...state, files: { ...metadata, entries } }, modes);
+  return persistGeneration(db, scope, ref.version, { ...state, files: { ...metadata, entries } }, modes, ref);
+}
+
+type Observation = { activityId: string; actorUserId: string };
+
+const observationAction = 'project.export_zip.verified_parent';
+const parentConflict = () => new SavedGenerationError('SAVED_GENERATION_GENERATION_CONFLICT');
+
+async function observedParent(tx: Prisma.TransactionClient, scope: Scope) {
+  const roots = await tx.workspace.findMany({
+    where: { projectId: scope.projectId },
+    orderBy: { createdAt: 'asc' },
+    take: 2,
+    select: { id: true, createdAt: true },
+  });
+
+  if (roots[0]?.id !== scope.workspaceId || roots[0].createdAt.getTime() === roots[1]?.createdAt.getTime()) {
+    throw parentConflict();
+  }
+
+  const project = await tx.projectIdeState.findUniqueOrThrow({ where: { projectId: scope.projectId } });
+  const workspace = await tx.workspaceIdeState.findUniqueOrThrow({ where: { workspaceId: scope.workspaceId } });
+  const key = generationKey(scope, workspace.version);
+
+  const object = await tx.projectStorageObject.findFirstOrThrow({
+    where: { key, kind, projectId: scope.projectId },
+    select: { byteLength: true, contentHash: true },
+  });
+
+  const generation = await readGenerationReference(tx, { ...scope, version: workspace.version, key, ...object });
+  const bytes = await readWorkspaceGeneration(tx, generation);
+  const files = await validatedGenerationFiles(bytes.toString('base64'));
+  const byPath = new Map(files.map((file) => [file.path, file]));
+
+  if (!files.length || byPath.size !== files.length) {
+    throw parentConflict();
+  }
+
+  for (const row of [project, workspace]) {
+    const entries = archiveEntries(row.state as Prisma.InputJsonObject);
+
+    if (
+      entries.length !== files.length ||
+      entries.some((entry) => {
+        const file = byPath.get(entry.path);
+        return !file || file.content !== entry.content || file.encoding !== entry.encoding;
+      })
+    ) {
+      throw parentConflict();
+    }
+  }
+
+  return {
+    bytes,
+    metadata: { projectVersion: project.version, generation, modeTableHash: generation.modeTableHash },
+  };
+}
+
+// The route supplies the authenticated actor and authorized primary workspace.
+export function observeEditorParent(db: Db, scope: Scope, actorUserId: string) {
+  return db.$transaction(
+    async (tx) => {
+      const { bytes, metadata } = await observedParent(tx, scope);
+
+      const activity = await tx.projectActivity.create({
+        data: { projectId: scope.projectId, actorUserId, action: observationAction, metadata },
+      });
+
+      return {
+        bytes,
+        manifestVersion: metadata.projectVersion,
+        activityId: activity.id,
+        generation: metadata.generation,
+      };
+    },
+    { isolationLevel: 'Serializable' },
+  );
+}
+
+// Internal recipe only. The caller must already hold write authorization for this exact scope.
+export async function commitVerifiedEditorGeneration(
+  db: Db,
+  authorized: Scope,
+  expectedProjectVersion: number,
+  parent: Awaited<ReturnType<typeof saveWorkspaceGeneration>> | Observation,
+  edit: { path: string; content: string; previous?: string },
+  authorize?: (tx: Prisma.TransactionClient) => Promise<void>,
+) {
+  const scope = { ...authorized };
+  const supplied = { ...parent };
+  const { path, content } = edit;
+  const conflict = () => new SavedGenerationError('SAVED_GENERATION_GENERATION_CONFLICT');
+
+  if (
+    ('key' in supplied && (supplied.projectId !== scope.projectId || supplied.workspaceId !== scope.workspaceId)) ||
+    !Number.isSafeInteger(expectedProjectVersion) ||
+    expectedProjectVersion < 1 ||
+    typeof content !== 'string' ||
+    content.includes('\0') ||
+    Buffer.from(content).toString() !== content
+  ) {
+    throw conflict();
+  }
+
+  requireMutablePath(path);
+
+  return db.$transaction(
+    async (tx) => {
+      await authorize?.(tx);
+
+      let ref;
+
+      if ('activityId' in supplied) {
+        if (
+          typeof supplied.activityId !== 'string' ||
+          !supplied.activityId ||
+          typeof supplied.actorUserId !== 'string' ||
+          !supplied.actorUserId
+        ) {
+          throw parentConflict();
+        }
+
+        const { metadata } = await observedParent(tx, scope);
+
+        if (metadata.projectVersion !== expectedProjectVersion) {
+          throw parentConflict();
+        }
+
+        await tx.projectActivity.findFirstOrThrow({
+          where: {
+            id: supplied.activityId,
+            projectId: scope.projectId,
+            actorUserId: supplied.actorUserId,
+            action: observationAction,
+            metadata: { equals: metadata },
+          },
+        });
+        ref = metadata.generation;
+      } else {
+        ref = supplied;
+      }
+
+      const primaries = await tx.workspace.findMany({
+        where: { projectId: scope.projectId },
+        orderBy: { createdAt: 'asc' },
+        take: 2,
+        select: { id: true, createdAt: true },
+      });
+
+      if (
+        primaries[0]?.id !== scope.workspaceId ||
+        primaries[0].createdAt.getTime() === primaries[1]?.createdAt.getTime()
+      ) {
+        throw conflict();
+      }
+
+      const project = await tx.projectIdeState.findFirstOrThrow({
+        where: { projectId: scope.projectId, version: expectedProjectVersion },
+      });
+      const workspace = await tx.workspaceIdeState.findFirstOrThrow({
+        where: { workspaceId: scope.workspaceId, workspace: { projectId: scope.projectId }, version: ref.version },
+      });
+
+      const zip = await readWorkspaceGeneration(tx, ref);
+      const archived = await validatedGenerationFiles(zip.toString('base64'));
+      const byPath = new Map(archived.map((file) => [file.path, file]));
+
+      if (!byPath.size || byPath.size !== archived.length || byPath.get(path)?.encoding !== 'utf8') {
+        throw conflict();
+      }
+
+      if (edit.previous !== undefined && byPath.get(path)?.content !== edit.previous) {
+        throw conflict();
+      }
+
+      const modes = ref.modeTableHash === null ? undefined : await readGitGenerationModes(tx, ref, [...byPath.keys()]);
+      const updatedAt = new Date().toISOString();
+
+      function advance(state: Prisma.JsonValue) {
+        const root = state as Prisma.InputJsonObject;
+        const entries = archiveEntries(root);
+
+        if (entries.length !== byPath.size) {
+          throw conflict();
+        }
+
+        for (const e of entries) {
+          const file = byPath.get(e.path);
+
+          if (!file || e.encoding !== file.encoding || e.content !== file.content) {
+            throw conflict();
+          }
+        }
+
+        const manifest = root.files as Prisma.InputJsonObject;
+        const raw = manifest.entries as Prisma.InputJsonObject[];
+
+        const next = raw.map((entry) => {
+          /*
+           * These are the only entry formats supplied by the versioned manifests.
+           * Refuse unrepresented mode bits or other file semantics instead of dropping them.
+           */
+          if (Object.keys(entry).some((key) => !['path', 'content', 'encoding', 'ecrit'].includes(key))) {
+            throw conflict();
+          }
+
+          return entry.path === path ? { ...entry, content, ecrit: true } : entry;
+        });
+
+        return { ...root, files: { ...manifest, updatedAt, entries: next } };
+      }
+
+      const p = advance(project.state);
+      const w = advance(workspace.state);
+      const nextZip = await archiveFiles(archiveEntries(w));
+      const clock = (project.state as Prisma.InputJsonObject).fileWriteClock as Prisma.InputJsonObject | undefined;
+      const projectVersion = expectedProjectVersion + 1;
+
+      const changed = await tx.projectIdeState.updateMany({
+        where: { projectId: scope.projectId, version: expectedProjectVersion },
+        data: {
+          version: { increment: 1 },
+          state: {
+            ...p,
+            fileWriteClock: {
+              ...clock,
+              replaced: clock?.replaced ?? 0,
+              paths: { ...(clock?.paths as Prisma.InputJsonObject), [path]: projectVersion },
+            },
+          },
+        },
+      });
+
+      if (changed.count !== 1) {
+        throw conflict();
+      }
+
+      const generation = await commitGeneration(tx, scope, ref.version, w, nextZip, modes);
+
+      if ('activityId' in supplied) {
+        const { metadata } = await observedParent(tx, scope);
+
+        const activity = await tx.projectActivity.create({
+          data: { projectId: scope.projectId, actorUserId: supplied.actorUserId, action: observationAction, metadata },
+        });
+
+        return { projectVersion, generation, editorObservationId: activity.id };
+      }
+
+      return { projectVersion, generation };
+    },
+    { isolationLevel: 'Serializable' },
+  );
 }

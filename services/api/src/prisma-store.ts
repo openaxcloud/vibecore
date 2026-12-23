@@ -299,6 +299,17 @@ export class PrismaApiStore implements ApiStore {
     this.backupProvenance = new PrismaDatabaseBackupProvenanceRepository(prisma);
   }
 
+  projectAuthorizationReader(prisma: Prisma.TransactionClient) {
+    const reader = { prisma };
+    return {
+      getProject: this.getProject.bind(reader),
+      getMembership: this.getMembership.bind(reader),
+      listCustomRoles: this.listCustomRoles.bind(reader),
+      listProjectCollaborators: this.listProjectCollaborators.bind(reader),
+      listSystemSettings: this.listSystemSettings.bind(reader),
+    };
+  }
+
   async ping(): Promise<void> {
     // Trivial round-trip to confirm the database connection is live.
     await this.prisma.$queryRaw`SELECT 1`;
@@ -809,7 +820,11 @@ export class PrismaApiStore implements ApiStore {
     return mapMembership(membership);
   }
 
-  async getMembership(userId: string, organizationId: string) {
+  async getMembership(
+    this: { prisma: Pick<DatabaseClient, 'organizationMember'> },
+    userId: string,
+    organizationId: string,
+  ) {
     const membership = await this.prisma.organizationMember.findUnique({
       where: { organizationId_userId: { organizationId, userId } },
       include: { role: true },
@@ -970,7 +985,7 @@ export class PrismaApiStore implements ApiStore {
     return candidate;
   }
 
-  async getProject(id: string) {
+  async getProject(this: { prisma: Pick<DatabaseClient, 'project'> }, id: string) {
     // Count deployments so callers (e.g. the IDE top bar) can show Publish vs
     // Republish without a second query; mapProject surfaces it as deploymentCount.
     const project = await this.prisma.project.findUnique({
@@ -2046,7 +2061,7 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
-  async listProjectCollaborators(projectId: string) {
+  async listProjectCollaborators(this: { prisma: Pick<DatabaseClient, 'projectCollaborator'> }, projectId: string) {
     return (await this.prisma.projectCollaborator.findMany({ where: { projectId } })).map(mapProjectCollaborator);
   }
 
@@ -4424,7 +4439,7 @@ export class PrismaApiStore implements ApiStore {
     });
   }
 
-  async listSystemSettings() {
+  async listSystemSettings(this: { prisma: Pick<DatabaseClient, 'systemSetting'> }) {
     return (await this.prisma.systemSetting.findMany()).map(mapSystemSetting);
   }
 
@@ -4754,7 +4769,7 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
-  async listCustomRoles(organizationId: string) {
+  async listCustomRoles(this: { prisma: Pick<DatabaseClient, 'customRole'> }, organizationId: string) {
     return (await this.prisma.customRole.findMany({ where: { organizationId } })).map(mapCustomRole);
   }
 

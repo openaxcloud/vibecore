@@ -147,6 +147,29 @@ it.skipIf(!required)(
         code: 'P2002',
       });
       expect(await head()).toMatchObject({ version: c.version, state: variants[winner] });
+
+      // The descriptor is also create-only. A collision must roll back the ZIP insert and the head CAS.
+      await first.prisma.projectStorageObject.delete({ where: { key: nextKey } });
+
+      const descriptorKey = nextKey + '/reference-v1';
+
+      const collision = await first.prisma.projectStorageObject.create({
+        data: {
+          projectId: project.id,
+          key: descriptorKey,
+          kind: 'saved-generation-reference-v1',
+          byteLength: 0,
+          contentBase64: '',
+          contentHash: createHash('sha256').digest('hex'),
+        },
+      });
+      await expect(saveWorkspaceGeneration(first.prisma, scope, c.version, bState)).rejects.toMatchObject({
+        code: 'P2002',
+      });
+      expect(await second.prisma.projectStorageObject.findUnique({ where: { key: descriptorKey } })).toEqual(collision);
+      expect(await objects()).toEqual([{ key: b.key }, { key: c.key }]);
+      expect(await head()).toMatchObject({ version: c.version, state: variants[winner] });
+      expect(await readWorkspaceGeneration(second.prisma, b)).toEqual(archivedB);
     } finally {
       try {
         if (organization) {

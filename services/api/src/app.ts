@@ -534,6 +534,8 @@ import { doitEcrireDansWorkspace, espaceStabilise } from './portee-reconciliatio
 import { claimQueuedExecution, readQueuedSource, transitionSavedGeneration } from './queued-source-binding.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
 import {
+  commitVerifiedEditorGeneration,
+  observeEditorParent,
   readWorkspaceGeneration,
   saveGitGeneration,
   saveImportedGeneration,
@@ -653,6 +655,10 @@ const savedGenerationReceipt = z
     version: z.number().int().positive(),
     key: z.string().min(1),
     byteLength: z.number().int().positive(),
+    modeTableHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
   })
   .strict();
@@ -667,6 +673,7 @@ const savedGenerationJob = z
   .strict();
 
 export interface ApiAppOptions {
+  verifiedEditorExport?: boolean;
   savedGenerationRecipe?: {
     db: Parameters<typeof readWorkspaceGeneration>[0] & Parameters<typeof transitionSavedGeneration>[0];
     enqueue(job: z.infer<typeof savedGenerationJob>): Promise<void>;
@@ -4468,7 +4475,14 @@ function localizeSnapshotRecord<T extends Pick<SnapshotRecord, 'kind' | 'label'>
   };
 }
 
-async function requireOrg(request: any, store: ApiStore, organizationId: string, permission: PermissionKey) {
+type ProjectAuthorizationReader = ReturnType<PrismaApiStore['projectAuthorizationReader']>;
+
+async function requireOrg(
+  request: any,
+  store: ProjectAuthorizationReader,
+  organizationId: string,
+  permission: PermissionKey,
+) {
   if (!request.currentUser) {
     throw Object.assign(new Error(appPublicEnglish('UNAUTHORIZED')), { statusCode: 401, code: 'AUTH_REQUIRED' });
   }
@@ -4528,7 +4542,11 @@ async function requireOrgAny(
   return member;
 }
 
-async function permissionsForOrganizationRole(store: ApiStore, organizationId: string, roleKey: string) {
+async function permissionsForOrganizationRole(
+  store: ProjectAuthorizationReader,
+  organizationId: string,
+  roleKey: string,
+) {
   const staticPermissions = rolePermissions[roleKey];
 
   if (staticPermissions) {
@@ -4627,7 +4645,7 @@ async function isLastOwnerRemoval(
 
 async function requireProject(
   request: any,
-  store: ApiStore,
+  store: ProjectAuthorizationReader,
   projectId: string,
   permission: PermissionKey,
   options?: { allowDeleted?: boolean },
@@ -4929,7 +4947,7 @@ async function reconcileDeploymentStatus(store: ApiStore, deployment: Deployment
   });
 }
 
-async function projectCollaborationRole(store: ApiStore, projectId: string, userId?: string) {
+async function projectCollaborationRole(store: ProjectAuthorizationReader, projectId: string, userId?: string) {
   if (!userId) {
     return undefined;
   }
@@ -5889,20 +5907,20 @@ function arraySetting(setting: unknown): string[] {
   return Array.isArray(setting) ? setting.filter((item): item is string => typeof item === 'string') : [];
 }
 
-async function listSettingIds(store: ApiStore, key: string) {
+async function listSettingIds(store: ProjectAuthorizationReader, key: string) {
   const setting = (await store.listSystemSettings()).find((item) => item.key === key);
   return arraySetting(setting?.value);
 }
 
-async function isUserSuspended(store: ApiStore, userId: string) {
+async function isUserSuspended(store: ProjectAuthorizationReader, userId: string) {
   return (await listSettingIds(store, 'admin.suspendedUserIds')).includes(userId);
 }
 
-async function isOrganizationSuspended(store: ApiStore, organizationId: string) {
+async function isOrganizationSuspended(store: ProjectAuthorizationReader, organizationId: string) {
   return (await listSettingIds(store, 'admin.suspendedOrganizationIds')).includes(organizationId);
 }
 
-async function requireOrganizationNotSuspended(store: ApiStore, organizationId?: string) {
+async function requireOrganizationNotSuspended(store: ProjectAuthorizationReader, organizationId?: string) {
   if (organizationId && (await isOrganizationSuspended(store, organizationId))) {
     throw Object.assign(new Error(appPublicEnglish('ORG_SUSPENDED')), { statusCode: 403, code: 'ORG_SUSPENDED' });
   }
@@ -25650,12 +25668,17 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const body = parse(
       zipImportSchema.pick({ zipBase64: true, replaceExisting: true }).extend({
+        editorObservationId: z.string().min(1).optional(),
         editorSessionId: z.string().min(1).optional(),
         sourceVersion: z.number().int().nonnegative().optional(),
         previousContents: z.record(z.string(), z.string().nullable()).optional(),
       }),
       request.body,
     );
+
+    if (body.editorObservationId !== undefined && body.editorSessionId === undefined) {
+      return reply.code(400).send({ code: 'INVALID_REQUEST' });
+    }
 
     const generationDb = options.importGenerationDb;
 
@@ -25711,7 +25734,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let files: ProjectFile[] = [];
     let skipped: string[] = [];
 
-    let editorSave: { projectId: string; sessionId: string; path: string; version: number } | undefined;
+    let editorSave:
+      | { projectId: string; sessionId: string; path: string; version: number; editorObservationId?: string }
+      | undefined;
 
     if (body.editorSessionId !== undefined) {
       const target = await authorizeRuntimeWorkspace(request, body.editorSessionId, 'workspaces:write');
@@ -25735,59 +25760,104 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       const changes = await filesFromZipBase64(body.zipBase64);
       const change = changes[0];
 
+      const previous = change && body.previousContents[change.path];
+
       if (
         changes.length !== 1 ||
         !change ||
         change.encoding !== 'utf8' ||
         Object.keys(body.previousContents).length !== 1 ||
         !Object.hasOwn(body.previousContents, change.path) ||
-        typeof body.previousContents[change.path] !== 'string'
+        typeof previous !== 'string'
       ) {
         return reply.code(400).send({ code: 'INVALID_REQUEST' });
       }
 
-      const previous = body.previousContents[change.path];
       const sourceVersion = body.sourceVersion;
 
-      const committed = await mutateProjectIdeState(store, project.id, request.currentUser!.id, (_, existing) => {
-        const entries = entreesDuManifeste(existing?.state);
-        const matches = entries?.filter((entry) => entry.path === change.path);
-        const clock = fileWriteClock(existing);
-
-        if (
-          !existing ||
-          !entries ||
-          matches?.length !== 1 ||
-          matches[0]?.encoding ||
-          matches[0]?.content !== previous ||
-          sourceVersion > existing.version ||
-          Math.max(clock.replaced, Number(clock.paths[change.path]) || 0) > sourceVersion
-        ) {
-          throw Object.assign(new Error(appPublicEnglish('IDE_STATE_CONTENDED')), {
-            statusCode: 409,
-            code: 'IDE_STATE_VERSION_CONFLICT',
-          });
+      if (options.verifiedEditorExport === true || body.editorObservationId !== undefined) {
+        if (!options.verifiedEditorExport || !(store instanceof PrismaApiStore) || !body.editorObservationId) {
+          return reply.code(409).send({ code: 'SAVED_GENERATION_GENERATION_CONFLICT', retryable: false });
         }
 
-        return {
-          ...mergeProjectIdeState(existing.state, {
-            files: {
-              entries: entries.map((entry) =>
-                entry.path === change.path ? { ...entry, content: change.content, ecrit: true } : entry,
-              ),
-              updatedAt: new Date().toISOString(),
+        try {
+          const saved = await commitVerifiedEditorGeneration(
+            store.prisma,
+            { projectId: project.id, workspaceId: target.workspaceId },
+            sourceVersion,
+            { activityId: body.editorObservationId, actorUserId: request.currentUser!.id },
+            { path: change.path, content: change.content, previous },
+            async (tx) => {
+              const reader = store.projectAuthorizationReader(tx);
+
+              await requireProject(request, reader, project.id, 'projects:write');
+              await requireProject(request, reader, project.id, 'workspaces:write');
+
+              if (await isUserSuspended(reader, request.currentUser!.id)) {
+                throw Object.assign(new Error(appPublicEnglish('USER_SUSPENDED')), {
+                  statusCode: 403,
+                  code: 'AUTH_REQUIRED',
+                });
+              }
             },
-          }),
-          fileWriteClock: advanceFileWriteClock(existing, new Set([change.path])),
+          );
+          generation = saved.generation;
+          editorSave = {
+            projectId: project.id,
+            sessionId: body.editorSessionId,
+            path: change.path,
+            version: saved.projectVersion,
+            editorObservationId: saved.editorObservationId,
+          };
+          files = [{ ...change, updatedAt: new Date().toISOString() }];
+        } catch (error) {
+          if (error && typeof error === 'object' && 'statusCode' in error) {
+            throw error;
+          }
+
+          return reply.code(409).send({ code: 'SAVED_GENERATION_PUBLICATION_UNCONFIRMED', retryable: false });
+        }
+      } else {
+        const committed = await mutateProjectIdeState(store, project.id, request.currentUser!.id, (_, existing) => {
+          const entries = entreesDuManifeste(existing?.state);
+          const matches = entries?.filter((entry) => entry.path === change.path);
+          const clock = fileWriteClock(existing);
+
+          if (
+            !existing ||
+            !entries ||
+            matches?.length !== 1 ||
+            matches[0]?.encoding ||
+            matches[0]?.content !== previous ||
+            sourceVersion > existing.version ||
+            Math.max(clock.replaced, Number(clock.paths[change.path]) || 0) > sourceVersion
+          ) {
+            throw Object.assign(new Error(appPublicEnglish('IDE_STATE_CONTENDED')), {
+              statusCode: 409,
+              code: 'IDE_STATE_VERSION_CONFLICT',
+            });
+          }
+
+          return {
+            ...mergeProjectIdeState(existing.state, {
+              files: {
+                entries: entries.map((entry) =>
+                  entry.path === change.path ? { ...entry, content: change.content, ecrit: true } : entry,
+                ),
+                updatedAt: new Date().toISOString(),
+              },
+            }),
+            fileWriteClock: advanceFileWriteClock(existing, new Set([change.path])),
+          };
+        });
+        editorSave = {
+          projectId: project.id,
+          sessionId: body.editorSessionId,
+          path: change.path,
+          version: committed.version,
         };
-      });
-      editorSave = {
-        projectId: project.id,
-        sessionId: body.editorSessionId,
-        path: change.path,
-        version: committed.version,
-      };
-      files = [{ ...change, updatedAt: committed.updatedAt }];
+        files = [{ ...change, updatedAt: committed.updatedAt }];
+      }
     } else if (body.previousContents) {
       if (body.sourceVersion === undefined) {
         return reply.code(400).send({ code: 'FILE_SOURCE_VERSION_REQUIRED' });
@@ -25903,12 +25973,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     if (editorSave) {
-      return { editorSave };
+      return { editorSave, ...(generation ? { generation } : {}) };
     }
 
     return { files: publicFiles(files), ...(generation ? { generation } : {}) };
   });
-  app.get('/projects/:projectId/export/zip', async (request) => {
+  app.get('/projects/:projectId/export/zip', async (request, reply) => {
     const started = performance.now();
     const timingsMs: Record<string, number> = {};
 
@@ -25933,6 +26003,63 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       const project = await measure('authorize', () =>
         requireProject(request, store, parse(projectParams, request.params).projectId, 'projects:read'),
       );
+
+      if (options.verifiedEditorExport === true) {
+        const actor = request.currentUser!.id;
+        const workspaceId = await resolveProjectWorkspaceId(store, project.id, actor);
+        const target = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:read');
+
+        if (
+          !(store instanceof PrismaApiStore) ||
+          target.projectId !== project.id ||
+          target.workspaceId !== workspaceId
+        ) {
+          throw Object.assign(new Error(appPublicEnglish('IDE_STATE_VERSION_CONFLICT')), {
+            statusCode: 409,
+            code: 'SAVED_GENERATION_GENERATION_CONFLICT',
+          });
+        }
+
+        let observation;
+
+        try {
+          observation = await observeEditorParent(store.prisma, { projectId: project.id, workspaceId }, actor);
+        } catch (error) {
+          if (
+            error &&
+            typeof error === 'object' &&
+            'code' in error &&
+            (error.code === 'P2025' || error.code === 'SAVED_GENERATION_INVALID_MODE_EVIDENCE')
+          ) {
+            return reply.code(409).send({ code: 'SAVED_GENERATION_INVALID_MODE_EVIDENCE' });
+          }
+
+          throw error;
+        }
+
+        const archive = {
+          storageKey: `exports/${project.id}/${observation.activityId}.zip`,
+          createdAt: new Date().toISOString(),
+          byteLength: observation.bytes.length,
+          base64: observation.bytes.toString('base64'),
+        };
+        await persistProjectArchiveObject(archive, { projectId: project.id, kind: 'export' });
+        await audit(request, store, {
+          organizationId: project.organizationId,
+          action: 'project.export_zip',
+          resourceType: 'project',
+          resourceId: project.id,
+          metadata: { storageKey: archive.storageKey },
+        });
+        outcome = 'success';
+
+        return {
+          archive,
+          manifestVersion: observation.manifestVersion,
+          editorObservationId: observation.activityId,
+          generation: observation.generation,
+        };
+      }
 
       const { files, manifestVersion } = await ensureProjectStorageFromIdeState(
         store,
@@ -39141,6 +39268,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         if (
           code === 'P2025' ||
           code === 'SAVED_GENERATION_GENERATION_KEY_MISMATCH' ||
+          code === 'SAVED_GENERATION_INVALID_MODE_EVIDENCE' ||
           code === 'SAVED_GENERATION_GENERATION_BYTES_MISMATCH'
         ) {
           return reply.code(409).send({ code: 'SAVED_GENERATION_PUBLICATION_UNCONFIRMED' });
@@ -39349,7 +39477,22 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         throw error;
       }
 
-      const bytes = await readWorkspaceGeneration(savedRecipe.db, job.savedGeneration);
+      let bytes;
+
+      try {
+        bytes = await readWorkspaceGeneration(savedRecipe.db, job.savedGeneration);
+      } catch (error) {
+        if (
+          error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          (error.code === 'P2025' || error.code === 'SAVED_GENERATION_INVALID_MODE_EVIDENCE')
+        ) {
+          return reply.code(409).send({ code: 'SAVED_GENERATION_INVALID_MODE_EVIDENCE' });
+        }
+
+        throw error;
+      }
       await savedRecipe.inspectArchive(bytes);
 
       return reply.code(409).send({ code: 'SOURCE_OBSERVATION_MISSING_TRUSTED_BYTE_OBSERVATION' });

@@ -199,6 +199,13 @@ it('retains B by workspace and generation after C; rejects absent, replaced or c
     );
     expect(versions.get('one')).toBe(1);
     expect((await read(b))['media.bin']).toEqual(binaryB);
+    expect(b.modeTableHash).toBeNull();
+
+    const descriptor = objects.get(b.key + '/reference-v1')!;
+    objects.delete(descriptor.key);
+    await expect(read(b)).rejects.toThrow();
+    expect(objects.has(descriptor.key)).toBe(false);
+    objects.set(descriptor.key, descriptor);
     objects.get(b.key)!.contentBase64 = objects.get(c.key)!.contentBase64;
     await expect(read(b)).rejects.toThrow('SAVED_GENERATION_GENERATION_BYTES_MISMATCH');
     objects.delete(b.key);
@@ -432,6 +439,9 @@ it('creates one inspected context and resumes the same B bytes twice after C wit
     access: 'keep',
     savedBuildContext: initial.binding,
   });
+  expect(dep.writes).toBe(1);
+  objects.delete(b.key + '/reference-v1');
+  await expect(run('resume')).rejects.toThrow();
   expect(dep.writes).toBe(1);
 });
 

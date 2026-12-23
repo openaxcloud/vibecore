@@ -424,7 +424,7 @@ describe('project storage hydration after returning to the IDE', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['confirmed', 'lost', 'revert', 'tab'] as const)(
+  it.each(['confirmed', 'lost', 'revert', 'tab', 'observed', 'observed-lost'] as const)(
     'explicit WebContainer save with %s response',
     async (outcome) => {
       const { store, projectId } = setup();
@@ -448,10 +448,26 @@ describe('project storage hydration after returning to the IDE', () => {
         metadata: { projectId },
       });
 
+      const observed = outcome.startsWith('observed');
+      const lost = outcome.endsWith('lost');
+
+      const generation = {
+        projectId,
+        workspaceId: projectId,
+        version: 2,
+        key: `saved-workspace-generation/${projectId}/${projectId}/2`,
+        byteLength: 1,
+        contentHash: '0'.repeat(64),
+        modeTableHash: null,
+      };
       const requests: Record<string, any>[] = [];
       vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
         if (url.endsWith('/export/zip')) {
-          return Response.json({ archive: { base64: await archiveBytes('A') }, manifestVersion: 7 });
+          return Response.json({
+            archive: { base64: await archiveBytes('A') },
+            manifestVersion: 7,
+            ...(observed ? { editorObservationId: 'export-A' } : {}),
+          });
         }
 
         if (!url.endsWith('/files/import/zip')) {
@@ -461,11 +477,20 @@ describe('project storage hydration after returning to the IDE', () => {
         const body = JSON.parse(String(init?.body));
         requests.push(body);
 
-        if (outcome === 'lost') {
+        if (lost) {
           throw new Error('fixture disconnected');
         }
 
-        return Response.json({ editorSave: { projectId, sessionId: projectId, path: 'audit.txt', version: 8 } });
+        return Response.json({
+          ...(observed ? { generation } : {}),
+          editorSave: {
+            projectId,
+            sessionId: projectId,
+            path: 'audit.txt',
+            version: 8,
+            ...(observed ? { editorObservationId: 'saved-B' } : {}),
+          },
+        });
       });
       await store.loadProjectStorageFiles();
       store.setSelectedFile(path);
@@ -485,7 +510,11 @@ describe('project storage hydration after returning to the IDE', () => {
       const saved =
         outcome === 'tab' ? await store.saveExplicitTab(path) : await store.saveCurrentDocument('explicit-save');
       expect(runtimeFiles.get('audit.txt')).toBe('B');
-      expect(saved?.persistence).toBe(outcome === 'lost' ? 'runtime-only' : 'manifest');
+      expect(saved?.persistence).toBe(lost ? 'runtime-only' : 'manifest');
+
+      if (observed && !lost) {
+        expect(saved?.generation).toEqual(generation);
+      }
       expect(requests).toHaveLength(1);
       expect(requests[0]).toMatchObject({
         sourceVersion: 7,
@@ -493,11 +522,17 @@ describe('project storage hydration after returning to the IDE', () => {
         previousContents: { 'audit.txt': 'A' },
       });
 
+      if (observed) {
+        expect(requests[0]?.editorObservationId).toBe('export-A');
+      } else {
+        expect(requests[0]).not.toHaveProperty('editorObservationId');
+      }
+
       const zip = await JSZip.loadAsync(requests[0]!.zipBase64, { base64: true });
       expect(Object.keys(zip.files)).toEqual(['audit.txt']);
       expect(await zip.file('audit.txt')?.async('string')).toBe('B');
 
-      if (outcome === 'lost') {
+      if (lost) {
         await store.saveCurrentDocument('explicit-save');
         expect(requests).toHaveLength(1);
       }

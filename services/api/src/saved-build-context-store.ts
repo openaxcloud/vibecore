@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseClient, Prisma } from '@vibecore/database';
+import { readWorkspaceGeneration } from './saved-generation.js';
 import { createSavedGenerationContext } from './saved-generation-context.js';
 import { serverDeployRevisionObjectKey } from './server-deploy-transfer.js';
 
@@ -65,6 +66,8 @@ export async function savedBuildContext(
     }
 
     if (Object.hasOwn(metadata, 'savedBuildContext')) {
+      await readWorkspaceGeneration(tx, ref);
+
       const row = await tx.projectStorageObject.findFirstOrThrow({ where: { projectId: ref.projectId, key, kind } });
       const bytes = Buffer.from(row.contentBase64, 'base64');
       const digest = createHash('sha256').update(bytes).digest('hex');
