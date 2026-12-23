@@ -1,0 +1,81 @@
+// Internal preparation only. Call after workspace authorization and before enqueue.
+// The worker must enter this reader from an explicit pinned job kind even if metadata disappears.
+import type { DatabaseClient, Prisma } from '@vibecore/database';
+import { serverDeployRevisionObjectKey } from './server-deploy-transfer.js';
+
+type Db = Pick<DatabaseClient, 'deployment'>;
+type Scope = { projectId: string; workspaceId: string; deploymentId: string };
+type Input = { object: string; sha256: string; installCommand: string; buildCommand: string | null };
+
+function decode(scope: Scope, value: unknown) {
+  if (!value || typeof value !== 'object') throw new Error('Missing revision binding');
+  const v = value as Record<string, unknown>;
+  if (
+    !scope.workspaceId ||
+    v.projectId !== scope.projectId ||
+    v.workspaceId !== scope.workspaceId ||
+    v.deploymentId !== scope.deploymentId ||
+    v.object !== serverDeployRevisionObjectKey(scope.deploymentId) ||
+    typeof v.sha256 !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(v.sha256) ||
+    typeof v.installCommand !== 'string' ||
+    !(v.buildCommand === null || typeof v.buildCommand === 'string')
+  ) {
+    throw new Error('Invalid revision binding');
+  }
+  return {
+    ...scope,
+    object: serverDeployRevisionObjectKey(scope.deploymentId),
+    sha256: v.sha256,
+    installCommand: v.installCommand,
+    buildCommand: v.buildCommand,
+  };
+}
+
+async function rowFor(db: Db, scope: Scope) {
+  const row = await db.deployment.findFirstOrThrow({
+    where: { id: scope.deploymentId, projectId: scope.projectId, workspaceId: scope.workspaceId, provider: 'server' },
+    select: { metadata: true, status: true },
+  });
+  if (!row.metadata || typeof row.metadata !== 'object' || Array.isArray(row.metadata))
+    throw new Error('Invalid metadata');
+  return { metadata: row.metadata, status: row.status };
+}
+
+export async function bindBeforeEnqueue(db: Db, scope: Scope, source: Input) {
+  const binding = decode(scope, { ...source, ...scope });
+  const { metadata, status } = await rowFor(db, scope);
+  if (status !== 'QUEUED' || Object.hasOwn(metadata, 'queuedSource'))
+    throw new Error('Deployment already bound or started');
+  // Compare the entire original metadata to prevent clobbering a simultaneous access/configuration edit.
+  const original = metadata as Prisma.InputJsonObject;
+  const result = await db.deployment.updateMany({
+    where: {
+      id: scope.deploymentId,
+      projectId: scope.projectId,
+      workspaceId: scope.workspaceId,
+      provider: 'server',
+      status: 'QUEUED',
+      metadata: { equals: original },
+    },
+    data: { metadata: { ...original, queuedSource: binding } },
+  });
+  if (result.count !== 1) throw new Error('Deployment changed before admission');
+}
+
+export async function readQueuedSource(db: Db, scope: Scope) {
+  const { metadata, status } = await rowFor(db, scope);
+  if (status !== 'QUEUED' && status !== 'BUILDING') throw new Error('Deployment is not buildable');
+  return { mode: 'queued' as const, revision: decode(scope, metadata.queuedSource) };
+}
+
+// Scheduling is deliberately outside the database write. A failed admission never dispatches.
+export async function enqueueBoundSource(
+  db: Db,
+  scope: Scope,
+  source: Input,
+  enqueue: (job: Scope & { sourceMode: 'queued' }) => Promise<void>,
+) {
+  await bindBeforeEnqueue(db, scope, source);
+  await enqueue({ ...scope, sourceMode: 'queued' });
+}
