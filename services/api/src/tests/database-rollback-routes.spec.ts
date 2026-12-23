@@ -1,5 +1,5 @@
 import { hashPassword } from '@vibecore/auth';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApiApp } from '../app.js';
 import type { EmailProvider } from '../email.js';
@@ -176,6 +176,7 @@ describe('database point-in-time rollback routes (Phase-1 scaffold)', () => {
     const instance = await store.getDatabaseInstanceByProject(project.id);
     expect(instance?.status).toBe('PROVISIONING');
 
+    const create = vi.spyOn(store, 'createDatabaseSnapshot');
     const snap = await app.inject({
       method: 'POST',
       url: `/projects/${project.id}/database/snapshots`,
@@ -185,6 +186,12 @@ describe('database point-in-time rollback routes (Phase-1 scaffold)', () => {
     expect(snap.statusCode).toBe(503);
     expect(snap.json().code).toBe('BACKUP_REQUEST_UNCONFIRMED');
 
+    const scope = { projectId: project.id, organizationId: project.organizationId };
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ expectedScope: scope }));
+    const list = vi.spyOn(store, 'listDatabaseSnapshots');
+    const points = await app.inject({ method: 'GET', url: `/projects/${project.id}/database/recovery-points`, headers: auth });
+    expect(points.statusCode).toBe(200);
+    expect(list).toHaveBeenCalledWith(instance!.id, scope);
     const requests = await store.listDatabaseSnapshots(instance!.id);
     expect(requests).toHaveLength(1);
     expect(requests[0].id).toBe(snap.json().snapshotId);
