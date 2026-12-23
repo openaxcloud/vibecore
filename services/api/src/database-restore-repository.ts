@@ -1,3 +1,4 @@
+import { lockRestoreAdmissionScope } from './database-restore-admission.js';
 import { randomUUID } from 'node:crypto';
 import { assertNoAdmittedRestoreWork } from './database-restore-work-admission.js';
 import { hashToken } from '@vibecore/auth';
@@ -96,7 +97,7 @@ export class PrismaDatabaseRestoreRepository implements DatabaseRestoreRepositor
   async admit(input: RestoreRequest): Promise<RestoreExecution> {
     try {
       return await this.prisma.$transaction(async (tx) => {
-        await this._lockAdmissionScope(tx, input.instance.projectId, input.instance.id);
+        await lockRestoreAdmissionScope(tx, input.instance.projectId, input.instance.id);
 
         const instance = await tx.databaseInstance.findUniqueOrThrow({ where: { id: input.instance.id } });
         const project = await tx.project.findUniqueOrThrow({ where: { id: instance.projectId } });
@@ -482,30 +483,6 @@ export class PrismaDatabaseRestoreRepository implements DatabaseRestoreRepositor
   private async _lockScope(tx: Prisma.TransactionClient, projectId: string, instanceId: string) {
     await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "DatabaseInstance" WHERE id = ${instanceId} FOR UPDATE`;
-  }
-
-  private async _lockAdmissionScope(tx: Prisma.TransactionClient, projectId: string, instanceId: string) {
-    /*
-     * Admission must not consume an interactive transaction waiting behind an
-     * unrelated mutation. A busy scope is distinct from a persisted restore.
-     */
-    const projects = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE SKIP LOCKED`;
-
-    if (projects.length !== 1) {
-      const project = await tx.project.findUnique({ where: { id: projectId }, select: { id: true } });
-
-      throw new DatabaseRestoreError(project ? 'RESTORE_ADMISSION_BUSY' : 'RESTORE_INSTANCE_CHANGED');
-    }
-
-    const instances = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM "DatabaseInstance" WHERE id = ${instanceId} FOR UPDATE SKIP LOCKED`;
-
-    if (instances.length !== 1) {
-      const instance = await tx.databaseInstance.findUnique({ where: { id: instanceId }, select: { id: true } });
-
-      throw new DatabaseRestoreError(instance ? 'RESTORE_ADMISSION_BUSY' : 'RESTORE_INSTANCE_CHANGED');
-    }
   }
 
   private _assertOwner(row: Journal, token: string, phase: RestorePhase) {

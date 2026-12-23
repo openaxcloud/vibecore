@@ -25,6 +25,9 @@
     "xml-crypto": "^6.1.2",
     "@e-code/sdk": "workspace:*"
   },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.4.1"
+  },
   "optionalDependencies": {
     "re2": "^1.24.1"
   },

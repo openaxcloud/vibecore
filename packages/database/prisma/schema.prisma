@@ -2278,6 +2278,8 @@ model DatabaseInstance {
   restores       DatabaseRestore[]
   backupProvenance DatabaseBackupProvenance[]
   admittedWork DatabaseRestoreAdmittedWork[]
+  restoreConsumers DatabaseRestoreConsumer[]
+  consumerFreezes DatabaseRestoreConsumerFreeze[]
 
   @@unique([projectId, environment])
   @@index([organizationId])
@@ -2321,6 +2323,39 @@ model DatabaseBackupProvenance {
 
   @@unique([projectId, environment, snapshotId])
   @@index([instanceId])
+}
+
+/// Durable identity for one cooperating consumer on an exact database binding.
+model DatabaseRestoreConsumer {
+  id                String @id
+  instanceId        String
+  bindingVersion    Int
+  targetRef         String?
+  kind              String
+  uid               String
+  generation        String
+  state             String @default("ACTIVE")
+  leaseUntil        DateTime
+  drainRestoreId    String?
+  drainAttemptToken String?
+  drainedAt         DateTime?
+  createdAt         DateTime @default(now())
+  instance DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict)
+
+  @@unique([instanceId, kind, uid])
+  @@index([instanceId, state])
+}
+
+model DatabaseRestoreConsumerFreeze {
+  operationId    String
+  attemptToken   String
+  instanceId     String
+  bindingVersion Int
+  targetRef      String?
+  expectedIds    String[]
+  instance DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([operationId, attemptToken])
 }
 
 /// A recovery point for a DatabaseInstance — either a scheduled automatic

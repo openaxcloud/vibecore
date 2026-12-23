@@ -2255,29 +2255,31 @@ enum DatabaseInstanceStatus {
 /// gated behind DB_ROLLBACK_ENABLED, so this table is dormant until then.
 /// `retentionDays` is the plan-derived PITR window (Pro = 28).
 model DatabaseInstance {
-  id               String                        @id @default(cuid())
+  id               String                          @id @default(cuid())
   projectId        String
   organizationId   String
   // P2d dev/prod split: a project has a `development` instance (its workspace
   // DB) and, once published, a separate `production` instance. Existing rows
   // backfill to 'development', preserving the prior one-per-project behaviour.
-  environment      String                        @default("development")
-  status           DatabaseInstanceStatus        @default(PROVISIONING)
-  engine           String                        @default("postgres")
+  environment      String                          @default("development")
+  status           DatabaseInstanceStatus          @default(PROVISIONING)
+  engine           String                          @default("postgres")
   region           String?
-  sizeBytes        BigInt                        @default(0)
-  retentionDays    Int                           @default(7)
-  pitrEnabled      Boolean                       @default(false)
+  sizeBytes        BigInt                          @default(0)
+  retentionDays    Int                             @default(7)
+  pitrEnabled      Boolean                         @default(false)
   /// Restore cutover identity; legacy instances retain their original provider target.
   activeTargetRef  String?
-  bindingVersion   Int                           @default(0)
-  createdAt        DateTime                      @default(now())
-  updatedAt        DateTime                      @updatedAt
-  project          Project                       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  bindingVersion   Int                             @default(0)
+  createdAt        DateTime                        @default(now())
+  updatedAt        DateTime                        @updatedAt
+  project          Project                         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   snapshots        DatabaseSnapshot[]
   restores         DatabaseRestore[]
   backupProvenance DatabaseBackupProvenance[]
   admittedWork     DatabaseRestoreAdmittedWork[]
+  restoreConsumers DatabaseRestoreConsumer[]
+  consumerFreezes  DatabaseRestoreConsumerFreeze[]
 
   @@unique([projectId, environment])
   @@index([organizationId])
@@ -2321,6 +2323,39 @@ model DatabaseBackupProvenance {
 
   @@unique([projectId, environment, snapshotId])
   @@index([instanceId])
+}
+
+/// Durable identity for one cooperating consumer on an exact database binding.
+model DatabaseRestoreConsumer {
+  id                String           @id
+  instanceId        String
+  bindingVersion    Int
+  targetRef         String?
+  kind              String
+  uid               String
+  generation        String
+  state             String           @default("ACTIVE")
+  leaseUntil        DateTime
+  drainRestoreId    String?
+  drainAttemptToken String?
+  drainedAt         DateTime?
+  createdAt         DateTime         @default(now())
+  instance          DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict)
+
+  @@unique([instanceId, kind, uid])
+  @@index([instanceId, state])
+}
+
+model DatabaseRestoreConsumerFreeze {
+  operationId    String
+  attemptToken   String
+  instanceId     String
+  bindingVersion Int
+  targetRef      String?
+  expectedIds    String[]
+  instance       DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([operationId, attemptToken])
 }
 
 /// A recovery point for a DatabaseInstance — either a scheduled automatic
