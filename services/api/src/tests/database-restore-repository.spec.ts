@@ -16,6 +16,8 @@ import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
 import type { DatabaseRestorePorts, RestoreExecution, RestoreScope } from '../database-restore-contract.js';
+import { RestoreConsumerRegistry } from '../database-restore-consumer-registry.js';
+import { lockRestoreAdmissionScope } from '../database-restore-admission.js';
 import { DatabaseRestoreCoordinator } from '../database-restore-executor.js';
 import { PrismaDatabaseRestoreRepository } from '../database-restore-repository.js';
 import {
@@ -25,6 +27,7 @@ import {
 } from '../database-restore-work-admission.js';
 import { encryptionCorpusStatus, rotateEncryptedCorpus } from '../encryption-rotation.js';
 import { PrismaApiStore } from '../prisma-store.js';
+import { NoopProvisioner } from '#test-source/database-provisioner';
 
 const dedicatedUrl = process.env.RESTORE_TEST_DATABASE_URL;
 const run = dedicatedUrl ? describe : describe.skip;
@@ -284,6 +287,258 @@ run('restore repository (dedicated local PostgreSQL)', () => {
       targetTimestamp: new Date(Date.now() - 60_000).toISOString(),
     };
   }
+
+  it('retains terminal evidence on HTTP soft delete and purges it on confirmed permanent deletion', async () => {
+    const { project, instance } = await seed();
+
+    const user = await store.createUser({
+      email: `retention-${randomUUID()}@example.invalid`,
+      passwordHash: 'disabled-fixture',
+    });
+    users.push(user.id);
+    await store.addMember({ organizationId: project.organizationId, userId: user.id, roleKey: 'owner' });
+
+    const token = randomUUID();
+    await store.createSession({ userId: user.id, token, expiresAt: new Date(Date.now() + 60000) });
+
+    const where = { instanceId: instance.id };
+
+    const counts = () =>
+      Promise.all([
+        prisma.databaseRestoreConsumer.count({ where }),
+        prisma.databaseRestoreConsumerFreeze.count({ where }),
+        prisma.databaseRestoreAdmittedWork.count({ where }),
+      ]);
+
+    // Completed control-plane history only. No restore, provider, or filesystem call.
+    const restore = await prisma.databaseRestore.create({
+      data: {
+        databaseInstanceId: instance.id,
+        status: 'COMPLETED',
+        execution: {
+          create: {
+            phase: 'COMPLETED',
+            expectedBindingVersion: 0,
+            originalSecretEncrypted: 'synthetic',
+            targetId: randomUUID(),
+          },
+        },
+      },
+    });
+
+    const oldStorage = process.env.OBJECT_STORAGE_ENABLED;
+    const oldRollback = process.env.DB_ROLLBACK_ENABLED;
+
+    let app: Awaited<ReturnType<typeof buildApiApp>> | undefined;
+
+    try {
+      process.env.OBJECT_STORAGE_ENABLED = 'false';
+      process.env.DB_ROLLBACK_ENABLED = 'false';
+
+      const consumerId = randomUUID();
+
+      const consumer = await prisma.databaseRestoreConsumer.create({
+        data: {
+          ...where,
+          id: consumerId,
+          kind: 'workload',
+          uid: 'fixture',
+          generation: 'g',
+          state: 'DRAINED',
+          drainedAt: new Date(),
+          leaseUntil: new Date(),
+          drainRestoreId: restore.id,
+          drainAttemptToken: 'attempt',
+          bindingVersion: 0,
+          workspacePodBinding: {
+            ...where,
+            projectId: project.id,
+            organizationId: project.organizationId,
+            environment: instance.environment,
+            consumerId,
+            uid: 'fixture',
+            generation: 'g',
+            bindingVersion: 0,
+            targetRef: null,
+            podUid: 'fixture-pod',
+          },
+        },
+      });
+      await prisma.databaseRestoreConsumerFreeze.create({
+        data: {
+          ...where,
+          operationId: restore.id,
+          attemptToken: 'attempt',
+          bindingVersion: 0,
+          expectedIds: [consumer.id],
+        },
+      });
+      await prisma.databaseRestoreAdmittedWork.create({
+        data: {
+          ...where,
+          id: randomUUID(),
+          projectId: project.id,
+          organizationId: project.organizationId,
+          environment: instance.environment,
+          bindingVersion: 0,
+          ownerIncarnation: 'fixture',
+          settledAt: new Date(),
+        },
+      });
+
+      const provisioner = new NoopProvisioner();
+      const teardown = vi.spyOn(provisioner, 'teardown').mockResolvedValue(undefined);
+      const files = vi.fn(async () => undefined);
+      app = await buildApiApp({
+        store,
+        databaseProvisioner: provisioner,
+        supprimerFichiersDuProjet: files,
+        demonterWorkspace: async () => undefined,
+        demonterApplicationPubliee: async () => undefined,
+        emailProvider: {
+          send: async () => {
+            throw new Error('Unexpected fixture email');
+          },
+        },
+      });
+
+      const headers = { authorization: `Bearer ${token}` };
+      const url = `/projects/${project.id}`;
+      const soft = await app.inject({ method: 'DELETE', url, headers });
+      expect(soft.statusCode).toBe(200);
+      expect(soft.json().project).toMatchObject({ id: project.id, deletedAt: expect.any(String) });
+      expect(await counts()).toEqual([1, 1, 1]);
+      expect(
+        (await prisma.databaseRestoreConsumer.findUniqueOrThrow({ where: { id: consumerId } })).workspacePodBinding,
+      ).toEqual(consumer.workspacePodBinding);
+      expect(files).not.toHaveBeenCalled();
+      expect(teardown).not.toHaveBeenCalled();
+
+      const permanent = await app.inject({
+        method: 'DELETE',
+        url: url + '/permanent',
+        headers,
+        payload: { confirmName: project.name },
+      });
+      expect(permanent.statusCode).toBe(200);
+      expect(permanent.json()).toMatchObject({
+        project: { id: project.id },
+        externalTeardown: { complete: true, failed: [] },
+      });
+      expect(files).toHaveBeenCalledWith(project.id);
+      expect(teardown).toHaveBeenCalledWith({ projectId: project.id });
+      expect(await prisma.project.count({ where: { id: project.id } })).toBe(0);
+      expect(await counts()).toEqual([0, 0, 0]);
+      expect(await prisma.organization.count({ where: { id: project.organizationId } })).toBe(1);
+    } finally {
+      if (oldStorage === undefined) {
+        delete process.env.OBJECT_STORAGE_ENABLED;
+      } else {
+        process.env.OBJECT_STORAGE_ENABLED = oldStorage;
+      }
+
+      if (oldRollback === undefined) {
+        delete process.env.DB_ROLLBACK_ENABLED;
+      } else {
+        process.env.DB_ROLLBACK_ENABLED = oldRollback;
+      }
+
+      try {
+        await app?.close();
+      } finally {
+        await prisma.databaseRestoreConsumerFreeze.deleteMany({ where });
+        await prisma.databaseRestoreConsumer.deleteMany({ where });
+      }
+    }
+  });
+
+  it('coordinates registered drain receipts and work debt across two PostgreSQL sessions', async () => {
+    const fixture = await seed();
+    const { instance } = fixture;
+    const scope = {
+      instanceId: instance.id,
+      projectId: instance.projectId,
+      organizationId: instance.organizationId,
+      environment: instance.environment,
+    };
+    const binding = { bindingVersion: instance.bindingVersion ?? 0, targetRef: instance.activeTargetRef ?? null };
+    const first = createDatabaseClient({ poolMax: 1 });
+    const second = createDatabaseClient({ poolMax: 1 });
+    const a = new RestoreConsumerRegistry(first);
+    const b = new RestoreConsumerRegistry(second);
+    const identity = (uid: string) => ({
+      ...binding,
+      uid,
+      generation: 'synthetic-generation',
+      kind: 'workload' as const,
+      leaseUntil: new Date(Date.now() + 300_000),
+    });
+    try {
+      const backend = (client: DatabaseClient) =>
+        client.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const [[left], [right]] = await Promise.all([backend(first), backend(second)]);
+      expect(left.pid).not.toBe(right.pid);
+
+      const alpha = await a.admit(scope, identity('alpha'));
+      await first.$transaction(async (tx) => {
+        await lockRestoreAdmissionScope(tx, scope.projectId, scope.instanceId);
+        await expect(b.admit(scope, identity('beta'))).rejects.toMatchObject({ code: 'RESTORE_ADMISSION_BUSY' });
+      });
+      const beta = await b.admit(scope, identity('beta'));
+      const work = new PrismaRestoreWorkAdmission(first);
+      const ticket = await work.admit({ ...scope, ...binding, ownerIncarnation: 'synthetic-worker' });
+      const journal = await repository.admit(fixture);
+      const attempt = { ...scope, operationId: journal.restore.id, attemptToken: randomUUID() };
+      expect(await repository.claim(attempt.operationId, attempt.attemptToken)).toBeDefined();
+      expect(
+        await repository.checkpoint(attempt.operationId, attempt.attemptToken, 'PENDING', { phase: 'QUIESCING' }),
+      ).toBe(true);
+
+      const frozen = await a.freeze(attempt);
+      expect(frozen.map((row) => row.id).sort()).toEqual([alpha.id, beta.id].sort());
+      await expect(b.admit(scope, identity('later'))).rejects.toMatchObject({ code: 'RESTORE_ALREADY_RUNNING' });
+      await a.confirmDrained(attempt, alpha);
+      await expect(b.assertRegisteredConsumersDrained(attempt)).rejects.toMatchObject({
+        code: 'RESTORE_CONSUMERS_NOT_DRAINED',
+      });
+      await b.confirmDrained(attempt, beta);
+      await expect(a.assertRegisteredConsumersDrained(attempt)).rejects.toMatchObject({
+        code: 'RESTORE_ADMITTED_WORK_PENDING',
+      });
+      await work.acknowledgeSettledWork(ticket);
+      const receipt = await b.assertRegisteredConsumersDrained(attempt);
+      expect(receipt).toMatchObject({
+        ...attempt,
+        ...binding,
+        registeredConsumersDrained: true,
+        globalQuiescenceProven: false,
+      });
+      expect(receipt.consumers).toHaveLength(2);
+      for (const member of [alpha, beta]) {
+        expect(receipt.consumers).toContainEqual(
+          expect.objectContaining({
+            id: member.id,
+            uid: member.uid,
+            generation: member.generation,
+            kind: member.kind,
+            instanceId: instance.id,
+            ...binding,
+            drainRestoreId: attempt.operationId,
+            drainAttemptToken: attempt.attemptToken,
+            state: 'DRAINED',
+          }),
+        );
+      }
+      expect(await a.assertRegisteredConsumersDrained(attempt)).toEqual(receipt);
+    } finally {
+      try {
+        await prisma.databaseRestoreConsumerFreeze.deleteMany({ where: { instanceId: instance.id } });
+        await prisma.databaseRestoreConsumer.deleteMany({ where: { instanceId: instance.id } });
+      } finally {
+        await Promise.all([first.$disconnect(), second.$disconnect()]);
+      }
+    }
+  });
 
   for (const environment of ['development', 'production'] as const) {
     it(`${environment}: refuses a fresh transferred instance under the previously authorized organization`, async () => {

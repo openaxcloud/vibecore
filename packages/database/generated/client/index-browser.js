@@ -1428,6 +1428,32 @@ exports.Prisma.DatabaseBackupProvenanceScalarFieldEnum = {
   createdAt: 'createdAt'
 };
 
+exports.Prisma.DatabaseRestoreConsumerScalarFieldEnum = {
+  workspacePodBinding: 'workspacePodBinding',
+  id: 'id',
+  instanceId: 'instanceId',
+  bindingVersion: 'bindingVersion',
+  targetRef: 'targetRef',
+  kind: 'kind',
+  uid: 'uid',
+  generation: 'generation',
+  state: 'state',
+  leaseUntil: 'leaseUntil',
+  drainRestoreId: 'drainRestoreId',
+  drainAttemptToken: 'drainAttemptToken',
+  drainedAt: 'drainedAt',
+  createdAt: 'createdAt'
+};
+
+exports.Prisma.DatabaseRestoreConsumerFreezeScalarFieldEnum = {
+  operationId: 'operationId',
+  attemptToken: 'attemptToken',
+  instanceId: 'instanceId',
+  bindingVersion: 'bindingVersion',
+  targetRef: 'targetRef',
+  expectedIds: 'expectedIds'
+};
+
 exports.Prisma.DatabaseSnapshotScalarFieldEnum = {
   id: 'id',
   databaseInstanceId: 'databaseInstanceId',
@@ -2080,6 +2106,8 @@ exports.Prisma.ModelName = {
   DatabaseInstance: 'DatabaseInstance',
   DatabaseRestoreAdmittedWork: 'DatabaseRestoreAdmittedWork',
   DatabaseBackupProvenance: 'DatabaseBackupProvenance',
+  DatabaseRestoreConsumer: 'DatabaseRestoreConsumer',
+  DatabaseRestoreConsumerFreeze: 'DatabaseRestoreConsumerFreeze',
   DatabaseSnapshot: 'DatabaseSnapshot',
   DatabaseRestore: 'DatabaseRestore',
   DatabaseRestoreExecution: 'DatabaseRestoreExecution',
