@@ -2159,7 +2159,10 @@ export interface ApiStore {
       }
     | undefined
   >;
-  listDatabaseSnapshots(databaseInstanceId: string, expectedScope?: { projectId: string; organizationId: string }): Promise<DatabaseSnapshotRecord[]>;
+  listDatabaseSnapshots(
+    databaseInstanceId: string,
+    expectedScope?: { projectId: string; organizationId: string },
+  ): Promise<DatabaseSnapshotRecord[]>;
   listDatabaseRestores(databaseInstanceId: string): Promise<DatabaseRestoreRecord[]>;
   createDatabaseRestore(input: {
     databaseInstanceId: string;

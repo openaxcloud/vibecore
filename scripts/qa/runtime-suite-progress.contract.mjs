@@ -139,8 +139,15 @@ test('first critical failure keeps its own context across retry and the next sce
   reporter.onStepEnd(critical, failed, step);
   const first = receipt().firstFailure;
   assert.deepEqual(first, {
-    source: { file, line: 49 }, label: 'import-zip', retry: 0, durationMs: 12, errorClass: 'step-error',
-    at: new Date(first.at).toISOString(), workspaceAlias: null, ready: null, schedulingReason: null,
+    source: { file, line: 49 },
+    label: 'import-zip',
+    retry: 0,
+    durationMs: 12,
+    errorClass: 'step-error',
+    at: new Date(first.at).toISOString(),
+    workspaceAlias: null,
+    ready: null,
+    schedulingReason: null,
   });
   reporter.onTestEnd(critical, failed);
   const retry = { ...failed, retry: 1 };

@@ -2113,7 +2113,10 @@ export class TestApiStore implements ApiStore {
     return this.migrationExecutions.get(idv);
   }
 
-  async listDatabaseSnapshots(databaseInstanceId: string, expectedScope?: { projectId: string; organizationId: string }) {
+  async listDatabaseSnapshots(
+    databaseInstanceId: string,
+    expectedScope?: { projectId: string; organizationId: string },
+  ) {
     if (expectedScope) {
       const { projectId, organizationId } = expectedScope;
       const instance = this.databaseInstances.get(databaseInstanceId);

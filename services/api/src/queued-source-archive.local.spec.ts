@@ -22,10 +22,15 @@ it('reads the plan and payload from the same archived source after workspace cha
     function inspect(bytes: Buffer) {
       if (digest(bytes) !== expected) throw new Error('source bytes changed');
       const read = (entry: string) => execFileSync('tar', ['-xzOf', '-', entry], { input: bytes });
-      const topLevelFiles = execFileSync('tar', ['-tzf', '-'], { input: bytes }).toString().split('\n')
-        .map(name => name.replace(/^\.\//, '')).filter(name => name && !name.includes('/'));
-      return { plan: detectServerRuntime({ packageJson: read('./package.json').toString(), topLevelFiles }),
-        payload: read('./app.js') };
+      const topLevelFiles = execFileSync('tar', ['-tzf', '-'], { input: bytes })
+        .toString()
+        .split('\n')
+        .map((name) => name.replace(/^\.\//, ''))
+        .filter((name) => name && !name.includes('/'));
+      return {
+        plan: detectServerRuntime({ packageJson: read('./package.json').toString(), topLevelFiles }),
+        payload: read('./app.js'),
+      };
     }
     expect(inspect(b)).toMatchObject({ plan: { buildCommand: 'build-B' }, payload: Buffer.from('B') });
     expect(() => inspect(c)).toThrow('source bytes changed');

@@ -189,7 +189,11 @@ describe('database point-in-time rollback routes (Phase-1 scaffold)', () => {
     const scope = { projectId: project.id, organizationId: project.organizationId };
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ expectedScope: scope }));
     const list = vi.spyOn(store, 'listDatabaseSnapshots');
-    const points = await app.inject({ method: 'GET', url: `/projects/${project.id}/database/recovery-points`, headers: auth });
+    const points = await app.inject({
+      method: 'GET',
+      url: `/projects/${project.id}/database/recovery-points`,
+      headers: auth,
+    });
     expect(points.statusCode).toBe(200);
     expect(list).toHaveBeenCalledWith(instance!.id, scope);
     const requests = await store.listDatabaseSnapshots(instance!.id);

@@ -248,7 +248,10 @@ describe('debugger control transport — lost-response regression', () => {
         () => false,
         () => true,
       );
-      const failure = await result.then(() => undefined, (error: unknown) => error);
+      const failure = await result.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
       expect(applied).toBe(1);
       expect(failure).toMatchObject({ code: 'WORKSPACE_AGENT_REQUEST_FAILED', agentDeliveryUnknown: true });
       expect(mayFallback(failure)).toBe(false);

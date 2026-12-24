@@ -3307,9 +3307,20 @@ export class PrismaApiStore implements ApiStore {
     };
   }
 
-  async listDatabaseSnapshots(databaseInstanceId: string, expectedScope?: { projectId: string; organizationId: string }): Promise<DatabaseSnapshotRecord[]> {
+  async listDatabaseSnapshots(
+    databaseInstanceId: string,
+    expectedScope?: { projectId: string; organizationId: string },
+  ): Promise<DatabaseSnapshotRecord[]> {
     const rows = await this.prisma.databaseSnapshot.findMany({
-      where: { databaseInstanceId, ...(expectedScope && { databaseInstance: { ...expectedScope, project: { organizationId: expectedScope.organizationId, deletedAt: null, runtimeDeletionPending: false } } }) },
+      where: {
+        databaseInstanceId,
+        ...(expectedScope && {
+          databaseInstance: {
+            ...expectedScope,
+            project: { organizationId: expectedScope.organizationId, deletedAt: null, runtimeDeletionPending: false },
+          },
+        }),
+      },
       orderBy: { createdAt: 'desc' },
     });
 
@@ -3479,7 +3490,10 @@ export class PrismaApiStore implements ApiStore {
       const instance = await tx.databaseInstance.findUniqueOrThrow({ where: { id: before.id } });
       if (input.expectedScope) {
         const { projectId, organizationId } = input.expectedScope;
-        const owner = await tx.project.findFirst({ where: { id: projectId, organizationId, deletedAt: null, runtimeDeletionPending: false }, select: { id: true } });
+        const owner = await tx.project.findFirst({
+          where: { id: projectId, organizationId, deletedAt: null, runtimeDeletionPending: false },
+          select: { id: true },
+        });
         if (!owner || instance.projectId !== projectId || instance.organizationId !== organizationId)
           throw new DatabaseRestoreError('RESTORE_INSTANCE_CHANGED');
       }

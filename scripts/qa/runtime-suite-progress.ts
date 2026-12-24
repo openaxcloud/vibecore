@@ -78,20 +78,36 @@ export default class RuntimeSuiteProgress implements Reporter {
 
   // One small atomic snapshot per attempt. A later retry or reporter process
   // gets a different path even when the previous process died during a step.
-  private critical = new Map<TestResult, {
-    attempt: string;
-    stage: string | null;
-    stageState: 'started' | 'passed' | 'failed' | null;
-    durationMs: number | null;
-  }>();
+  private critical = new Map<
+    TestResult,
+    {
+      attempt: string;
+      stage: string | null;
+      stageState: 'started' | 'passed' | 'failed' | null;
+      durationMs: number | null;
+    }
+  >();
 
-  private captureFailure(test: TestCase, result: TestResult, label: string, durationMs: number, errorClass: Failure['errorClass']) {
+  private captureFailure(
+    test: TestCase,
+    result: TestResult,
+    label: string,
+    durationMs: number,
+    errorClass: Failure['errorClass'],
+  ) {
     const source = location(test);
     if (!source || this.firstFailure) return;
     // Reporter callbacks carry neither a workspace binding nor a contemporaneous pod observation.
     this.firstFailure = {
-      source, label, retry: result.retry, durationMs, errorClass, at: new Date().toISOString(),
-      workspaceAlias: null, ready: null, schedulingReason: null,
+      source,
+      label,
+      retry: result.retry,
+      durationMs,
+      errorClass,
+      at: new Date().toISOString(),
+      workspaceAlias: null,
+      ready: null,
+      schedulingReason: null,
     };
   }
 

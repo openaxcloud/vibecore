@@ -37533,7 +37533,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const nowMs = Date.now();
     const floorMs = retentionFloorMs(entitlement.retentionDays, nowMs);
-    const snapshots = await store.listDatabaseSnapshots(instance.id, { projectId: project.id, organizationId: authorizedOrganizationId });
+    const snapshots = await store.listDatabaseSnapshots(instance.id, {
+      projectId: project.id,
+      organizationId: authorizedOrganizationId,
+    });
 
     /*
      * These are retained snapshot records, not verified physical archives.
