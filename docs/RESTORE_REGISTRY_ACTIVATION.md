@@ -1,4 +1,5 @@
 # Activation du registre 0095/0096
+
 Décision pour 5a57237ee4dc5d9c07c032de39765a240364a850, retour envisagé vers a9d0ee44d11ac210bebd7aa308235dfeb86abfc7.
 
 1. Déployer le schéma séparément de toute inscription. Avant de conserver un ancien digest comme cible de retour, vérifier que tous les producteurs sont incapables d'inscrire, que cette exclusion couvre le déploiement et un éventuel rollback, et que les tables de consommateurs et gels sont vides. Vérifier les dettes 0094 et les opérations de restauration séparément. Une valeur de flag ou un comptage ponctuel ne suffit pas. Toute anomalie impose une revue avant activation.

@@ -3,7 +3,6 @@
  * Opt in with a dedicated loopback control database; never uses shared QA.
  * Physical archive/application behavior belongs to the separate physical harness.
  */
-import { guardProjectDeletion } from '../database-restore-binding.js';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -29,6 +28,7 @@ import {
 import { encryptionCorpusStatus, rotateEncryptedCorpus } from '../encryption-rotation.js';
 import { PrismaApiStore } from '../prisma-store.js';
 import { NoopProvisioner } from '#test-source/database-provisioner';
+import { guardProjectDeletion } from '#test-source/database-restore-binding';
 
 const dedicatedUrl = process.env.RESTORE_TEST_DATABASE_URL;
 const run = dedicatedUrl ? describe : describe.skip;
@@ -406,9 +406,11 @@ run('restore repository (dedicated local PostgreSQL)', () => {
       const headers = { authorization: `Bearer ${token}` };
       const url = `/projects/${project.id}`;
       const routeApp = app;
+
       const assertBlocked = async () => {
         const before = await prisma.project.findUniqueOrThrow({ where: { id: project.id } });
         const evidence = await prisma.databaseRestoreConsumer.findUniqueOrThrow({ where: { id: consumerId } });
+
         for (const path of [url, url + '/permanent']) {
           const blocked = await routeApp.inject({ method: 'DELETE', url: path, headers });
           expect(blocked.statusCode).toBe(409);
@@ -433,6 +435,7 @@ run('restore repository (dedicated local PostgreSQL)', () => {
       await prisma.databaseRestoreAdmittedWork.updateMany({ where, data: { settledAt: null } });
       await assertBlocked();
       await prisma.databaseRestoreAdmittedWork.updateMany({ where, data: { settledAt: new Date() } });
+
       // A terminal-looking consumer cannot release an unrelated freeze receipt.
       await prisma.databaseRestoreConsumerFreeze.updateMany({ where, data: { operationId: 'fixture-unmatched' } });
       expect((await app.inject({ method: 'DELETE', url: url + '/permanent', headers })).statusCode).toBe(409);
@@ -451,13 +454,16 @@ run('restore repository (dedicated local PostgreSQL)', () => {
           name: 'Sibling',
           slug: 'sibling-' + hasInstance,
         });
-        if (hasInstance)
+
+        if (hasInstance) {
           await store.createDatabaseInstance({
             projectId: sibling.id,
             organizationId: project.organizationId,
             retentionDays: 7,
             environment: 'development',
           });
+        }
+
         const siblingUrl = '/projects/' + sibling.id;
         expect((await app.inject({ method: 'DELETE', url: siblingUrl, headers })).statusCode).toBe(200);
         expect((await app.inject({ method: 'DELETE', url: siblingUrl + '/permanent', headers })).statusCode).toBe(200);
@@ -465,6 +471,7 @@ run('restore repository (dedicated local PostgreSQL)', () => {
       }
       teardown.mockClear();
       files.mockClear();
+
       const soft = await app.inject({ method: 'DELETE', url, headers });
       expect(soft.statusCode).toBe(200);
       expect(soft.json().project).toMatchObject({ id: project.id, deletedAt: expect.any(String) });
@@ -517,6 +524,7 @@ run('restore repository (dedicated local PostgreSQL)', () => {
     const { project, instance } = await seed();
     const client = createDatabaseClient({ poolMax: 1 });
     const registry = new RestoreConsumerRegistry(client);
+
     const admit = () =>
       registry.admit(
         {
@@ -534,6 +542,7 @@ run('restore repository (dedicated local PostgreSQL)', () => {
           targetRef: instance.activeTargetRef ?? null,
         },
       );
+
     try {
       await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${project.id} FOR UPDATE`;

@@ -34,10 +34,13 @@ export async function guardProjectRestoreMutation(
   }
 }
 
-/** Under the same Project lock as consumer/work admission. Check before marking the
- * project closed: the FK/0096 trigger runs only after external teardown. */
+/**
+ * Under the same Project lock as consumer/work admission. Check before marking the
+ * project closed: the FK/0096 trigger runs only after external teardown.
+ */
 export async function guardProjectDeletion(tx: Prisma.TransactionClient, projectId: string, permanent: boolean) {
   await guardProjectRestoreMutation(tx, projectId, permanent);
+
   const blocked = await tx.$queryRaw<Array<{ id: string }>>`
     WITH instances AS (SELECT id, "organizationId" FROM "DatabaseInstance" WHERE "projectId"=${projectId}),
     executions AS (
@@ -61,7 +64,10 @@ export async function guardProjectDeletion(tx: Prisma.TransactionClient, project
             OR EXISTS (SELECT 1 FROM "DatabaseRestoreConsumerFreeze" f WHERE f."instanceId"=i.id)
             OR EXISTS (SELECT 1 FROM "DatabaseRestoreAdmittedWork" w WHERE w."instanceId"=i.id)))
       )) LIMIT 1`;
-  if (blocked.length) throw new DatabaseRestoreError('RESTORE_CONSUMERS_NOT_DRAINED');
+
+  if (blocked.length) {
+    throw new DatabaseRestoreError('RESTORE_CONSUMERS_NOT_DRAINED');
+  }
 }
 
 /** Same lock order as cutover: project, instance, then the mutation. */
