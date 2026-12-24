@@ -16,7 +16,7 @@ import {
 } from './saved-generation.js';
 import { TestApiStore } from './tests/test-api-store.js';
 
-it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost'] as const)(
+it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost', 'sibling edits'] as const)(
   'verifies the Git mode policy across export, save and worker with %s retained table',
   async (retention) => {
     expect(process.env.DATABASE_URL).toBe('postgresql://postgres@127.0.0.1:55439/skills_proof');
@@ -51,6 +51,10 @@ it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost'] as
         { path: 'data.bin', content: 'AP8=', encoding: 'base64' },
       ];
 
+      if (retention === 'sibling edits') {
+        entries.push({ path: 'neighbor.txt', content: 'X' });
+      }
+
       const state = { files: { entries }, view: 'preserved' };
       const w = await store.upsertWorkspaceIdeState({ workspaceId: ws.id, state });
       const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trim();
@@ -60,6 +64,12 @@ it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost'] as
         await writeFile(join(checkout, 'app.txt'), 'A');
         await writeFile(join(checkout, 'data.bin'), Buffer.from('AP8=', 'base64'));
         git('add', 'app.txt', 'data.bin');
+
+        if (retention === 'sibling edits') {
+          await writeFile(join(checkout, 'neighbor.txt'), 'X');
+          git('add', 'neighbor.txt');
+        }
+
         git('update-index', '--chmod=+x', 'app.txt');
         git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture');
 
@@ -141,9 +151,11 @@ it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost'] as
       const inventory = async (ref: typeof a) =>
         filesFromZipBase64((await readWorkspaceGeneration(db, ref)).toString('base64'));
 
+      const paths = entries.map((file) => file.path);
+
       expect(await inventory(later)).toEqual(await inventory(a));
-      expect((await readGitGenerationModes(db, a, ['app.txt', 'data.bin'])).get('app.txt')).toBe('100755');
-      expect((await readGitGenerationModes(db, later, ['app.txt', 'data.bin'])).get('app.txt')).toBe('100644');
+      expect((await readGitGenerationModes(db, a, paths)).get('app.txt')).toBe('100755');
+      expect((await readGitGenerationModes(db, later, paths)).get('app.txt')).toBe('100644');
 
       const write = (activityId: string, target = scope) =>
         commitVerifiedEditorGeneration(
@@ -181,6 +193,7 @@ it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost'] as
         previous: string,
         content: string,
         sessionId = ws.id,
+        path = 'app.txt',
       ) =>
         app.inject({
           method: 'POST',
@@ -190,10 +203,44 @@ it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost'] as
             editorSessionId: sessionId,
             editorObservationId: id,
             sourceVersion: version,
-            previousContents: { 'app.txt': previous },
-            zipBase64: (await archiveFiles([{ path: 'app.txt', content }])).toString('base64'),
+            previousContents: { [path]: previous },
+            zipBase64: (await archiveFiles([{ path, content }])).toString('base64'),
           },
         });
+
+      if (retention === 'sibling edits') {
+        const alternate = randomUUID();
+        await store.createSession({ userId: owner, token: alternate, expiresAt: new Date(Date.now() + 60000) });
+        token = alternate;
+
+        const competing = await observe();
+        token = suffix;
+
+        const first = await save(current.activityId, current.manifestVersion, 'A', 'B');
+        expect(first.statusCode).toBe(200);
+        token = alternate;
+        expect(
+          (await save(competing.activityId, competing.manifestVersion, 'X', 'stale', ws.id, 'neighbor.txt')).statusCode,
+        ).toBe(409);
+        token = suffix;
+
+        const ack = first.json().editorSave;
+        expect((await save(ack.editorObservationId, ack.version, 'wrong', 'Y', ws.id, 'neighbor.txt')).statusCode).toBe(
+          409,
+        );
+
+        const final = await save(ack.editorObservationId, ack.version, 'X', 'Y', ws.id, 'neighbor.txt');
+        expect(final.statusCode).toBe(200);
+        expect(await inventory(final.json().generation)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ path: 'app.txt', content: 'B' }),
+            expect.objectContaining({ path: 'neighbor.txt', content: 'Y' }),
+          ]),
+        );
+        await app.close();
+
+        return;
+      }
 
       const where = { key: later.key + '/modes' };
       const table = await db.projectStorageObject.findUniqueOrThrow({ where });
@@ -264,7 +311,7 @@ it.skipIf(process.env.VERIFIED_EDITOR_PGLITE !== '1').each(['intact', 'lost'] as
 
       const b = saved.json().generation;
       expect((await inventory(b)).find((file) => file.path === 'app.txt')?.content).toBe('B\n');
-      expect((await readGitGenerationModes(db, b, ['app.txt', 'data.bin'])).get('app.txt')).toBe('100644');
+      expect((await readGitGenerationModes(db, b, paths)).get('app.txt')).toBe('100644');
       expect((await save(current.activityId, current.manifestVersion, 'A', 'B\n')).statusCode).toBe(409);
 
       const login = await app.inject({

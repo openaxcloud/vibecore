@@ -424,122 +424,180 @@ describe('project storage hydration after returning to the IDE', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['confirmed', 'lost', 'revert', 'tab', 'observed', 'observed-lost'] as const)(
-    'explicit WebContainer save with %s response',
-    async (outcome) => {
-      const { store, projectId } = setup();
+  it.each([
+    'confirmed',
+    'lost',
+    'revert',
+    'tab',
+    'observed',
+    'observed-lost',
+    'observed-two',
+    'legacy-two',
+    'observed-replay',
+    'observed-gap',
+    'observed-project',
+    'observed-workspace',
+    'observed-conflict',
+    'observed-late',
+  ] as const)('explicit WebContainer save with %s response', async (outcome) => {
+    const { store, projectId } = setup();
 
-      const adapter = {
-        ...runtimeAdapterMock,
-        mode: 'webcontainer',
-        writeFile: async (filePath: string, value: string, _options: unknown, receipt?: { persistence?: string }) => {
-          runtimeFiles.set(filePath, value);
+    const adapter = {
+      ...runtimeAdapterMock,
+      mode: 'webcontainer',
+      writeFile: async (filePath: string, value: string, _options: unknown, receipt?: { persistence?: string }) => {
+        runtimeFiles.set(filePath, value);
 
-          if (receipt) {
-            receipt.persistence = 'runtime-only';
-          }
-        },
-      };
-      store.configureRuntime(adapter as never, projectId);
-      store.workspaceStatus.set({
-        ...(await runtimeAdapterMock.startWorkspace()),
-        runtimeMode: 'webcontainer',
-        id: projectId,
-        metadata: { projectId },
-      });
-
-      const observed = outcome.startsWith('observed');
-      const lost = outcome.endsWith('lost');
-
-      const generation = {
-        projectId,
-        workspaceId: projectId,
-        version: 2,
-        key: `saved-workspace-generation/${projectId}/${projectId}/2`,
-        byteLength: 1,
-        contentHash: '0'.repeat(64),
-        modeTableHash: null,
-      };
-
-      const requests: Record<string, any>[] = [];
-      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-        if (url.endsWith('/export/zip')) {
-          return Response.json({
-            archive: { base64: await archiveBytes('A') },
-            manifestVersion: 7,
-            ...(observed ? { editorObservationId: 'export-A' } : {}),
-          });
+        if (receipt) {
+          receipt.persistence = 'runtime-only';
         }
+      },
+    };
+    store.configureRuntime(adapter as never, projectId);
+    store.workspaceStatus.set({
+      ...(await runtimeAdapterMock.startWorkspace()),
+      runtimeMode: 'webcontainer',
+      id: projectId,
+      metadata: { projectId },
+    });
 
-        if (!url.endsWith('/files/import/zip')) {
-          return Response.json({ proposals: [] });
-        }
+    const observed = outcome.startsWith('observed');
+    const lost = outcome.endsWith('lost');
 
-        const body = JSON.parse(String(init?.body));
-        requests.push(body);
+    const generation = {
+      projectId,
+      workspaceId: projectId,
+      version: 2,
+      key: `saved-workspace-generation/${projectId}/${projectId}/2`,
+      byteLength: 1,
+      contentHash: '0'.repeat(64),
+      modeTableHash: null,
+    };
 
-        if (lost) {
-          throw new Error('fixture disconnected');
-        }
+    const archive = new JSZip();
+    archive.file('audit.txt', 'A');
+    archive.file('neighbor.txt', 'X');
 
+    let refreshed = false;
+
+    const requests: Record<string, any>[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/export/zip')) {
         return Response.json({
-          ...(observed ? { generation } : {}),
-          editorSave: {
-            projectId,
-            sessionId: projectId,
-            path: 'audit.txt',
-            version: 8,
-            ...(observed ? { editorObservationId: 'saved-B' } : {}),
-          },
+          archive: { base64: await archive.generateAsync({ type: 'base64' }) },
+          manifestVersion: refreshed ? 12 : 7,
+          ...(observed ? { editorObservationId: refreshed ? 'export-C' : 'export-A' } : {}),
         });
-      });
-      await store.loadProjectStorageFiles();
-      store.setSelectedFile(path);
-      store.setCurrentDocumentContent('B');
-      await store.saveFile(path); // A completed workspace autosave never sends a durable write.
-      expect(requests).toHaveLength(0);
-
-      if (outcome === 'revert') {
-        store.setCurrentDocumentContent('A');
-        await store.saveCurrentDocument();
-        expect(runtimeFiles.get('audit.txt')).toBe('A');
-        expect(requests).toHaveLength(0);
-
-        return;
       }
 
-      const saved =
-        outcome === 'tab' ? await store.saveExplicitTab(path) : await store.saveCurrentDocument('explicit-save');
-      expect(runtimeFiles.get('audit.txt')).toBe('B');
-      expect(saved?.persistence).toBe(lost ? 'runtime-only' : 'manifest');
-
-      if (observed && !lost) {
-        expect(saved?.generation).toEqual(generation);
+      if (!url.endsWith('/files/import/zip')) {
+        return Response.json({ proposals: [] });
       }
 
-      expect(requests).toHaveLength(1);
-      expect(requests[0]).toMatchObject({
-        sourceVersion: 7,
-        editorSessionId: projectId,
-        previousContents: { 'audit.txt': 'A' },
-      });
-
-      if (observed) {
-        expect(requests[0]?.editorObservationId).toBe('export-A');
-      } else {
-        expect(requests[0]).not.toHaveProperty('editorObservationId');
-      }
-
-      const zip = await JSZip.loadAsync(requests[0]!.zipBase64, { base64: true });
-      expect(Object.keys(zip.files)).toEqual(['audit.txt']);
-      expect(await zip.file('audit.txt')?.async('string')).toBe('B');
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
 
       if (lost) {
-        await store.saveCurrentDocument('explicit-save');
-        expect(requests).toHaveLength(1);
+        throw new Error('fixture disconnected');
       }
-    },
-  );
+
+      if (outcome === 'observed-late' && requests.length === 1) {
+        refreshed = true;
+        await store.loadProjectStorageFiles();
+      }
+
+      if (outcome === 'observed-conflict' && requests.length === 2) {
+        return new Response(null, { status: 409 });
+      }
+
+      return Response.json({
+        ...(observed ? { generation } : {}),
+        editorSave: {
+          projectId: outcome === 'observed-project' ? 'other' : projectId,
+          sessionId: outcome === 'observed-workspace' ? 'other' : projectId,
+          path: Object.keys(body.previousContents)[0],
+          version: body.sourceVersion + (outcome === 'observed-gap' ? 2 : 1),
+          ...(observed
+            ? {
+                editorObservationId:
+                  outcome === 'observed-replay' ? 'export-A' : requests.length === 1 ? 'saved-B' : 'saved-next',
+              }
+            : {}),
+        },
+      });
+    });
+    await store.loadProjectStorageFiles();
+    store.setSelectedFile(path);
+    store.setCurrentDocumentContent('B');
+    await store.saveFile(path); // A completed workspace autosave never sends a durable write.
+    expect(requests).toHaveLength(0);
+
+    if (outcome === 'revert') {
+      store.setCurrentDocumentContent('A');
+      await store.saveCurrentDocument();
+      expect(runtimeFiles.get('audit.txt')).toBe('A');
+      expect(requests).toHaveLength(0);
+
+      return;
+    }
+
+    const saved =
+      outcome === 'tab' ? await store.saveExplicitTab(path) : await store.saveCurrentDocument('explicit-save');
+    expect(runtimeFiles.get('audit.txt')).toBe('B');
+
+    if (outcome === 'observed-late') {
+      expect(saved?.persistence).not.toBe('manifest');
+      return;
+    }
+
+    const rejected = ['observed-replay', 'observed-gap', 'observed-project', 'observed-workspace'].includes(outcome);
+    expect(saved?.persistence).toBe(lost || rejected ? 'runtime-only' : 'manifest');
+
+    if (observed && !lost && !rejected) {
+      expect(saved?.generation).toEqual(generation);
+    }
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      sourceVersion: 7,
+      editorSessionId: projectId,
+      previousContents: { 'audit.txt': 'A' },
+    });
+
+    if (observed) {
+      expect(requests[0]?.editorObservationId).toBe('export-A');
+    } else {
+      expect(requests[0]).not.toHaveProperty('editorObservationId');
+    }
+
+    const zip = await JSZip.loadAsync(requests[0]!.zipBase64, { base64: true });
+    expect(Object.keys(zip.files)).toEqual(['audit.txt']);
+    expect(await zip.file('audit.txt')?.async('string')).toBe('B');
+
+    if (outcome === 'legacy-two' || outcome === 'observed-two' || outcome === 'observed-conflict' || rejected) {
+      store.setSelectedFile('/home/project/neighbor.txt');
+      store.setCurrentDocumentContent('Y');
+
+      const sibling = await store.saveCurrentDocument('explicit-save');
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toMatchObject({
+        sourceVersion: rejected || !observed ? 7 : 8,
+        ...(observed ? { editorObservationId: rejected ? 'export-A' : 'saved-B' } : {}),
+        previousContents: { 'neighbor.txt': 'X' },
+      });
+
+      if (!observed) {
+        expect(requests[1]).not.toHaveProperty('editorObservationId');
+      }
+
+      expect(sibling?.persistence).toBe(outcome === 'observed-conflict' || rejected ? 'runtime-only' : 'manifest');
+    }
+
+    if (lost) {
+      await store.saveCurrentDocument('explicit-save');
+      expect(requests).toHaveLength(1);
+    }
+  });
 
   describe('after a verified project checkpoint restore', () => {
     it('replaces stale bytes with an empty file while it stays selected, without an editor write', async () => {

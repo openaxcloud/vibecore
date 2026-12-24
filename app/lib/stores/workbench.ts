@@ -1052,7 +1052,7 @@ export class WorkbenchStore {
         .map(([path]) => path),
     );
 
-    this.#editorOrigins.clear();
+    this.#editorOrigins = new Map();
 
     if (this.#runtime.mode === 'webcontainer' && Number.isSafeInteger(payload.manifestVersion)) {
       for (const file of files) {
@@ -3126,7 +3126,8 @@ export class WorkbenchStore {
     }
 
     const binding = this.#projectStorageBinding;
-    const origin = this.#editorOrigins.get(currentDocument.filePath);
+    const origins = this.#editorOrigins;
+    const origin = origins.get(currentDocument.filePath);
     const priorLocal = origin?.localContent;
     const initialContent = this.#filesStore.getFile(currentDocument.filePath)?.content;
     const epoch = this.#snapshotFileViewEpoch;
@@ -3211,6 +3212,9 @@ export class WorkbenchStore {
           (!origin.editorObservationId ||
             (typeof ack.editorObservationId === 'string' &&
               !!ack.editorObservationId &&
+              ack.editorObservationId !== origin.editorObservationId &&
+              ack.version === origin.version + 1 &&
+              this.#editorOrigins === origins &&
               isEditorGeneration(data?.generation, projectId, session.id))) &&
           sameScope() &&
           epoch === this.#snapshotFileViewEpoch &&
@@ -3226,6 +3230,22 @@ export class WorkbenchStore {
           });
 
           if (origin.editorObservationId && isEditorGeneration(data?.generation, projectId, session.id)) {
+            // This verified single-file commit leaves each sibling's original bytes intact.
+            for (const [filePath, sibling] of origins) {
+              if (
+                sibling.binding === binding &&
+                sibling.epoch === epoch &&
+                sibling.version === origin.version &&
+                sibling.editorObservationId === origin.editorObservationId
+              ) {
+                origins.set(filePath, {
+                  ...sibling,
+                  version: ack.version,
+                  editorObservationId: ack.editorObservationId as string,
+                });
+              }
+            }
+
             generation = data.generation;
           }
 
