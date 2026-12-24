@@ -13,7 +13,7 @@ export function useEditorCompositionHandoff(ready: boolean) {
   const pointers = useRef(new Set<number>());
   const fileFocus = useRef<{ node: HTMLElement; path: string; name: string; url: string }>();
 
-  const tabFocus = useRef<{ node: HTMLElement; pane: string; id: string; close: boolean; url: string }>();
+  const tabFocus = useRef<{ node: HTMLElement; pane: string; id: string; button?: 'close' | 'pin'; url: string }>();
 
   useBrowserLayoutEffect(() => {
     const tab = tabFocus.current;
@@ -33,8 +33,8 @@ export function useEditorCompositionHandoff(ready: boolean) {
       );
 
       if (matches.length === 1) {
-        const target = tab.close
-          ? matches[0].querySelector<HTMLButtonElement>('button.bolt-project-tab-close')
+        const target = tab.button
+          ? matches[0].querySelector<HTMLButtonElement>(`button.bolt-project-tab-${tab.button}`)
           : matches[0];
 
         if (target?.getClientRects().length) {
@@ -133,13 +133,17 @@ export function useEditorCompositionHandoff(ready: boolean) {
         }
       }
 
-      if (node instanceof HTMLElement && node.matches('[role="tab"], button.bolt-project-tab-close')) {
+      if (
+        node instanceof HTMLElement &&
+        node.matches('[role="tab"], button.bolt-project-tab-close, button.bolt-project-tab-pin')
+      ) {
         const owningTab = node.closest<HTMLElement>('[role="tab"][data-tab-id]');
         const pane = owningTab?.closest<HTMLElement>('[data-pane-strip]')?.dataset.paneStrip;
         const id = owningTab?.dataset.tabId;
 
         if (pane && id) {
-          tabFocus.current = { node, pane, id, close: node !== owningTab, url: window.location.href };
+          const button = node === owningTab ? undefined : node.matches('button.bolt-project-tab-pin') ? 'pin' : 'close';
+          tabFocus.current = { node, pane, id, button, url: window.location.href };
         }
       }
 

@@ -231,10 +231,14 @@ function TabStripHarness({
   nextPane = 'pane-main',
   nextTab = 'tab-deployments',
   focusOther = false,
+  hasPin = false,
+  nextHasPin = hasPin,
 }: {
   ready: boolean;
   nextPane?: string;
   nextTab?: string;
+  hasPin?: boolean;
+  nextHasPin?: boolean;
   focusOther?: boolean;
 }) {
   const active = useEditorCompositionHandoff(ready);
@@ -242,6 +246,7 @@ function TabStripHarness({
     <div key={String(active)} role="tablist" data-pane-strip={active ? nextPane : 'pane-main'}>
       <div role="tab" data-tab-id={active ? nextTab : 'tab-deployments'} tabIndex={0}>
         Publish
+        {(active ? nextHasPin : hasPin) && <button className="bolt-project-tab-pin">Pin Publish</button>}
         <button className="bolt-project-tab-close">Close Publish</button>
       </div>
       {active && focusOther && <input aria-label="Other control" autoFocus />}
@@ -277,3 +282,56 @@ it.each([{ nextPane: 'secondary' }, { nextTab: 'tab-editor' }])(
     expect(document.activeElement).toBe(document.body);
   },
 );
+
+it('retains the focused pin on the same tab when the startup shell is replaced', () => {
+  const view = render(<TabStripHarness ready={false} hasPin />);
+  const old = screen.getByRole('button', { name: 'Pin Publish' });
+  old.focus();
+  view.rerender(<TabStripHarness ready hasPin />);
+  tick();
+  expect(old.isConnected).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Pin Publish' }));
+});
+
+it('keeps focus in another view when the user leaves Pin before replacement', () => {
+  const otherView = render(<button>Other view</button>);
+  const other = otherView.getByRole('button', { name: 'Other view' });
+  const view = render(<TabStripHarness ready={false} hasPin />);
+  screen.getByRole('button', { name: 'Pin Publish' }).focus();
+  view.rerender(<TabStripHarness ready hasPin />);
+  other.focus();
+  tick();
+  expect(document.activeElement).toBe(other);
+});
+
+it('respects autofocus in the replacement when Pin was focused', () => {
+  const view = render(<TabStripHarness ready={false} hasPin focusOther />);
+  screen.getByRole('button', { name: 'Pin Publish' }).focus();
+  view.rerender(<TabStripHarness ready hasPin focusOther />);
+  tick();
+  expect(document.activeElement).toBe(screen.getByRole('textbox'));
+});
+
+it.each([{ nextPane: 'secondary' }, { nextTab: 'tab-editor' }])(
+  'rejects a Pin with a different identity %j',
+  (props) => {
+    const view = render(<TabStripHarness ready={false} hasPin {...props} />);
+    screen.getByRole('button', { name: 'Pin Publish' }).focus();
+    view.rerender(<TabStripHarness ready hasPin {...props} />);
+    tick();
+    expect(document.activeElement).toBe(document.body);
+  },
+);
+
+it('leaves focus alone when Pin disappears, including if it returns later', () => {
+  const view = render(<TabStripHarness ready={false} hasPin />);
+  screen.getByRole('button', { name: 'Pin Publish' }).focus();
+  view.rerender(<TabStripHarness ready hasPin nextHasPin={false} />);
+  tick();
+  expect(screen.queryByRole('button', { name: 'Pin Publish' })).toBeNull();
+  expect(document.activeElement).toBe(document.body);
+  view.rerender(<TabStripHarness ready hasPin />);
+  tick();
+  expect(screen.getByRole('button', { name: 'Pin Publish' }).isConnected).toBe(true);
+  expect(document.activeElement).toBe(document.body);
+});
