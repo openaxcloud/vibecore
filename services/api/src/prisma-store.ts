@@ -3307,9 +3307,9 @@ export class PrismaApiStore implements ApiStore {
     };
   }
 
-  async listDatabaseSnapshots(databaseInstanceId: string): Promise<DatabaseSnapshotRecord[]> {
+  async listDatabaseSnapshots(databaseInstanceId: string, expectedScope?: { projectId: string; organizationId: string }): Promise<DatabaseSnapshotRecord[]> {
     const rows = await this.prisma.databaseSnapshot.findMany({
-      where: { databaseInstanceId },
+      where: { databaseInstanceId, ...(expectedScope && { databaseInstance: { ...expectedScope, project: { organizationId: expectedScope.organizationId, deletedAt: null, runtimeDeletionPending: false } } }) },
       orderBy: { createdAt: 'desc' },
     });
 
@@ -3465,6 +3465,7 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    expectedScope?: { projectId: string; organizationId: string };
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
     label?: string;
@@ -3476,6 +3477,12 @@ export class PrismaApiStore implements ApiStore {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${before.projectId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM "DatabaseInstance" WHERE id = ${before.id} FOR UPDATE`;
       const instance = await tx.databaseInstance.findUniqueOrThrow({ where: { id: before.id } });
+      if (input.expectedScope) {
+        const { projectId, organizationId } = input.expectedScope;
+        const owner = await tx.project.findFirst({ where: { id: projectId, organizationId, deletedAt: null, runtimeDeletionPending: false }, select: { id: true } });
+        if (!owner || instance.projectId !== projectId || instance.organizationId !== organizationId)
+          throw new DatabaseRestoreError('RESTORE_INSTANCE_CHANGED');
+      }
       // Legacy backup addressing derives the original cluster name. Refuse to
       // label an old-cluster backup as a recovery point for the restored target.
       if (instance.activeTargetRef) throw new DatabaseRestoreError('RESTORE_BACKUP_TARGET_UNAVAILABLE', 503);
