@@ -3,6 +3,7 @@
  * Opt in with a dedicated loopback control database; never uses shared QA.
  * Physical archive/application behavior belongs to the separate physical harness.
  */
+import { guardProjectDeletion } from '../database-restore-binding.js';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -404,6 +405,66 @@ run('restore repository (dedicated local PostgreSQL)', () => {
 
       const headers = { authorization: `Bearer ${token}` };
       const url = `/projects/${project.id}`;
+      const routeApp = app;
+      const assertBlocked = async () => {
+        const before = await prisma.project.findUniqueOrThrow({ where: { id: project.id } });
+        const evidence = await prisma.databaseRestoreConsumer.findUniqueOrThrow({ where: { id: consumerId } });
+        for (const path of [url, url + '/permanent']) {
+          const blocked = await routeApp.inject({ method: 'DELETE', url: path, headers });
+          expect(blocked.statusCode).toBe(409);
+          expect(await prisma.project.findUniqueOrThrow({ where: { id: project.id } })).toEqual(before);
+          expect(await prisma.databaseRestoreConsumer.findUniqueOrThrow({ where: { id: consumerId } })).toEqual(
+            evidence,
+          );
+          expect(await counts()).toEqual([1, 1, 1]);
+          expect(files).not.toHaveBeenCalled();
+          expect(teardown).not.toHaveBeenCalled();
+        }
+      };
+      await prisma.databaseRestoreConsumer.update({
+        where: { id: consumerId },
+        data: { state: 'ACTIVE', drainedAt: null },
+      });
+      await assertBlocked();
+      await prisma.databaseRestoreConsumer.update({
+        where: { id: consumerId },
+        data: { state: 'DRAINED', drainedAt: consumer.drainedAt },
+      });
+      await prisma.databaseRestoreAdmittedWork.updateMany({ where, data: { settledAt: null } });
+      await assertBlocked();
+      await prisma.databaseRestoreAdmittedWork.updateMany({ where, data: { settledAt: new Date() } });
+      // A terminal-looking consumer cannot release an unrelated freeze receipt.
+      await prisma.databaseRestoreConsumerFreeze.updateMany({ where, data: { operationId: 'fixture-unmatched' } });
+      expect((await app.inject({ method: 'DELETE', url: url + '/permanent', headers })).statusCode).toBe(409);
+      expect(await prisma.project.findUniqueOrThrow({ where: { id: project.id } })).toMatchObject({
+        deletedAt: null,
+        runtimeDeletionPending: false,
+      });
+      expect(files).not.toHaveBeenCalled();
+      expect(teardown).not.toHaveBeenCalled();
+      await prisma.databaseRestoreConsumerFreeze.updateMany({ where, data: { operationId: restore.id } });
+
+      // Ordinary sibling projects can still be removed with or without an instance.
+      for (const hasInstance of [false, true]) {
+        const sibling = await store.createProject({
+          organizationId: project.organizationId,
+          name: 'Sibling',
+          slug: 'sibling-' + hasInstance,
+        });
+        if (hasInstance)
+          await store.createDatabaseInstance({
+            projectId: sibling.id,
+            organizationId: project.organizationId,
+            retentionDays: 7,
+            environment: 'development',
+          });
+        const siblingUrl = '/projects/' + sibling.id;
+        expect((await app.inject({ method: 'DELETE', url: siblingUrl, headers })).statusCode).toBe(200);
+        expect((await app.inject({ method: 'DELETE', url: siblingUrl + '/permanent', headers })).statusCode).toBe(200);
+        expect(await counts()).toEqual([1, 1, 1]);
+      }
+      teardown.mockClear();
+      files.mockClear();
       const soft = await app.inject({ method: 'DELETE', url, headers });
       expect(soft.statusCode).toBe(200);
       expect(soft.json().project).toMatchObject({ id: project.id, deletedAt: expect.any(String) });
@@ -449,6 +510,44 @@ run('restore repository (dedicated local PostgreSQL)', () => {
         await prisma.databaseRestoreConsumerFreeze.deleteMany({ where });
         await prisma.databaseRestoreConsumer.deleteMany({ where });
       }
+    }
+  });
+
+  it('excludes consumer admission while project deletion closes and after it commits', async () => {
+    const { project, instance } = await seed();
+    const client = createDatabaseClient({ poolMax: 1 });
+    const registry = new RestoreConsumerRegistry(client);
+    const admit = () =>
+      registry.admit(
+        {
+          instanceId: instance.id,
+          organizationId: project.organizationId,
+          projectId: project.id,
+          environment: instance.environment,
+        },
+        {
+          uid: 'fixture-workspace',
+          generation: 'fixture-generation',
+          kind: 'workload',
+          leaseUntil: new Date(Date.now() + 60000),
+          bindingVersion: instance.bindingVersion ?? 0,
+          targetRef: instance.activeTargetRef ?? null,
+        },
+      );
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${project.id} FOR UPDATE`;
+        await guardProjectDeletion(tx, project.id, true);
+        await expect(admit()).rejects.toMatchObject({ code: 'RESTORE_ADMISSION_BUSY' });
+        await tx.project.update({
+          where: { id: project.id },
+          data: { runtimeDeletionPending: true, deletedAt: new Date() },
+        });
+      });
+      await expect(admit()).rejects.toMatchObject({ code: 'RESTORE_INSTANCE_CHANGED' });
+      expect(await prisma.databaseRestoreConsumer.count({ where: { instanceId: instance.id } })).toBe(0);
+    } finally {
+      await client.$disconnect();
     }
   });
 

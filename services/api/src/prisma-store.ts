@@ -25,7 +25,11 @@ import {
 import { createDatabaseClient, Prisma, type DatabaseClient } from '@vibecore/database';
 import { rolePermissions, type PermissionKey } from '@vibecore/rbac';
 import { appPublicEnglish } from './app-public-copy.js';
-import { guardDatabaseBindingMutation, guardProjectRestoreMutation } from './database-restore-binding.js';
+import {
+  guardDatabaseBindingMutation,
+  guardProjectDeletion,
+  guardProjectRestoreMutation,
+} from './database-restore-binding.js';
 import { DatabaseRestoreError } from './database-restore-contract.js';
 import { horodatageMessageMonotone } from './horodatage-message.js';
 import {
@@ -1182,7 +1186,7 @@ export class PrismaApiStore implements ApiStore {
   async softDeleteProject(projectId: string) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
-      await guardProjectRestoreMutation(tx, projectId);
+      await guardProjectDeletion(tx, projectId, false);
       return mapProject(await tx.project.update({ where: { id: projectId }, data: { deletedAt: new Date() } }));
     });
   }
@@ -1218,7 +1222,7 @@ export class PrismaApiStore implements ApiStore {
         });
       }
 
-      await guardProjectRestoreMutation(tx, projectId, true);
+      await guardProjectDeletion(tx, projectId, true);
       const workspaces = await tx.workspace.findMany({
         where: { projectId },
         select: { runtimeAdmissionRequests: true },
@@ -1249,7 +1253,7 @@ export class PrismaApiStore implements ApiStore {
     // so a plain delete removes the whole project graph atomically.
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
-      await guardProjectRestoreMutation(tx, projectId, true);
+      await guardProjectDeletion(tx, projectId, true);
       return mapProject(await tx.project.delete({ where: { id: projectId } }));
     });
   }
