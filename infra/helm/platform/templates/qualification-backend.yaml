@@ -1,0 +1,20 @@
+{{- $backend := .Values.qualificationBackend | default dict -}}
+{{- if $backend.enabled }}
+{{- if not (regexMatch "^[a-z0-9]{5,16}$" (default "" $backend.podTemplateHash)) }}
+{{- fail "qualificationBackend requires the verified dedicated ReplicaSet pod-template-hash" }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vibecore-platform.fullname" . }}-qual-chat
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    vibecore.dev/qualification-role: "dedicated-chat"
+    pod-template-hash: {{ $backend.podTemplateHash | quote }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3187
+{{- end }}

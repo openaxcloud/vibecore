@@ -7,6 +7,9 @@
     "./app/lib/ide/initial-project-archive.ts"
   ],
   "type": "module",
+  "imports": {
+    "#qualification-attestation": "./packages/security/src/qualification-attestation.mjs"
+  },
   "version": "1.0.0",
   "author": {
     "name": "E-Code team",

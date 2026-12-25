@@ -344,7 +344,7 @@ export function resolveTurnModel(
 }
 
 export async function streamText(props: {
-  explicitRun?: ExplicitRunExecution;
+  explicitRun?: ExplicitRunExecution | import('./anthropic-qualification').QualificationExecution;
   messages: Omit<Message, 'id'>[];
   env?: Env;
   options?: StreamingOptions;
@@ -531,7 +531,8 @@ export async function streamText(props: {
    * would throw "Missing API key" and the client renders a fatal "Authentication
    * Error", killing code generation. Resolve to a credentialed provider instead.
    */
-  const strictProvider = props.explicitRun ? PROVIDER_LIST.find((entry) => entry.name === 'OpenAI') : undefined;
+  const strictName = props.explicitRun && 'qualificationModel' in props.explicitRun ? 'Anthropic' : 'OpenAI';
+  const strictProvider = props.explicitRun ? PROVIDER_LIST.find((entry) => entry.name === strictName) : undefined;
 
   if (props.explicitRun && !strictProvider) {
     rejectExplicitRun('EXPLICIT_PROVIDER_UNAVAILABLE');
@@ -686,7 +687,7 @@ export async function streamText(props: {
     ? {
         name: props.explicitRun.permit.model,
         label: props.explicitRun.permit.model,
-        provider: 'OpenAI',
+        provider: strictName,
         maxTokenAllowed: props.explicitRun.permit.maxInputTokens,
         maxCompletionTokens: props.explicitRun.permit.maxOutputTokens,
       }
@@ -1052,7 +1053,9 @@ ${props.summary}
   }
 
   const modelInstance = props.explicitRun
-    ? createExplicitRunModel(props.explicitRun, effectiveServerEnv as Record<string, unknown> | undefined)
+    ? 'qualificationModel' in props.explicitRun
+      ? props.explicitRun.qualificationModel
+      : createExplicitRunModel(props.explicitRun, effectiveServerEnv as Record<string, unknown> | undefined)
     : provider.getModelInstance({
         model: modelDetails.name,
         serverEnv: effectiveServerEnv,

@@ -98,7 +98,70 @@ import {
 } from '~/lib/i18n/catalogs/api-chat';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 
+export const handle = { signedQualification: 1 };
+
 export async function action(args: ActionFunctionArgs) {
+  const dedicatedBearer = args.request.headers.get('authorization')?.startsWith('Bearer vcq1.');
+
+  if (
+    dedicatedBearer &&
+    !(args.context?.isolatedAnthropicQualification as { dedicatedSession?: unknown } | undefined)?.dedicatedSession
+  ) {
+    return Response.json({ code: 'QUALIFICATION_ROUTE_REFUSED' }, { status: 403 });
+  }
+
+  if (args.context && Object.hasOwn(args.context, 'isolatedAnthropicQualification')) {
+    const { qualificationExecution, verifyDedicatedSession } = await import(
+      '~/lib/.server/llm/anthropic-qualification'
+    );
+
+    const qualification = args.context
+      .isolatedAnthropicQualification as import('~/lib/.server/llm/anthropic-qualification').Qualification;
+
+    const { routeQualificationSpend, qualificationDenied } = await import('~/lib/.server/qualification-ingress');
+
+    try {
+      if (!qualification) {
+        return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+      }
+
+      const scope = Object.hasOwn(qualification, 'dedicatedSession')
+        ? await verifyDedicatedSession(args.request, qualification)
+        : await apiRequest<{ account: string; organization: string; project: string; audience: string }>(
+            args.request,
+            '/projects/' + encodeURIComponent(qualification.project) + '/qualification-audience',
+            { redirectOn401: false },
+          );
+
+      if (
+        scope.audience !== 'qualification' ||
+        scope.account !== qualification.account ||
+        scope.organization !== qualification.organization ||
+        scope.project !== qualification.project
+      ) {
+        return qualificationDenied();
+      }
+
+      return await routeQualificationSpend(
+        scope,
+        qualification.db,
+        async () => qualificationDenied(),
+        async () => {
+          try {
+            const request = new Request(args.request);
+            request.headers.delete('authorization');
+
+            return await chatAction({ ...args, request }, await qualificationExecution(request, qualification));
+          } catch {
+            return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+          }
+        },
+      );
+    } catch {
+      return Response.json({ code: 'QUALIFICATION_UNAVAILABLE' }, { status: 503 });
+    }
+  }
+
   return chatAction(args);
 }
 
@@ -143,7 +206,10 @@ function parseCookies(cookieHeader: string): Record<string, string> {
   return cookies;
 }
 
-async function chatAction({ context, request }: ActionFunctionArgs) {
+async function chatAction(
+  { context, request }: ActionFunctionArgs,
+  qualification?: import('~/lib/.server/llm/anthropic-qualification').QualificationExecution,
+) {
   let clientDisconnected = false;
 
   const localeResolution = resolveRequestLocale(request);
@@ -425,7 +491,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
   let agentRoute: AgentRouteResolution | undefined;
 
-  let explicitRun: ExplicitRunExecution | undefined;
+  let explicitRun: ExplicitRunExecution | typeof qualification = qualification;
   let explicitPermit: ExplicitRunPermit | undefined;
 
   if (explicitModelChoice !== undefined) {

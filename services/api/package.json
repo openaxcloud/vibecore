@@ -23,7 +23,9 @@
     "prisma": "^7.8.0",
     "tsx": "^4.21.0",
     "xml-crypto": "^6.1.2",
-    "@e-code/sdk": "workspace:*"
+    "@e-code/sdk": "workspace:*",
+    "pg": "^8.20.0",
+    "jose": "^5.9.6"
   },
   "optionalDependencies": {
     "re2": "^1.24.1"
