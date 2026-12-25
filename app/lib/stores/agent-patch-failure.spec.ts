@@ -27,6 +27,7 @@ it.each([
 it('reports confirmed TSX syntax errors without exposing generated content', async () => {
   const path = 'src/pages/Home.tsx';
   const invalid = { path, content: 'export default function Home() { return <main>private-marker</aside>; }' };
+
   const verdict = validateGeneratedFile(invalid, new Map([[path, invalid.content]])).catch((error: unknown) =>
     describeAgentPatchFailure(error, 'validation'),
   );
