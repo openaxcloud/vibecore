@@ -353,7 +353,60 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
    * `await` volontaire : « avant tout appel au modèle » n'a de sens que si on
    * l'attend. Le coût est d'un aller-retour, et l'échec ne bloque JAMAIS le tour.
    */
-  const admission = context.generationAdmission as GenerationAdmission | undefined;
+  let beforeEffect: ((kind: 'tool-dispatch' | 'accounting') => Promise<void>) | undefined;
+
+  const injected = context.generationAdmission as GenerationAdmission | undefined;
+
+  const admission =
+    injected ??
+    (process.env.VC_QUALIFY_GENERATION_ADMISSION === '1'
+      ? {
+          async begin(req: Request, input: { projectId?: string; conversationId?: string; clientMessageId?: string }) {
+            const { projectId, conversationId, clientMessageId } = input;
+            const internal = process.env.INTERNAL_API_SHARED_SECRET || process.env.WORKSPACE_MANAGER_SHARED_SECRET;
+
+            if (!projectId || !conversationId || !clientMessageId || !internal) {
+              return { code: 'GENERATION_SCOPE_UNCONFIRMED' };
+            }
+
+            const bytes = new TextEncoder().encode(JSON.stringify(parsedBody));
+            const fingerprint = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+
+            const record = (effect?: { sequence: number; kind: 'tool-dispatch' | 'accounting' }) =>
+              apiRequest<{ decision: string }>(
+                req,
+                `/projects/${encodeURIComponent(projectId)}/ai/conversations/${encodeURIComponent(conversationId)}/admission`,
+                {
+                  method: 'POST',
+                  headers: { 'x-vibecore-internal': internal },
+                  body: JSON.stringify({ clientMessageId, fingerprint, effect }),
+                },
+              );
+
+            const result = await record();
+
+            if (result.decision !== 'accepted') {
+              return {
+                code:
+                  result.decision === 'closed' ? 'GENERATION_ADMISSION_CLOSED' : 'GENERATION_ALREADY_OR_UNCONFIRMED',
+              };
+            }
+
+            // There is no durable producer seal for detached tools yet. Leave the row outstanding.
+            let sequence = 0;
+
+            beforeEffect = async (kind) => {
+              const row = await record({ sequence: ++sequence, kind });
+
+              if (row.decision !== 'recorded') {
+                throw new Error('GENERATION_EFFECT_UNCONFIRMED');
+              }
+            };
+
+            return { afterTerminal: () => Promise.resolve() };
+          },
+        }
+      : undefined);
 
   let reachedNormalTerminal = false;
   let admitted: { afterTerminal(): Promise<void> } | undefined;
@@ -377,7 +430,9 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   // Detached accounting can outlive the socket and the last provider frame.
   const pendingTurnEffects: Promise<boolean>[] = [];
 
-  function observeTurnEffect(effect: Promise<unknown>) {
+  function observeTurnEffect(start: () => Promise<unknown>) {
+    const effect = beforeEffect ? beforeEffect('accounting').then(start) : start();
+
     if (admitted) {
       pendingTurnEffects.push(
         effect.then(
@@ -1061,6 +1116,10 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         let filteredFiles: FileMap | undefined = undefined;
         let summary: string | undefined = undefined;
         let messageSliceId = 0;
+
+        if (!explicitRun && beforeEffect) {
+          await beforeEffect('tool-dispatch');
+        }
 
         const processedMessages = explicitRun
           ? [...messages]
@@ -2207,7 +2266,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                  * success unless the finishReason is itself an error. Fire-and-forget:
                  * recordProviderMetric never throws.
                  */
-                void observeTurnEffect(
+                void observeTurnEffect(() =>
                   recordProviderMetric({
                     projectId,
                     provider: completionProvider,
@@ -2636,14 +2695,16 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
              * admin call log (billedToUser=false on the classifier line), never
              * billed to the user. Fire-and-forget.
              */
-            if (agentClassifierUsage && projectId) {
-              void observeTurnEffect(
+            const classifierUsage = agentClassifierUsage;
+
+            if (classifierUsage && projectId) {
+              void observeTurnEffect(() =>
                 recordChatUsage({
                   projectId,
-                  provider: agentClassifierUsage.provider,
-                  model: agentClassifierUsage.model,
-                  inputTokens: agentClassifierUsage.inputTokens,
-                  outputTokens: agentClassifierUsage.outputTokens,
+                  provider: classifierUsage.provider,
+                  model: classifierUsage.model,
+                  inputTokens: classifierUsage.inputTokens,
+                  outputTokens: classifierUsage.outputTokens,
                   finishReason: 'classifier',
                   cookieHeader: request.headers.get('Cookie') ?? undefined,
                   source: 'agent-classifier',
@@ -3006,11 +3067,13 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
          * If the error fired before the model resolved, there is nothing to attribute,
          * so the metric is skipped.
          */
-        if (projectId && !suiviDeChaine.delaiDepasse() && !clientDisconnected && routedTurnProvider) {
-          void observeTurnEffect(
+        const failedProvider = routedTurnProvider;
+
+        if (projectId && !suiviDeChaine.delaiDepasse() && !clientDisconnected && failedProvider) {
+          void observeTurnEffect(() =>
             recordProviderMetric({
               projectId,
-              provider: routedTurnProvider,
+              provider: failedProvider,
               model: routedTurnModel,
               latencyMs: Date.now() - providerCallStartedAt,
               errored: true,

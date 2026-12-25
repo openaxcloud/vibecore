@@ -167,3 +167,17 @@ describe('enqueue-cli dedup jobId', () => {
     expect(addCalls[0].opts.jobId).toBeUndefined();
   });
 });
+
+it('rejects a direct CLI producer with no stable identity before opening SQL or Redis', async () => {
+  vi.stubEnv('VC_QUALIFY_GENERATION_ADMISSION', '1');
+  vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
+  vi.stubEnv('ENQUEUE_DEDUP_KEY', '');
+  try {
+    const { enqueue } = await import('./enqueue-cli.js');
+    await expect(enqueue({ queue: 'enterprise-jobs', job: 'siem.deliver', data: {} })).rejects.toThrow(
+      'Stable CLI operation identity required',
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

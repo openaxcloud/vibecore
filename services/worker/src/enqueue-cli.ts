@@ -11,6 +11,8 @@
  * Exits non-zero on any failure (BullMQ refuses connection, queue name not
  * found, etc.) so the CronJob is marked Failed and the operator gets paged.
  */
+import { admissionKey } from './admission-key.js';
+import { triggerDeployReap } from './deploy-jobs.js';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { lireUrlDEnvironnement } from './env-url.js';
@@ -102,6 +104,32 @@ export async function enqueue(parsed: Parsed): Promise<string> {
     throw new Error('REDIS_URL is required to enqueue');
   }
 
+  let admittedId: string | undefined;
+  if (process.env.VC_QUALIFY_GENERATION_ADMISSION === '1') {
+    if (parsed.queue === 'deploy-jobs' && parsed.job === 'deploy.reap') {
+      const result = await triggerDeployReap();
+      if (result.reconciled !== true) throw new Error('Deployment reconciliation unconfirmed');
+      return 'admitted-reconciliation';
+    }
+    if (parsed.queue === 'deploy-jobs') throw new Error('Deployment envelope required');
+    const schedule = process.env.ENQUEUE_DEDUP_KEY?.trim();
+    if (!schedule) throw new Error('Stable CLI operation identity required');
+    const { createDatabaseClient } = await import('@vibecore/database');
+    const db = createDatabaseClient();
+    try {
+      const id = admissionKey(['cli', parsed.queue, parsed.job, schedule]);
+      const rows = await db.$queryRaw<{ decision: string }[]>`
+        SELECT admission_v1.accept(${id}::uuid,'queue',${admissionKey([parsed.queue, parsed.job])}::uuid,
+          ${admissionKey(parsed.data)}::uuid) AS decision`;
+      if (rows[0]?.decision !== 'accepted' && rows[0]?.decision !== 'existing')
+        throw new Error('CLI admission refused');
+      admittedId = id;
+    } finally {
+      await db.$disconnect();
+    }
+    // Ordinary worker handlers do not yet seal their downstream effects. Keep the claim outstanding.
+  }
+
   const connection = new Redis(url, { maxRetriesPerRequest: null, lazyConnect: true });
 
   /*
@@ -134,7 +162,11 @@ export async function enqueue(parsed: Parsed): Promise<string> {
     const dedupKey = process.env.ENQUEUE_DEDUP_KEY?.trim().replaceAll(':', '-');
 
     const added = await queue.add(parsed.job, parsed.data, {
-      ...(dedupKey ? { jobId: `${parsed.job.replaceAll(':', '-')}--${dedupKey}` } : {}),
+      ...(admittedId
+        ? { jobId: admittedId }
+        : dedupKey
+          ? { jobId: `${parsed.job.replaceAll(':', '-')}--${dedupKey}` }
+          : {}),
       removeOnComplete: { age: 3600, count: 1000 },
       removeOnFail: { age: 24 * 3600 },
       attempts: 3,

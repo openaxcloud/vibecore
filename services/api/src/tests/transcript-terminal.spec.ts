@@ -174,3 +174,41 @@ describe('persisted terminal receipts', () => {
     }
   });
 });
+
+it('requires both the service and the conversation owner context before touching the ledger', async () => {
+  vi.stubEnv('VC_QUALIFY_GENERATION_ADMISSION', '1');
+  vi.stubEnv('INTERNAL_API_SHARED_SECRET', 'synthetic-admission');
+  vi.stubEnv('OAUTH_STATE_SECRET', 'synthetic-terminal-state');
+  vi.stubEnv('ENCRYPTION_SECRET', 'synthetic-terminal-encryption');
+  const app = await buildTestApiApp({ store: new TestApiStore() });
+  try {
+    const { token, organizationId } = await registerUser(app, 'owner@example.invalid');
+    const { projectId, conversationId } = await createConversation(app, token, organizationId);
+    const call = (cid: string, internal: boolean) =>
+      app.inject({
+        method: 'POST',
+        url: `/projects/${projectId}/ai/conversations/${cid}/admission`,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(internal ? { 'x-vibecore-internal': 'synthetic-admission' } : {}),
+        },
+        payload: { clientMessageId: 'synthetic-turn', fingerprint: 'a'.repeat(64) },
+      });
+    expect((await call(conversationId, false)).statusCode).toBe(403);
+    expect((await call('missing', true)).statusCode).toBe(404);
+    const direct = await app.inject({
+      method: 'POST',
+      url: `/projects/${projectId}/ai/conversations/${conversationId}/messages`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { content: 'Synthetic message' },
+    });
+    expect(direct.statusCode).toBe(503);
+    expect(direct.json().code).toBe('GENERATION_SCOPE_UNCONFIRMED');
+    const refused = await call(conversationId, true);
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json().code).toBe('GENERATION_ADMISSION_UNAVAILABLE');
+  } finally {
+    await app.close();
+    vi.unstubAllEnvs();
+  }
+});

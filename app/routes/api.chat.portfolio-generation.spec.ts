@@ -396,3 +396,86 @@ test('admission closes between turns without releasing the admitted turn at HTTP
   await drain;
   expect(finished).toBe(true);
 });
+
+test('server qualification refuses duplicate turns before opening the provider', async () => {
+  vi.stubEnv('VC_QUALIFY_GENERATION_ADMISSION', '1');
+  vi.stubEnv('INTERNAL_API_SHARED_SECRET', 'synthetic-admission');
+
+  try {
+    boundary.api.mockResolvedValue({ decision: 'existing' });
+
+    const response = await action({
+      request: new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId: 'project',
+          conversationId: 'conversation',
+          clientMessageId: 'turn',
+          messages: [{ id: 'turn', role: 'user', content: 'Synthetic request' }],
+          files: {},
+          chatMode: 'build',
+        }),
+      }),
+      params: {},
+      context: {},
+    } as Parameters<typeof action>[0]);
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe('GENERATION_ALREADY_OR_UNCONFIRMED');
+    expect(boundary.api).toHaveBeenCalledTimes(1);
+    expect(boundary.api.mock.calls[0][1]).toBe('/projects/project/ai/conversations/conversation/admission');
+    expect(JSON.parse(boundary.api.mock.calls[0][2].body)).toEqual({
+      clientMessageId: 'turn',
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(boundary.streamText).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('a tool registration without a durable acknowledgement stops before the provider', async () => {
+  vi.stubEnv('VC_QUALIFY_GENERATION_ADMISSION', '1');
+  vi.stubEnv('INTERNAL_API_SHARED_SECRET', 'synthetic-admission');
+
+  const effects: string[] = [];
+  boundary.api.mockImplementation(async (_request, path, init) => {
+    if (!path.endsWith('/admission')) {
+      return { connections: [] };
+    }
+
+    const { effect } = JSON.parse(init.body);
+
+    if (!effect) {
+      return { decision: 'accepted' };
+    }
+
+    effects.push(effect.kind);
+
+    return { decision: 'unknown' };
+  });
+
+  try {
+    const response = await action({
+      request: new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId: 'project',
+          conversationId: 'conversation',
+          clientMessageId: 'turn',
+          messages: [{ id: 'turn', role: 'user', content: englishPrompt }],
+          files: {},
+          chatMode: 'build',
+          maxLLMSteps: 1,
+          agentPower: { buildTier: 'lite' },
+        }),
+      }),
+      params: {},
+      context: {},
+    } as Parameters<typeof action>[0]);
+    await response.text();
+    expect(effects).toContain('tool-dispatch');
+    expect(boundary.streamText).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -72,3 +72,33 @@ BEGIN
 END $$;
 CREATE TRIGGER guard_reopening BEFORE UPDATE ON admission_v1.gate
 FOR EACH ROW EXECUTE FUNCTION admission_v1.guard_reopening();
+
+-- Claim before the relay can acknowledge the web process. Loss of that reply
+-- must never make a paid call eligible for queue recovery.
+CREATE FUNCTION admission_v1.start_turn(op uuid, project uuid, fingerprint uuid)
+RETURNS text LANGUAGE plpgsql AS $$
+DECLARE decision text;
+BEGIN
+  decision := admission_v1.accept(op,'generation',project,fingerprint);
+  IF decision = 'accepted' THEN
+    UPDATE admission_v1.operation SET state='running' WHERE id=op AND state='pending';
+    IF NOT FOUND THEN RAISE EXCEPTION 'GENERATION_CLAIM_UNCONFIRMED'; END IF;
+  END IF;
+  RETURN decision;
+END $$;
+
+-- Observe dispatch boundaries; a returned JS promise is not a downstream commit.
+CREATE TABLE admission_v1.generation_effect (
+  operation uuid NOT NULL REFERENCES admission_v1.operation(id),
+  sequence integer NOT NULL CHECK(sequence > 0),
+  kind text NOT NULL CHECK(kind IN ('tool-dispatch','accounting')),
+  PRIMARY KEY(operation,sequence)
+);
+
+CREATE FUNCTION admission_v1.claim_cron(op uuid, target uuid, payload uuid)
+RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE admission_v1.operation SET state='running'
+    WHERE id=op AND kind='queue' AND scope=target AND revision=payload AND state='pending';
+  RETURN FOUND;
+END $$;

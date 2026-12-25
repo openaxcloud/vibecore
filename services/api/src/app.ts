@@ -288,7 +288,7 @@ import {
   retentionFloorMs,
   validateRestoreTarget,
 } from './database-rollback-service.js';
-import type { DeployAdmission } from './deploy-admission.js';
+import { DeployAdmission } from './deploy-admission.js';
 import { enqueueDeployBuildJob } from './deploy-queue.js';
 import { reapStaleDeployments, resolveDeployBuildTimeoutMs } from './deploy-reaper.js';
 import { meterServerDeploymentRuntime } from './deploy-runtime-metering.js';
@@ -9616,6 +9616,14 @@ export function publishedDeploymentExpired(input: {
 export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyInstance> {
   const store = options.store ?? createDefaultStore();
   const resolveDefaultDatabaseProvisioner = () => createDefaultDatabaseProvisioner(store.backupProvenance);
+  const qualifyAdmission = process.env.VC_QUALIFY_GENERATION_ADMISSION === '1';
+  const deployAdmission =
+    options.deployAdmission ??
+    (qualifyAdmission && store instanceof PrismaApiStore
+      ? new DeployAdmission(async (sql, args) => ({
+          rows: await store.prisma.$queryRawUnsafe<{ result: string }[]>(sql, ...args),
+        }))
+      : undefined);
   const agentMemory = options.agentMemory ?? createDefaultAgentMemory(store);
 
   const mcpMarketplace =
@@ -9692,9 +9700,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   const useWorkspacePodBuild = options.useWorkspacePodBuild ?? !options.staticBuildRunner;
   const enqueueDeployJob = options.enqueueDeployJob ?? enqueueDeployBuildJob;
   function createForBuild(input: Parameters<ApiStore['createDeployment']>[0], job?: (id:string)=>Parameters<typeof enqueueDeployJob>[0]) {
-    if (!options.deployAdmission || !job) return store.createDeployment(input);
+    if (!deployAdmission || !job) return store.createDeployment(input);
     if (!store.createAdmittedDeployment) throw Error('Transactional deployment store required');
-    const admission = options.deployAdmission;
+    const admission = deployAdmission;
     return store.createAdmittedDeployment(input, async (id,tx) => {
       const data = job(id);
       await admission.prepare(tx,data,encryptJson(data));
@@ -29666,6 +29674,60 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return reply.code(201).send({ conversation });
   });
+  if (process.env.VC_QUALIFY_GENERATION_ADMISSION === '1') {
+    app.post('/projects/:projectId/ai/conversations/:conversationId/admission', async (request, reply) => {
+      if (!hasInternalSecretHeader(request)) {
+        return reply.code(403).send({ code: 'INTERNAL_AUTH_REQUIRED' });
+      }
+      const project = await requireProject(
+        request,
+        store,
+        parse(projectParams, request.params).projectId,
+        'projects:write',
+      );
+      await requireOrganizationNotSuspended(store, project.organizationId);
+      const { conversationId } = request.params as { conversationId: string };
+      const conversation = await store.getAiConversation(conversationId);
+      if (conversation?.projectId !== project.id) {
+        return reply.code(404).send({ code: 'AI_CONVERSATION_NOT_FOUND' });
+      }
+      const body = parse(
+        z
+          .object({
+            clientMessageId: z.string().min(1).max(256),
+            fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+            effect: z
+              .object({
+                sequence: z.number().int().positive().max(2147483647),
+                kind: z.enum(['tool-dispatch', 'accounting']),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict(),
+        request.body,
+      );
+      if (!diagnosticsDb) return reply.code(503).send({ code: 'GENERATION_ADMISSION_UNAVAILABLE' });
+      // Only the original client turn key may start work. A persisted transcript alias cannot start another turn.
+      if (body.clientMessageId.startsWith('aimsg_'))
+        return reply.code(409).send({ code: 'GENERATION_ALREADY_OR_UNCONFIRMED' });
+      const messageId = aiTranscriptMessageId(conversationId, body.clientMessageId, new Set());
+      const key = (parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+      if (body.effect) {
+        const count =
+          await diagnosticsDb.$executeRaw`INSERT INTO admission_v1.generation_effect(operation,sequence,kind)
+          SELECT id,${body.effect.sequence}::integer,${body.effect.kind} FROM admission_v1.operation
+          WHERE id=${key(['turn', project.id, conversationId, messageId])}::uuid AND kind='generation'
+          AND scope=${key(['project', project.id])}::uuid AND revision=${body.fingerprint.slice(0, 32)}::uuid AND state='running'
+          ON CONFLICT DO NOTHING`;
+        return { decision: count === 1 ? 'recorded' : 'unknown' };
+      }
+      const rows = await diagnosticsDb.$queryRaw<{ decision: string }[]>`
+        SELECT admission_v1.start_turn(${key(['turn', project.id, conversationId, messageId])}::uuid,
+          ${key(['project', project.id])}::uuid, ${body.fingerprint.slice(0, 32)}::uuid) AS decision`;
+      return { decision: rows[0]?.decision ?? 'unknown' };
+    });
+  }
   app.post('/projects/:projectId/ai/conversations/:conversationId/messages', async (request, reply) => {
     const project = await requireProject(
       request,
@@ -29685,6 +29747,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         .code(404)
         .send({ error: appPublicEnglish('AI_CONVERSATION_NOT_FOUND'), code: 'AI_CONVERSATION_NOT_FOUND' });
     }
+
+    // This producer has no stable client turn key. It cannot enter a qualified maintenance cohort.
+    if (qualifyAdmission) return reply.code(503).send({ code: 'GENERATION_SCOPE_UNCONFIRMED' });
 
     const body = parse(aiMessageSchema, request.body);
     const inputTokens = await estimateAiTokens(body.content);
@@ -38918,7 +38983,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           buildInput: { ...body, secondaryWorkspaceId },
         });
       } catch (error) {
-        if (options.deployAdmission) {
+        if (deployAdmission) {
           const closed = error instanceof Error && error.message === 'DEPLOY_ADMISSION_CLOSED';
           return reply.code(503).send({ code: closed ? 'DEPLOY_ADMISSION_CLOSED' : 'DEPLOY_ENQUEUE_UNCONFIRMED', deploymentId: queued.id, retryable: false });
         }
@@ -38994,7 +39059,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * (READY/FAILED/CANCELED) — e.g. reaped, canceled, or a duplicate job — is a
      * no-op returned as-is.
      */
-    if (!options.deployAdmission && deployment.status !== 'QUEUED' && deployment.status !== 'BUILDING') {
+    if (!deployAdmission && deployment.status !== 'QUEUED' && deployment.status !== 'BUILDING') {
       return { deployment };
     }
 
@@ -39031,7 +39096,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       secondaryWorkspaceId: data.buildInput.secondaryWorkspaceId,
     });
     };
-    const ready = options.deployAdmission ? await options.deployAdmission.drive(data, request.body, deployment, drive) : await drive();
+    const ready = deployAdmission ? await deployAdmission.drive(data, request.body, deployment, drive) : await drive();
 
     return { deployment: ready };
   });
@@ -39041,11 +39106,26 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    * deployment stuck non-terminal past DEPLOY_BUILD_TIMEOUT_MS, so a build
    * orphaned by an api/worker crash never hangs at QUEUED/BUILDING forever.
    */
+  if (qualifyAdmission) {
+    app.post('/internal/deployments/reconcile-admitted', async (request, reply) => {
+      requireInternalSecret(request);
+      if (!deployAdmission) return reply.code(503).send({ code: 'DEPLOY_ADMISSION_UNCONFIRMED' });
+      type Job = Parameters<typeof enqueueDeployJob>[0];
+      await deployAdmission.reconcile(
+        (ciphertext) => decryptJson<Job>(ciphertext),
+        (job) => enqueueDeployJob(job as Job),
+      );
+      return { reconciled: true };
+    });
+  }
   app.post('/internal/deployments/reap', async (request) => {
     requireInternalSecret(request);
-    if (options.deployAdmission) {
+    if (qualifyAdmission) {
+      throw Object.assign(new Error('Legacy reaper unavailable during qualification'), { statusCode: 503 });
+    }
+    if (deployAdmission) {
       type Job = Parameters<typeof enqueueDeployJob>[0];
-      await options.deployAdmission.reconcile(ciphertext => decryptJson<Job>(ciphertext), job => enqueueDeployJob(job as Job));
+      await deployAdmission.reconcile(ciphertext => decryptJson<Job>(ciphertext), job => enqueueDeployJob(job as Job));
     }
 
     const reaped = await reapStaleDeployments(store, { timeoutMs: resolveDeployBuildTimeoutMs() });
@@ -40428,7 +40508,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             buildInput: { ...body, secondaryWorkspaceId },
           });
         } catch (error) {
-          if (options.deployAdmission) {
+          if (deployAdmission) {
             const closed = error instanceof Error && error.message === 'DEPLOY_ADMISSION_CLOSED';
             return reply.code(503).send({ code: closed ? 'DEPLOY_ADMISSION_CLOSED' : 'DEPLOY_ENQUEUE_UNCONFIRMED', deploymentId: redeploy.id, retryable: false });
           }

@@ -123,3 +123,20 @@ describe('triggerDeployReap', () => {
     await expect(triggerDeployReap({})).rejects.toThrowError(/deploy.reap upstream failed: 500/);
   });
 });
+
+it('uses only the registered-deployment reconciler under qualification', async () => {
+  vi.stubEnv('VC_QUALIFY_GENERATION_ADMISSION', '1');
+  vi.stubEnv('API_INTERNAL_URL', 'http://local.invalid');
+  const fetchSpy = vi.fn(async () => Response.json({ reconciled: true }));
+  vi.stubGlobal('fetch', fetchSpy);
+  try {
+    expect(await triggerDeployReap()).toEqual({ reconciled: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0]).toEqual([
+      'http://local.invalid/internal/deployments/reconcile-admitted',
+      expect.objectContaining({ method: 'POST' }),
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -72,7 +72,8 @@ export async function triggerDeployBuild(jobData: Record<string, unknown> = {}):
 export async function triggerDeployReap(jobData: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const secret = internalSecret();
 
-  const response = await fetch(`${apiBaseUrl()}/internal/deployments/reap`, {
+  const route = process.env.VC_QUALIFY_GENERATION_ADMISSION === '1' ? 'reconcile-admitted' : 'reap';
+  const response = await fetch(`${apiBaseUrl()}/internal/deployments/${route}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
