@@ -383,6 +383,10 @@ export class TerminalSessionManager {
     return this.sessions.size;
   }
 
+  get hasLiveOrStartingSession() {
+    return this.sessions.size > 0 || this.pending.size > 0;
+  }
+
   has(id: string) {
     return this.sessions.has(id);
   }
