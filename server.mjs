@@ -67,7 +67,8 @@ app.use(build.publicPath, express.static(build.assetsBuildDirectory));
 /* Couche 3 — `public/`, une heure. */
 app.use(express.static('public', { maxAge: '1h' }));
 
-app.use(morgan('tiny'));
+// The callback query contains the authorization code. Its loader emits bounded diagnostics.
+app.use(morgan('tiny', { skip: (req) => /^\/auth\/oauth\/[^/]+\/callback(?:\.data)?\/?$/i.test(req.path) }));
 
 /*
  * `no-store` sur `/api/*`, posé au moment de l'écriture des en-têtes.

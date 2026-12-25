@@ -16,10 +16,12 @@ import { loader as retourOAuth } from './auth.oauth.$provider.callback';
  * remplacé) : le départ doit garder la destination, le retour doit y mener.
  */
 
+let disponible = true;
 let api: Server;
 let precedent: string | undefined;
 
 beforeEach(async () => {
+  disponible = true;
   api = createServer((requete, reponse) => {
     const chemin = new URL(requete.url ?? '/', 'http://api.local').pathname;
 
@@ -28,8 +30,8 @@ beforeEach(async () => {
     if (chemin.endsWith('/start')) {
       reponse.end(
         JSON.stringify({
-          ready: true,
-          authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=etat-signe',
+          ready: disponible,
+          authorizationUrl: disponible ? 'https://accounts.google.com/o/oauth2/v2/auth?state=etat-signe' : null,
         }),
       );
 
@@ -103,6 +105,15 @@ async function retour(cookie: string) {
 }
 
 describe('OAuth garde la destination du visiteur', () => {
+  it.each(['github', 'google'])('renvoie vers not_configured si %s est indisponible', async (provider) => {
+    disponible = false;
+    const response = await redirection(() =>
+      departOAuth({ params: { provider }, request: new Request('http://app.local/auth/oauth/' + provider), context: {} } as Parameters<typeof departOAuth>[0]),
+    );
+    expect(response.headers.get('location')).toBe('/login?oauth=' + provider + '&error=not_configured');
+    expect(response.headers.has('set-cookie')).toBe(false);
+  });
+
   it('le DÉPART garde une destination sûre pour le retour', async () => {
     const { reponse, cookies } = await depart('https://app.e-code.ai/auth/oauth/google?returnTo=%2Fprojects%2Fnew');
 

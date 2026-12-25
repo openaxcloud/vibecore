@@ -934,6 +934,49 @@ export class PrismaApiStore implements ApiStore {
     }
   }
 
+  async createImportedProject(
+    input: Parameters<ApiStore['createProject']>[0] & { id: string },
+    checkQuota: (
+      reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride' | 'countProjects'>,
+    ) => Promise<void>,
+    persistManifest: (writer: Pick<ApiStore, 'getProjectIdeState' | 'upsertProjectIdeState'>) => Promise<void>,
+  ) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // Waiters share the existing advisory-lock pool with other project creators.
+        return await this.lockClient.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'projects:' + input.organizationId);
+          await checkQuota({
+            getSubscription: (org) => this.getSubscription(org, tx),
+            getBillingPlan: (plan) => this.getBillingPlan(plan, tx),
+            getQuotaOverride: (org, key) => this.getQuotaOverride(org, key, tx),
+            countProjects: (org) => this.countProjects(org, tx),
+          });
+
+          const project = await this.createProject(input, tx);
+          await persistManifest({
+            getProjectIdeState: (id) => this.getProjectIdeState(id, tx),
+            upsertProjectIdeState: (state) => this.upsertProjectIdeState(state, tx),
+          });
+
+          return project;
+        });
+      } catch (error) {
+        /*
+         * A different creator may concurrently take the slug. A reserved ID that
+         * already exists must surface its original error.
+         */
+        if (!isPrismaKnownRequestError(error) || error.code !== 'P2002' || attempt >= 5) {
+          throw error;
+        }
+
+        if (await this.prisma.project.findUnique({ where: { id: input.id }, select: { id: true } })) {
+          throw error;
+        }
+      }
+    }
+  }
+
   async createProject(
     input: {
       id?: string;
@@ -2180,17 +2223,20 @@ export class PrismaApiStore implements ApiStore {
     return row?.binding;
   }
 
-  async getProjectIdeState(projectId: string) {
-    const state = await this.prisma.projectIdeState.findUnique({ where: { projectId } });
+  async getProjectIdeState(projectId: string, client: Pick<DatabaseClient, 'projectIdeState'> = this.prisma) {
+    const state = await client.projectIdeState.findUnique({ where: { projectId } });
     return state ? mapProjectIdeState(state) : undefined;
   }
 
-  async upsertProjectIdeState(input: {
-    projectId: string;
-    state: unknown;
-    updatedByUserId?: string;
-    expectedVersion?: number;
-  }) {
+  async upsertProjectIdeState(
+    input: {
+      projectId: string;
+      state: unknown;
+      updatedByUserId?: string;
+      expectedVersion?: number;
+    },
+    client: Pick<DatabaseClient, 'projectIdeState'> = this.prisma,
+  ) {
     if (input.expectedVersion !== undefined) {
       /*
        * Atomic optimistic-concurrency write: only succeed if the row's version
@@ -2200,7 +2246,7 @@ export class PrismaApiStore implements ApiStore {
        * one. A conditional updateMany closes that race — count===0 means another
        * writer won, which the caller surfaces as 412.
        */
-      const result = await this.prisma.projectIdeState.updateMany({
+      const result = await client.projectIdeState.updateMany({
         where: { projectId: input.projectId, version: input.expectedVersion },
         data: {
           state: input.state as any,
@@ -2215,7 +2261,7 @@ export class PrismaApiStore implements ApiStore {
         });
       }
 
-      const updated = await this.prisma.projectIdeState.findUnique({ where: { projectId: input.projectId } });
+      const updated = await client.projectIdeState.findUnique({ where: { projectId: input.projectId } });
 
       if (!updated) {
         // The row was deleted/archived between the updateMany and this read.
@@ -2226,7 +2272,7 @@ export class PrismaApiStore implements ApiStore {
     }
 
     return mapProjectIdeState(
-      await this.prisma.projectIdeState.upsert({
+      await client.projectIdeState.upsert({
         where: { projectId: input.projectId },
         create: {
           projectId: input.projectId,

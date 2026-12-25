@@ -49,6 +49,10 @@ const SENSITIVE_QUERY_PARAMS = new Set([
 
 export const REDACTED = '[redacted]';
 
+export function isSocialOAuthCallback(url: string | undefined): boolean {
+  return /^\/auth\/oauth\/[^/?]+\/(?:callback|link)\/?(?:\?|$)/i.test(url ?? '');
+}
+
 /**
  * Redact credentials from a request URL.
  *
@@ -73,6 +77,10 @@ export function redactUrlCredentials(rawUrl: string): string {
 
   if (queryStart === -1) {
     return out;
+  }
+
+  if (isSocialOAuthCallback(out)) {
+    return out.slice(0, queryStart);
   }
 
   // Keep any fragment out of the parameter parsing.

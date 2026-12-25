@@ -3,6 +3,11 @@
   "description": "E-Code — AI-powered full-stack web development in the browser",
   "private": true,
   "license": "MIT",
+  "imports": {
+    "#private-git-commands": "./services/api/src/private-git-commands.mjs",
+    "#private-git-registry": "./services/api/src/private-git-registry.mjs",
+    "#private-git-checkout": "./services/api/src/private-git-checkout.mjs"
+  },
   "sideEffects": [
     "./app/lib/ide/initial-project-archive.ts"
   ],

@@ -531,11 +531,18 @@ import {
   THUMBNAIL_CAPTURE_REASONS,
   type ThumbnailLogger,
 } from './thumbnail-capture.js';
-import { redactUrlCredentials } from './log-redaction.js';
+import { isSocialOAuthCallback, redactUrlCredentials } from './log-redaction.js';
 import { packageAgentHop } from './package-agent-hop.js';
 import { packageInstallResult } from './package-install-result.js';
 import { ReconciliationUneFois } from './reconciliation-une-fois.js';
 import { doitEcrireDansWorkspace, espaceStabilise } from './portee-reconciliation.js';
+import { privateGitBoundary } from './private-git-boundary.js';
+import {
+  privatePushWorkspace,
+  recoverPrivateImport,
+  verifyPrivateImport,
+  type RecoveryBinding,
+} from './private-git-recovery.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
 import { monthlyUsagePeriodStart } from './usage-period.js';
 import { WorkspaceAdmissionClient, type WorkspaceAdmission } from './workspace-admission.js';
@@ -694,6 +701,43 @@ export interface ApiAppOptions {
 
   /** Injectable for tests; defaults to an env-configured (inert-unless-set) capturer. */
   thumbnailCapturer?: ThumbnailCapturer;
+
+  /** Private imports use a server-issued reservation. The broker never returns credentials. */
+  privateGithub?: {
+    authorizeRecovery?(binding: RecoveryBinding): Promise<void>;
+    resolveRepositoryId?(input: {
+      actorId: string;
+      organizationId: string;
+      connectionId: string;
+      fullName: string;
+    }): Promise<number>;
+    reserve(input: {
+      actorId: string;
+      organizationId: string;
+      connectionId: string;
+      repositoryId: number;
+    }): Promise<{ reservationId: string }>;
+    importReserved(input: {
+      reservationId: string;
+      actorId: string;
+      organizationId: string;
+      repositoryUrl: string;
+      branch?: string;
+    }): Promise<{ projectId: string; imported: Awaited<ReturnType<GitProvider['importRepository']>> }>;
+    activate(input: {
+      reservationId: string;
+      actorId: string;
+      organizationId: string;
+      projectId: string;
+    }): Promise<void>;
+    push(input: {
+      actorId: string;
+      organizationId: string;
+      projectId: string;
+      workspaceId?: string;
+      branch: string;
+    }): Promise<{ pushed: boolean; branch: string }>;
+  };
   gitProvider?: GitProvider;
   emailProvider?: EmailProvider;
   jwtSecret?: string;
@@ -4456,6 +4500,41 @@ async function requireOrg(request: any, store: ApiStore, organizationId: string,
   return member;
 }
 
+// Called only with the binding resolved by the independent authority's registry.
+export async function privateGitAdmission(
+  store: ApiStore,
+  binding: { actorId: string; organizationId: string; connectionId: string; reservedProjectId: string },
+  operation: 'clone' | 'push',
+): Promise<boolean> {
+  const principal = { currentUser: { id: binding.actorId } };
+  const connection = await store.getUserConnectionById(binding.connectionId);
+  if (
+    !connection ||
+    connection.userId !== binding.actorId ||
+    connection.provider !== 'github' ||
+    connection.status !== 'active' ||
+    connection.revokedAt
+  )
+    return false;
+  try {
+    await requireOrganizationNotSuspended(store, binding.organizationId);
+    await requireOrg(principal, store, binding.organizationId, 'projects:write');
+    if (operation === 'clone') return true;
+    if (operation !== 'push') return false;
+    const project = await requireProject(principal, store, binding.reservedProjectId, 'projects:write');
+    return project.organizationId === binding.organizationId;
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'statusCode' in error &&
+      (error.statusCode === 401 || error.statusCode === 403 || error.statusCode === 404)
+    )
+      return false;
+    throw error;
+  }
+}
+
 async function requireOrgAny(
   request: any,
   store: ApiStore,
@@ -4980,7 +5059,7 @@ function collaborationDocuments(state?: ProjectIdeStateRecord) {
  * conflict, so each writer composes onto the latest committed state.
  */
 async function mutateProjectIdeState(
-  store: ApiStore,
+  store: Pick<ApiStore, 'getProjectIdeState' | 'upsertProjectIdeState'>,
   projectId: string,
   updatedByUserId: string | undefined,
   build: (ctx: ReturnType<typeof collaborationDocuments>, existing?: ProjectIdeStateRecord) => unknown,
@@ -5141,7 +5220,7 @@ function advanceFileWriteClock(existing: ProjectIdeStateRecord | undefined, path
 }
 
 async function persistProjectFileManifest(
-  store: ApiStore,
+  store: Pick<ApiStore, 'getProjectIdeState' | 'upsertProjectIdeState'>,
   projectId: string,
   files: Array<{ path: string; content: string }>,
   updatedByUserId?: string,
@@ -6576,6 +6655,24 @@ async function resolveLoginProviderCredentials(
     configured: Boolean(envId && envSecret),
     source: envId ? 'env' : 'none',
   };
+}
+
+const socialLoginErrorCodes = new Set([
+  'OAUTH_INVALID_CALLBACK',
+  'OAUTH_PROVIDER_NOT_CONFIGURED',
+  'OAUTH_PROVIDER_MISSING_CREDENTIALS',
+  'OAUTH_TOKEN_EXCHANGE_FAILED',
+  'OAUTH_TOKEN_MISSING',
+  'OAUTH_USERINFO_FAILED',
+  'OAUTH_EMAIL_MISMATCH',
+  'OAUTH_EMAIL_UNVERIFIED',
+  'OAUTH_PROFILE_INCOMPLETE',
+]);
+
+function socialLoginErrorCode(error: unknown) {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+
+  return typeof code === 'string' && socialLoginErrorCodes.has(code) ? code : 'OAUTH_RESOLVE_FAILED';
 }
 
 async function resolveOAuthProfile(
@@ -9622,6 +9719,7 @@ export function publishedDeploymentExpired(input: {
 
 export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyInstance> {
   const store = options.store ?? createDefaultStore();
+  const privateGithub = privateGitBoundary(options.privateGithub);
   const resolveDefaultDatabaseProvisioner = () => createDefaultDatabaseProvisioner(store.backupProvenance);
   const agentMemory = options.agentMemory ?? createDefaultAgentMemory(store);
 
@@ -9868,7 +9966,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     bodyLimit: Number(process.env.API_BODY_LIMIT_BYTES ?? 25 * 1024 * 1024),
     trustProxy,
     genReqId(request) {
-      const header = request.headers['x-request-id'];
+      const header = isSocialOAuthCallback(request.url) ? undefined : request.headers['x-request-id'];
       return typeof header === 'string' && header.length > 0 ? header : randomUUID();
     },
     logger: {
@@ -10132,7 +10230,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   await app.register(websocket, { options: { maxPayload: 8 * 1024 * 1024 } });
   app.addContentTypeParser('application/zip', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
   app.addHook('onRequest', async (request, reply) => {
-    const correlationHeader = request.headers['x-correlation-id'];
+    const correlationHeader = isSocialOAuthCallback(request.url) ? undefined : request.headers['x-correlation-id'];
 
     const correlationId =
       typeof correlationHeader === 'string' && correlationHeader.length > 0 ? correlationHeader : request.id;
@@ -10295,6 +10393,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     const statusCode = typeof error.statusCode === 'number' ? error.statusCode : 500;
+
+    if (['/auth/oauth/:provider/callback', '/auth/oauth/:provider/link'].includes(request.routeOptions.url ?? '')) {
+      request.log.error({ code: 'OAUTH_RESOLVE_FAILED' }, 'oauth callback failed');
+
+      return reply
+        .code(statusCode)
+        .send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code: 'OAUTH_RESOLVE_FAILED' });
+    }
 
     if (statusCode >= 500) {
       /*
@@ -11489,7 +11595,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     const creds = await resolveLoginProviderCredentials(provider, store);
 
-    if (!creds.enabled) {
+    if (!creds.enabled || ((provider === 'google' || provider === 'github') && !creds.configured)) {
       return null;
     }
 
@@ -11541,7 +11647,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    * Readiness of the social-login providers, so the login page can hide a button
    * whose provider an admin disabled / never configured (Replit shows only usable
    * sign-in options). One round-trip instead of hitting each /start. `ready`
-   * reflects resolveLoginProviderCredentials (enabled + a usable client_id).
+   * reflects resolveLoginProviderCredentials (enabled + usable credentials).
    */
   app.get('/auth/oauth/providers', async () => {
     const providers = await Promise.all(
@@ -11603,13 +11709,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           clientSecret: loginCreds.clientSecret,
         });
       } catch (err: any) {
-        request.log.error(
-          { provider, code: err?.code, statusCode: err?.statusCode, msg: err?.message },
-          'oauth resolveOAuthProfile failed',
-        );
-        return reply
-          .code(err?.statusCode ?? 500)
-          .send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code: err?.code ?? 'OAUTH_RESOLVE_FAILED' });
+        const code = socialLoginErrorCode(err);
+        request.log.error({ provider, code }, 'oauth profile resolution failed');
+
+        return reply.code(err?.statusCode ?? 500).send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code });
       }
 
       try {
@@ -11662,11 +11765,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
 
         return { token, user: { id: user.id, email: user.email, name: user.name } };
-      } catch (err: any) {
-        request.log.error(
-          { provider, code: err?.code, msg: err?.message, stack: err?.stack },
-          'oauth user/session persistence failed',
-        );
+      } catch {
+        request.log.error({ provider, code: 'OAUTH_SESSION_FAILED' }, 'oauth session persistence failed');
         return reply.code(500).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
       }
     },
@@ -11717,10 +11817,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           clientSecret: linkCreds.clientSecret,
         });
       } catch (err: any) {
-        request.log.error({ provider, code: err?.code, msg: err?.message }, 'oauth link resolveOAuthProfile failed');
-        return reply
-          .code(err?.statusCode ?? 500)
-          .send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code: err?.code ?? 'OAUTH_RESOLVE_FAILED' });
+        const code = socialLoginErrorCode(err);
+        request.log.error({ provider, code }, 'oauth profile resolution failed');
+
+        return reply.code(err?.statusCode ?? 500).send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code });
       }
 
       /*
@@ -23913,17 +24013,49 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     try {
       const files = await projectStorage.writeFiles(id, importedFiles);
 
-      const project = await store.withSerializedMutation(`projects:${input.organizationId}`, async () => {
-        await ensureQuota(request, input.organizationId, 'projects.count');
+      const checkQuota = async (
+        reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride' | 'countProjects'>,
+      ) => {
+        const limit = await quotaLimit(input.organizationId, 'projects.count', reader);
+        assertQuota({ key: 'projects.count', used: await reader.countProjects(input.organizationId), limit });
+      };
+      const project =
+        store instanceof PrismaApiStore
+          ? await store.createImportedProject({ ...input, id }, checkQuota, (writer) =>
+              persistProjectFileManifest(writer, id, files, request.currentUser!.id),
+            )
+          : await store.withSerializedMutation('projects:' + input.organizationId, async () => {
+              await checkQuota(store);
 
-        return store.createProject({ ...input, id });
-      });
+              const created = await store.createProject({ ...input, id });
+              await persistProjectFileManifest(store, id, files, request.currentUser!.id);
+
+              return created;
+            });
 
       return { project, files };
     } catch (error) {
       // A database acknowledgement may be lost after creation. Keep any published project's storage.
       if (!(await store.getProject(id))) {
         await supprimerFichiersDuProjet(id);
+      }
+
+      // Record a rejected quota after rollback, outside the advisory lock.
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'QUOTA_EXCEEDED' &&
+        'used' in error &&
+        'limit' in error
+      ) {
+        await audit(request, store, {
+          organizationId: input.organizationId,
+          action: 'quota.exceeded',
+          resourceType: 'quota',
+          resourceId: 'projects.count',
+          metadata: { used: error.used, limit: error.limit, increment: 1 },
+        });
       }
 
       throw error;
@@ -23955,11 +24087,151 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
   }
 
-  app.post('/orgs/:orgId/projects/import/github', async (request, reply) => {
+  app.get('/orgs/:orgId/projects/import/github/connections', async (request) => {
     const { orgId } = parse(orgParams, request.params);
-    const body = parse(githubImportSchema, request.body);
     await requireOrg(request, store, orgId, 'projects:write');
     await requireOrganizationNotSuspended(store, orgId);
+    if (!privateGithub?.resolveRepositoryId) return { connections: [] };
+    const connections = await store.listUserConnectionsByUser(request.currentUser!.id, { provider: 'github' });
+    return {
+      connections: connections
+        .filter(
+          (c) =>
+            c.userId === request.currentUser!.id && c.provider === 'github' && c.status === 'active' && !c.revokedAt,
+        )
+        .map((c) => ({ id: c.id, label: c.externalAccountLabel })),
+    };
+  });
+
+  app.post('/orgs/:orgId/projects/import/github/reservations', async (request, reply) => {
+    const { orgId } = parse(orgParams, request.params);
+
+    const selection = parse(
+      z.union([
+        z
+          .object({
+            connectionId: z.string().min(1),
+            repositoryId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+          })
+          .strict(),
+        z
+          .object({
+            connectionId: z.string().min(1),
+            repositoryUrl: z.string().regex(/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/),
+          })
+          .strict(),
+      ]),
+      request.body,
+    );
+    await requireOrg(request, store, orgId, 'projects:write');
+    await requireOrganizationNotSuspended(store, orgId);
+
+    if (!privateGithub) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+
+    const actorId = request.currentUser!.id;
+    const connection = await store.getUserConnectionById(selection.connectionId);
+
+    if (
+      connection?.userId !== actorId ||
+      connection.provider !== 'github' ||
+      connection.status !== 'active' ||
+      connection.revokedAt
+    ) {
+      return reply.code(401).send({ error: appPublicEnglish('GITHUB_NOT_CONNECTED'), code: 'CONNECTOR_NOT_LINKED' });
+    }
+
+    if ('repositoryUrl' in selection && !privateGithub.resolveRepositoryId) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+    const repositoryId =
+      'repositoryId' in selection
+        ? selection.repositoryId
+        : await privateGithub.resolveRepositoryId!({
+            actorId,
+            organizationId: orgId,
+            connectionId: connection.id,
+            fullName: selection.repositoryUrl.slice('https://github.com/'.length).replace(/\.git$/, ''),
+          });
+    if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
+      return reply
+        .code(403)
+        .send({ code: 'GITHUB_REQUEST_FORBIDDEN', error: appPublicEnglish('GITHUB_REQUEST_FORBIDDEN') });
+    }
+    const { reservationId } = await privateGithub.reserve({
+      actorId,
+      organizationId: orgId,
+      connectionId: selection.connectionId,
+      repositoryId,
+    });
+
+    return reply.code(201).send({ reservationId });
+  });
+
+  app.post('/orgs/:orgId/projects/import/github', async (request, reply) => {
+    const { orgId } = parse(orgParams, request.params);
+    const body = parse(githubImportSchema.extend({ reservationId: z.string().uuid().optional() }), request.body);
+    await requireOrg(request, store, orgId, 'projects:write');
+    await requireOrganizationNotSuspended(store, orgId);
+
+    if (body.reservationId && !privateGithub) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+
+    const recover = async () => {
+      if (!body.reservationId || !privateGithub?.authorizeRecovery) {
+        return undefined;
+      }
+
+      if (!(store instanceof PrismaApiStore)) {
+        throw Object.assign(new Error(appPublicEnglish('PRIVATE_GIT_UNAVAILABLE')), {
+          statusCode: 503,
+          code: 'PRIVATE_GIT_UNAVAILABLE',
+        });
+      }
+
+      const authorize = privateGithub.authorizeRecovery;
+
+      return recoverPrivateImport(
+        store.prisma,
+        {
+          reservationId: body.reservationId,
+          actorId: request.currentUser!.id,
+          organizationId: orgId,
+          repositoryUrl: body.repositoryUrl.endsWith('.git') ? body.repositoryUrl : body.repositoryUrl + '.git',
+          branch: body.branch,
+        },
+        async (binding) => {
+          if (!(await privateGitAdmission(store, { ...binding, reservedProjectId: binding.projectId }, 'push'))) {
+            throw Object.assign(new Error(appPublicEnglish('GITHUB_REQUEST_FORBIDDEN')), {
+              statusCode: 403,
+              code: 'GITHUB_REQUEST_FORBIDDEN',
+            });
+          }
+
+          await authorize(binding);
+        },
+        request.ip,
+      );
+    };
+
+    const recoveredId = await recover();
+
+    if (recoveredId) {
+      const project = await requireProject(request, store, recoveredId, 'projects:write');
+      const state = await store.getProjectIdeState(project.id);
+
+      return reply
+        .code(200)
+        .send({ project, files: publicFiles(projectFilesWithUpdatedAt(projectFilesFromPersistedIdeState(state))) });
+    }
 
     /*
      * Cheap pre-check to reject an over-quota org before the (slow) clone; the
@@ -23967,16 +24239,46 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     await ensureQuota(request, orgId, 'projects.count');
 
-    const projectId = randomUUID();
-    const clone = await clonerLeDepotPourImport(request, body, projectId);
+    let projectId: string;
+    let imported: Awaited<ReturnType<GitProvider['importRepository']>>;
 
-    if (clone.echec) {
-      return reply
-        .code(clone.echec.statusCode)
-        .send({ error: appPublicEnglish(clone.echec.code), code: clone.echec.code });
+    if (body.reservationId && privateGithub) {
+      const reserved = await privateGithub.importReserved({
+        reservationId: body.reservationId,
+        actorId: request.currentUser!.id,
+        organizationId: orgId,
+        repositoryUrl: body.repositoryUrl,
+        branch: body.branch,
+      });
+      projectId = reserved.projectId;
+      imported = reserved.imported;
+
+      if (privateGithub.authorizeRecovery && store instanceof PrismaApiStore) {
+        await verifyPrivateImport(
+          store.prisma,
+          {
+            reservationId: body.reservationId,
+            organizationId: orgId,
+            actorId: request.currentUser!.id,
+            repositoryUrl: imported.remoteUrl,
+          },
+          projectId,
+          projectFileManifestState(imported.files).entries,
+        );
+      }
+    } else {
+      projectId = randomUUID();
+
+      const clone = await clonerLeDepotPourImport(request, body, projectId);
+
+      if (clone.echec) {
+        return reply
+          .code(clone.echec.statusCode)
+          .send({ error: appPublicEnglish(clone.echec.code), code: clone.echec.code });
+      }
+
+      imported = clone.imported;
     }
-
-    const imported = clone.imported;
 
     const name =
       body.name ??
@@ -23994,11 +24296,31 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       organizationId: orgId,
       name,
       slug: body.slug ?? slugify(name),
-      sourceType: 'github',
+      sourceType: body.reservationId ? 'github-private' : 'github',
       gitRepositoryUrl: imported.remoteUrl,
       gitDefaultBranch: imported.defaultBranch,
     });
-    await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
+
+    if (body.reservationId && privateGithub?.authorizeRecovery) {
+      if ((await recover()) !== project.id) {
+        throw Object.assign(new Error(appPublicEnglish('PRIVATE_GIT_UNAVAILABLE')), {
+          statusCode: 503,
+          code: 'PRIVATE_GIT_UNAVAILABLE',
+        });
+      }
+
+      return reply.code(201).send({ project, files: publicFiles(files) });
+    }
+
+    if (body.reservationId && privateGithub) {
+      await privateGithub.activate({
+        reservationId: body.reservationId,
+        actorId: request.currentUser!.id,
+        organizationId: orgId,
+        projectId,
+      });
+    }
+
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
       projectId: project.id,
@@ -24062,7 +24384,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       gitRepositoryUrl: imported.remoteUrl,
       gitDefaultBranch: imported.defaultBranch,
     });
-    await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
       projectId: project.id,
@@ -36079,7 +36400,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return { commit };
   });
-  app.post('/projects/:projectId/git/push', async (request) => {
+  app.post('/projects/:projectId/git/push', async (request, reply) => {
     const project = await requireProject(
       request,
       store,
@@ -36090,7 +36411,34 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const body = parse(gitBranchSchema, request.body ?? {});
     const branch = body.branch ?? 'main';
     const workspaceId = await resolveGitWorkspaceId(store, project.id, body.workspaceId);
-    const result = await gitProvider.push({ projectId: project.id, workspaceId, branch });
+
+    if (project.sourceType === 'github-private' && !privateGithub) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+
+    const boundWorkspace =
+      project.sourceType === 'github-private' && privateGithub?.authorizeRecovery && store instanceof PrismaApiStore
+        ? await privatePushWorkspace(
+            store.prisma,
+            request.currentUser!.id,
+            project.organizationId,
+            project.id,
+            body.workspaceId,
+            privateGithub.authorizeRecovery,
+          )
+        : body.workspaceId;
+    const result =
+      project.sourceType === 'github-private'
+        ? await privateGithub!.push({
+            actorId: request.currentUser!.id,
+            organizationId: project.organizationId,
+            projectId: project.id,
+            workspaceId: boundWorkspace,
+            branch,
+          })
+        : await gitProvider.push({ projectId: project.id, workspaceId, branch });
     await store.recordProjectActivity({
       projectId: project.id,
       actorUserId: request.currentUser!.id,

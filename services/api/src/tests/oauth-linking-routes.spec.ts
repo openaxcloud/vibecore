@@ -142,11 +142,39 @@ describe('GET /auth/oauth/providers (login readiness)', () => {
 
   beforeEach(() => {
     process.env.GITHUB_CLIENT_ID = 'gh-id';
+    process.env.GITHUB_CLIENT_SECRET = 'fixture-only';
     delete process.env.GOOGLE_CLIENT_ID;
   });
 
   afterEach(() => {
     process.env = { ...original };
+  });
+
+  it.each(['google', 'github'] as const)('reports each configuration stage for %s', async (provider) => {
+    const prefix = provider.toUpperCase();
+    process.env[prefix + '_CLIENT_ID'] = 'local-client';
+    delete process.env[prefix + '_CLIENT_SECRET'];
+
+    const store = new TestApiStore();
+    const app = await buildApiApp({ store, emailProvider: new QuietEmailProvider() });
+
+    async function expectReady(ready: boolean) {
+      const start = await app.inject({ method: 'GET', url: '/auth/oauth/' + provider + '/start' });
+      expect(start.json()).toMatchObject({ ready, authorizationUrl: ready ? expect.any(String) : null });
+
+      const list = await app.inject({ method: 'GET', url: '/auth/oauth/providers' });
+      expect(list.json().providers).toContainEqual({ provider, ready });
+    }
+
+    try {
+      await expectReady(false);
+      process.env[prefix + '_CLIENT_SECRET'] = 'fixture-only';
+      await expectReady(true);
+      await store.upsertLoginProviderConfig({ provider, enabled: false });
+      await expectReady(false);
+    } finally {
+      await app.close();
+    }
   });
 
   it('reports each provider ready flag (configured vs not)', async () => {

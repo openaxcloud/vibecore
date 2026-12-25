@@ -54,9 +54,7 @@ describe('oauth callback loader', () => {
     );
 
     expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe(
-      '/login?oauth=google&error=access_denied&detail=The%20app%20is%20in%20testing',
-    );
+    expect(response.headers.get('location')).toBe('/login?oauth=google&error=access_denied');
 
     // The single-use state cookie is cleared on the way out.
     expect(response.headers.get('set-cookie')).toContain('vc_oauth_state=;');
@@ -79,7 +77,7 @@ describe('oauth callback loader', () => {
       provider: 'google',
     });
 
-    expect(response.headers.get('location')).toBe('/login?oauth=google&error=admin_policy_enforced');
+    expect(response.headers.get('location')).toBe('/login?oauth=google&error=access_denied');
   });
 
   it('falls back to invalid_callback when code/state are missing without a provider error', async () => {
@@ -119,6 +117,53 @@ describe('oauth callback success-path response parsing', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['provider', 'unknown', 'network', 'http', 'json', 'body', 'link'])(
+    'keeps synthetic private fields out of every failure output (%s)',
+    async (failure) => {
+      const marker = 'synthetic-private-field';
+      const path = '/auth/oauth/google/callback?code=' + marker + '&state=tok&other=' + marker;
+      const providerFailure = ['provider', 'unknown', 'link'].includes(failure);
+
+      const query = providerFailure
+        ? '&error=' + (failure === 'unknown' ? marker : 'access_denied') + '&error_description=' + marker
+        : '';
+
+      const cookie = validCookie + '; vc_oauth_verifier=' + marker + (failure === 'link' ? '; vc_oauth_link=1' : '');
+
+      if (failure === 'network') {
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error(marker)));
+      } else {
+        const payload = failure === 'http' ? JSON.stringify({ code: marker, error: marker }) : marker;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockResolvedValue(new Response(payload, { status: failure === 'json' ? 200 : 503 })),
+        );
+      }
+
+      const result = await runLoader(path + query, { provider: 'google' }, cookie);
+      expect(result.status).toBe(302);
+      expect(JSON.stringify([...result.headers]).includes(marker)).toBe(false);
+      expect(JSON.stringify(vi.mocked(console.error).mock.calls).includes(marker)).toBe(false);
+      expect(result.headers.getSetCookie().some((value) => value.startsWith('vc_session='))).toBe(false);
+    },
+  );
+
+  it.each([
+    ['OAUTH_PROVIDER_MISSING_CREDENTIALS', 'not_configured'],
+    ['OAUTH_STATE_INVALID', 'invalid_callback'],
+    ['unknown', 'callback_failed'],
+  ])('maps API code %s to the public login code', async (code, reason) => {
+    stubFetch(new Response(JSON.stringify({ code }), { status: 401 }));
+
+    const result = await runLoader(
+      '/auth/oauth/google/callback?code=fixture&state=tok',
+      { provider: 'google' },
+      validCookie,
+    );
+    expect(result.headers.get('location')).toBe('/login?oauth=google&error=' + reason);
+    expect(result.headers.get('referrer-policy')).toBe('no-referrer');
+  });
+
   function stubFetch(response: Response) {
     vi.stubGlobal(
       'fetch',
@@ -155,7 +200,7 @@ describe('oauth callback success-path response parsing', () => {
       validCookie,
     );
 
-    expect(response.headers.get('location')).toBe('/login?oauth=google&error=callback_failed&detail=bad_response');
+    expect(response.headers.get('location')).toBe('/login?oauth=google&error=bad_response');
   });
 
   it('degrades to the login error screen when a 200 carries a non-JSON (HTML) body', async () => {
@@ -173,7 +218,7 @@ describe('oauth callback success-path response parsing', () => {
       validCookie,
     );
 
-    expect(response.headers.get('location')).toBe('/login?oauth=google&error=callback_failed&detail=bad_response');
+    expect(response.headers.get('location')).toBe('/login?oauth=google&error=bad_response');
   });
 
   it('returns to login when the API sends JSON null instead of a session', async () => {
@@ -185,7 +230,7 @@ describe('oauth callback success-path response parsing', () => {
       validCookie,
     );
 
-    expect(response.headers.get('location')).toBe('/login?oauth=google&error=callback_failed&detail=missing_token');
+    expect(response.headers.get('location')).toBe('/login?oauth=google&error=missing_token');
     expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith('vc_session='))).toBe(false);
   });
 
@@ -203,6 +248,6 @@ describe('oauth callback success-path response parsing', () => {
       validCookie,
     );
 
-    expect(response.headers.get('location')).toBe('/login?oauth=google&error=callback_failed&detail=missing_token');
+    expect(response.headers.get('location')).toBe('/login?oauth=google&error=missing_token');
   });
 });

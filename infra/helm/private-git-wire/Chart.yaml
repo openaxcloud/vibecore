@@ -1,0 +1,4 @@
+apiVersion: v2
+name: private-git-wire
+description: Optional internal private Git wire supervisor
+version: 0.1.0
