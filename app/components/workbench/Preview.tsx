@@ -33,6 +33,7 @@ import { toast } from 'react-toastify';
 import { Inspector, type ElementInfo } from './Inspector';
 import { PortDropdown } from './PortDropdown';
 import styles from './Preview.module.scss';
+import { PreviousPreviewFailure } from './PreviewRecovery';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { decisionDeRepointage } from './cadre-apercu-repointage';
 import { evaluatePreviewReadyEdge, resolvePreviewAddress, type PreviewReadyEdgeState } from './preview-address';
@@ -2786,6 +2787,9 @@ export const Preview = memo(
             onClick={() => setIsPortDropdownOpen(false)}
           />
         )}
+        {activePreview && previewServerState.status === 'running' && !reportedPreviewError && !previewRunFailed ? (
+          <PreviousPreviewFailure language={activeLanguage} onRetry={relancerLeDemarrage} />
+        ) : null}
         <div className={`bolt-project-webview-toolbar ${styles.toolbar}`}>
           <div className="bolt-preview-toolbar-tools flex items-center gap-1">
             <IconButton
