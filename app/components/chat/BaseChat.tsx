@@ -164,11 +164,7 @@ import {
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { formatRailBadgeValue } from '~/lib/labels/rail-badge';
-import {
-  pairCheckpointsToSnapshots,
-  type CheckpointTurn,
-  type CheckpointSnapshotPairing,
-} from '~/lib/chat/checkpoint-snapshots';
+import { pairCheckpointsToSnapshots, type CheckpointTurn } from '~/lib/chat/checkpoint-snapshots';
 import { useAutoApplyEnabled } from '~/lib/hooks/useAutoApplyEnabled';
 import { autoApplyAttemptKey, propositionsAMontrer, shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
 import GitCloneButton from './GitCloneButton';
@@ -4777,33 +4773,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       const snapshotPairings = pairCheckpointsToSnapshots<ProjectSnapshot>(checkpointTurns, projectSnapshots);
 
       /*
-       * Legacy fallback. Snapshots created before the association existed carry no
-       * conversationId/turnIndex, so `pairCheckpointsToSnapshots` returns no match
-       * for their turns. Only when NO snapshot in the project carries the
-       * association do we fall back to the old best-effort ordinal heuristic — a
-       * project that has *any* associated snapshot is fully on the precise path,
-       * and we never silently bind an associated turn to an unrelated snapshot.
+       * Manual and legacy snapshots remain available in Snapshots. Their position
+       * in the list is not evidence that they belong to a particular chat turn.
        */
-      const hasAnyAssociatedSnapshot = projectSnapshots.some(
-        (snapshot) => snapshot.conversationId && snapshot.turnIndex !== undefined && snapshot.turnIndex !== null,
-      );
-
-      const resolveCheckpointSnapshot = (
-        pairing: CheckpointSnapshotPairing<ProjectSnapshot> | undefined,
-        legacyIndex: number,
-      ): ProjectSnapshot | undefined => {
-        if (pairing?.match === 'association') {
-          return pairing.snapshot;
-        }
-
-        if (hasAnyAssociatedSnapshot) {
-          /* Precise data exists but this turn has none — do not guess. */
-          return undefined;
-        }
-
-        return projectSnapshots[legacyIndex] ?? projectSnapshots[projectSnapshots.length - 1];
-      };
-
       const checkpoints: ProjectConversationCheckpoint[] = [];
 
       let checkpointNumber = 0;
@@ -4827,10 +4799,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
           const createdAt = messageCreatedAt(message) ?? messageCreatedAt(lastUserMessage) ?? conversation.updatedAt;
 
-          const snapshot = resolveCheckpointSnapshot(
-            snapshotPairings.get(turnKeyFor(conversation.id, message.id, index)),
-            checkpointNumber - 1,
-          );
+          const snapshot = snapshotPairings.get(turnKeyFor(conversation.id, message.id, index))?.snapshot;
 
           const title = shortContent(
             lastUserMessage?.content,
@@ -4863,13 +4832,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           const createdAt =
             messageCreatedAt(lastMessage) ?? messageCreatedAt(firstUserMessage) ?? conversation.updatedAt;
 
-          /*
-           * This branch covers a conversation with no assistant turn yet (e.g.
-           * "Waiting for the agent response"), so there is no turn to pair. Fall
-           * back to the legacy ordinal only when no associated snapshot exists.
-           */
-          const snapshot = resolveCheckpointSnapshot(undefined, checkpointNumber);
-
           checkpoints.push({
             id: `${conversation.id}:${lastMessage.id ?? 'latest'}`,
             title: shortContent(firstUserMessage?.content ?? lastMessage.content, conversation.title),
@@ -4882,9 +4844,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             conversationId: conversation.id,
             conversationTitle: conversation.title,
             createdAt,
-            ageLabel: timeAgo(t, language, createdAt ?? snapshot?.createdAt ?? conversation.createdAt),
-            commitSha: snapshot?.id?.slice(0, 8),
-            snapshot,
+            ageLabel: timeAgo(t, language, createdAt ?? conversation.createdAt),
             messages: conversation.messages,
             backendConversationId: conversation.backendConversationId,
           });
@@ -4895,7 +4855,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         const sourceMessages = messages;
         const lastMessage = sourceMessages[sourceMessages.length - 1];
         const createdAt = messageCreatedAt(lastMessage);
-        const snapshot = resolveCheckpointSnapshot(undefined, 0);
 
         checkpoints.push({
           id: `${lastMessage.id ?? 'current'}`,
@@ -4909,9 +4868,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           conversationId: `project:${projectId}`,
           conversationTitle: t('baseChatAst.conversation.current'),
           createdAt,
-          ageLabel: timeAgo(t, language, createdAt ?? snapshot?.createdAt),
-          commitSha: snapshot?.id?.slice(0, 8),
-          snapshot,
+          ageLabel: timeAgo(t, language, createdAt),
           messages: sourceMessages,
         });
       }

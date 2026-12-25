@@ -384,3 +384,62 @@ for (const [width, language] of [
     expect(requests).toBe(0);
   });
 }
+
+for (const associated of [false, true]) {
+  test(`chat rollback requires an associated snapshot (associated=${associated})`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1512, height: 771 });
+
+    const project = await createProject(page, baseURL!, 'en');
+    const session = (await page.context().cookies()).find((cookie) => cookie.name === 'vc_session');
+    const headers = { authorization: `Bearer ${session!.value}` };
+    const base = `${process.env.SAAS_API_URL ?? 'http://127.0.0.1:3001'}/projects/${project.id}`;
+    const created = await page.request.post(`${base}/ai/conversations`, { headers, data: { title: 'Workshop' } });
+    expect(created.ok()).toBe(true);
+
+    const { conversation } = await created.json();
+
+    const messages = [
+      { clientId: 'one', role: 'user', content: 'Build a workshop page' },
+      { clientId: 'two', role: 'assistant', content: 'What are your hours?' },
+    ];
+
+    expect(
+      (
+        await page.request.put(`${base}/ai/conversations/${conversation.id}/transcript`, {
+          headers,
+          data: { messages },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.put(`${base}/ide-state`, {
+          headers,
+          data: { state: { chat: { metadata: { aiConversationId: conversation.id } } } },
+        })
+      ).ok(),
+    ).toBe(true);
+
+    const snapshots = [
+      {
+        id: 'test-snapshot',
+        kind: associated ? 'before-ai-change' : 'manual',
+        createdAt: new Date().toISOString(),
+        ...(associated ? { conversationId: conversation.id, turnIndex: 0 } : {}),
+      },
+    ];
+
+    await page.route('**/api/chat', (route) => route.abort());
+    await page.route('**/ide-panel/snapshots', (route) => route.fulfill({ json: { data: { snapshots } } }));
+
+    const loaded = page.waitForResponse((response) => response.url().endsWith('/ide-panel/snapshots'));
+    await openProject(page, project.id);
+    await loaded;
+    await expect(page.getByText('What are your hours?', { exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Conversation history', exact: true }).click();
+
+    const rollback = page.getByRole('button', { name: /Rollback to checkpoint Build a workshop page/i }).first();
+    await expect(rollback).toBeVisible();
+    await expect(rollback).toBeEnabled({ enabled: associated });
+  });
+}
