@@ -739,6 +739,50 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
     return true;
   };
 
+  // Project only lifecycle fields. Do not send provider details, annotations or error text.
+  app.get('/databases/backup-activity', async (_request, reply) => {
+    try {
+      const resources = await manager.k8s.listByLabel('backups.postgresql.cnpg.io', DB_ROLLBACK_NAMESPACE, '');
+
+      const backups = resources.map((item) => {
+        const cluster = (item.spec?.cluster as { name?: unknown } | undefined)?.name;
+
+        const metadata = item.metadata as typeof item.metadata & {
+          creationTimestamp?: string;
+          deletionTimestamp?: string;
+        };
+
+        if (
+          item.kind !== 'Backup' ||
+          item.apiVersion !== 'postgresql.cnpg.io/v1' ||
+          metadata.namespace !== DB_ROLLBACK_NAMESPACE ||
+          typeof cluster !== 'string' ||
+          !cluster ||
+          !metadata.name
+        ) {
+          throw new Error('Invalid backup identity');
+        }
+
+        const phase = item.status?.phase;
+
+        return {
+          cluster,
+          name: metadata.name,
+          createdAt: metadata.creationTimestamp ?? null,
+          stoppedAt: item.status?.stoppedAt ?? null,
+          phase:
+            !metadata.deletionTimestamp && (phase === 'failed' || (phase === 'completed' && !item.status?.error))
+              ? phase
+              : null,
+        };
+      });
+
+      return { backups };
+    } catch {
+      return reply.code(503).send({ code: 'BACKUP_INVENTORY_UNAVAILABLE' });
+    }
+  });
+
   // Same existing authenticated database bridge, narrowed to immutable Backup creation.
   app.post('/databases/backups', async (request, reply) => {
     const { manifest } = z

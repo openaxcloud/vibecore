@@ -294,6 +294,44 @@ describe('workspace-manager app', () => {
       spec: { cluster: { name: 'db-p1' } },
     };
 
+    it('restricts backup inventory to the existing authenticated bridge and omits sensitive details', async () => {
+      process.env.WORKSPACE_MANAGER_SHARED_SECRET = 'synthetic-internal-fixture';
+
+      const runtime = manager();
+      const app = buildWorkspaceManagerApp(runtime.manager);
+      const url = '/databases/backup-activity';
+      const headers = { authorization: 'Bearer synthetic-internal-fixture' };
+
+      try {
+        expect((await app.inject({ url })).statusCode).toBe(401);
+
+        runtime.manager.k8s.listByLabel = async (kind, namespace, selector) => {
+          expect([kind, namespace, selector]).toEqual(['backups.postgresql.cnpg.io', 'project-databases', '']);
+          return [{ ...backup, status: { phase: 'completed', error: 'fixture' } }];
+        };
+
+        const response = await app.inject({ url, headers });
+        expect(response.json()).toEqual({
+          backups: [
+            {
+              cluster: backup.spec.cluster.name,
+              name: backup.metadata.name,
+              createdAt: null,
+              stoppedAt: null,
+              phase: null,
+            },
+          ],
+        });
+
+        runtime.manager.k8s.listByLabel = async () => {
+          throw new Error('unavailable');
+        };
+        expect((await app.inject({ url, headers })).statusCode).toBe(503);
+      } finally {
+        await app.close();
+      }
+    });
+
     it('creates once, returns the server UID, and never applies over an existing backup', async () => {
       const runtime = manager();
       let creates = 0;

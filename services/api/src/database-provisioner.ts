@@ -28,6 +28,7 @@ export interface K8sManifest {
 /** Port the provisioner uses to talk to Kubernetes (real impl = via ws-manager). */
 export interface K8sApplyPort {
   apply(manifest: K8sManifest): Promise<void>;
+  backupActivity?(): Promise<unknown>;
   createBackup?(manifest: K8sManifest): Promise<unknown>;
   get(kind: string, namespace: string, name: string): Promise<{ status?: Record<string, unknown> } | undefined>;
   delete(kind: string, namespace: string, name: string): Promise<void>;
@@ -535,6 +536,7 @@ export interface ProvisionInput {
 export const RESTORE_APPLICATION_CUTOVER_UNAVAILABLE = 'RESTORE_APPLICATION_CUTOVER_UNAVAILABLE';
 
 export interface DatabaseProvisioner {
+  backupActivity?(): Promise<unknown>;
   readonly active: boolean;
   /** Implementation capability, not a flag: no provider currently performs a verified application cutover. */
   readonly restoreAvailable: boolean;
@@ -810,6 +812,10 @@ export class CnpgProvisioner implements DatabaseProvisioner {
     return metadata.uid;
   }
 
+  async backupActivity() {
+    return this.k8s.backupActivity?.();
+  }
+
   async takeSnapshot(input: {
     projectId: string;
     snapshotId: string;
@@ -958,12 +964,22 @@ export class CnpgProvisioner implements DatabaseProvisioner {
   }
 
   async teardown(input: { projectId: string }): Promise<void> {
+    const failures = new Set<string>();
+
+    const remove = async (kind: string, name: string) => {
+      try {
+        await this.k8s.delete(kind, DB_NAMESPACE, name);
+      } catch {
+        failures.add(kind);
+      }
+    };
+
     // Tear down BOTH environments' isolated clusters (dev + prod) so deleting a
     // project leaves no orphaned production database behind.
     for (const environment of ['development', 'production'] as const) {
       const cluster = clusterName(input.projectId, environment);
-      await this.k8s.delete('Cluster', DB_NAMESPACE, cluster).catch(() => {});
-      await this.k8s.delete('ScheduledBackup', DB_NAMESPACE, `${cluster}-daily`).catch(() => {});
+      await remove('Cluster', cluster);
+      await remove('ScheduledBackup', `${cluster}-daily`);
 
       /*
        * La CR `Database` du tier PARTAGÉ, oubliée jusqu'ici.
@@ -984,7 +1000,11 @@ export class CnpgProvisioner implements DatabaseProvisioner {
        * Le nom est le MÊME que celui du `Cluster` (`clusterName(...)`), ce qui
        * rendait l'oubli facile à ne pas voir : la ligne semblait déjà couverte.
        */
-      await this.k8s.delete('Database', DB_NAMESPACE, cluster).catch(() => {});
+      await remove('Database', cluster);
+    }
+
+    if (failures.size) {
+      throw new Error(`Database teardown unconfirmed: ${[...failures].join(', ')}`);
     }
   }
 }
@@ -1020,6 +1040,17 @@ export class ManagerK8sPort implements K8sApplyPort {
     if (!res.ok) {
       throw new Error(`manager apply failed: ${res.status}`);
     }
+  }
+
+  async backupActivity() {
+    const res = await this.call('GET', '/databases/backup-activity');
+
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error('BACKUP_INVENTORY_UNAVAILABLE');
+    }
+
+    return res.json();
   }
 
   async createBackup(manifest: K8sManifest): Promise<unknown> {
@@ -1059,6 +1090,10 @@ export class ManagerK8sPort implements K8sApplyPort {
       `/databases/resource?kind=${encodeURIComponent(kind)}&namespace=${encodeURIComponent(namespace)}&name=${encodeURIComponent(name)}`,
     );
     await res.body?.cancel().catch(() => {});
+
+    if (!res.ok) {
+      throw new Error(`manager delete ${kind} failed: ${res.status}`);
+    }
   }
 
   async getSecret(namespace: string, name: string): Promise<Record<string, string> | undefined> {

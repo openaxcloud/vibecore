@@ -105,6 +105,35 @@ run('database provisioning and project transfer — dedicated PostgreSQL', () =>
     return { source, target, project, instances, transfer };
   }
 
+  it('admits only one daily reservation on separate PostgreSQL connections, without restricting manual snapshots', async () => {
+    const { instances } = await fixture();
+    const databaseInstanceId = instances[0].id;
+    await store.updateDatabaseInstance(databaseInstanceId, { status: 'ACTIVE' });
+
+    const other = new PrismaApiStore(observer);
+
+    const submit = (client: PrismaApiStore) =>
+      client.createDatabaseSnapshot({
+        databaseInstanceId,
+        kind: 'auto',
+        expectedSnapshotIds: [],
+      });
+
+    const results = await Promise.allSettled([submit(store), submit(other)]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        status: 'rejected',
+        reason: expect.objectContaining({ code: 'BACKUP_ADMISSION_CHANGED' }),
+      }),
+    );
+    await other.createDatabaseSnapshot({ databaseInstanceId, kind: 'manual' });
+    expect((await store.listDatabaseSnapshots(databaseInstanceId)).map((row) => row.kind).sort()).toEqual([
+      'auto',
+      'manual',
+    ]);
+  });
+
   type HttpState = 'ACTIVE' | 'recent' | 'stale' | 'absent';
 
   async function httpFixture(

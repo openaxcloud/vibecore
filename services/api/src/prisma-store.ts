@@ -3464,6 +3464,7 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
     label?: string;
@@ -3480,6 +3481,23 @@ export class PrismaApiStore implements ApiStore {
       if (instance.activeTargetRef) throw new DatabaseRestoreError('RESTORE_BACKUP_TARGET_UNAVAILABLE', 503);
       const active = await tx.databaseRestoreExecution.findUnique({ where: { activeLock: instance.id } });
       if (active) throw new DatabaseRestoreError('RESTORE_BINDING_LOCKED');
+
+      if (input.kind === 'auto' && input.expectedSnapshotIds) {
+        const observed = new Set(input.expectedSnapshotIds);
+
+        const current = await tx.databaseSnapshot.findMany({
+          where: { databaseInstanceId: instance.id },
+          select: { id: true },
+        });
+
+        if (
+          instance.status !== 'ACTIVE' ||
+          observed.size !== current.length ||
+          current.some((row) => !observed.has(row.id))
+        ) {
+          throw new DatabaseRestoreError('BACKUP_ADMISSION_CHANGED');
+        }
+      }
       const row = await tx.databaseSnapshot.create({
         data: {
           databaseInstanceId: input.databaseInstanceId,

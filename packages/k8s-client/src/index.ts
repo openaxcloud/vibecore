@@ -1526,6 +1526,7 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
    * server-deploy Deployments (`vibecore.ai/server-deploy`).
    */
   async listByLabel(kind: string, namespace: string, labelSelector: string): Promise<K8sObject[]> {
+    const inventory = kind === 'backups.postgresql.cnpg.io';
     const { stdout } = await execFile(
       this.kubectl,
       [
@@ -1540,15 +1541,20 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
         'json',
         `--request-timeout=${KUBECTL_REQUEST_TIMEOUT}`,
       ],
-      { timeout: KUBECTL_TIMEOUT_MS },
+      { timeout: KUBECTL_TIMEOUT_MS, ...(inventory ? { maxBuffer: 16 * 1024 * 1024 } : {}) },
     );
 
-    if (!stdout) {
+    if (!stdout && !inventory) {
       return [];
     }
 
     try {
-      const parsed = JSON.parse(stdout) as { items?: K8sObject[] };
+      const parsed = JSON.parse(stdout) as { items?: K8sObject[]; metadata?: { continue?: string } };
+
+      if (inventory && (!Array.isArray(parsed.items) || parsed.metadata?.continue)) {
+        throw new Error('Incomplete inventory');
+      }
+
       return parsed.items ?? [];
     } catch (parseError) {
       throw Object.assign(new Error(`kubectl get ${kind} -l ${labelSelector} returned unparseable JSON`), {
