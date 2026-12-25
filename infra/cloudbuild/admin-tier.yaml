@@ -126,19 +126,14 @@ steps:
 
   - id: scan-image
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
-    waitFor: ['build-admin']
+    waitFor: ['push-image']
     allowFailure: true
     entrypoint: bash
     args:
-      - -c
-      - |
-        set -u
-        echo "::: scanning admin:${_SHORT_SHA}"
-        gcloud artifacts docker images scan \
-          "${_REGION}-docker.pkg.dev/${_PROJECT}/${_REPO}/admin:${_SHORT_SHA}" \
-          --location="${_REGION}" \
-          --format='value(response.scan)' \
-          || echo "WARN: scan failed for admin (non-fatal)"
+      - scripts/scan-published-images.sh
+      - ${_REGION}-docker.pkg.dev/${_PROJECT}/${_REPO}
+      - ${_SHORT_SHA}
+      - admin
 
 images:
   - ${_REGION}-docker.pkg.dev/${_PROJECT}/${_REPO}/admin:${_SHORT_SHA}

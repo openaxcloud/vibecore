@@ -285,21 +285,19 @@ steps:
   # ---- 5. vulnerability scan (non-blocking) ----
   - id: scan-images
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
-    waitFor: ['build-screenshotter']
+    waitFor: ['push-images']
     allowFailure: true
     entrypoint: bash
     args:
-      - -c
-      - |
-        set -u
-        for img in api workspace-manager preview-proxy ai-gateway worker screenshotter; do
-          echo "::: scanning $img:${_SHORT_SHA}"
-          gcloud artifacts docker images scan \
-            "${_REGION}-docker.pkg.dev/${_PROJECT}/${_REPO}/$img:${_SHORT_SHA}" \
-            --location="${_REGION}" \
-            --format='value(response.scan)' \
-            || echo "WARN: scan failed for $img (non-fatal)"
-        done
+      - scripts/scan-published-images.sh
+      - ${_REGION}-docker.pkg.dev/${_PROJECT}/${_REPO}
+      - ${_SHORT_SHA}
+      - api
+      - workspace-manager
+      - preview-proxy
+      - ai-gateway
+      - worker
+      - screenshotter
 
 images:
   - ${_REGION}-docker.pkg.dev/${_PROJECT}/${_REPO}/deps:${_SHORT_SHA}
