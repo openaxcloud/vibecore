@@ -1304,6 +1304,25 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     },
   );
 
+  it('does not prepare a sibling package for a root Procfile npm start', async () => {
+    runtimeFiles.set('Procfile', 'web: npm start');
+    runtimeFiles.set('package.json', JSON.stringify({ scripts: { start: 'node server.js' } }));
+    runtimeFiles.set(
+      'client/package.json',
+      JSON.stringify({ scripts: { dev: 'vite' }, dependencies: { react: '18' } }),
+    );
+
+    const store = new WorkbenchStore();
+    await store.loadRuntimeFiles('.');
+    await store.startPreviewServer();
+    await vi.waitFor(() =>
+      expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ command: 'npm', args: ['run', 'start'] }),
+      ),
+    );
+    expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the declared web process ahead of package scripts and static HTML', async () => {
     runtimeFiles.set('Procfile', 'web: node server.js');
     runtimeFiles.set('server.js', 'console.log(1)');

@@ -1523,7 +1523,7 @@ export class WorkbenchStore {
      * failure leaves the detected command untouched.
      */
     try {
-      const pkgEntry = this.#findPackageJsonEntry();
+      const pkgEntry = this.#findPackageJsonEntry(command);
 
       if (pkgEntry && pkgEntry[1]?.type === 'file' && ['npm', 'npx'].includes(command.command)) {
         let pkg: PreviewPackageManifest = {};
@@ -2124,10 +2124,15 @@ export class WorkbenchStore {
     throw new Error(workbenchText('workbenchRuntime.preview.unknownWebCommand'));
   }
 
-  #findPackageJsonEntry() {
+  #findPackageJsonEntry(command?: PreviewCommand) {
     const candidates = Object.entries(this.files.get()).filter(
       ([filePath, dirent]) => dirent?.type === 'file' && this.#isPackageJsonPath(filePath),
     );
+
+    // Prepare dependencies only for the directory in which the selected command will run.
+    if (command) {
+      return candidates.find(([path]) => this.#runtimeCwdForPackageJson(path) === command.cwd);
+    }
 
     if (candidates.length <= 1) {
       return candidates[0];

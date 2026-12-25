@@ -18,7 +18,7 @@ export function importedWebCommand(has: (path: string) => boolean, procfile?: st
   const node = /^node ([A-Za-z0-9_-]+\.(?:js|mjs|cjs))$/.exec(declared ?? '');
 
   if (node && has(node[1])) {
-    return { command: 'node', args: [node[1]] };
+    return { command: 'node', args: [node[1].startsWith('-') ? `./${node[1]}` : node[1]] };
   }
 
   if (python && has(python[1])) {

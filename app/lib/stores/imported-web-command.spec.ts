@@ -13,6 +13,10 @@ describe('imported HTTP project entries', () => {
     expect(resolve([...rust, 'rust-toolchain.toml'])).toBeUndefined();
   });
 
+  it('keeps a leading dash in a Node entry filename from becoming an option', () => {
+    expect(resolve(['-server.js'], 'web: node -server.js')).toEqual({ command: 'node', args: ['./-server.js'] });
+  });
+
   it('requires a web declaration for generic entry files', () => {
     expect(resolve(['go.mod', 'main.go'])).toBeUndefined();
     expect(resolve(['Cargo.toml', 'src/main.rs'])).toBeUndefined();
