@@ -1,0 +1,16 @@
+# Companion to authorize.location.inc.example, in the independent edge server block.
+location = /_vc_qualification_authorize {
+    internal;
+    auth_request off;
+    proxy_method GET;
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-Ordinary-URI $qualification_ordinary_uri;
+    proxy_cache off;
+    proxy_next_upstream off;
+    proxy_pass http://127.0.0.1:3191/authorize;
+}
+location = /internal/qualification { return 403; }
+location ^~ /internal/qualification/ { return 403; }
