@@ -25556,7 +25556,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     );
 
     let files: ProjectFile[] = [];
-    let skipped: string[] = [];
 
     let editorSave: { projectId: string; sessionId: string; path: string; version: number } | undefined;
 
@@ -25669,47 +25668,66 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       const changes = await filesFromZipBase64(body.zipBase64);
       const previous = body.previousContents;
 
-      // Compare each confirmed write against the authoritative manifest inside the
-      // version-checked mutation. Retrying a conflict must repeat the comparison.
-      await mutateProjectFileManifestEntries(
-        store,
-        project.id,
-        request.currentUser!.id,
-        (entries, existing) => {
-          const clock = fileWriteClock(existing);
-          const byPath = new Map(entries.map((entry) => [entry.path, entry]));
-          files = [];
-          skipped = [];
+      const conflict = new Error();
 
-          for (const change of changes) {
-            const path = normalizeProjectPath(change.path);
-            if (!path || !Object.hasOwn(previous, path) || change.encoding !== 'utf8') {
-              skipped.push(change.path);
-              continue;
+      let skipped: string[] = [];
+
+      try {
+        // Recheck every path on each optimistic retry.
+        await mutateProjectFileManifestEntries(
+          store,
+          project.id,
+          request.currentUser!.id,
+          (entries, existing) => {
+            const clock = fileWriteClock(existing);
+            const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+            files = [];
+            skipped = [];
+
+            for (const change of changes) {
+              const path = normalizeProjectPath(change.path);
+
+              if (!path || !Object.hasOwn(previous, path) || change.encoding !== 'utf8') {
+                skipped.push(change.path);
+                continue;
+              }
+
+              const current = byPath.get(path);
+
+              if (current?.ecrit && !current.encoding && current.content === change.content) {
+                files.push({ ...change, updatedAt: existing!.updatedAt });
+                continue;
+              }
+
+              if (
+                Math.max(clock.replaced, Number(clock.paths[path]) || 0) > sourceVersion ||
+                current?.encoding ||
+                ((current?.content ?? null) !== previous[path] && current?.content !== change.content)
+              ) {
+                skipped.push(path);
+                continue;
+              }
+
+              files.push({ ...change, updatedAt: new Date().toISOString() });
+              byPath.set(path, { path, content: change.content, ecrit: true });
             }
 
-            const current = byPath.get(path);
-            if (current?.ecrit && !current.encoding && current.content === change.content) {
-              files.push({ ...change, updatedAt: existing!.updatedAt });
-              continue;
+            // Abort before any manifest write, including when a retry sees a newer revision.
+            if (skipped.length) {
+              throw conflict;
             }
 
-            if (
-              Math.max(clock.replaced, Number(clock.paths[path]) || 0) > sourceVersion ||
-              current?.encoding ||
-              ((current?.content ?? null) !== previous[path] && current?.content !== change.content)
-            ) {
-              skipped.push(path);
-              continue;
-            }
+            return [...byPath.values()];
+          },
+          true,
+        );
+      } catch (error) {
+        if (error !== conflict) {
+          throw error;
+        }
 
-            files.push({ ...change, updatedAt: new Date().toISOString() });
-            byPath.set(path, { path, content: change.content, ecrit: true });
-          }
-          return [...byPath.values()];
-        },
-        true,
-      );
+        return reply.code(409).send({ files: [], skipped });
+      }
     } else {
       // Track only the paths supplied by a merge import, including same-byte writes.
       // Parse their names before mutating the storage tree.
@@ -25754,10 +25772,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       resourceId: project.id,
       metadata: { files: files.length, replaceExisting: body.replaceExisting === true },
     });
-
-    if (skipped.length) {
-      return reply.code(409).send({ files: publicFiles(files), skipped });
-    }
 
     return editorSave ? { editorSave } : { files: publicFiles(files) };
   });

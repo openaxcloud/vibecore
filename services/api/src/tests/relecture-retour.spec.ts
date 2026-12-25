@@ -474,3 +474,52 @@ it('commits one editor file, exports it after login and refuses a stale save', a
     await c.fermer();
   }
 });
+
+it('rejects the entire built generation when one file changed in the editor', async () => {
+  const c = await contexte();
+  const staging = await mkdtemp(join(tmpdir(), 'staged-first-turn-'));
+
+  try {
+    const { build } = await import('vite');
+    const { writeFile } = await import('node:fs/promises');
+    const page = '<html><body><script type="module" src="/main.js"></script></body></html>';
+    const script = 'document.body.append("generated");';
+    await writeFile(join(staging, 'index.html'), page);
+    await writeFile(join(staging, 'main.js'), script);
+
+    const headers = { authorization: `Bearer ${c.token}` };
+    expect((await c.ecrire('index.html', 'initial')).statusCode).toBe(204);
+
+    const sourceVersion = await c.versionDeLEtat();
+    await build({ root: staging, configFile: false, logLevel: 'silent' });
+    expect(await readFile(join(staging, 'dist/index.html'), 'utf8')).toContain('assets/');
+    expect((await c.ecrire('index.html', 'edited')).statusCode).toBe(204);
+
+    const editorVersion = await c.versionDeLEtat();
+    const zip = new JSZip();
+
+    for (const path of ['main.js', 'index.html']) {
+      zip.file(path, await readFile(join(staging, path)));
+    }
+
+    const response = await c.app.inject({
+      method: 'POST',
+      url: `/projects/${c.projectId}/files/import/zip`,
+      headers,
+      payload: {
+        previousContents: { 'index.html': 'initial', 'main.js': null },
+        sourceVersion,
+        zipBase64: await zip.generateAsync({ type: 'base64' }),
+      },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().skipped).toEqual(['index.html']);
+    expect(await c.contenuDuManifeste('index.html')).toBe('edited');
+    expect(await c.contenuDuManifeste('main.js')).toBeUndefined();
+    expect(await c.versionDeLEtat()).toBe(editorVersion);
+    expect(response.json().files).toEqual([]);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+    await c.fermer();
+  }
+});
