@@ -230,6 +230,7 @@ test.each([
   const { checkChatQuota } = await vi.importActual<typeof import('~/lib/.server/ai-usage')>('~/lib/.server/ai-usage');
   boundary.quota.mockImplementationOnce((input) => checkChatQuota({ ...input, bearerToken: 'fixture' }));
   boundary.fetch.mockResolvedValueOnce(Response.json({ code: 'CREDITS_RESERVATION_REFUSED' }, { status: 402 }));
+
   const { body } = await invoke({ explicitModelChoice: undefined, explicitRunId: undefined }, language);
   const frame = body.split('\n').find((line) => line.startsWith('3:'));
   expect(JSON.parse(JSON.parse(frame!.slice(2)))).toMatchObject({

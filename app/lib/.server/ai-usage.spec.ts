@@ -65,6 +65,7 @@ describe('ai usage API authentication', () => {
         Response.json({ code: 'CREDITS_RESERVATION_REFUSED', error: 'Synthetic reservation refused' }, { status: 402 }),
       ),
     );
+
     const result = await checkChatQuota({ projectId: 'fixture', estimatedInputTokens: 10, bearerToken: 'fixture' });
     expect(result).toMatchObject({ ok: false, statusCode: 402, code: 'CREDITS_RESERVATION_REFUSED' });
   });
