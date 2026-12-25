@@ -251,7 +251,9 @@ jobs:
         run: node scripts/exceptions-securite-echeance.mjs --bloquant
 
       - name: Unit tests
-        run: pnpm run test
+        run: |
+          node --test scripts/qa/private-git-transport/*.checks.mjs
+          pnpm run test
 
       - name: Integration tests
         # services/** is excluded from the root `pnpm run test` (see
