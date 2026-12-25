@@ -6222,13 +6222,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const passivePreview = passivePreviewScope === porteeDeLaDisposition && !activeProjectPanel;
 
     const hasWebEntry = projectFilePaths.some((path) => /(?:^|\/)index\.html$/i.test(path));
+
     const liveWebPreview = Boolean(
       hasWebEntry &&
         !previewStoppedByUser &&
         (runtimePreviews[0]?.serving ?? runtimePreviews[0]?.ready) &&
         runtimePreviews[0]?.baseUrl,
     );
+
     const explicitPanel = searchParams.has('panel') || isSecondaryProjectEditorWindow;
+
     const pristineEditor =
       !useMobileIde &&
       !floatingPanes.length &&
@@ -6239,6 +6242,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
       paneTree.tabs.some((tab) => tab.id === 'tab-editor-default' && tab.panel === 'editor' && !tab.filePath) &&
       (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile));
+
     const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && hasWebEntry;
 
     // The default README is a fallback. Respect saved splits, code tabs and explicit URLs.
