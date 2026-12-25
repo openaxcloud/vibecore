@@ -298,9 +298,11 @@ describe('observed sandbox placement', () => {
     const result = await getClusterCapacity({ workspacesNamespace: 'workspaces', run });
     expect(result.nodePool.nodeCount).toBe(2);
     expect(calls).toHaveLength(4);
-    await expect(getClusterCapacity({ workspacesNamespace: 'workspaces', run: async () => '{}' })).rejects.toThrow(
-      'Incomplete',
-    );
+    await expect(
+      getClusterCapacity({ workspacesNamespace: 'workspaces', run: async () => '{}' }),
+    ).rejects.toMatchObject({
+      code: 'CLUSTER_CAPACITY_INVENTORY_INCOMPLETE',
+    });
   });
   it('keeps explicit pool selection independent of automatic discovery', () => {
     expect(parseClusterCapacity({ ...input, nodePool: 'sandbox-gvisor' }).nodePool.nodeCount).toBe(0);
