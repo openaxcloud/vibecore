@@ -166,7 +166,8 @@ try {
   });
   await wait(probe(3130), old);
   assert.equal((await fetch('http://127.0.0.1:3130/health')).status, 200);
-  assert.equal((await post(3130, '/internal/qualification/messages', peer, {})).status, 404);
+  // The new ordinary gateway explicitly rejects the dedicated peer. The legacy gateway has no route.
+  assert.equal((await post(3130, '/internal/qualification/messages', peer, {})).status, process.env.QUALIFICATION_OLD_GATEWAY ? 404 : 403);
   await assert.rejects(
     post(3190, '/internal/qualification/messages', peer, {}),
     (e) => e.cause?.code === 'ECONNREFUSED',
