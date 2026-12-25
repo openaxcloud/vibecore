@@ -449,6 +449,7 @@ describe('project storage hydration after returning to the IDE', () => {
       });
 
       const requests: Record<string, any>[] = [];
+
       let dirtyDuringImport = false;
       vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
         if (url.endsWith('/export/zip')) {
