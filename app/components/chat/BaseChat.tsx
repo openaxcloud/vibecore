@@ -6221,12 +6221,25 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [passivePreviewScope, setPassivePreviewScope] = useState<string>();
     const passivePreview = passivePreviewScope === porteeDeLaDisposition && !activeProjectPanel;
 
+    const hasWebEntry = projectFilePaths.some((path) => /(?:^|\/)index\.html$/i.test(path));
     const liveWebPreview = Boolean(
-      !previewStoppedByUser &&
+      hasWebEntry &&
+        !previewStoppedByUser &&
         (runtimePreviews[0]?.serving ?? runtimePreviews[0]?.ready) &&
-        runtimePreviews[0]?.baseUrl &&
-        projectFilePaths.some((path) => /(?:^|\/)index\.html$/i.test(path)),
+        runtimePreviews[0]?.baseUrl,
     );
+    const explicitPanel = searchParams.has('panel') || isSecondaryProjectEditorWindow;
+    const pristineEditor =
+      !useMobileIde &&
+      !floatingPanes.length &&
+      !unsavedFiles.size &&
+      paneTree.type === 'leaf' &&
+      paneTree.tabs.length === 2 &&
+      paneTree.activeTabId === 'tab-editor-default' &&
+      paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
+      paneTree.tabs.some((tab) => tab.id === 'tab-editor-default' && tab.panel === 'editor' && !tab.filePath) &&
+      (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile));
+    const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && hasWebEntry;
 
     // The default README is a fallback. Respect saved splits, code tabs and explicit URLs.
     useProjectPreviewEntry(
@@ -6239,17 +6252,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             projectLayoutReadyFor === projectId &&
             mobileNavigationReady,
         ),
-        explicit: Boolean(searchParams.has('panel') || isSecondaryProjectEditorWindow || previewStoppedByUser),
-        pristine:
-          !useMobileIde &&
-          !floatingPanes.length &&
-          !unsavedFiles.size &&
-          paneTree.type === 'leaf' &&
-          paneTree.tabs.length === 2 &&
-          paneTree.activeTabId === 'tab-editor-default' &&
-          paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
-          paneTree.tabs.some((tab) => tab.id === 'tab-editor-default' && tab.panel === 'editor' && !tab.filePath) &&
-          (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile)),
+        explicit: Boolean(explicitPanel || previewStoppedByUser),
+        pristine: pristineEditor,
         available: liveWebPreview,
       },
       () => {
@@ -8952,23 +8956,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const clearPaneDropTarget = useCallback(() => setPaneDropTarget(null), []);
 
-    const showPreviewLanding =
-      projectIdeMode &&
-      !useMobileIde &&
-      !isSecondaryProjectEditorWindow &&
-      !searchParams.has('panel') &&
-      !floatingPanes.length &&
-      !unsavedFiles.size &&
-      paneTree.type === 'leaf' &&
-      paneTree.activeTabId === 'tab-editor-default' &&
-      paneTree.tabs.length === 2 &&
-      paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
-      (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile)) &&
-      projectFilePaths.some((path) => /(?:^|\/)index\.html$/i.test(path));
-    const canOpenPreview =
-      !previewStoppedByUser &&
-      Boolean(runtimePreviews[0]?.baseUrl && (runtimePreviews[0].serving ?? runtimePreviews[0].ready));
-
     const renderPaneContent = useCallback(
       (panel: IdeWorkspacePanel, paneId: string, filePath?: string) => {
         const paneDocument = filePath ? editorDocuments[filePath] : currentDocument;
@@ -8978,12 +8965,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             <PreviewLanding
               language={language}
               status={previewServerStatus}
-              available={canOpenPreview}
+              available={liveWebPreview}
               onCode={() => openWorkspacePanel('editor', { paneId })}
               onPreview={() => {
                 openWorkspacePanel('preview', { paneId });
 
-                if (!canOpenPreview) {
+                if (!liveWebPreview) {
                   void workbenchStore.startPreviewServer({ intent: 'user' }).catch(() => {
                     // The preview panel surfaces the failure and offers a retry.
                   });
@@ -9181,7 +9168,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       },
       [
         currentDocument,
-        canOpenPreview,
+        liveWebPreview,
         language,
         openWorkspacePanel,
         previewServerStatus,
