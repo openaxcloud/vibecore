@@ -72,6 +72,8 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
       : (options.agentRunPersistence ?? (await createDefaultAgentRunPersistence()));
 
   app.addHook('onRequest', async (request, reply) => {
+    if (request.headers.authorization?.startsWith('Bearer vqgw1.') && request.routeOptions.url !== '/internal/qualification/messages')
+      return reply.code(403).send({ code: 'QUALIFICATION_ROUTE_REFUSED' });
     const locale = aiGatewayLocaleFromHeader(request.headers['accept-language']);
     reply.header('content-language', locale);
     reply.header('vary', 'Accept-Language');

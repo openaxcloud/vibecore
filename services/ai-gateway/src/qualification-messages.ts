@@ -3,6 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { authorizeAgentRun } from './agent-executor.js';
 
 export interface QualificationTransport {
+  dedicatedPeer?: string;
+  scope?: Readonly<{ account: string; organization: string; project: string; run: string }>;
   db: { query(sql: string, args: unknown[]): Promise<{ rows: unknown[] }> };
   send(wire: string): Promise<Response>;
 }
@@ -38,6 +40,11 @@ export function registerQualificationMessages(
   app.addHook('preHandler', async (request, reply) => {
     if (!ordinary.has(request.routeOptions.url ?? '')) return;
     const token = request.routeOptions.url === '/chat/completions' ? peer : executorPeer || peer;
+    if (
+      transport.dedicatedPeer &&
+      authorizeAgentRun({ authorizationHeader: request.headers.authorization, expectedToken: transport.dedicatedPeer })
+    )
+      return reply.code(403).send({ code: 'QUALIFICATION_ROUTE_REFUSED' });
     if (!authorizeAgentRun({ authorizationHeader: request.headers.authorization, expectedToken: token }))
       return reply.code(401).send({ code: 'AI_GATEWAY_UNAUTHORIZED' });
     const scope = request.body as Record<string, unknown> | undefined;
@@ -60,7 +67,15 @@ export function registerQualificationMessages(
   });
   app.post('/internal/qualification/messages', { logLevel: 'silent' }, async (request, reply) => {
     const deny = () => reply.code(403).send({ code: 'QUALIFICATION_ROUTE_REFUSED' });
-    if (!authorizeAgentRun({ authorizationHeader: request.headers.authorization, expectedToken: peer })) return deny();
+    const dedicated = transport.dedicatedPeer;
+    if (
+      !dedicated ||
+      !/^vqgw1\.[a-f0-9]{64}$/.test(dedicated) ||
+      dedicated === peer?.trim() ||
+      dedicated === executorPeer?.trim() ||
+      !authorizeAgentRun({ authorizationHeader: request.headers.authorization, expectedToken: dedicated })
+    )
+      return deny();
     const proof = request.body as Record<string, unknown> | undefined;
     if (
       !proof ||
@@ -70,6 +85,16 @@ export function registerQualificationMessages(
       Buffer.byteLength(proof.wire) > 180000 ||
       ![proof.account, proof.organization, proof.project, proof.run, proof.slot].every(
         (v) => typeof v === 'string' && v.length > 0,
+      )
+    )
+      return deny();
+    if (
+      !transport.scope ||
+      !(['account', 'organization', 'project', 'run'] as const).every(
+        (key) =>
+          typeof transport.scope?.[key] === 'string' &&
+          transport.scope[key].length > 0 &&
+          transport.scope[key] === proof[key],
       )
     )
       return deny();

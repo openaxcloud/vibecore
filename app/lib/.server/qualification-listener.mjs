@@ -55,7 +55,7 @@ export function createDedicatedHandler(build, reactHandler) {
         const verificationKey = await importSPKI(settings[1], 'EdDSA');
         const token = settings[2];
         const connectionString = settings[3];
-        if (!token || !connectionString) return res.sendStatus(503);
+        if (!/^vqgw1\.[a-f0-9]{64}$/.test(token) || !connectionString) return res.sendStatus(503);
         active ??= {
           settings,
           verificationKey,

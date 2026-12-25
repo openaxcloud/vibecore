@@ -173,14 +173,16 @@ test('two IDE turns apply file actions, continue a split file and reopen an inte
     second = start + markup('Edited') + end;
 
   const fragments = [first, end, second];
-  const peer = randomBytes(32).toString('hex');
+  const peer = 'vqgw1.' + randomBytes(32).toString('hex');
   const forwarded: unknown[] = [];
 
   const gateway = await buildAiGatewayApp({
     logger: false,
-    env: { AI_GATEWAY_SHARED_SECRET: peer },
+    env: { AI_GATEWAY_SHARED_SECRET: randomBytes(32).toString('hex') },
     agentRunPersistence: null,
     qualification: {
+      dedicatedPeer: peer,
+      scope: { account: 'qa', organization: 'org', project: 'p', run: 'r' },
       db: gatewayDb,
       send: async (wire: string) => {
         calls.push(wire);
@@ -553,15 +555,17 @@ test.each(['max_tokens', 'lost-response'])(
     // Deliberately leave ample money for a second call. The call limit is independent.
     await db.exec('UPDATE qualification_envelope SET max_calls=1');
 
-    const peer = randomBytes(32).toString('hex');
+    const peer = 'vqgw1.' + randomBytes(32).toString('hex');
 
     let sends = 0;
 
     const gateway = await buildAiGatewayApp({
       logger: false,
-      env: { AI_GATEWAY_SHARED_SECRET: peer },
+      env: { AI_GATEWAY_SHARED_SECRET: randomBytes(32).toString('hex') },
       agentRunPersistence: null,
       qualification: {
+        dedicatedPeer: peer,
+        scope: { account: 'qa', organization: 'org', project: 'p', run: 'r' },
         db: gatewayDb,
         send: async () => {
           sends++;

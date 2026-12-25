@@ -75,7 +75,7 @@ try {
       .sign(pair.privateKey));
   await file('session-public.pem', await exportSPKI(pair.publicKey));
   await file('gateway-url', 'https://fixture.svc.cluster.local/internal/qualification/messages');
-  await file('gateway-token', 'fixture');
+  await file('gateway-token', 'vqgw1.' + 'c'.repeat(64));
   await file('registry-dsn', 'fixture');
   await file('sends', '');
   const gate = { digest, account: 'qa', organization: 'org', project: 'p', run: 'r', expires: Date.now() + 120000 };

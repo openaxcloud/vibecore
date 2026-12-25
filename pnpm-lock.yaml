@@ -926,6 +926,9 @@ importers:
       ioredis:
         specifier: ^5.10.1
         version: 5.10.1
+      pg:
+        specifier: ^8.20.0
+        version: 8.20.0
       tsx:
         specifier: ^4.21.0
         version: 4.21.0
@@ -993,6 +996,12 @@ importers:
       prisma:
         specifier: ^7.8.0
         version: 7.8.0(@types/react-dom@18.3.7(@types/react@18.3.23))(@types/react@18.3.23)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@7.0.2)
+      pg:
+        specifier: ^8.20.0
+        version: 8.20.0
+      jose:
+        specifier: ^5.9.6
+        version: 5.10.0
       tsx:
         specifier: ^4.21.0
         version: 4.21.0
