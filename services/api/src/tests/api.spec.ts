@@ -5341,6 +5341,27 @@ ReactDOM.createRoot(document.getElementById('root')!).render(<main>Recovered pre
     const app = await buildTestApiApp({ store: new TestApiStore() });
     const auth = await register(app, { email: 'git@example.com', organizationName: 'Git Org' });
 
+    const reservation = await app.inject({
+      method: 'POST',
+      url: `/orgs/${auth.organization.id}/projects/import/github/reservations`,
+      headers: { authorization: `Bearer ${auth.token}` },
+      payload: { connectionId: 'synthetic-connection', repositoryId: 42 },
+    });
+    expect(reservation.statusCode).toBe(503);
+    expect(reservation.json().code).toBe('PRIVATE_GIT_UNAVAILABLE');
+
+    const unavailable = await app.inject({
+      method: 'POST',
+      url: `/orgs/${auth.organization.id}/projects/import/github`,
+      headers: { authorization: `Bearer ${auth.token}` },
+      payload: {
+        repositoryUrl: 'https://github.com/acme/app',
+        reservationId: '9882d93c-2763-4d75-8d34-866a1037521f',
+      },
+    });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json().code).toBe('PRIVATE_GIT_UNAVAILABLE');
+
     const imported = await app.inject({
       method: 'POST',
       url: `/orgs/${auth.organization.id}/projects/import/github`,

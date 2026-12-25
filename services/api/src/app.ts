@@ -689,6 +689,12 @@ export interface ApiAppOptions {
   thumbnailCapturer?: ThumbnailCapturer;
   /** Private imports use a server-issued reservation. The broker never returns credentials. */
   privateGithub?: {
+    reserve(input: {
+      actorId: string;
+      organizationId: string;
+      connectionId: string;
+      repositoryId: number;
+    }): Promise<{ reservationId: string }>;
     importReserved(input: {
       reservationId: string;
       actorId: string;
@@ -23923,6 +23929,36 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return { echec };
     }
   }
+
+  app.post('/orgs/:orgId/projects/import/github/reservations', async (request, reply) => {
+    const { orgId } = parse(orgParams, request.params);
+    const selection = parse(
+      z.object({ connectionId: z.string().min(1), repositoryId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict(),
+      request.body,
+    );
+    await requireOrg(request, store, orgId, 'projects:write');
+    await requireOrganizationNotSuspended(store, orgId);
+
+    if (!options.privateGithub) {
+      return reply.code(503).send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+
+    const actorId = request.currentUser!.id;
+    const connection = await store.getUserConnectionById(selection.connectionId);
+
+    if (connection?.userId !== actorId || connection.provider !== 'github' || connection.status !== 'active' || connection.revokedAt) {
+      return reply.code(401).send({ error: appPublicEnglish('GITHUB_NOT_CONNECTED'), code: 'CONNECTOR_NOT_LINKED' });
+    }
+
+    const { reservationId } = await options.privateGithub.reserve({
+      actorId,
+      organizationId: orgId,
+      connectionId: selection.connectionId,
+      repositoryId: selection.repositoryId,
+    });
+
+    return reply.code(201).send({ reservationId });
+  });
 
   app.post('/orgs/:orgId/projects/import/github', async (request, reply) => {
     const { orgId } = parse(orgParams, request.params);

@@ -1,6 +1,6 @@
 // db.query is parameterized PostgreSQL. Use a transaction-bound client when
 // publishing the Project, ProjectConnectionLink and activation together.
-import {randomUUID} from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 const liveConnection = `EXISTS (SELECT 1 FROM "UserConnection" c
  WHERE c.id=g."connectionId" AND c."userId"=g."actorId" AND c.provider='github'
@@ -9,53 +9,92 @@ const liveConnection = `EXISTS (SELECT 1 FROM "UserConnection" c
 
 function row(result) {
   const g = result.rows[0];
-  if(!g) return undefined;
-  return {...g, installationId:Number(g.installationId),repositoryId:Number(g.repositoryId)};
+  if (!g) return undefined;
+  return { ...g, installationId: Number(g.installationId), repositoryId: Number(g.repositoryId) };
 }
 
 export function privateRepositoryRegistry(db) {
   return {
     // grant is produced server-side after provider authorization, never from client JSON.
     async reserve(grant) {
-      const reservationId=randomUUID(),projectId=randomUUID();
-      const fields=[reservationId,projectId,grant.organizationId,grant.actorId,grant.connectionId,grant.installationId,grant.repositoryId,grant.fullName,grant.permission];
-      const result=await db.query(`INSERT INTO "GitHubPrivateImport"
+      const reservationId = randomUUID(),
+        projectId = randomUUID();
+      const fields = [
+        reservationId,
+        projectId,
+        grant.organizationId,
+        grant.actorId,
+        grant.connectionId,
+        grant.installationId,
+        grant.repositoryId,
+        grant.fullName,
+        grant.permission,
+      ];
+      const result = await db.query(
+        `INSERT INTO "GitHubPrivateImport"
         ("reservationId","reservedProjectId","organizationId","actorId","connectionId","installationId","repositoryId","fullName","permission")
         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 FROM "UserConnection" c JOIN "OrganizationMember" m
         ON m."userId"=c."userId" AND m."organizationId"=$3 WHERE c.id=$5 AND c."userId"=$4
-        AND c.provider='github' AND c.status='active' AND c."revokedAt" IS NULL RETURNING *`,fields);
+        AND c.provider='github' AND c.status='active' AND c."revokedAt" IS NULL RETURNING *`,
+        fields,
+      );
       return row(result);
     },
-    async reservation(id,actorId,orgId) {
-      return row(await db.query(`SELECT * FROM "GitHubPrivateImport" g WHERE g."reservationId"=$1
+    async claim(id, actorId, orgId) {
+      return row(
+        await db.query(
+          `UPDATE "GitHubPrivateImport" g SET "claimedAt"=CURRENT_TIMESTAMP WHERE g."reservationId"=$1 AND g."claimedAt" IS NULL
         AND g."actorId"=$2 AND g."organizationId"=$3 AND g."projectId" IS NULL AND g."revokedAt" IS NULL
-        AND g."expiresAt">CURRENT_TIMESTAMP AND ${liveConnection}`,[id,actorId,orgId]));
+        AND g."expiresAt">CURRENT_TIMESTAMP AND ${liveConnection} RETURNING g.*`,
+          [id, actorId, orgId],
+        ),
+      );
     },
-    async activate(id,actorId,orgId,projectId) {
-      return row(await db.query(`UPDATE "GitHubPrivateImport" g SET "projectId"=p.id FROM "Project" p
+    async activate(id, actorId, orgId, projectId) {
+      return row(
+        await db.query(
+          `UPDATE "GitHubPrivateImport" g SET "projectId"=p.id FROM "Project" p
         WHERE g."reservationId"=$1 AND g."actorId"=$2 AND g."organizationId"=$3 AND g."reservedProjectId"=$4
-        AND p.id=$4 AND p."organizationId"=$3 AND p."deletedAt" IS NULL AND p."gitRepositoryUrl"='https://github.com/'||g."fullName"||'.git'
+        AND g."claimedAt" IS NOT NULL AND p.id=$4 AND p."organizationId"=$3 AND p."deletedAt" IS NULL AND p."gitRepositoryUrl"='https://github.com/'||g."fullName"||'.git'
         AND g."projectId" IS NULL AND g."revokedAt" IS NULL AND g."expiresAt">CURRENT_TIMESTAMP AND ${liveConnection}
         AND EXISTS (SELECT 1 FROM "ProjectConnectionLink" l WHERE l."projectId"=p.id AND l."userConnectionId"=g."connectionId" AND l."unlinkedAt" IS NULL)
-        RETURNING g.*`,[id,actorId,orgId,projectId]));
+        RETURNING g.*`,
+          [id, actorId, orgId, projectId],
+        ),
+      );
     },
-    async attachPrimary(projectId,workspaceId,actorId) {
-      return row(await db.query(`UPDATE "GitHubPrivateImport" g SET "workspaceId"=w.id FROM "Workspace" w
+    async attachPrimary(projectId, workspaceId, actorId) {
+      return row(
+        await db.query(
+          `UPDATE "GitHubPrivateImport" g SET "workspaceId"=w.id FROM "Workspace" w
         WHERE g."projectId"=$1 AND g."actorId"=$3 AND w.id=$2 AND w."projectId"=$1
         AND w.id=(SELECT id FROM "Workspace" WHERE "projectId"=$1 ORDER BY "createdAt",id LIMIT 1)
-        AND (g."workspaceId" IS NULL OR g."workspaceId"=w.id) AND g."revokedAt" IS NULL AND ${liveConnection} RETURNING g.*`,[projectId,workspaceId,actorId]));
+        AND (g."workspaceId" IS NULL OR g."workspaceId"=w.id) AND g."revokedAt" IS NULL AND ${liveConnection} RETURNING g.*`,
+          [projectId, workspaceId, actorId],
+        ),
+      );
     },
-    async binding(projectId,workspaceId,connectionId) {
-      return row(await db.query(`SELECT g.* FROM "GitHubPrivateImport" g WHERE g."projectId"=$1 AND g."workspaceId"=$2
+    async binding(projectId, workspaceId, connectionId) {
+      return row(
+        await db.query(
+          `SELECT g.* FROM "GitHubPrivateImport" g WHERE g."projectId"=$1 AND g."workspaceId"=$2
         AND g."connectionId"=$3 AND g."revokedAt" IS NULL AND ${liveConnection}
-        AND EXISTS (SELECT 1 FROM "ProjectConnectionLink" l WHERE l."projectId"=$1 AND l."userConnectionId"=$3 AND l."unlinkedAt" IS NULL)`,[projectId,workspaceId,connectionId]));
+        AND EXISTS (SELECT 1 FROM "ProjectConnectionLink" l WHERE l."projectId"=$1 AND l."userConnectionId"=$3 AND l."unlinkedAt" IS NULL)`,
+          [projectId, workspaceId, connectionId],
+        ),
+      );
     },
     async classified(projectId) {
-      const result=await db.query('SELECT 1 FROM "GitHubPrivateImport" WHERE "reservedProjectId"=$1',[projectId]);
-      return result.rows.length===1;
+      const result = await db.query('SELECT 1 FROM "GitHubPrivateImport" WHERE "reservedProjectId"=$1', [projectId]);
+      return result.rows.length === 1;
     },
-    async revoke(id,actorId) {
-      return row(await db.query('UPDATE "GitHubPrivateImport" SET "revokedAt"=COALESCE("revokedAt",CURRENT_TIMESTAMP) WHERE "reservationId"=$1 AND "actorId"=$2 RETURNING *',[id,actorId]));
+    async revoke(id, actorId) {
+      return row(
+        await db.query(
+          'UPDATE "GitHubPrivateImport" SET "revokedAt"=COALESCE("revokedAt",CURRENT_TIMESTAMP) WHERE "reservationId"=$1 AND "actorId"=$2 RETURNING *',
+          [id, actorId],
+        ),
+      );
     },
   };
 }
