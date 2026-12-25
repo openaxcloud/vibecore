@@ -241,6 +241,7 @@ import {
   PanelToolTabs,
 } from '~/components/project-ide/PanelPrimitives';
 import { Badge } from '~/components/ui/Badge';
+import { UnsavedDraftNotice } from '~/components/project-ide/UnsavedDraftNotice';
 import { ProjectEditorToolbar } from '~/components/project-ide/ProjectEditorToolbar';
 import { ProjectOverviewPanel } from '~/components/project-ide/ProjectOverviewPanel';
 import {
@@ -8922,6 +8923,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 onRefactor={() => runProjectEditorCommand('refactor')}
                 onSave={savePaneDocument}
               />
+              {paneDocument && !paneDocument.isBinary && unsavedFiles.has(paneDocument.filePath) ? (
+                <UnsavedDraftNotice
+                  key={JSON.stringify([projectId, paneId, paneDocument.filePath])}
+                  value={paneDocument.value}
+                />
+              ) : null}
               {paneDocument && !paneDocument.isBinary ? (
                 <EditorAdapter
                   className="bolt-project-editor-adapter"
