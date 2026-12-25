@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -449,6 +449,11 @@ it('commits one editor file, exports it after login and refuses a stale save', a
     const saved = await save('A', 'B-é\r\n', initial.manifestVersion);
     expect(saved.statusCode).toBe(200);
     expect(saved.json().editorSave.version).toBeGreaterThan(initial.manifestVersion);
+
+    // Export materializes the manifest. Inspect the build source first, without an intervening read API.
+    const root = join(process.env.PROJECT_STORAGE_DIR!, c.projectId);
+    expect(await readFile(join(root, path), 'utf8')).toBe('B-é\r\n');
+    expect(await readFile(join(root, 'other.txt'), 'utf8')).toBe('keep');
 
     const login = await c.app.inject({
       method: 'POST',

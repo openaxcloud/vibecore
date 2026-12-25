@@ -26,7 +26,7 @@ import type { ProjectStorage } from './project-storage.js';
  * `deleteFiles` figure ici bien qu'absent de l'interface : des implémentations
  * l'exposent, et le proxy doit le garder si elle apparaît.
  */
-const TREE_MUTATORS = new Set(['writeFiles', 'importZip', 'restoreSnapshot', 'deleteFiles']);
+const TREE_MUTATORS = new Set(['materializeEditorSave', 'writeFiles', 'importZip', 'restoreSnapshot', 'deleteFiles']);
 
 export class CheckpointBarrierError extends Error {
   readonly statusCode = 423;

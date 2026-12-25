@@ -25540,6 +25540,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
       const changes = await filesFromZipBase64(body.zipBase64);
       const change = changes[0];
+      const previous = change && body.previousContents[change.path];
 
       if (
         changes.length !== 1 ||
@@ -25547,12 +25548,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         change.encoding !== 'utf8' ||
         Object.keys(body.previousContents).length !== 1 ||
         !Object.hasOwn(body.previousContents, change.path) ||
-        typeof body.previousContents[change.path] !== 'string'
+        typeof previous !== 'string'
       ) {
         return reply.code(400).send({ code: 'INVALID_REQUEST' });
       }
 
-      const previous = body.previousContents[change.path];
       const sourceVersion = body.sourceVersion;
 
       const committed = await mutateProjectIdeState(store, project.id, request.currentUser!.id, (_, existing) => {
@@ -25587,6 +25587,31 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           fileWriteClock: advanceFileWriteClock(existing, new Set([change.path])),
         };
       });
+      // A static build may read the project checkout before the next export hydrates it.
+      if (projectStorage.materializeEditorSave) {
+        const result = await projectStorage.materializeEditorSave(
+          project.id,
+          change.path,
+          previous,
+          change.content,
+          async () => {
+            const head = await store.getProjectIdeState(project.id);
+            const clock = fileWriteClock(head);
+            return (
+              clock.paths[change.path] === committed.version &&
+              clock.replaced < committed.version &&
+              entreesDuManifeste(head?.state)?.some(
+                (entry) => entry.path === change.path && !entry.encoding && entry.content === change.content,
+              ) === true
+            );
+          },
+        );
+
+        if (result === 'conflict') {
+          return reply.code(409).send({ code: 'PROJECT_FILE_PERSISTENCE_FAILED', retryable: false });
+        }
+      }
+
       editorSave = {
         projectId: project.id,
         sessionId: body.editorSessionId,
