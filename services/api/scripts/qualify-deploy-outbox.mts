@@ -1,7 +1,7 @@
 // Disposable Unix socket only. Dependencies must already be installed locally.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDatabaseClient } from '@vibecore/database';
@@ -9,6 +9,8 @@ import { encryptJson, decryptJson } from '@vibecore/security';
 import { PrismaApiStore } from '../src/prisma-store.ts';
 import { buildApiApp } from '../src/app.ts';
 import { AgentMemoryService,PostgresAgentMemoryRepository } from '../src/agent-memory.ts';
+import { buildWorkspaceAgentApp } from '../../workspace-agent/src/app.ts';
+import { signAgentToken } from '@vibecore/workspace-sdk';
 import { DeployAdmission } from '../src/deploy-admission.ts';
 
 const {PGlite}=await import(process.env.LOCAL_PGLITE_MODULE!);
@@ -149,6 +151,36 @@ try {
     await firstApi.close();
     await secondApi.close();
   }
+  // Only this synthetic workspace may project this project's manifest.
+  const ws=await store.createWorkspace({projectId:project.id,name:'fixture',runtimeMode:'remote-kubernetes'});
+  const dirRoot=join(dir,'workspace'),journal=join(dir,'journal');
+  await mkdir(dirRoot);await mkdir(journal,{mode:0o700});
+  const scopedState=(content:string)=>({files:{entries:[{path:'demo.txt',content,ecrit:true}]}});
+  const b=await store.upsertProjectIdeState({projectId:project.id,state:scopedState('B')});
+  const incarnation=crypto.randomUUID(), operation=crypto.randomUUID();
+  const agent=buildWorkspaceAgentApp({workspaceRoot:dirRoot,workspaceId:ws.id,tokenSecret:'fixture-secret',
+    mutationJournal:{directory:journal,projectId:project.id,incarnation,async matchesManifest(i){
+      if (i.operation!==operation || i.incarnation!==incarnation || i.workspaceId!==ws.id) return false;
+      const rows=await prisma.$queryRaw<{content:string;encoding:string|null}[]>`SELECT file->>'content' AS content,
+        file->>'encoding' AS encoding FROM "Workspace" w JOIN "ProjectIdeState" s ON s."projectId"=w."projectId"
+        CROSS JOIN LATERAL jsonb_array_elements(s.state->'files'->'entries') AS file
+        WHERE w.id=${i.workspaceId} AND w."projectId"=${i.projectId} AND s.version::text=${i.revision}
+        AND file->>'path'=${i.path} LIMIT 2`;
+      return rows.length===1 && rows[0].encoding===null && typeof rows[0].content==='string'
+        && createHash('sha256').update(rows[0].content).digest('hex')===i.after;
+    }}});
+  try {
+    const payload={projectId:project.id,workspaceId:ws.id,incarnation,revision:String(b.version),operation,
+      path:'demo.txt',before:null,content:'B',after:createHash('sha256').update('B').digest('hex')};
+    const call=()=>agent.inject({method:'POST',url:'/internal/files/create-observed',headers:{
+      authorization:'Bearer '+signAgentToken({secret:'fixture-secret',workspaceId:ws.id,expiresAt:Date.now()+60000})},payload});
+    assert.equal((await call()).statusCode,200);
+    assert.equal(await readFile(join(dirRoot,'demo.txt'),'utf8'),'B');
+    await store.upsertProjectIdeState({projectId:project.id,state:scopedState('C'),expectedVersion:b.version});
+    assert.equal((await call()).statusCode,409);
+    assert.equal(await readFile(join(dirRoot,'demo.txt'),'utf8'),'B');
+    console.log('PASS agent creates B against stored project manifest; later manifest C refuses old receipt');
+  } finally {await agent.close();}
   const first=await save();
   await prisma.$executeRawUnsafe('UPDATE admission_v1.gate SET accepting=false,epoch=epoch+1');
   await assert.rejects(save(),e=>(e as {code:string}).code==='DEPLOY_ADMISSION_CLOSED');

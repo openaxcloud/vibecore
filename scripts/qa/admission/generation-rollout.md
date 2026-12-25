@@ -29,3 +29,10 @@ Pour reproduire hors réseau depuis la racine du dépôt, pointer LOCAL_PGLITE_M
 
     node --experimental-transform-types --test scripts/qa/admission/*.test.mjs
     services/api/node_modules/.bin/tsx services/api/scripts/qualify-deploy-outbox.mts
+
+### Journal de création de fichier dans l'agent
+Le banc injecte `mutationJournal` au démarrage d'un agent synthétique. Le serveur ordinaire ne le configure pas. L'API existante de jetons d'agent protège également la route interne. Le contrat accepte un fichier texte absent à la racine. Une création publie l'inode préparé par lien physique exclusif, après synchronisation de l'intention et des octets sur disque. Un remplacement de fichier existant exige une primitive de comparaison-et-échange ou une barrière sur **tous** ses écrivains. La vérification du hash suivie d'un simple renommage ne satisfait pas ce contrat.
+
+Le répertoire du journal doit être durable, sur le même système de fichiers, protégé de tous les processus du projet, distinct du montage éditable et sous un parent stable. Le mode 0700 seul ne protège pas de processus du même UID. Le banc local vérifie la reprise d'un processus et les primitives POSIX disponibles sur cet hôte. Il ne qualifie ni NFS/Filestore, ni un redémarrage machine, ni l'isolation des montages en pod. Les enregistrements et l'inode témoin sont conservés. Il faut une politique de quota et de rétention qui couvre les redélivraisons avant d'envisager un raccordement réel.
+
+Après interruption, une opération existante est uniquement relue. Un fichier absent, divergent, ou remplacé par un autre inode aux mêmes octets, reste non confirmé. Le reçu `observed` atteste une observation de l'inode, des octets et de la version du manifeste. Il ne verrouille pas les changements futurs. Le fournisseur de manifeste Prisma du banc lit le projet, l'espace, la version et l'entrée de fichier. Le bootstrap réel doit encore résoudre l'opération et l'incarnation depuis l'autorité durable, puis raccorder ce reçu à l'ACK SQL. Il ne faut pas relâcher la barrière actuelle sur les écritures qualifiées pour tester ce raccord.

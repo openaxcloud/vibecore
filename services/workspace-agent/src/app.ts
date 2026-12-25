@@ -30,7 +30,10 @@ import {
 import { TerminalSessionManager, type TerminalSession } from './terminal-session.js';
 import { readWorkspaceResources } from './workspace-resources.js';
 
+import { createObserved, type MutationJournal } from './mutation-journal.js';
+
 export interface WorkspaceAgentOptions {
+  mutationJournal?: MutationJournal;
   workspaceRoot?: string;
   tokenSecret?: string;
   workspaceId?: string;
@@ -1120,6 +1123,11 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     return { path, content: buffer.toString('utf8'), encoding: 'utf8' as const, size: fileStat.size };
   });
 
+  const journal = options.mutationJournal;
+  if (journal) {
+    app.post('/internal/files/create-observed', async request =>
+      createObserved(journal,root,workspaceId,maxFileBytes,request.body));
+  }
   app.post('/files/write', async (request) => {
     const body = writeSchema.parse(request.body);
     assertContentSize(body.content, maxFileBytes, body.encoding);
