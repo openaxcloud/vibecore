@@ -534,6 +534,12 @@ import { packageInstallResult } from './package-install-result.js';
 import { ReconciliationUneFois } from './reconciliation-une-fois.js';
 import { doitEcrireDansWorkspace, espaceStabilise } from './portee-reconciliation.js';
 import { privateGitBoundary } from './private-git-boundary.js';
+import {
+  privatePushWorkspace,
+  recoverPrivateImport,
+  verifyPrivateImport,
+  type RecoveryBinding,
+} from './private-git-recovery.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
 import { monthlyUsagePeriodStart } from './usage-period.js';
 import { WorkspaceAdmissionClient, type WorkspaceAdmission } from './workspace-admission.js';
@@ -695,6 +701,7 @@ export interface ApiAppOptions {
 
   /** Private imports use a server-issued reservation. The broker never returns credentials. */
   privateGithub?: {
+    authorizeRecovery?(binding: RecoveryBinding): Promise<void>;
     resolveRepositoryId?(input: {
       actorId: string;
       organizationId: string;
@@ -24127,6 +24134,54 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
     }
 
+    const recover = async () => {
+      if (!body.reservationId || !privateGithub?.authorizeRecovery) {
+        return undefined;
+      }
+
+      if (!(store instanceof PrismaApiStore)) {
+        throw Object.assign(new Error(appPublicEnglish('PRIVATE_GIT_UNAVAILABLE')), {
+          statusCode: 503,
+          code: 'PRIVATE_GIT_UNAVAILABLE',
+        });
+      }
+
+      const authorize = privateGithub.authorizeRecovery;
+
+      return recoverPrivateImport(
+        store.prisma,
+        {
+          reservationId: body.reservationId,
+          actorId: request.currentUser!.id,
+          organizationId: orgId,
+          repositoryUrl: body.repositoryUrl.endsWith('.git') ? body.repositoryUrl : body.repositoryUrl + '.git',
+          branch: body.branch,
+        },
+        async (binding) => {
+          if (!(await privateGitAdmission(store, { ...binding, reservedProjectId: binding.projectId }, 'push'))) {
+            throw Object.assign(new Error(appPublicEnglish('GITHUB_REQUEST_FORBIDDEN')), {
+              statusCode: 403,
+              code: 'GITHUB_REQUEST_FORBIDDEN',
+            });
+          }
+
+          await authorize(binding);
+        },
+        request.ip,
+      );
+    };
+
+    const recoveredId = await recover();
+
+    if (recoveredId) {
+      const project = await requireProject(request, store, recoveredId, 'projects:write');
+      const state = await store.getProjectIdeState(project.id);
+
+      return reply
+        .code(200)
+        .send({ project, files: publicFiles(projectFilesWithUpdatedAt(projectFilesFromPersistedIdeState(state))) });
+    }
+
     /*
      * Cheap pre-check to reject an over-quota org before the (slow) clone; the
      * authoritative atomic check is inside the serialized block below.
@@ -24146,6 +24201,20 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       });
       projectId = reserved.projectId;
       imported = reserved.imported;
+
+      if (privateGithub.authorizeRecovery && store instanceof PrismaApiStore) {
+        await verifyPrivateImport(
+          store.prisma,
+          {
+            reservationId: body.reservationId,
+            organizationId: orgId,
+            actorId: request.currentUser!.id,
+            repositoryUrl: imported.remoteUrl,
+          },
+          projectId,
+          projectFileManifestState(imported.files).entries,
+        );
+      }
     } else {
       projectId = randomUUID();
 
@@ -24180,6 +24249,17 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       gitRepositoryUrl: imported.remoteUrl,
       gitDefaultBranch: imported.defaultBranch,
     });
+
+    if (body.reservationId && privateGithub?.authorizeRecovery) {
+      if ((await recover()) !== project.id) {
+        throw Object.assign(new Error(appPublicEnglish('PRIVATE_GIT_UNAVAILABLE')), {
+          statusCode: 503,
+          code: 'PRIVATE_GIT_UNAVAILABLE',
+        });
+      }
+
+      return reply.code(201).send({ project, files: publicFiles(files) });
+    }
 
     if (body.reservationId && privateGithub) {
       await privateGithub.activate({
@@ -36249,13 +36329,24 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
     }
 
+    const boundWorkspace =
+      project.sourceType === 'github-private' && privateGithub?.authorizeRecovery && store instanceof PrismaApiStore
+        ? await privatePushWorkspace(
+            store.prisma,
+            request.currentUser!.id,
+            project.organizationId,
+            project.id,
+            body.workspaceId,
+            privateGithub.authorizeRecovery,
+          )
+        : body.workspaceId;
     const result =
       project.sourceType === 'github-private'
         ? await privateGithub!.push({
             actorId: request.currentUser!.id,
             organizationId: project.organizationId,
             projectId: project.id,
-            workspaceId: body.workspaceId,
+            workspaceId: boundWorkspace,
             branch,
           })
         : await gitProvider.push({ projectId: project.id, workspaceId, branch });
