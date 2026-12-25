@@ -1298,7 +1298,7 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
 
       const store = new WorkbenchStore();
       await store.loadRuntimeFiles('.');
-      await expect(store.startPreviewServer()).rejects.toThrow();
+      await expect(store.startPreviewServer()).rejects.toThrow(/web: python3 app\.py.*8080/);
       expect(store.previewServerState.get().status).toBe('error');
       expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
     },

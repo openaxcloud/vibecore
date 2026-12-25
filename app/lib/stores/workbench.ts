@@ -2057,6 +2057,10 @@ export class WorkbenchStore {
   async #detectPreviewCommand(forceInstall: boolean): Promise<PreviewCommand> {
     const rootHas = (path: string) => this.#packageDirectoryHasFile('package.json', path);
     const explicit = rootHas('Procfile');
+    const unknownWebCommandMessage = () =>
+      workbenchText('workbenchRuntime.preview.unknownWebCommand', {
+        example: rootHas('main.py') && !rootHas('app.py') ? 'web: python3 main.py' : 'web: python3 app.py',
+      });
 
     let packageJsonEntry = this.#findPackageJsonEntry();
 
@@ -2076,7 +2080,7 @@ export class WorkbenchStore {
         };
       }
 
-      throw new Error(workbenchText('workbenchRuntime.preview.unknownWebCommand'));
+      throw new Error(unknownWebCommandMessage());
     }
 
     // A lazy tree entry must be read before choosing the project's script.
@@ -2101,7 +2105,7 @@ export class WorkbenchStore {
     try {
       pkg = JSON.parse(file?.type === 'file' ? (file.content ?? '') : '');
     } catch {
-      throw new Error(workbenchText('workbenchRuntime.preview.unknownWebCommand'));
+      throw new Error(unknownWebCommandMessage());
     }
 
     const scripts = pkg?.scripts;
@@ -2121,7 +2125,7 @@ export class WorkbenchStore {
       };
     }
 
-    throw new Error(workbenchText('workbenchRuntime.preview.unknownWebCommand'));
+    throw new Error(unknownWebCommandMessage());
   }
 
   #findPackageJsonEntry(command?: PreviewCommand) {
