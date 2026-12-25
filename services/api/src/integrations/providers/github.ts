@@ -143,13 +143,16 @@ export const githubConnector: ConnectorProvider = {
   },
 };
 
+export function githubConnectorRedirectUri(env: Record<string, string | undefined> = process.env): string {
+  return env.INTEGRATION_GITHUB_REDIRECT_URI ?? 'https://app.e-code.ai/integrations/oauth/github/callback';
+}
+
 export function resolveGithubCredentials(
   envProvider: Record<string, string | undefined> = process.env,
 ): ConnectorOAuthCredentials | null {
   const clientId = envProvider.INTEGRATION_GITHUB_CLIENT_ID ?? envProvider.GITHUB_INTEGRATION_CLIENT_ID;
   const clientSecret = envProvider.INTEGRATION_GITHUB_CLIENT_SECRET ?? envProvider.GITHUB_INTEGRATION_CLIENT_SECRET;
-  const redirectUri =
-    envProvider.INTEGRATION_GITHUB_REDIRECT_URI ?? 'https://app.e-code.ai/integrations/oauth/github/callback';
+  const redirectUri = githubConnectorRedirectUri(envProvider);
   const scopesValue = envProvider.INTEGRATION_GITHUB_SCOPES ?? 'read:org read:user read:project repo user:email';
 
   if (!clientId || !clientSecret) {

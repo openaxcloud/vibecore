@@ -41,6 +41,47 @@ describe('admin-disabled connectors are fully off', () => {
     process.env = { ...original };
   });
 
+  it.each([undefined, 'https://example.invalid/integrations/oauth/github/callback'])(
+    'uses the connector callback for catalog credentials (override %s)',
+    async (override) => {
+      process.env.GITHUB_REDIRECT_URI = 'https://example.invalid/auth/oauth/github/callback';
+
+      if (override) {
+        process.env.INTEGRATION_GITHUB_REDIRECT_URI = override;
+      } else {
+        delete process.env.INTEGRATION_GITHUB_REDIRECT_URI;
+      }
+
+      const store = new TestApiStore();
+      await store.upsertConnectorOAuthConfig({
+        provider: 'github',
+        enabled: true,
+        clientId: 'fixture-catalog-id',
+        clientSecretEnc: encryptJson({ value: 'fixture-catalog-secret' }),
+      });
+
+      const app = await buildApiApp({ store, emailProvider: new QuietEmailProvider() });
+
+      try {
+        const user = await register(app, 'catalog@example.com');
+
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/integrations/oauth/github/connect',
+          headers: { authorization: `Bearer ${user.token}` },
+          payload: {},
+        });
+        expect(response.statusCode).toBe(200);
+
+        const params = new URL(response.json().authorizationUrl).searchParams;
+        expect(params.get('client_id')).toBe('fixture-catalog-id');
+        expect(params.get('redirect_uri')).toBe(override ?? 'https://app.e-code.ai/integrations/oauth/github/callback');
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
   it('#1 OAuth connect returns 503 when the connector is admin-disabled (no env fallback)', async () => {
     const store = new TestApiStore();
     const app = await buildApiApp({ store, emailProvider: new QuietEmailProvider() });
