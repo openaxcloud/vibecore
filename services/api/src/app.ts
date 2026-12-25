@@ -19317,22 +19317,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
     await agentRequest(authorized.workspaceId, '/files/delete', { method: 'POST', body: JSON.stringify({ path }) });
 
-    /*
-     * BUG-RUNTIME-DIVERGENCE — même raison que la route d'écriture juste au-dessus :
-     * sans cette ligne, l'opération n'atteint que le POD. Au réamorçage suivant,
-     * `planReseedDeletions` supprime du pod « ce qui manque à l'archive » et
-     * `importZip` réécrit l'archive par-dessus — le fichier créé est détruit, le
-     * fichier supprimé ressuscite, le renommage revient en arrière. C'est le
-     * symptôme exact signalé à la réouverture sur un autre appareil.
-     *
-     * Non bloquant : l'opération a réussi dans le pod ; rendre 5xx ici ferait
-     * reprendre l'appelant sur une action déjà appliquée.
-     */
     if (authorized.projectId && !estEcritureDeFlux(request)) {
       try {
         await removeProjectFileEntries(store, authorized.projectId, path, request.currentUser?.id);
-      } catch (error) {
-        request.log.error({ err: error, projectId: authorized.projectId, path }, 'project manifest persist failed');
+      } catch {
+        return filePersistenceFailure(request, reply, true);
       }
     }
 
@@ -19347,25 +19336,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       body: JSON.stringify({ from: body.path, to: body.newPath }),
     });
 
-    /*
-     * BUG-RUNTIME-DIVERGENCE — même raison que la route d'écriture juste au-dessus :
-     * sans cette ligne, l'opération n'atteint que le POD. Au réamorçage suivant,
-     * `planReseedDeletions` supprime du pod « ce qui manque à l'archive » et
-     * `importZip` réécrit l'archive par-dessus — le fichier créé est détruit, le
-     * fichier supprimé ressuscite, le renommage revient en arrière. C'est le
-     * symptôme exact signalé à la réouverture sur un autre appareil.
-     *
-     * Non bloquant : l'opération a réussi dans le pod ; rendre 5xx ici ferait
-     * reprendre l'appelant sur une action déjà appliquée.
-     */
     if (authorized.projectId && !estEcritureDeFlux(request)) {
       try {
         await moveProjectFileEntries(store, authorized.projectId, body.path, body.newPath, request.currentUser?.id);
-      } catch (error) {
-        request.log.error(
-          { err: error, projectId: authorized.projectId, path: body.path },
-          'project manifest persist failed',
-        );
+      } catch {
+        return filePersistenceFailure(request, reply, true);
       }
     }
 
