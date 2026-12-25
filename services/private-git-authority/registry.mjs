@@ -1,5 +1,7 @@
-// db.query is parameterized PostgreSQL. Use a transaction-bound client when
-// publishing the Project, ProjectConnectionLink and activation together.
+/*
+ * db.query is parameterized PostgreSQL. Use a transaction-bound client when
+ * publishing the Project, ProjectConnectionLink and activation together.
+ */
 import { randomUUID } from 'node:crypto';
 
 const liveConnection = `EXISTS (SELECT 1 FROM "UserConnection" c
@@ -9,7 +11,11 @@ const liveConnection = `EXISTS (SELECT 1 FROM "UserConnection" c
 
 function row(result) {
   const g = result.rows[0];
-  if (!g) return undefined;
+
+  if (!g) {
+    return undefined;
+  }
+
   return { ...g, installationId: Number(g.installationId), repositoryId: Number(g.repositoryId) };
 }
 
@@ -38,6 +44,7 @@ export function privateRepositoryRegistry(db) {
         AND c.provider='github' AND c.status='active' AND c."revokedAt" IS NULL RETURNING *`,
         fields,
       );
+
       return row(result);
     },
     async claim(id, actorId, orgId) {
@@ -50,9 +57,13 @@ export function privateRepositoryRegistry(db) {
         ),
       );
     },
+
     // Record the server's imported manifest before publication. The digest is write-once.
     async expectEntries(id, actorId, orgId, entries) {
-      if (!Array.isArray(entries)) return undefined;
+      if (!Array.isArray(entries)) {
+        return undefined;
+      }
+
       return row(
         await db.query(
           `UPDATE "GitHubPrivateImport" g SET "expectedEntriesHash"=sha256(convert_to($4::jsonb::text,'UTF8'))
@@ -97,6 +108,47 @@ export function privateRepositoryRegistry(db) {
         AND g."connectionId"=$3 AND g."revokedAt" IS NULL AND ${liveConnection}
         AND EXISTS (SELECT 1 FROM "ProjectConnectionLink" l WHERE l."projectId"=$1 AND l."userConnectionId"=$3 AND l."unlinkedAt" IS NULL)`,
           [projectId, workspaceId, connectionId],
+        ),
+      );
+    },
+    async wireBinding(scope) {
+      const {
+        actorId,
+        organizationId,
+        projectId,
+        workspaceId,
+        connectionId,
+        reservationId,
+        installationId,
+        repositoryId,
+        op,
+      } = scope;
+      return row(
+        await db.query(
+          `SELECT g.* FROM "GitHubPrivateImport" g
+        WHERE g."reservationId"=$1 AND g."actorId"=$2 AND g."organizationId"=$3 AND g."reservedProjectId"=$4
+          AND g."connectionId"=$6 AND g."installationId"=$7 AND g."repositoryId"=$8
+          AND g."revokedAt" IS NULL AND g."claimedAt" IS NOT NULL AND ${liveConnection}
+          AND (($9='clone' AND g."projectId" IS NULL AND g."expiresAt">CURRENT_TIMESTAMP
+            AND $5='import:'||g."reservationId"::text AND NOT EXISTS (SELECT 1 FROM "Project" WHERE id=$4))
+          OR ($9='push' AND g."permission"='write' AND g."projectId"=$4 AND g."workspaceId"=$5
+            AND EXISTS (SELECT 1 FROM "Project" p JOIN "Workspace" w ON w."projectId"=p.id
+              JOIN "ProjectConnectionLink" l ON l."projectId"=p.id
+              WHERE p.id=$4 AND w.id=$5 AND p."organizationId"=$3 AND p."deletedAt" IS NULL
+                AND p."gitRepositoryUrl"='https://github.com/'||g."fullName"||'.git'
+                AND COALESCE(w."gitRepositoryUrl",p."gitRepositoryUrl")=p."gitRepositoryUrl"
+                AND w.environment='development' AND l."userConnectionId"=$6 AND l."unlinkedAt" IS NULL)))`,
+          [
+            reservationId,
+            actorId,
+            organizationId,
+            projectId,
+            workspaceId,
+            connectionId,
+            installationId,
+            repositoryId,
+            op,
+          ],
         ),
       );
     },

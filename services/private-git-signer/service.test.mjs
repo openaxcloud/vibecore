@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
-import { createHash, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { mkdtempSync as temp, readFileSync as read, writeFileSync as write, rmSync } from 'node:fs';
@@ -10,6 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import git from 'isomorphic-git';
+import JSZip from 'jszip';
+import { tsImport } from 'tsx/esm/api';
+
+import { authorityClient } from './authority-client.mjs';
 
 test('isolated signer relays authenticated Git messages for two repository grants', async (t) => {
   const gitRoot = temp(join(tmpdir(), 'git-fixture-'));
@@ -40,7 +44,7 @@ test('isolated signer relays authenticated Git messages for two repository grant
     'ca.crt',
   ]);
 
-  for (const name of ['client', 'workspace', 'signer']) {
+  for (const name of ['client', 'workspace', 'signer', 'authority']) {
     exec('openssl', [
       'req',
       '-new',
@@ -56,7 +60,8 @@ test('isolated signer relays authenticated Git messages for two repository grant
     ]);
     write(
       join(dir, 'extensions'),
-      'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=' + (name === 'signer' ? 'serverAuth' : 'clientAuth'),
+      'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=' +
+        (name === 'authority' ? 'serverAuth' : name === 'signer' ? 'serverAuth,clientAuth' : 'clientAuth'),
     );
     exec('openssl', [
       'x509',
@@ -84,6 +89,20 @@ test('isolated signer relays authenticated Git messages for two repository grant
   const peer = new X509Certificate(cert).fingerprint256;
   const authority = generateKeyPairSync('ed25519');
   write(join(dir, 'authority.pub'), authority.publicKey.export({ format: 'pem', type: 'spki' }));
+
+  const { acceptanceAuthority } = await tsImport('../private-git-authority/acceptance.fixture.mjs', import.meta.url);
+
+  const acl = await acceptanceAuthority({
+    dir: join(dir, 'pg'),
+    admission: (binding, operation) => privateGitAdmission(store, binding, operation),
+    signingKey: authority.privateKey,
+    transportFingerprint: peer,
+    signerFingerprint: new X509Certificate(read(join(dir, 'signer.crt'))).fingerprint256,
+    tls: { ca, key: read(join(dir, 'authority.key')), cert: read(join(dir, 'authority.crt')) },
+  });
+  t.after(() => acl.close());
+
+  const issue = authorityClient('https://127.0.0.1:' + acl.port, { ca, key, cert });
 
   const remote = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -143,12 +162,16 @@ test('isolated signer relays authenticated Git messages for two repository grant
       await done;
     }
 
-    child = fork(new URL('./signer.fixture.mjs', import.meta.url), [dir, String(remote.address().port), peer], {
-      cwd: dir,
-      execArgv: ['--import', import.meta.resolve('tsx')],
-      env: { PATH: process.env.PATH },
-      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-    });
+    child = fork(
+      new URL('./signer.fixture.mjs', import.meta.url),
+      [dir, String(remote.address().port), peer, String(acl.port)],
+      {
+        cwd: dir,
+        execArgv: ['--import', import.meta.resolve('tsx')],
+        env: { PATH: process.env.PATH },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      },
+    );
     [port] = await once(child, 'message');
   }
   await restart();
@@ -184,6 +207,63 @@ test('isolated signer relays authenticated Git messages for two repository grant
       r.end(body);
     });
 
+  const { buildApiApp, privateGitAdmission } = await tsImport('../api/src/app.ts', import.meta.url);
+  const { TestApiStore } = await tsImport('../api/src/tests/test-api-store.ts', import.meta.url);
+  const oldStorage = process.env.PROJECT_STORAGE_DIR;
+  process.env.PROJECT_STORAGE_DIR = gitRoot;
+  t.after(() => {
+    if (oldStorage === undefined) {
+      delete process.env.PROJECT_STORAGE_DIR;
+    } else {
+      process.env.PROJECT_STORAGE_DIR = oldStorage;
+    }
+  });
+
+  const store = new TestApiStore();
+  const handlers = new Map();
+
+  const lookup = (input) => {
+    const handler = handlers.get(input.actorId);
+
+    if (!handler) {
+      throw Object.assign(new Error(), { status: 403 });
+    }
+
+    return handler;
+  };
+
+  const app = await buildApiApp({
+    store,
+    loggerStream: { write() {} },
+    emailProvider: { async send() {} },
+    privateGithub: {
+      resolveRepositoryId: (input) => lookup(input).resolveRepositoryId(input),
+      reserve: (input) => lookup(input).reserve(input),
+      importReserved: (input) => lookup(input).importReserved(input),
+      activate: (input) => lookup(input).activate(input),
+      push: (input) => lookup(input).push(input),
+    },
+  });
+  t.after(() => app.close());
+
+  const previousApi = process.env.SAAS_API_URL;
+  const apiOrigin = await app.listen({ port: 0, host: '127.0.0.1' });
+  process.env.SAAS_API_URL = apiOrigin;
+  t.after(() => {
+    if (previousApi === undefined) {
+      delete process.env.SAAS_API_URL;
+    } else {
+      process.env.SAAS_API_URL = previousApi;
+    }
+  });
+
+  const { action: panelAction } = await tsImport(
+    '../../app/routes/api.projects.$projectId.ide-panel.$panel.ts',
+    import.meta.url,
+  );
+
+  let previousToken;
+
   for (const [i, owner] of ['one', 'two'].entries()) {
     exec('git', ['init', '-q', '-b', 'topic', owner]);
 
@@ -199,43 +279,121 @@ test('isolated signer relays authenticated Git messages for two repository grant
     exec('git', ['clone', '--bare', '-q', owner, owner + '.git']);
     exec('git', ['config', 'http.receivepack', 'true'], join(gitRoot, owner + '.git'));
 
-    const signed = (body, op, phase, extra = {}) => {
-      const now = Math.floor(Date.now() / 1000),
-        g = {
-          actorId: owner,
-          repositoryId: 100 + i,
-          installationId: 8 + i,
-          op,
-          phase,
-          aud: 'private-git-signer-v1',
-          peer,
-          iat: now,
-          exp: now + 25,
-          nonce: randomBytes(32).toString('hex'),
-          digest: createHash('sha256').update(body).digest('hex'),
-        };
+    const registered = await app.inject({
+      method: 'POST',
+      url: '/auth/register',
+      payload: {
+        email: owner + '@example.invalid',
+        name: owner,
+        password: 'synthetic-test-only',
+        organizationName: owner,
+      },
+    });
+    assert.equal(registered.statusCode, 201);
 
-      for (const k of ['organizationId', 'projectId', 'workspaceId', 'connectionId', 'reservationId']) {
-        g[k] = k + '-' + owner;
+    const auth = registered.json(),
+      headers = { authorization: 'Bearer ' + auth.token };
+    const connection = await store.upsertUserConnection({
+      userId: auth.user.id,
+      createdByUserId: auth.user.id,
+      provider: 'github',
+      externalAccountId: owner,
+      externalAccountLabel: owner,
+      accessTokenEncrypted: 'unused-synthetic',
+      scopes: [],
+    });
+
+    const api = (method, url, payload) => app.inject({ method, url, headers, payload });
+
+    let binding, workspaceId, checkout;
+
+    const url = 'https://github.com/' + owner + '/repo.git';
+    const path = '/orgs/' + auth.organization.id + '/projects/import/github';
+    handlers.set(auth.user.id, {
+      async resolveRepositoryId(input) {
+        assert.equal(input.fullName, owner + '/repo');
+        assert.equal(input.connectionId, connection.id);
+
+        return 100 + i;
+      },
+      async reserve(input) {
+        assert.equal(input.organizationId, auth.organization.id);
+        assert.equal(input.connectionId, connection.id);
+        assert.equal(input.repositoryId, 100 + i);
+        binding = await acl.reserve(owner, i, input.actorId, input.organizationId, input.connectionId);
+        workspaceId = 'import:' + binding.reservationId;
+
+        return { reservationId: binding.reservationId };
+      },
+      async importReserved(input) {
+        assert.equal(input.reservationId, binding.reservationId);
+        assert.equal(input.repositoryUrl, url);
+        await checkIdentityAndReplay();
+        checkout = join(gitRoot, binding.reservedProjectId);
+        await git.clone({ fs, http, dir: checkout, url, ref: 'topic', singleBranch: true });
+
+        return {
+          projectId: binding.reservedProjectId,
+          imported: {
+            remoteUrl: url,
+            defaultBranch: 'topic',
+            files: [
+              { path: 'proof', content: read(join(checkout, 'proof'), 'utf8'), updatedAt: new Date().toISOString() },
+            ],
+          },
+        };
+      },
+      async activate(input) {
+        assert.equal(input.projectId, binding.reservedProjectId);
+
+        const manifest = await store.getProjectIdeState(input.projectId);
+        await acl.publish(binding, manifest.state.files.entries);
+        workspaceId = await acl.resume(binding);
+      },
+      async push(input) {
+        assert.equal(input.projectId, binding.reservedProjectId);
+        assert.equal(await git.getConfig({ fs, dir: checkout, path: 'remote.origin.url' }), url);
+        await git.push({ fs, http, dir: checkout, url, ref: input.branch });
+
+        return { pushed: true, branch: input.branch };
+      },
+    });
+
+    const signed = async (body, op, phase, extra = {}) => {
+      const id = await acl.admit({
+        actorId: binding.actorId,
+        organizationId: binding.organizationId,
+        projectId: binding.reservedProjectId,
+        workspaceId,
+        connectionId: binding.connectionId,
+        reservationId: binding.reservationId,
+        installationId: binding.installationId,
+        repositoryId: binding.repositoryId,
+        op,
+        phase,
+        digest: createHash('sha256').update(body).digest('hex'),
+        ...extra,
+      });
+
+      return (await issue('/v1/private-git/issue', { commandId: id })).grant;
+    };
+
+    const empty = Buffer.alloc(0);
+
+    async function checkIdentityAndReplay() {
+      const grant = await signed(empty, 'clone', 'discovery');
+      await assert.rejects(send(grant, empty, false));
+      assert.equal((await send(grant, empty, 'workspace')).statusCode, 403);
+      assert.equal((await send(grant, empty)).statusCode, 200);
+
+      if (i === 0) {
+        await restart();
       }
 
-      const payload = Buffer.from(JSON.stringify({ ...g, ...extra })).toString('base64url');
-
-      return payload + '.' + sign(null, Buffer.from(payload), authority.privateKey).toString('base64url');
-    };
-    const empty = Buffer.alloc(0),
-      grant = signed(empty, 'clone', 'discovery');
-    await assert.rejects(send(grant, empty, false));
-    assert.equal((await send(grant, empty, 'workspace')).statusCode, 403);
-    assert.equal((await send(grant, empty)).statusCode, 200);
-
-    if (i === 0) {
-      await restart();
+      assert.equal((await send(grant, empty)).statusCode, 403);
+      await assert.rejects(signed(empty, 'clone', 'discovery', { repositoryId: 101 - i }), { status: 403 });
+      await assert.rejects(signed(empty, 'clone', 'discovery', { actorId: 'other' }), { status: 403 });
     }
-
-    assert.equal((await send(grant, empty)).statusCode, 403);
-    assert.equal((await send(signed(empty, 'clone', 'discovery', { repositoryId: 101 - i }), empty)).statusCode, 403);
-    assert.equal((await send(signed(empty, 'clone', 'discovery', { exp: 1 }), empty)).statusCode, 403);
 
     const http = {
       request: async (r) => {
@@ -250,7 +408,7 @@ test('isolated signer relays authenticated Git messages for two repository grant
         const op = r.url.includes('git-receive-pack') ? 'push' : 'clone',
           phase = r.method === 'GET' ? 'discovery' : 'rpc';
 
-        const response = await send(signed(body, op, phase), body);
+        const response = await send(await signed(body, op, phase), body);
         assert.equal(response.statusCode, 200);
 
         return {
@@ -263,14 +421,63 @@ test('isolated signer relays authenticated Git messages for two repository grant
         };
       },
     };
-    const checkout = join(gitRoot, owner + '-work'),
-      url = 'https://github.com/' + owner + '/repo.git';
-    await git.clone({ fs, http, dir: checkout, url, ref: 'topic', singleBranch: true });
+
+    const { action: importAction } = await tsImport('../../app/lib/import-github-action.server.ts', import.meta.url);
+    const choices = await api('GET', path + '/connections');
+    assert.deepEqual(choices.json().connections, [{ id: connection.id, label: owner }]);
+
+    const imported = await importAction({
+      request: new Request(apiOrigin + '/import-github', {
+        method: 'POST',
+        headers: { cookie: 'vc_session=' + encodeURIComponent(auth.token) },
+        body: new URLSearchParams({ connectionId: connection.id, repositoryUrl: url, branch: 'topic' }),
+      }),
+      params: {},
+    });
+    assert.equal(imported.status, 302);
+
+    const projectId = binding.reservedProjectId;
+    assert.ok(imported.headers.get('location'));
+    assert.equal((await store.getProject(projectId)).id, projectId);
+    assert.equal(projectId, binding.reservedProjectId);
     assert.equal(exec('git', ['rev-parse', 'HEAD'], checkout).toString().trim(), a);
-    write(join(checkout, 'proof'), owner + ' été B\r\n');
-    exec('git', ['add', 'proof'], checkout);
-    commit(checkout, 'B');
-    await git.push({ fs, http, dir: checkout, url, ref: 'topic' });
+
+    const project = '/projects/' + projectId;
+    const zip = new JSZip();
+    zip.file('proof', owner + ' été B\r\n');
+
+    const edited = await api('POST', project + '/files/import/zip', {
+      zipBase64: await zip.generateAsync({ type: 'base64' }),
+      replaceExisting: false,
+    });
+    assert.equal(edited.statusCode, 200, edited.body);
+
+    if (previousToken) {
+      const denied = await app.inject({
+        method: 'POST',
+        url: project + '/git/push',
+        headers: { authorization: 'Bearer ' + previousToken },
+        payload: { branch: 'topic' },
+      });
+      assert.ok([403, 404].includes(denied.statusCode));
+    }
+
+    previousToken = auth.token;
+
+    const panel = await panelAction({
+      request: new Request(apiOrigin + '/api/projects/' + projectId + '/ide-panel/git', {
+        method: 'POST',
+        headers: { cookie: 'vc_session=' + encodeURIComponent(auth.token) },
+        body: new URLSearchParams({ intent: 'commit-push', branch: 'topic', message: 'B', stagedFiles: 'proof' }),
+      }),
+      params: { projectId, panel: 'git' },
+    });
+    assert.equal(panel.init?.status ?? 200, 200);
+    assert.equal(panel.data.ok, true);
+
+    const outstanding = await signed(empty, 'push', 'discovery');
+    await acl.revoke(binding);
+    assert.equal((await send(outstanding, empty)).statusCode, 403);
 
     const check = join(gitRoot, owner + '-verify');
     exec('git', ['clone', '--no-local', '-q', owner + '.git', check]);

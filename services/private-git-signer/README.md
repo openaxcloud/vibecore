@@ -22,7 +22,9 @@ node --check /tmp/private-git-signer-review/start.mjs
 node --test services/private-git-signer/service.test.mjs
 ```
 
-The fixture starts a separate TLS signer process. Its GitHub App key is generated in that process and never serialized to disk or IPC. The transport test issues synthetic grants, and the signer fixture verifies them against a synthetic repository binding. The fake provider and two real bare Git repositories are loopback-only. The signer restarts with the same SQLite nonce database. The fixture processes share a Unix UID. This test checks process boundaries and the protocol; kernel-enforced credential isolation requires a separate deployment exercise.
+The fixture starts a separate TLS signer process and an mTLS authority backed by a temporary on-disk PGlite registry. Commands and one-time grants are consumed by SQL. Two ordinary form actions reach the local API and two authenticated loopback Git repositories. The application store, provider permission answer and admission adapter are synthetic. Registry reopen and signer restart exercise separate boundaries. Processes share a Unix UID. Browser editing, production authorization, OS isolation and recovery of the complete API process still require verification.
+
+Run `node services/private-git-signer/check-chart.mjs` with an existing Helm 3 binary for an offline default and opt-in render. Inspect effective Secret access and CNI separately before enablement.
 
 ## Deployment review and rollback
 

@@ -5,5 +5,7 @@ DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM "GitHubPrivateImport") THEN
     RAISE EXCEPTION 'PRIVATE_GIT_REGISTRY_NOT_EMPTY';
   END IF;
+  DROP TABLE "GitHubGitCommand";
+  DROP TABLE "GitHubGitGrant";
   DROP TABLE "GitHubPrivateImport";
 END $$;

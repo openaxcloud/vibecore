@@ -1,10 +1,10 @@
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { authorityClient } from './authority-client.mjs';
 import { loadGithubAppInstallation } from './github-app-installation.ts';
 import { createSigner } from './server.mjs';
 
-const [dir, port, pin] = process.argv.slice(2);
+const [dir, port, pin, authorityPort] = process.argv.slice(2);
 
 if (!/^\d+$/.test(port)) {
   throw Error('invalid fixture port');
@@ -12,8 +12,6 @@ if (!/^\d+$/.test(port)) {
 
 const local = 'http://127.0.0.1:' + port;
 const get = (name) => readFileSync(dir + '/' + name);
-const db = new DatabaseSync(dir + '/spent.sqlite');
-db.exec('CREATE TABLE IF NOT EXISTS spent(nonce TEXT PRIMARY KEY, exp INTEGER NOT NULL)');
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
@@ -58,28 +56,17 @@ const installation = loadGithubAppInstallation(
   (name) => (name === 'app-id' ? '42' : privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()),
   fakeApi,
 );
+
+const tls = { key: get('signer.key'), cert: get('signer.crt'), ca: get('ca.crt') };
+const attest = authorityClient('https://127.0.0.1:' + authorityPort, tls);
+
 const server = createSigner({
   tls: { key: get('signer.key'), cert: get('signer.crt'), ca: get('ca.crt') },
   transportFingerprint: pin,
   authorizerKey: createPublicKey(get('authority.pub')),
   installation,
-  consume: ({ nonce, exp }) => db.prepare('INSERT OR IGNORE INTO spent VALUES (?,?)').run(nonce, exp).changes === 1,
-  authorize: async (g) => {
-    const i = ['one', 'two'].indexOf(g.actorId);
-
-    if (
-      i < 0 ||
-      g.installationId !== 8 + i ||
-      g.repositoryId !== 100 + i ||
-      ['organizationId', 'projectId', 'workspaceId', 'connectionId', 'reservationId'].some(
-        (k) => g[k] !== k + '-' + g.actorId,
-      )
-    ) {
-      return undefined;
-    }
-
-    return { id: 100 + i, fullName: g.actorId + '/repo', read: true, write: true };
-  },
+  consume: async (g) => (await attest('/v1/private-git/consume', g)).consumed === true,
+  authorize: (g) => attest('/v1/private-git/authorize', g),
   gitFetch: (url, init) => {
     const match = /^https:\/\/github\.com\/(one|two)\/repo\.git\/(.*)$/.exec(url);
 

@@ -19,3 +19,15 @@ CREATE TABLE "GitHubPrivateImport" (
 );
 -- Preserve the classification on unlink/revocation. Reads revalidate membership,
 -- connection and project link. Deleting a connection cannot make the repo public.
+CREATE TABLE "GitHubGitGrant" (
+  nonce text PRIMARY KEY,
+  fingerprint text NOT NULL,
+  expires timestamptz NOT NULL
+);
+CREATE INDEX "GitHubGitGrant_expiry" ON "GitHubGitGrant" (expires);
+CREATE TABLE "GitHubGitCommand" (
+  id uuid PRIMARY KEY,
+  scope jsonb NOT NULL,
+  expires timestamptz NOT NULL DEFAULT (CURRENT_TIMESTAMP + interval '25 seconds')
+);
+CREATE INDEX "GitHubGitCommand_expiry" ON "GitHubGitCommand" (expires);

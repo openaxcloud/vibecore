@@ -33,6 +33,12 @@ export function privateGitBoundary(broker: Broker | undefined): Broker | undefin
   }
 
   return {
+    ...(broker.resolveRepositoryId
+      ? {
+          resolveRepositoryId: (input: Parameters<NonNullable<Broker['resolveRepositoryId']>>[0]) =>
+            run(() => broker.resolveRepositoryId!(input)),
+        }
+      : {}),
     reserve: (input) => run(() => broker.reserve(input)),
     importReserved: (input) => run(() => broker.importReserved(input)),
     activate: (input) => run(() => broker.activate(input)),

@@ -691,6 +691,12 @@ export interface ApiAppOptions {
 
   /** Private imports use a server-issued reservation. The broker never returns credentials. */
   privateGithub?: {
+    resolveRepositoryId?(input: {
+      actorId: string;
+      organizationId: string;
+      connectionId: string;
+      fullName: string;
+    }): Promise<number>;
     reserve(input: {
       actorId: string;
       organizationId: string;
@@ -4478,6 +4484,41 @@ async function requireOrg(request: any, store: ApiStore, organizationId: string,
   }
 
   return member;
+}
+
+// Called only with the binding resolved by the independent authority's registry.
+export async function privateGitAdmission(
+  store: ApiStore,
+  binding: { actorId: string; organizationId: string; connectionId: string; reservedProjectId: string },
+  operation: 'clone' | 'push',
+): Promise<boolean> {
+  const principal = { currentUser: { id: binding.actorId } };
+  const connection = await store.getUserConnectionById(binding.connectionId);
+  if (
+    !connection ||
+    connection.userId !== binding.actorId ||
+    connection.provider !== 'github' ||
+    connection.status !== 'active' ||
+    connection.revokedAt
+  )
+    return false;
+  try {
+    await requireOrganizationNotSuspended(store, binding.organizationId);
+    await requireOrg(principal, store, binding.organizationId, 'projects:write');
+    if (operation === 'clone') return true;
+    if (operation !== 'push') return false;
+    const project = await requireProject(principal, store, binding.reservedProjectId, 'projects:write');
+    return project.organizationId === binding.organizationId;
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'statusCode' in error &&
+      (error.statusCode === 401 || error.statusCode === 403 || error.statusCode === 404)
+    )
+      return false;
+    throw error;
+  }
 }
 
 async function requireOrgAny(
@@ -23938,16 +23979,40 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
   }
 
+  app.get('/orgs/:orgId/projects/import/github/connections', async (request) => {
+    const { orgId } = parse(orgParams, request.params);
+    await requireOrg(request, store, orgId, 'projects:write');
+    await requireOrganizationNotSuspended(store, orgId);
+    if (!privateGithub?.resolveRepositoryId) return { connections: [] };
+    const connections = await store.listUserConnectionsByUser(request.currentUser!.id, { provider: 'github' });
+    return {
+      connections: connections
+        .filter(
+          (c) =>
+            c.userId === request.currentUser!.id && c.provider === 'github' && c.status === 'active' && !c.revokedAt,
+        )
+        .map((c) => ({ id: c.id, label: c.externalAccountLabel })),
+    };
+  });
+
   app.post('/orgs/:orgId/projects/import/github/reservations', async (request, reply) => {
     const { orgId } = parse(orgParams, request.params);
 
     const selection = parse(
-      z
-        .object({
-          connectionId: z.string().min(1),
-          repositoryId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-        })
-        .strict(),
+      z.union([
+        z
+          .object({
+            connectionId: z.string().min(1),
+            repositoryId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+          })
+          .strict(),
+        z
+          .object({
+            connectionId: z.string().min(1),
+            repositoryUrl: z.string().regex(/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/),
+          })
+          .strict(),
+      ]),
       request.body,
     );
     await requireOrg(request, store, orgId, 'projects:write');
@@ -23971,11 +24036,30 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return reply.code(401).send({ error: appPublicEnglish('GITHUB_NOT_CONNECTED'), code: 'CONNECTOR_NOT_LINKED' });
     }
 
+    if ('repositoryUrl' in selection && !privateGithub.resolveRepositoryId) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+    const repositoryId =
+      'repositoryId' in selection
+        ? selection.repositoryId
+        : await privateGithub.resolveRepositoryId!({
+            actorId,
+            organizationId: orgId,
+            connectionId: connection.id,
+            fullName: selection.repositoryUrl.slice('https://github.com/'.length).replace(/\.git$/, ''),
+          });
+    if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
+      return reply
+        .code(403)
+        .send({ code: 'GITHUB_REQUEST_FORBIDDEN', error: appPublicEnglish('GITHUB_REQUEST_FORBIDDEN') });
+    }
     const { reservationId } = await privateGithub.reserve({
       actorId,
       organizationId: orgId,
       connectionId: selection.connectionId,
-      repositoryId: selection.repositoryId,
+      repositoryId,
     });
 
     return reply.code(201).send({ reservationId });
