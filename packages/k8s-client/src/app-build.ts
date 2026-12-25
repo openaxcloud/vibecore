@@ -101,7 +101,7 @@ function appBuildLabels(input: AppBuildInput): Record<string, string> {
  * script needs no shell-quoting of caller-controlled strings; only the signed
  * PUT headers (content-type/host — not secrets) are inlined, exactly as signed.
  */
-export function appBuildScript(artifactHeaders: Record<string, string>): string {
+export function appBuildScript(artifactHeaders: Record<string, string>, prepared = false): string {
   const headerFlags = Object.entries(artifactHeaders)
     .map(([name, value]) => `-H '${name}: ${value}'`)
     .join(' ');
@@ -109,15 +109,19 @@ export function appBuildScript(artifactHeaders: Record<string, string>): string 
   return [
     'set -eu',
     'cd /work',
-    'echo "[build] fetching revision"',
-    'curl -fsS -o revision.tgz "$REVISION_URL"',
-    'if [ -n "${REVISION_SHA256:-}" ]; then',
-    '  echo "$REVISION_SHA256  revision.tgz" | sha256sum -c - >/dev/null',
-    '  echo "[build] revision sha256 verified"',
-    'fi',
-    'mkdir -p app',
-    'tar xzf revision.tgz -C app',
-    'rm revision.tgz',
+    ...(prepared
+      ? []
+      : [
+          'echo "[build] fetching revision"',
+          'curl -fsS -o revision.tgz "$REVISION_URL"',
+          'if [ -n "${REVISION_SHA256:-}" ]; then',
+          '  echo "$REVISION_SHA256  revision.tgz" | sha256sum -c - >/dev/null',
+          '  echo "[build] revision sha256 verified"',
+          'fi',
+          'mkdir -p app',
+          'tar xzf revision.tgz -C app',
+          'rm revision.tgz',
+        ]),
     'cd app',
     'if [ -n "${ECODE_BUILD_COMMAND:-}" ]; then',
     '  echo "[build] running: $ECODE_BUILD_COMMAND"',

@@ -262,7 +262,7 @@ export interface ProjectStorageObjectRecord {
   id: string;
   projectId?: string;
   key: string;
-  kind: 'export' | 'snapshot' | 'before-ai-change' | 'runtime';
+  kind: 'export' | 'snapshot' | 'before-ai-change' | 'runtime' | 'saved-workspace-generation' | 'git-import-commit';
   contentBase64: string;
   byteLength: number;
   contentHash: string;
@@ -2159,7 +2159,10 @@ export interface ApiStore {
       }
     | undefined
   >;
-  listDatabaseSnapshots(databaseInstanceId: string): Promise<DatabaseSnapshotRecord[]>;
+  listDatabaseSnapshots(
+    databaseInstanceId: string,
+    expectedScope?: { projectId: string; organizationId: string },
+  ): Promise<DatabaseSnapshotRecord[]>;
   listDatabaseRestores(databaseInstanceId: string): Promise<DatabaseRestoreRecord[]>;
   createDatabaseRestore(input: {
     databaseInstanceId: string;
@@ -2185,6 +2188,7 @@ export interface ApiStore {
   ): Promise<DatabaseInstanceRecord | undefined>;
   reconcileDatabaseProvisioning(input: DatabaseProvisioningReconciliation): Promise<DatabaseInstanceRecord | undefined>;
   createDatabaseSnapshot(input: {
+    expectedScope?: { projectId: string; organizationId: string };
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
     label?: string;

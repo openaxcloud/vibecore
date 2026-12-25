@@ -25,6 +25,11 @@ const previewSteps = new Set([
 
 type StepRecord = { label: string; retry: number; durationMs: number | null; state: 'started' | 'passed' | 'failed' };
 type Failure = {
+  source: NonNullable<ReturnType<typeof location>>;
+  at: string;
+  workspaceAlias: null;
+  ready: null;
+  schedulingReason: null;
   label: string;
   retry: number;
   durationMs: number;
@@ -64,6 +69,8 @@ function isCriticalPreview(test: TestCase) {
 }
 
 export default class RuntimeSuiteProgress implements Reporter {
+  protected persist = persistReceipt;
+
   private first?: ReturnType<typeof location>;
 
   private lastStep: StepRecord | null = null;
@@ -71,24 +78,50 @@ export default class RuntimeSuiteProgress implements Reporter {
 
   // One small atomic snapshot per attempt. A later retry or reporter process
   // gets a different path even when the previous process died during a step.
-  private critical = new Map<TestResult, {
-    attempt: string;
-    stage: string | null;
-    stageState: 'started' | 'passed' | 'failed' | null;
-    durationMs: number | null;
-  }>();
+  private critical = new Map<
+    TestResult,
+    {
+      attempt: string;
+      stage: string | null;
+      stageState: 'started' | 'passed' | 'failed' | null;
+      durationMs: number | null;
+    }
+  >();
+
+  private captureFailure(
+    test: TestCase,
+    result: TestResult,
+    label: string,
+    durationMs: number,
+    errorClass: Failure['errorClass'],
+  ) {
+    const source = location(test);
+    if (!source || this.firstFailure) return;
+    // Reporter callbacks carry neither a workspace binding nor a contemporaneous pod observation.
+    this.firstFailure = {
+      source,
+      label,
+      retry: result.retry,
+      durationMs,
+      errorClass,
+      at: new Date().toISOString(),
+      workspaceAlias: null,
+      ready: null,
+      schedulingReason: null,
+    };
+  }
 
   private persistCritical(result: TestResult, status: 'started' | TestResult['status']) {
     const snapshot = this.critical.get(result);
     if (!snapshot) return;
     const file = `runtime-diagnostics/critical-preview-${snapshot.attempt}.json`;
-    persistReceipt(file, { ...snapshot, retry: result.retry, status });
+    this.persist(file, { ...snapshot, retry: result.retry, status });
   }
 
   private record(state: string, test?: TestCase, retry?: number) {
     const current = test ? location(test) : null;
     if (test && this.first === undefined) this.first = current;
-    persistReceipt(receipt, {
+    this.persist(receipt, {
       state,
       first: this.first ?? null,
       current,
@@ -147,6 +180,10 @@ export default class RuntimeSuiteProgress implements Reporter {
       critical.stage = step.title;
       critical.stageState = step.error ? 'failed' : 'passed';
       critical.durationMs = step.duration;
+      if (step.error) {
+        this.captureFailure(test, result, step.title, step.duration, 'step-error');
+        this.record('started', test, result.retry);
+      }
       this.persistCritical(result, 'started');
     }
     if (!isPreviewMenu(test) || step.category !== 'test.step' || !previewSteps.has(step.title)) return;
@@ -157,12 +194,7 @@ export default class RuntimeSuiteProgress implements Reporter {
       state: step.error ? 'failed' : 'passed',
     };
     if (step.error) {
-      this.firstFailure ??= {
-        label: step.title,
-        retry: result.retry,
-        durationMs: step.duration,
-        errorClass: 'step-error',
-      };
+      this.captureFailure(test, result, step.title, step.duration, 'step-error');
     }
     this.record('started', test, result.retry);
   }
@@ -170,19 +202,16 @@ export default class RuntimeSuiteProgress implements Reporter {
   onTestEnd(test: TestCase, result: TestResult) {
     this.boundary(test, result, result.status);
     this.persistCritical(result, result.status);
-    this.critical.delete(result);
-    if (
-      isPreviewMenu(test) &&
-      (result.status === 'failed' || result.status === 'timedOut' || result.status === 'interrupted')
-    ) {
-      const active = this.lastStep?.retry === result.retry && this.lastStep.state === 'started';
-      this.firstFailure ??= {
-        label: active ? this.lastStep!.label : 'outside-step',
-        retry: result.retry,
-        durationMs: result.duration,
-        errorClass: result.status,
-      };
+    if (result.status === 'failed' || result.status === 'timedOut' || result.status === 'interrupted') {
+      const critical = this.critical.get(result);
+      let label = 'outside-step';
+      if (critical?.stageState === 'started' && critical.stage) label = critical.stage;
+      if (isPreviewMenu(test) && this.lastStep?.state === 'started' && this.lastStep.retry === result.retry) {
+        label = this.lastStep.label;
+      }
+      this.captureFailure(test, result, label, result.duration, result.status);
     }
+    this.critical.delete(result);
     this.record(result.status, test, result.retry);
   }
 }

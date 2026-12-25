@@ -1,8 +1,8 @@
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { buildApiApp } from '../app.js';
 import { TestApiStore } from './test-api-store.js';
+import { buildApiApp } from '#test-source/app';
 
 /**
  * UNE LECTURE SUR UN ESPACE ÉTEINT DOIT DEMANDER SON DÉMARRAGE.
@@ -19,19 +19,37 @@ import { TestApiStore } from './test-api-store.js';
  * couvrirait toutes passerait au vert en n'en tenant qu'une.
  */
 
-async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable' = 'connexion-refusee') {
-  /* Agent injoignable : le port est fermé, donc la connexion est refusée. */
-  const agent = createServer((_request, response) => response.writeHead(503).end('{}'));
+async function demarrerFauxRuntime(
+  panne: 'connexion-refusee' | 'nom-introuvable' | 'agent-controle' = 'connexion-refusee',
+) {
+  // Le scénario de transition garde le même port avant et après le démarrage.
+  let contenuAgent: string | undefined;
+
+  const agent = createServer((request, response) => {
+    if (contenuAgent === undefined) {
+      request.socket.destroy();
+      return;
+    }
+
+    if (request.url !== '/files/read?path=tree') {
+      response.writeHead(404).end();
+      return;
+    }
+
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ content: contenuAgent, encoding: 'utf8' }));
+  });
   await new Promise<void>((resolve) => agent.listen(0, '127.0.0.1', resolve));
 
   const agentPort = (agent.address() as { port: number }).port;
-  await new Promise<void>((resolve) => agent.close(() => resolve()));
 
   const demarragesRecus: string[] = [];
 
   let manageurEnPanne = false;
   let observedWorkspace = { projectId: '', orgId: '', status: 'STOPPED', updatedAt: new Date().toISOString() };
+
   const observations: string[] = [];
+
   let silentObservation: 'headers' | 'body' | undefined;
   let observationAt = Number.NaN;
   let startAt = Number.NaN;
@@ -67,12 +85,15 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
 
     if (silentObservation && chemin.startsWith('/v2/workspaces/')) {
       observationAt = performance.now();
+
       if (silentObservation === 'body') {
         response.flushHeaders();
       }
+
       // Bound the fixture even if the client stops enforcing its own deadline.
       const fallback = setTimeout(() => response.end('{}'), 8_000);
       response.once('close', () => clearTimeout(fallback));
+
       return;
     }
 
@@ -91,6 +112,11 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
 
   await new Promise<void>((resolve) => manager.listen(0, '127.0.0.1', resolve));
 
+  // Le manager a déjà son propre port. Les autres cas conservent leur vraie connexion refusée.
+  if (panne !== 'agent-controle') {
+    await new Promise<void>((resolve) => agent.close(() => resolve()));
+  }
+
   const precedent = {
     manager: process.env.WORKSPACE_MANAGER_URL,
     agent: process.env.WORKSPACE_AGENT_URL_TEMPLATE,
@@ -100,7 +126,7 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
 
   /*
    * DEUX PANNES DISTINCTES, deux branches distinctes du code :
-   *  - port fermé  -> ECONNREFUSED -> branche « agent injoignable » (502) ;
+   *  - port fermé ou socket interrompue -> erreur de connexion -> branche « agent injoignable » (502) ;
    *  - `.invalid`  -> ENOTFOUND    -> branche `isWorkspaceDnsNotResolvedYet` (425).
    * Le TLD `.invalid` est réservé par la RFC 2606 : il ne résout jamais, sur
    * aucun réseau. Sans ce second cas, la branche DNS n'était couverte par aucun
@@ -111,6 +137,9 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
 
   return {
     demarragesRecus,
+    rendreAgentDisponible(contenu: string) {
+      contenuAgent = contenu;
+    },
     observations,
     silenceObservation(phase: 'headers' | 'body') {
       silentObservation = phase;
@@ -138,6 +167,11 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
       }
       process.env.WORKSPACE_MANAGER_URL = precedent.manager;
       process.env.WORKSPACE_AGENT_URL_TEMPLATE = precedent.agent;
+
+      if (agent.listening) {
+        await new Promise<void>((resolve) => agent.close(() => resolve()));
+      }
+
       await new Promise<void>((resolve) => (manager as Server).close(() => resolve()));
     },
   };
@@ -207,6 +241,7 @@ async function preparer(initialStatus: 'STARTING' | 'STOPPED' = 'STOPPED') {
       headers: { authorization: `Bearer ${token}` },
       payload: { projectId: workspace.projectId, workspaceId: workspace.id },
     });
+
   return { app, lireArbre, listerRacine, demarrer, projectId: workspace.projectId, organizationId };
 }
 
@@ -222,18 +257,24 @@ afterEach(async () => {
 
 describe('une lecture sur un espace de travail éteint demande son démarrage', () => {
   it('CONDITION 0 — la lecture déclenche un démarrage au lieu de ne rien faire', async () => {
-    const runtime = await demarrerFauxRuntime();
+    const runtime = await demarrerFauxRuntime('agent-controle');
     const { app, lireArbre } = await preparer();
-    fermetures.push(() => runtime.close(), () => app.close());
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
 
     const reponse = await lireArbre();
-    await laisserRespirer();
+    expect(reponse.statusCode).toBe(502);
+    expect(reponse.json().code).toBe('WORKSPACE_AGENT_REQUEST_FAILED');
+    await expect.poll(() => runtime.demarragesRecus.length).toBe(1);
 
-    /* La lecture n'attend pas : elle rend l'état transitoire tout de suite. */
-    expect([425, 502]).toContain(reponse.statusCode);
+    runtime.rendreAgentDisponible('contenu du banc');
 
-    /* Mais un démarrage est parti — c'est tout le correctif. */
-    expect(runtime.demarragesRecus.length).toBeGreaterThan(0);
+    const suivante = await lireArbre();
+    expect(suivante.statusCode).toBe(200);
+    expect(suivante.json()).toEqual({ path: 'tree', content: 'contenu du banc', encoding: 'utf8' });
+    expect(runtime.demarragesRecus).toHaveLength(1);
   });
 
   it.each([
@@ -246,12 +287,16 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
   ] as const)('uses manager state %s aged %d ms during IDE startup', async (status, age, expectedStarts) => {
     const runtime = await demarrerFauxRuntime();
     const { app, listerRacine, demarrer, projectId, organizationId } = await preparer('STARTING');
-    fermetures.push(() => runtime.close(), () => app.close());
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
     runtime.setWorkspaceObservation(projectId, organizationId, status, new Date(Date.now() - age).toISOString());
 
     const response = await listerRacine();
     expect([425, 502]).toContain(response.statusCode);
     await expect.poll(() => runtime.observations.length).toBeGreaterThan(0);
+
     if (expectedStarts) {
       await expect.poll(() => runtime.demarragesRecus.length).toBe(expectedStarts);
     } else {
@@ -264,7 +309,10 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
   it.each(['headers', 'body'] as const)('bounds a silent observation (%s) before falling back', async (phase) => {
     const runtime = await demarrerFauxRuntime();
     const { app, demarrer } = await preparer('STARTING');
-    fermetures.push(() => runtime.close(), () => app.close());
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
     runtime.silenceObservation(phase);
 
     const response = await demarrer();
@@ -278,7 +326,10 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
   it('CONDITION 1 — une rafale de lectures ne déclenche pas une rafale de démarrages', async () => {
     const runtime = await demarrerFauxRuntime();
     const { app, lireArbre } = await preparer();
-    fermetures.push(() => runtime.close(), () => app.close());
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
 
     await Promise.all(Array.from({ length: 12 }, () => lireArbre()));
     await laisserRespirer();
@@ -296,11 +347,14 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
     runtime.tomberEnPanne();
 
     const { app, lireArbre } = await preparer();
-    fermetures.push(() => runtime.close(), () => app.close());
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
 
     const erreurs: unknown[] = [];
-    app.log.error = ((...arguments_: unknown[]) => {
-      erreurs.push(arguments_[0]);
+    app.log.error = ((...logArgs: unknown[]) => {
+      erreurs.push(logArgs[0]);
     }) as typeof app.log.error;
 
     await lireArbre();
@@ -361,7 +415,10 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
   it('CONDITION 0 bis — le déclenchement vaut aussi quand le nom DNS ne résout pas encore', async () => {
     const runtime = await demarrerFauxRuntime('nom-introuvable');
     const { app, lireArbre } = await preparer();
-    fermetures.push(() => runtime.close(), () => app.close());
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
 
     const reponse = await lireArbre();
     await laisserRespirer();
@@ -402,7 +459,10 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
      */
     const runtime = await demarrerFauxRuntime('nom-introuvable');
     const { app, listerRacine } = await preparer();
-    fermetures.push(() => runtime.close(), () => app.close());
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
 
     const reponse = await listerRacine();
     await laisserRespirer();

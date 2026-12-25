@@ -439,6 +439,7 @@ async function startRuntimeServices(
     calls,
     commandBodies,
     packageInstallBodies,
+    stopAgent: () => new Promise<void>((resolve, reject) => agent.close((err) => (err ? reject(err) : resolve()))),
     managerCalls,
     async close() {
       process.env.WORKSPACE_MANAGER_URL = previousManager;
@@ -6920,17 +6921,26 @@ ReactDOM.createRoot(document.getElementById('root')!).render(<main>Recovered pre
     ]);
 
     try {
-      const command = await app.inject({
-        method: 'POST',
-        url: `/api/runtime/workspaces/${projectId}/commands`,
-        headers: { authorization: `Bearer ${auth.token}` },
-        payload: {
-          command: 'sh',
-          args: ['-lc', 'echo "Local: http://127.0.0.1:5173/"'],
-          timeoutMs: 5000,
-        },
-      });
+      const runCommand = () =>
+        app.inject({
+          method: 'POST',
+          url: `/api/runtime/workspaces/${projectId}/commands`,
+          headers: { authorization: `Bearer ${auth.token}` },
+          payload: {
+            command: 'sh',
+            args: ['-lc', 'echo "Local: http://127.0.0.1:5173/"'],
+            timeoutMs: 5000,
+          },
+        });
 
+      // A 503 after receipt cannot authorize execution of the command a second time.
+      const uncertain = await runCommand();
+      expect(uncertain.statusCode).toBe(502);
+      expect(runtime.calls.filter((call) => call === 'POST /commands/run')).toHaveLength(1);
+
+      // With no listener, the same API route can safely fall back before delivery.
+      await runtime.stopAgent();
+      const command = await runCommand();
       expect(command.statusCode).toBe(200);
       expect(command.json()).toMatchObject({ exitCode: 0, localRuntime: true });
       expect(command.json().output).toContain('127.0.0.1:5173');

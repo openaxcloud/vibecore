@@ -76,7 +76,13 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
       state: 'started',
     });
     assert.equal(typeof receipt.firstFailure.durationMs, 'number');
+    assert.equal(new Date(receipt.firstFailure.at).toISOString(), receipt.firstFailure.at);
     assert.deepEqual(receipt.firstFailure, {
+      source: { file: 'tests/e2e/preview-runtime.spec.ts', line: 3 },
+      at: receipt.firstFailure.at,
+      workspaceAlias: null,
+      ready: null,
+      schedulingReason: null,
       label: 'Register synthetic user',
       retry: 0,
       durationMs: receipt.firstFailure.durationMs,
@@ -114,4 +120,45 @@ test('retry and abrupt termination preserve the allowlisted preview receipt', as
     if (closed) await closed;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('first critical failure keeps its own context across retry and the next scenario', async () => {
+  const { default: Progress } = await import('./runtime-suite-progress.ts');
+  const snapshots = new Map();
+  const reporter = new Progress();
+  reporter.persist = (name, value) => snapshots.set(name, structuredClone(value));
+  const receipt = () => snapshots.get('runtime-diagnostics/remaining-chromium.json');
+  const file = 'tests/e2e/critical-paths.spec.ts';
+  const critical = {
+    title: 'critical path: preview iframe loads imported app content',
+    location: { file: path.resolve(file), line: 49 },
+  };
+  const failed = { retry: 0, status: 'failed', duration: 100 };
+  const step = { category: 'test.step', title: 'import-zip', duration: 12, error: { message: 'PRIVATE' } };
+  reporter.onTestBegin(critical, failed);
+  reporter.onStepEnd(critical, failed, step);
+  const first = receipt().firstFailure;
+  assert.deepEqual(first, {
+    source: { file, line: 49 },
+    label: 'import-zip',
+    retry: 0,
+    durationMs: 12,
+    errorClass: 'step-error',
+    at: new Date(first.at).toISOString(),
+    workspaceAlias: null,
+    ready: null,
+    schedulingReason: null,
+  });
+  reporter.onTestEnd(critical, failed);
+  const retry = { ...failed, retry: 1 };
+  reporter.onTestBegin(critical, retry);
+  reporter.onStepEnd(critical, retry, { ...step, title: 'workspace-running' });
+  reporter.onTestEnd(critical, retry);
+  const next = { title: 'PRIVATE', location: { file: path.resolve('tests/e2e/dashboard.spec.ts'), line: 7 } };
+  reporter.onTestBegin(next, failed);
+  reporter.onStepEnd(next, failed, { ...step, title: 'PRIVATE' });
+  reporter.onTestEnd(next, failed);
+  assert.deepEqual(receipt().current, { file: 'tests/e2e/dashboard.spec.ts', line: 7 });
+  assert.deepEqual(receipt().firstFailure, first);
+  assert.ok(!JSON.stringify([...snapshots.values()]).includes('PRIVATE'));
 });

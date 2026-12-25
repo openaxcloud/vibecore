@@ -1,3 +1,4 @@
+import { DatabaseRestoreError } from '../database-restore-contract.js';
 import {
   bindTranscriptTerminal,
   readTranscriptTerminal,
@@ -2112,7 +2113,24 @@ export class TestApiStore implements ApiStore {
     return this.migrationExecutions.get(idv);
   }
 
-  async listDatabaseSnapshots(databaseInstanceId: string) {
+  async listDatabaseSnapshots(
+    databaseInstanceId: string,
+    expectedScope?: { projectId: string; organizationId: string },
+  ) {
+    if (expectedScope) {
+      const { projectId, organizationId } = expectedScope;
+      const instance = this.databaseInstances.get(databaseInstanceId);
+      const project = this.projects.get(projectId);
+      if (
+        instance?.projectId !== projectId ||
+        instance.organizationId !== organizationId ||
+        project?.organizationId !== organizationId ||
+        project.deletedAt != null ||
+        project.runtimeDeletionPending === true
+      ) {
+        return [];
+      }
+    }
     return [...this.databaseSnapshots.values()]
       .filter((snapshot) => snapshot.databaseInstanceId === databaseInstanceId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -2238,12 +2256,27 @@ export class TestApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    expectedScope?: { projectId: string; organizationId: string };
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
     label?: string;
     createdByUserId?: string;
     expiresAt?: string;
   }) {
+    if (input.expectedScope) {
+      const { projectId, organizationId } = input.expectedScope;
+      const instance = this.databaseInstances.get(input.databaseInstanceId);
+      const project = this.projects.get(projectId);
+      if (
+        instance?.projectId !== projectId ||
+        instance.organizationId !== organizationId ||
+        project?.organizationId !== organizationId ||
+        project.deletedAt != null ||
+        project.runtimeDeletionPending === true
+      ) {
+        throw new DatabaseRestoreError('RESTORE_INSTANCE_CHANGED');
+      }
+    }
     const snapshot: DatabaseSnapshotRecord = {
       id: id('database_snapshot'),
       databaseInstanceId: input.databaseInstanceId,

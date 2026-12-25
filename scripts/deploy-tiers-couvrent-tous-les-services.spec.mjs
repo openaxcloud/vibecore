@@ -243,3 +243,7 @@ describe('AUDX-173 — la règle, pas la première occurrence', () => {
     }
   });
 });
+
+it('requires an unambiguous web build ID in the blocking submit and rebuilt-tier gate', () => {
+  execFileSync('python3', ['scripts/ci/test-web-build-result.py'], { cwd: REPO_ROOT, stdio: 'pipe' });
+});
