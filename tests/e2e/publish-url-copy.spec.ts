@@ -158,6 +158,9 @@ for (const language of ['en', 'fr']) {
       .first()
       .waitFor({ state: 'attached' });
 
+    await expect(host.getByTestId('publication-pastille')).toHaveText(language === 'en' ? 'Preview' : 'Aperçu');
+    await expect(host.getByTestId('publication-version')).toContainText(language === 'en' ? 'draft' : 'brouillon');
+
     const copyName = language === 'en' ? 'Copy URL' : 'Copier l’URL';
     const copy = host.getByRole('button', { name: copyName, exact: true }).first();
 
