@@ -223,6 +223,20 @@ test('API budget/auth refusal is fail closed and private', async () => {
   expect(boundary.streamText).not.toHaveBeenCalled();
 });
 
+test('a credit refusal stops ordinary chat before generation and cannot be retried', async () => {
+  const { checkChatQuota } = await vi.importActual<typeof import('~/lib/.server/ai-usage')>('~/lib/.server/ai-usage');
+  boundary.quota.mockImplementationOnce((input) => checkChatQuota({ ...input, bearerToken: 'fixture' }));
+  boundary.fetch.mockResolvedValueOnce(Response.json({ code: 'CREDITS_RESERVATION_REFUSED' }, { status: 402 }));
+  const { body } = await invoke({ explicitModelChoice: undefined, explicitRunId: undefined });
+  const frame = body.split('\n').find((line) => line.startsWith('3:'));
+  expect(JSON.parse(JSON.parse(frame!.slice(2)))).toMatchObject({
+    code: 'CREDITS_RESERVATION_REFUSED',
+    statusCode: 402,
+    isRetryable: false,
+  });
+  expect(boundary.streamText).not.toHaveBeenCalled();
+});
+
 test('ordinary chat bounds tool steps when the saved configuration is unavailable', async () => {
   vi.mocked(loadUserMcpConfig).mockRejectedValueOnce(new Error('synthetic configuration unavailable'));
   await invoke({

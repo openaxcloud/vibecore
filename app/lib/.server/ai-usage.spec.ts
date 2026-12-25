@@ -38,6 +38,17 @@ describe('ai usage API authentication', () => {
     );
   });
 
+  it('preserves a refused credit reservation before a provider call', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({ code: 'CREDITS_RESERVATION_REFUSED', error: 'Synthetic reservation refused' }, { status: 402 }),
+      ),
+    );
+    const result = await checkChatQuota({ projectId: 'fixture', estimatedInputTokens: 10, bearerToken: 'fixture' });
+    expect(result).toMatchObject({ ok: false, statusCode: 402, code: 'CREDITS_RESERVATION_REFUSED' });
+  });
+
   it('converts the web vc_session cookie into an API bearer token for usage records', async () => {
     const fetchMock = vi.fn(async () => {
       return new Response(JSON.stringify({ ok: true }), {
