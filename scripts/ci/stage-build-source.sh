@@ -18,6 +18,13 @@ skip=()
 for name in '.env' '.env.*' '*.env' 'gha-creds-*.json' 'application_default_credentials.json' 'credentials.json' '.netrc' '.npmrc' '.dev.vars' 'id_rsa' 'id_ed25519' 'id_ecdsa' 'id_dsa' '*.pem' '*.key' '*.p12' '*.pfx'; do
   skip+=(":(exclude,icase,glob)**/$name")
 done
+# Historical UI evidence only. Keep it in Git and in repository scans, outside build inputs.
+skip+=(
+  ':(exclude,top,literal)docs/bugs/ui-priority-coverage-2026-10-26/README.md'
+  ':(exclude,top,literal)docs/qa/ui-ide-coverage-20261028.md'
+  ':(exclude,top,literal)docs/deploy-evidence/2026-07-22-gallery-pricing-har/pricing-dom.html'
+  ':(exclude,top,literal)docs/deploy-evidence/2026-07-21-gallery-pricing-v4/replit-pricing-dom.html'
+)
 dest=$(mktemp -d "${RUNNER_TEMP:?}/build-source.XXXXXXXX")
 # Keep the staging root private. Inside it preserve normal Git source modes:
 # Docker COPY as root must allow USER node to read Prisma config and migrations.
