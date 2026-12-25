@@ -3546,33 +3546,8 @@ export class PrismaApiStore implements ApiStore {
     return rows.map(mapDatabaseRestore);
   }
 
-  async createDeployment(input: {
-    projectId: string;
-    workspaceId?: string;
-    provider: string;
-    environment?: DeploymentRecord['environment'];
-    status?: DeploymentRecord['status'];
-    url?: string;
-    previewUrl?: string;
-    productionUrl?: string;
-    framework?: string;
-    buildCommand?: string;
-    outputDirectory?: string;
-    branch?: string;
-    commitSha?: string;
-    customDomain?: string;
-    logs?: DeploymentRecord['logs'];
-    metadata?: Record<string, unknown>;
-    rolledBackFromId?: string;
-    parentDeploymentId?: string;
-    machineSize?: string;
-    startedAt?: string;
-    finishedAt?: string;
-    canceledAt?: string;
-  }) {
-    return mapDeployment(
-      await this.prisma.deployment.create({
-        data: {
+  private deploymentData(input: Parameters<ApiStore['createDeployment']>[0]) {
+    return {
           projectId: input.projectId,
           workspaceId: input.workspaceId,
           provider: input.provider,
@@ -3595,9 +3570,22 @@ export class PrismaApiStore implements ApiStore {
           startedAt: input.startedAt ? new Date(input.startedAt) : undefined,
           finishedAt: input.finishedAt ? new Date(input.finishedAt) : undefined,
           canceledAt: input.canceledAt ? new Date(input.canceledAt) : undefined,
-        } as any,
-      }),
-    );
+        } as Prisma.DeploymentUncheckedCreateInput;
+  }
+
+  async createDeployment(input: Parameters<ApiStore['createDeployment']>[0]) {
+    return mapDeployment(await this.prisma.deployment.create({data: this.deploymentData(input)}));
+  }
+
+  async createAdmittedDeployment(
+    input: Parameters<ApiStore['createDeployment']>[0],
+    prepare: (id: string, query: import('./deploy-admission.js').AdmissionQuery) => Promise<void>,
+  ) {
+    return this.prisma.$transaction(async tx => {
+      const row = await tx.deployment.create({data: this.deploymentData(input)});
+      await prepare(row.id, async (sql, args) => ({rows: await tx.$queryRawUnsafe<{result:string}[]>(sql, ...args)}));
+      return mapDeployment(row);
+    });
   }
 
   async getDeployment(projectId: string, deploymentId: string) {

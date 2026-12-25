@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-type Query = (sql: string, args: string[]) => Promise<{rows: {result: string}[]}>;
+export type AdmissionQuery = (sql: string, args: string[]) => Promise<{rows: {result: string}[]}>;
 type Identity = { projectId: string; deploymentId: string };
 
 // Canonicalize the JSON wire representation used by BullMQ and the worker.
@@ -13,15 +13,32 @@ function identity(data: Identity, wire: unknown) {
 }
 
 export class DeployAdmission {
-  constructor(private readonly query: Query) {}
+  constructor(private readonly query: AdmissionQuery) {}
 
-  async enqueue(data: Identity, send: () => Promise<string>) {
-    const {rows} = await this.query('SELECT admission_v1.accept_deployment($1,$2,$3) AS result', identity(data,data));
-    const decision = rows[0]?.result;
-    if (decision !== 'accepted' && decision !== 'existing') {
-      throw new Error(decision === 'closed' ? 'DEPLOY_ADMISSION_CLOSED' : 'DEPLOY_ADMISSION_CONFLICT');
+  async prepare(tx: AdmissionQuery, job: Identity, encrypted: string) {
+    const {rows} = await tx('SELECT admission_v1.prepare_deployment($1,$2,$3,$4) AS result', [...identity(job,job), encrypted]);
+    if (rows[0]?.result !== 'accepted') {
+      throw Object.assign(new Error('Deployment admission refused'), {statusCode:503, code:'DEPLOY_ADMISSION_CLOSED'});
     }
-    return send();
+  }
+
+  // A fair bounded scan survives a process restart and a lost broker reply.
+  async reconcile(open: (ciphertext:string)=>Identity, send: (job:Identity)=>Promise<unknown>) {
+    const {rows} = await this.query(`WITH batch AS (
+      SELECT id FROM admission_v1.deployment WHERE outcome='pending' ORDER BY inspected NULLS FIRST,id
+      LIMIT 32 FOR UPDATE SKIP LOCKED
+    ) UPDATE admission_v1.deployment d SET inspected=clock_timestamp() FROM batch
+      WHERE d.id=batch.id RETURNING json_build_array(d.id,d.project,d.fingerprint,d.envelope)::text AS result`,[]);
+    const failures=[];
+    for(const row of rows){
+      try {
+        const [id,project,fingerprint,envelope]=JSON.parse(row.result);
+        const job=open(envelope);
+        if(JSON.stringify(identity(job,job))!==JSON.stringify([id,project,fingerprint])) throw Error('Deployment envelope mismatch');
+        await send(job);
+      } catch {failures.push(row);}
+    }
+    if(failures.length) throw Error('Deployment redelivery unconfirmed');
   }
 
   async drive<T extends {status: string}>(data: Identity, wire: unknown, current: T, run: () => Promise<T>) {
@@ -35,7 +52,7 @@ export class DeployAdmission {
     }
     const result = await run();
     if (!['READY','FAILED','CANCELED'].includes(result.status)) throw new Error('DEPLOY_ADMISSION_UNCONFIRMED');
-    const recorded = await this.query(`UPDATE admission_v1.deployment SET outcome=$4 WHERE ${where} AND outcome='running' RETURNING outcome AS result`,[...args,result.status]);
+    const recorded = await this.query(`UPDATE admission_v1.deployment SET outcome=$4,envelope=NULL WHERE ${where} AND outcome='running' RETURNING outcome AS result`,[...args,result.status]);
     if (!recorded.rows.length) throw new Error('DEPLOY_ADMISSION_UNCONFIRMED');
     return result;
   }

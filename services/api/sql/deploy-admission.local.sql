@@ -37,10 +37,11 @@ END $$;
 -- is retained here: buildInput may contain private environment values.
 CREATE TABLE admission_v1.deployment (
   id text PRIMARY KEY, project text NOT NULL, fingerprint text NOT NULL,
-  outcome text NOT NULL DEFAULT 'pending'
-    CHECK (outcome IN ('pending','running','READY','FAILED','CANCELED'))
+  envelope text, inspected timestamptz, outcome text NOT NULL DEFAULT 'pending'
+    CHECK (outcome IN ('pending','running','READY','FAILED','CANCELED')),
+  CHECK ((outcome IN ('pending','running')) = (envelope IS NOT NULL))
 );
-CREATE FUNCTION admission_v1.accept_deployment(d text,p text,f text)
+CREATE FUNCTION admission_v1.prepare_deployment(d text,p text,f text,e text)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE opened boolean; prior admission_v1.deployment%ROWTYPE;
 BEGIN
@@ -51,7 +52,7 @@ BEGIN
     RETURN 'conflict';
   END IF;
   IF NOT opened THEN RETURN 'closed'; END IF;
-  INSERT INTO admission_v1.deployment(id,project,fingerprint) VALUES(d,p,f);
+  INSERT INTO admission_v1.deployment(id,project,fingerprint,envelope) VALUES(d,p,f,e);
   RETURN 'accepted';
 END $$;
 

@@ -2198,6 +2198,10 @@ export interface ApiStore {
   ): Promise<DatabaseRestoreRecord | undefined>;
   listActiveDatabaseInstances(take?: number): Promise<DatabaseInstanceRecord[]>;
   listPendingDatabaseRestores(take?: number): Promise<DatabaseRestoreRecord[]>;
+  createAdmittedDeployment?(
+    input: Parameters<ApiStore['createDeployment']>[0],
+    prepare: (id: string, query: import('./deploy-admission.js').AdmissionQuery) => Promise<void>,
+  ): Promise<DeploymentRecord>;
   createDeployment(input: {
     projectId: string;
     workspaceId?: string;

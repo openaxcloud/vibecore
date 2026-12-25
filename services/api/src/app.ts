@@ -9690,10 +9690,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    * nothing, so the workspace-pod build (P1) is the real default.
    */
   const useWorkspacePodBuild = options.useWorkspacePodBuild ?? !options.staticBuildRunner;
-  const sendDeployJob = options.enqueueDeployJob ?? enqueueDeployBuildJob;
-  const enqueueDeployJob: typeof enqueueDeployBuildJob = (job) => options.deployAdmission
-    ? options.deployAdmission.enqueue(job, () => sendDeployJob(job))
-    : sendDeployJob(job);
+  const enqueueDeployJob = options.enqueueDeployJob ?? enqueueDeployBuildJob;
+  function createForBuild(input: Parameters<ApiStore['createDeployment']>[0], job?: (id:string)=>Parameters<typeof enqueueDeployJob>[0]) {
+    if (!options.deployAdmission || !job) return store.createDeployment(input);
+    if (!store.createAdmittedDeployment) throw Error('Transactional deployment store required');
+    const admission = options.deployAdmission;
+    return store.createAdmittedDeployment(input, async (id,tx) => {
+      const data = job(id);
+      await admission.prepare(tx,data,encryptJson(data));
+    });
+  }
   const emailProvider = options.emailProvider ?? createEmailProvider();
   const isProduction = options.isProduction ?? process.env.NODE_ENV === 'production';
 
@@ -38835,7 +38841,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       return {
-        queued: await store.createDeployment({
+        queued: await createForBuild({
           projectId: project.id,
           workspaceId: persistedWorkspaceId,
           provider: body.provider,
@@ -38871,7 +38877,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             ...(inheritedAccess === undefined ? {} : { access: inheritedAccess }),
           },
           startedAt: new Date().toISOString(),
-        }),
+        }, useWorkspacePodBuild && (body.provider === 'static' || body.provider === 'server')
+          ? deploymentId => ({ projectId: project.id, deploymentId, userId: request.currentUser?.id, buildInput:{...body, secondaryWorkspaceId} })
+          : undefined),
       };
     });
 
@@ -39035,6 +39043,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    */
   app.post('/internal/deployments/reap', async (request) => {
     requireInternalSecret(request);
+    if (options.deployAdmission) {
+      type Job = Parameters<typeof enqueueDeployJob>[0];
+      await options.deployAdmission.reconcile(ciphertext => decryptJson<Job>(ciphertext), job => enqueueDeployJob(job as Job));
+    }
 
     const reaped = await reapStaleDeployments(store, { timeoutMs: resolveDeployBuildTimeoutMs() });
 
@@ -40290,6 +40302,48 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       source.environment,
     );
 
+    const sourceMetadata = (source.metadata ?? {}) as Record<string, unknown>;
+
+    /*
+     * Stored env values matching the secret pattern were persisted as the literal
+     * '[REDACTED]' (the raw value is never stored). Feeding '[REDACTED]' back into
+     * a rebuild would silently corrupt any secret-pattern build-time var (e.g. a
+     * public VITE_ or NEXT_PUBLIC_ var that happened to match). Drop redacted
+     * entries so the build sees them as absent rather than the literal placeholder.
+     */
+    const sourceEnvVars = Object.fromEntries(
+      Object.entries((sourceMetadata.envVars ?? {}) as Record<string, string>).filter(
+        ([, value]) => value !== '[REDACTED]',
+      ),
+    );
+
+    const sourceTimeoutSeconds =
+      typeof sourceMetadata.timeoutSeconds === 'number' ? sourceMetadata.timeoutSeconds : 600;
+
+    /*
+     * Default to the standard 250MB cap when the source metadata doesn't carry a
+     * limit — passing undefined disabled the artifact-size check entirely in
+     * runStaticBuild (the gate is `if (options.artifactSizeLimitMb)`), so a
+     * redeploy of an older deployment could publish an unbounded artifact.
+     */
+    const sourceArtifactSizeLimitMb =
+      typeof sourceMetadata.artifactSizeLimitMb === 'number' ? sourceMetadata.artifactSizeLimitMb : 250;
+
+    /*
+     * Server republishes use the same real build/runtime lifecycle as a fresh publish.
+     * A cloned READY row without a built artifact or running service is not a deployment.
+     */
+    const serverBody = source.provider === 'server' ? parse(createDeploymentSchema, {
+        provider: 'server',
+        workspaceId: source.workspaceId ?? undefined,
+        environment: source.environment,
+        buildCommand: source.buildCommand ?? 'npm run build',
+        outputDirectory: source.outputDirectory ?? 'dist',
+        timeoutSeconds: sourceTimeoutSeconds,
+        artifactSizeLimitMb: sourceArtifactSizeLimitMb,
+        envVars: sourceEnvVars,
+        machineSize: source.machineSize ?? undefined,
+      }) as CreateDeploymentRequest : undefined;
     const redeployResult = await store.withSerializedMutation(`deploy-org:${project.organizationId}`, async () => {
       await ensureQuota(request, project.organizationId, 'deployments.count');
 
@@ -40300,7 +40354,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       return {
-        queued: await store.createDeployment({
+        queued: await createForBuild({
           projectId: project.id,
           workspaceId: source.workspaceId,
           provider: source.provider,
@@ -40346,7 +40400,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
               message: appPublicEnglish('DEPLOYMENT_REDEPLOYING_FROM', { value1: source.id }),
             },
           ],
-        }),
+        }, useWorkspacePodBuild && serverBody ? deploymentId => ({
+          projectId:project.id,deploymentId,userId:request.currentUser?.id,buildInput:{...serverBody,secondaryWorkspaceId}
+        }) : undefined),
       };
     });
 
@@ -40360,49 +40416,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const redeploy = redeployResult.queued;
 
-    const sourceMetadata = (source.metadata ?? {}) as Record<string, unknown>;
-
-    /*
-     * Stored env values matching the secret pattern were persisted as the literal
-     * '[REDACTED]' (the raw value is never stored). Feeding '[REDACTED]' back into
-     * a rebuild would silently corrupt any secret-pattern build-time var (e.g. a
-     * public VITE_ or NEXT_PUBLIC_ var that happened to match). Drop redacted
-     * entries so the build sees them as absent rather than the literal placeholder.
-     */
-    const sourceEnvVars = Object.fromEntries(
-      Object.entries((sourceMetadata.envVars ?? {}) as Record<string, string>).filter(
-        ([, value]) => value !== '[REDACTED]',
-      ),
-    );
-
-    const sourceTimeoutSeconds =
-      typeof sourceMetadata.timeoutSeconds === 'number' ? sourceMetadata.timeoutSeconds : 600;
-
-    /*
-     * Default to the standard 250MB cap when the source metadata doesn't carry a
-     * limit — passing undefined disabled the artifact-size check entirely in
-     * runStaticBuild (the gate is `if (options.artifactSizeLimitMb)`), so a
-     * redeploy of an older deployment could publish an unbounded artifact.
-     */
-    const sourceArtifactSizeLimitMb =
-      typeof sourceMetadata.artifactSizeLimitMb === 'number' ? sourceMetadata.artifactSizeLimitMb : 250;
-
-    /*
-     * Server republishes use the same real build/runtime lifecycle as a fresh publish.
-     * A cloned READY row without a built artifact or running service is not a deployment.
-     */
-    if (source.provider === 'server') {
-      const body = parse(createDeploymentSchema, {
-        provider: 'server',
-        workspaceId: source.workspaceId ?? undefined,
-        environment: source.environment,
-        buildCommand: source.buildCommand ?? 'npm run build',
-        outputDirectory: source.outputDirectory ?? 'dist',
-        timeoutSeconds: sourceTimeoutSeconds,
-        artifactSizeLimitMb: sourceArtifactSizeLimitMb,
-        envVars: sourceEnvVars,
-        machineSize: source.machineSize ?? undefined,
-      }) as CreateDeploymentRequest;
+    if (serverBody) {
+      const body = serverBody;
 
       if (useWorkspacePodBuild) {
         try {
