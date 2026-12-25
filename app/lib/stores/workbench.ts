@@ -1,5 +1,6 @@
 /* eslint-disable import/order */
 import { PublicationSaveError } from '~/lib/publication-save-error';
+import { importedWebCommand } from './imported-web-command';
 import { requireMaterializedPreviewManifest } from './preview-manifest-materialization';
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
 import { createSingleFlight } from '~/lib/ide/single-flight';
@@ -1524,7 +1525,7 @@ export class WorkbenchStore {
     try {
       const pkgEntry = this.#findPackageJsonEntry();
 
-      if (pkgEntry && pkgEntry[1]?.type === 'file') {
+      if (pkgEntry && pkgEntry[1]?.type === 'file' && ['npm', 'npx'].includes(command.command)) {
         let pkg: PreviewPackageManifest = {};
 
         if (pkgEntry[1].content) {
@@ -1642,7 +1643,7 @@ export class WorkbenchStore {
             status: 'error',
             command: command.label,
             error:
-              devExitCode === 127
+              devExitCode === 127 && ['npm', 'npx'].includes(command.command)
                 ? workbenchText('workbenchRuntime.preview.devMissingDependencies', { command: command.label })
                 : workbenchText('workbenchRuntime.preview.devExited', {
                     command: command.label,
@@ -2054,16 +2055,31 @@ export class WorkbenchStore {
   }
 
   async #detectPreviewCommand(forceInstall: boolean): Promise<PreviewCommand> {
+    const rootHas = (path: string) => this.#packageDirectoryHasFile('package.json', path);
+    const explicit = rootHas('Procfile');
+
     let packageJsonEntry = this.#findPackageJsonEntry();
 
-    /*
-     * Hydrate the package.json content if the files store only has the tree entry
-     * (content lazily unloaded). Without this the parse below is skipped and we
-     * fall through to the bare `npx vite` fallback — which fails (exit 1) for any
-     * app whose vite.config imports a devDep plugin (e.g. @vitejs/plugin-react),
-     * since `npx vite` installs no project dependencies. This is exactly what left
-     * complex generated apps stuck on "Stopped runtime" with node_modules empty.
-     */
+    if (explicit || !packageJsonEntry) {
+      const procfile = explicit ? ((await this.#runtime.readFile('Procfile')).content ?? '') : undefined;
+      const native = importedWebCommand(rootHas, procfile);
+
+      if (native) {
+        return { ...native, label: native.label ?? [native.command, ...native.args].join(' ') };
+      }
+
+      if (!explicit && this.#findIndexHtmlEntry() && !['go.mod', 'Cargo.toml', 'app.py', 'main.py'].some(rootHas)) {
+        return {
+          command: 'npx',
+          args: ['--offline', 'vite', '--host', '0.0.0.0'],
+          label: workbenchText('workbenchRuntime.command.npxVite'),
+        };
+      }
+
+      throw new Error(workbenchText('workbenchRuntime.preview.unknownWebCommand'));
+    }
+
+    // A lazy tree entry must be read before choosing the project's script.
     if (packageJsonEntry && packageJsonEntry[1]?.type === 'file' && !packageJsonEntry[1].content) {
       const cwd = this.#runtimeCwdForPackageJson(packageJsonEntry[0]);
       const relPath = cwd ? `${cwd}/package.json` : 'package.json';
@@ -2078,93 +2094,34 @@ export class WorkbenchStore {
       }
     }
 
-    if (packageJsonEntry?.[1]?.type === 'file' && packageJsonEntry[1].content) {
-      try {
-        const pkg = JSON.parse(packageJsonEntry[1].content) as {
-          scripts?: Record<string, string>;
-          packageManager?: string;
-          dependencies?: Record<string, string>;
-          devDependencies?: Record<string, string>;
-        };
+    const file = packageJsonEntry[1];
 
-        const scripts = pkg.scripts ?? {};
-        const cwd = this.#runtimeCwdForPackageJson(packageJsonEntry[0]);
-        const setupCommands = await this.#previewSetupCommands(packageJsonEntry[0], pkg, forceInstall);
-        const dependencies = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-        const shouldRunViteWithoutInstall = this.#canRunViteWithoutDependencyInstall(packageJsonEntry[0], dependencies);
+    let pkg: PreviewPackageManifest & { scripts?: Record<string, string>; packageManager?: string };
 
-        if (scripts.dev) {
-          const devScript = scripts.dev.toLowerCase();
-          const hostArgs = this.#devScriptHostArgs(devScript);
-
-          if (devScript.includes('vite') && this.#isSimpleViteDevScript(scripts.dev)) {
-            if (dependencies.vite && !shouldRunViteWithoutInstall) {
-              return {
-                command: 'npm',
-                args: ['run', 'dev', ...hostArgs],
-                label: workbenchText('workbenchRuntime.command.npmDev'),
-                cwd,
-                setupCommands,
-              };
-            }
-
-            return {
-              command: 'npx',
-              args: ['--yes', 'vite', ...this.#viteDevArgsFromScript(scripts.dev)],
-              label: workbenchText('workbenchRuntime.command.npxVite'),
-              cwd,
-              setupCommands,
-            };
-          }
-
-          return {
-            command: 'npm',
-            args: ['run', 'dev', ...hostArgs],
-            label: workbenchText('workbenchRuntime.command.npmDev'),
-            cwd,
-            setupCommands,
-          };
-        }
-
-        if (scripts.start) {
-          return {
-            command: 'npm',
-            args: ['run', 'start'],
-            label: workbenchText('workbenchRuntime.command.npmStart'),
-            cwd,
-            setupCommands,
-          };
-        }
-      } catch (error) {
-        console.warn('Failed to parse package.json for preview command:', error);
-      }
+    try {
+      pkg = JSON.parse(file?.type === 'file' ? (file.content ?? '') : '');
+    } catch {
+      throw new Error(workbenchText('workbenchRuntime.preview.unknownWebCommand'));
     }
 
-    /*
-     * Install-aware fallback: if a package.json FILE exists but we couldn't parse
-     * its content, it is still a real npm project — install then `npm run dev`
-     * rather than bare `npx vite` (which fails for any plugin-using vite.config).
-     * Only fall back to npx vite when there is genuinely no package.json.
-     */
-    const fallbackPkg = this.#findPackageJsonEntry();
+    const scripts = pkg?.scripts;
+    const script = typeof scripts?.dev === 'string' && scripts.dev.trim() ? 'dev' : 'start';
 
-    if (fallbackPkg) {
-      const cwd = this.#runtimeCwdForPackageJson(fallbackPkg[0]);
+    if (typeof scripts?.[script] === 'string' && scripts[script].trim()) {
+      const args = script === 'dev' ? this.#devScriptHostArgs(scripts.dev) : [];
 
       return {
         command: 'npm',
-        args: ['run', 'dev'],
-        label: workbenchText('workbenchRuntime.command.npmDev'),
-        cwd,
-        setupCommands: [this.#installCommandForPackage(fallbackPkg[0], {})],
+        args: ['run', script, ...args],
+        label: workbenchText(
+          script === 'dev' ? 'workbenchRuntime.command.npmDev' : 'workbenchRuntime.command.npmStart',
+        ),
+        cwd: this.#runtimeCwdForPackageJson(packageJsonEntry[0]),
+        setupCommands: await this.#previewSetupCommands(packageJsonEntry[0], pkg, forceInstall),
       };
     }
 
-    return {
-      command: 'npx',
-      args: ['--yes', 'vite', '--host', '0.0.0.0'],
-      label: workbenchText('workbenchRuntime.command.npxVite'),
-    };
+    throw new Error(workbenchText('workbenchRuntime.preview.unknownWebCommand'));
   }
 
   #findPackageJsonEntry() {
@@ -2216,7 +2173,12 @@ export class WorkbenchStore {
   }
 
   #canUseStaticHtmlPreview() {
-    if (this.#findPackageJsonEntry()) {
+    if (
+      this.#findPackageJsonEntry() ||
+      ['Procfile', 'go.mod', 'Cargo.toml', 'app.py', 'main.py'].some((name) =>
+        this.#packageDirectoryHasFile('package.json', name),
+      )
+    ) {
       return false;
     }
 
@@ -2402,72 +2364,23 @@ export class WorkbenchStore {
     const normalizedWorkDir = WORK_DIR.replace(/^\/+/, '');
     const candidates = new Set([relativePath, `${WORK_DIR}/${relativePath}`, `${normalizedWorkDir}/${relativePath}`]);
 
-    return Array.from(candidates).some((candidate) => Boolean(files[candidate]));
-  }
-
-  #isSimpleViteDevScript(script: string) {
-    const trimmed = script.trim();
-
-    if (!trimmed || /[;&|<>$`]/.test(trimmed)) {
-      return false;
-    }
-
-    const tokens = trimmed.split(/\s+/);
-    const viteIndex = tokens.findIndex((token) => token === 'vite' || token.endsWith('/vite'));
-
-    return (
-      viteIndex >= 0 &&
-      tokens.slice(0, viteIndex).every((token) => token === 'npx' || token === 'pnpm' || token === 'exec')
-    );
-  }
-
-  #viteDevArgsFromScript(script: string) {
-    const tokens = script.trim().split(/\s+/);
-    const viteIndex = tokens.findIndex((token) => token === 'vite' || token.endsWith('/vite'));
-    const args = viteIndex >= 0 ? tokens.slice(viteIndex + 1) : [];
-    const hasHost = args.some((arg) => arg === '--host' || arg.startsWith('--host=') || arg === '-h');
-
-    return hasHost ? args : [...args, '--host', '0.0.0.0'];
+    return Array.from(candidates).some((candidate) => files[candidate]?.type === 'file');
   }
 
   #devScriptHostArgs(devScript: string) {
+    if (!/^[\w./:= -]+$/.test(devScript)) {
+      return [];
+    }
+
     if (devScript.includes('--host') || devScript.includes(' -h ') || devScript.includes(' --hostname ')) {
       return [];
     }
 
-    return devScript.includes('next') ? ['--', '-H', '0.0.0.0'] : ['--', '--host', '0.0.0.0'];
-  }
-
-  #packageDirectoryFileContent(packageJsonPath: string, fileName: string) {
-    const files = this.files.get();
-    const cwd = this.#packageJsonCwd(packageJsonPath);
-    const relativePath = cwd ? `${cwd}/${fileName}` : fileName;
-    const normalizedWorkDir = WORK_DIR.replace(/^\/+/, '');
-    const candidates = [relativePath, `${WORK_DIR}/${relativePath}`, `${normalizedWorkDir}/${relativePath}`];
-
-    for (const candidate of candidates) {
-      const file = files[candidate];
-
-      if (file?.type === 'file' && typeof file.content === 'string') {
-        return file.content;
-      }
+    if (/^next dev(?:\s|$)/.test(devScript)) {
+      return ['--', '-H', '0.0.0.0'];
     }
 
-    return undefined;
-  }
-
-  #canRunViteWithoutDependencyInstall(packageJsonPath: string, dependencies: Record<string, string>) {
-    const indexHtml = this.#packageDirectoryFileContent(packageJsonPath, 'index.html');
-
-    if (indexHtml && !/<script\b[^>]*\btype=["']module["'][^>]*>/i.test(indexHtml)) {
-      return true;
-    }
-
-    const runtimeDependencies = Object.keys(dependencies).filter(
-      (dependency) => dependency !== 'vite' && dependency !== 'typescript',
-    );
-
-    return runtimeDependencies.length === 0;
+    return /^(?:vite|astro dev|nuxt dev)(?:\s|$)/.test(devScript) ? ['--', '--host', '0.0.0.0'] : [];
   }
 
   appendWorkspaceLog(event: CommandEvent | string) {

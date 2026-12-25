@@ -1258,6 +1258,77 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     });
   });
 
+  it.each([
+    ['python3 app.py', { 'app.py': 'print(1)' }, 'python3', ['app.py']],
+    ['python3 main.py', { 'main.py': 'print(1)' }, 'python3', ['main.py']],
+    [
+      'go run .',
+      { 'go.mod': 'module demo', 'main.go': 'package main' },
+      'env',
+      ['GOTOOLCHAIN=local', 'GOPROXY=off', 'GONOPROXY=none', 'GOVCS=*:off', 'go', 'run', '-mod=readonly', '.'],
+    ],
+    [
+      'cargo run',
+      { 'Cargo.toml': '[package]', 'src/main.rs': 'fn main() {}' },
+      'env',
+      ['RUSTUP_AUTO_INSTALL=0', 'cargo', 'run', '--offline'],
+    ],
+  ] as const)('runs the explicit root web command %s without npm setup', async (web, files, command, args) => {
+    for (const [path, content] of Object.entries(files)) {
+      runtimeFiles.set(path, content);
+    }
+    runtimeFiles.set('Procfile', `web: ${web}\n`);
+    runtimeFiles.set('index.html', '<h1>Asset</h1>');
+
+    const store = new WorkbenchStore();
+    await store.loadRuntimeFiles('.');
+    await store.startPreviewServer();
+    expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1);
+    expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledWith(expect.objectContaining({ command, args }));
+  });
+
+  it.each(['', 'web: python3 missing.py', 'web: python3 app.py\nweb: python3 main.py'])(
+    'declines an uncertain web entry without starting a fallback',
+    async (procfile) => {
+      runtimeFiles.set('app.py', 'print(1)');
+
+      if (procfile) {
+        runtimeFiles.set('Procfile', procfile);
+      }
+
+      const store = new WorkbenchStore();
+      await store.loadRuntimeFiles('.');
+      await expect(store.startPreviewServer()).rejects.toThrow();
+      expect(store.previewServerState.get().status).toBe('error');
+      expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  it('uses the declared web process ahead of package scripts and static HTML', async () => {
+    runtimeFiles.set('Procfile', 'web: node server.js');
+    runtimeFiles.set('server.js', 'console.log(1)');
+    runtimeFiles.set('package.json', JSON.stringify({ scripts: { dev: 'node other.js' } }));
+    runtimeFiles.set('index.html', '<h1>Asset</h1>');
+
+    const store = new WorkbenchStore();
+    await store.loadRuntimeFiles('.');
+    await store.startPreviewServer();
+    expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1);
+    expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ command: 'node', args: ['server.js'] }),
+    );
+  });
+
+  it('shows a static HTML preview without launching a process', async () => {
+    runtimeFiles.set('index.html', '<h1>Static</h1>');
+
+    const store = new WorkbenchStore();
+    await store.loadRuntimeFiles('.');
+    await store.startPreviewServer();
+    expect(store.previewServerState.get().status).toBe('static');
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+  });
+
   it.each(['node invite.js', 'node prepare.js && vite'])('preserves the imported dev script %s', async (dev) => {
     runtimeFiles.set('package.json', JSON.stringify({ scripts: { dev } }));
     runtimeFiles.set('invite.js', 'console.log("fixture")');
@@ -1267,7 +1338,7 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     await store.startPreviewServer();
     await vi.waitFor(() =>
       expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledWith(
-        expect.objectContaining({ command: 'npm', args: expect.arrayContaining(['run', 'dev']) }),
+        expect.objectContaining({ command: 'npm', args: ['run', 'dev'] }),
       ),
     );
   });
@@ -1302,6 +1373,8 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
   });
 
   it('does not reprovision a healthy workspace', async () => {
+    runtimeFiles.set('package.json', JSON.stringify({ scripts: { dev: 'node server.js' } }));
+
     const store = new WorkbenchStore();
     await store.loadRuntimeFiles('.');
     store.workspaceStatus.set({
