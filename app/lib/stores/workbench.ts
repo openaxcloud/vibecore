@@ -5025,6 +5025,8 @@ export class WorkbenchStore {
     artifactId: string,
     { enregistrer, interrupted }: { enregistrer: boolean; interrupted?: boolean },
   ) {
+    const current = this.captureRuntimeScope();
+
     await this.loadRuntimeFiles('.').catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.validation.previewRefreshSkipped'));
     });
@@ -5050,8 +5052,29 @@ export class WorkbenchStore {
      * LOST. Validation must only decide whether to (re)start the preview, never
      * whether the files are saved.
      */
-    if (enregistrer) {
-      await this.#persistRuntimeFilesToProjectStorage(artifactId, interrupted);
+    if (!current()) {
+      return;
+    }
+
+    if (enregistrer && this.#projectId) {
+      const saved = await this.#persistRuntimeFilesToProjectStorage(artifactId, interrupted);
+
+      if (!current()) {
+        return;
+      }
+
+      if (!saved) {
+        this.#deferredStartArtifacts.delete(artifactId);
+        this.#deferredRefreshArtifacts.delete(artifactId);
+        this.actionAlert.set({
+          type: 'error',
+          title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
+          description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
+          content: '',
+        });
+
+        return;
+      }
     }
 
     // Persist first, but never restart over unresolved or failed file changes.
@@ -5253,21 +5276,21 @@ export class WorkbenchStore {
     const runtime = this.#runtime;
 
     if (!projectId) {
-      return;
+      return false;
     }
 
     try {
       const writes = this.#getArtifact(artifactId)?.confirmedWrites;
 
       if (interrupted && !writes?.size) {
-        return;
+        return false;
       }
 
       const sourceVersion = interrupted ? await this.#getArtifact(artifactId)?.sourceVersion : undefined;
 
       if (interrupted && sourceVersion === undefined) {
         this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skipped', { artifact: artifactId }));
-        return;
+        return false;
       }
 
       const previousContents = interrupted
@@ -5282,7 +5305,8 @@ export class WorkbenchStore {
 
       const zip = new JSZip();
 
-      let fileCount = 0;
+      const expected = new Map<string, number>();
+
       let totalBytes = 0;
 
       for (const [filePath, content] of Object.entries(files)) {
@@ -5290,21 +5314,21 @@ export class WorkbenchStore {
 
         if (byteLength > PROJECT_STORAGE_SYNC_MAX_FILE_BYTES) {
           this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skippedLargeFile', { file: filePath }));
-          continue;
+          return false;
         }
 
         if (totalBytes + byteLength > PROJECT_STORAGE_SYNC_MAX_TOTAL_BYTES) {
           this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.sizeLimit'));
-          break;
+          return false;
         }
 
         zip.file(filePath, content);
-        fileCount++;
+        expected.set(filePath, byteLength);
         totalBytes += byteLength;
       }
 
-      if (!fileCount) {
-        return;
+      if (!expected.size) {
+        return false;
       }
 
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
@@ -5326,11 +5350,34 @@ export class WorkbenchStore {
         throw Object.assign(new Error(), { code: 'PROJECT_IMPORT_HTTP_ERROR', status: response.status });
       }
 
+      const receipt: unknown = await response.json();
+
+      if (!receipt || typeof receipt !== 'object' || !('files' in receipt) || !Array.isArray(receipt.files)) {
+        return false;
+      }
+
+      /*
+       * The API returns path and UTF-8 size for persisted files. A redirect or
+       * partial receipt cannot confirm the batch; never replay an unknown POST.
+       */
+      for (const entry of receipt.files) {
+        if (expected.has(entry?.path) && expected.get(entry.path) === entry.sizeBytes) {
+          expected.delete(entry.path);
+        }
+      }
+
+      if (expected.size) {
+        return false;
+      }
+
       this.appendWorkspaceLog(
-        workbenchText('workbenchRuntime.storage.synced', { count: fileCount, artifact: artifactId }),
+        workbenchText('workbenchRuntime.storage.synced', { count: Object.keys(files).length, artifact: artifactId }),
       );
+
+      return true;
     } catch {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skipped', { artifact: artifactId }));
+      return false;
     }
   }
 
