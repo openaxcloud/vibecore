@@ -12703,7 +12703,36 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return reply.code(202).send({ skipped: 'memory_disabled' });
     }
 
+    const dispatch = request.headers['x-vc-effect-dispatch'];
+    if (dispatch !== undefined) {
+      if (
+        !qualifyAdmission ||
+        !hasInternalSecretHeader(request) ||
+        !diagnosticsDb ||
+        !authorized.projectId ||
+        body.scope !== 'project' ||
+        typeof dispatch !== 'string' ||
+        !z.string().uuid().safeParse(dispatch).success
+      )
+        return reply.code(409).send({ code: 'GENERATION_EFFECT_UNCONFIRMED' });
+      const scope = createHash('sha256')
+        .update(JSON.stringify(['project', authorized.projectId]))
+        .digest('hex')
+        .slice(0, 32);
+      const digest = createHash('sha256').update(JSON.stringify(request.body)).digest('hex');
+      const claims = await diagnosticsDb.$executeRaw`UPDATE admission_v1.generation_effect e SET claimed=true
+        FROM admission_v1.operation o WHERE o.id=e.operation AND o.scope=${scope}::uuid AND o.state='running'
+        AND e.actor_key=${createHash('sha256')
+          .update(JSON.stringify(['actor', request.currentUser!.id]))
+          .digest('hex')
+          .slice(0, 32)}
+        AND e.dispatch=${dispatch}::uuid AND e.kind='agent-memory' AND e.payload_hash=${digest} AND NOT e.claimed
+        AND NOT EXISTS(SELECT FROM admission_v1.generation_effect later JOIN admission_v1.effect_ack a USING(operation,sequence)
+          WHERE later.operation=e.operation AND later.kind=e.kind AND later.sequence>e.sequence)`;
+      if (claims !== 1) return reply.code(409).send({ code: 'GENERATION_EFFECT_UNCONFIRMED' });
+    }
     const result = await service.remember({
+      ...(typeof dispatch==='string' ? {effectDispatch:dispatch} : {}),
       userId: request.currentUser!.id,
       organizationId: authorized.organizationId ?? body.organizationId,
       projectId: authorized.projectId ?? body.projectId,
@@ -19236,6 +19265,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const { workspaceId } = parse(workspaceParams, request.params);
     const body = parse(runtimeFileWriteSchema, request.body);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    if (qualifyAdmission && request.headers['x-vc-effect-dispatch'] !== undefined)
+      return reply.code(409).send({ code: 'GENERATION_EFFECT_UNCONFIRMED', retryable: false });
     const durable = authorized.projectId && !estEcritureDeFlux(request);
 
     // Barrière de checkpoint (plan §15) : écritures gelées pendant le quiesce.
@@ -19277,6 +19308,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const { workspaceId } = parse(workspaceParams, request.params);
     const body = parse(runtimeFileCreateSchema, request.body);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    if (qualifyAdmission && request.headers['x-vc-effect-dispatch'] !== undefined)
+      return reply.code(409).send({ code: 'GENERATION_EFFECT_UNCONFIRMED', retryable: false });
 
     // Directories have no manifest entry; streaming persists at artifact close.
     const durable = authorized.projectId && !body.directory && !estEcritureDeFlux(request);
@@ -19317,6 +19350,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const { workspaceId } = parse(workspaceParams, request.params);
     const body = parse(runtimeFileCreateSchema, request.body);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    if (qualifyAdmission && request.headers['x-vc-effect-dispatch'] !== undefined)
+      return reply.code(409).send({ code: 'GENERATION_EFFECT_UNCONFIRMED', retryable: false });
     await agentMutateEnsuring(request, authorized, '/files/create', {
       method: 'POST',
       body: JSON.stringify({ ...body, directory: true }),
@@ -19328,6 +19363,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const { workspaceId } = parse(workspaceParams, request.params);
     const { path } = parse(z.object({ path: z.string().min(1) }), request.query);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    if (qualifyAdmission && request.headers['x-vc-effect-dispatch'] !== undefined)
+      return reply.code(409).send({ code: 'GENERATION_EFFECT_UNCONFIRMED', retryable: false });
     await agentRequest(authorized.workspaceId, '/files/delete', { method: 'POST', body: JSON.stringify({ path }) });
 
     /*
@@ -19355,6 +19392,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const { workspaceId } = parse(workspaceParams, request.params);
     const body = parse(runtimeFileMoveSchema, request.body);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    if (qualifyAdmission && request.headers['x-vc-effect-dispatch'] !== undefined)
+      return reply.code(409).send({ code: 'GENERATION_EFFECT_UNCONFIRMED', retryable: false });
     await agentRequest(authorized.workspaceId, '/files/rename', {
       method: 'POST',
       body: JSON.stringify({ from: body.path, to: body.newPath }),
@@ -29700,7 +29739,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             effect: z
               .object({
                 sequence: z.number().int().positive().max(2147483647),
-                kind: z.enum(['tool-dispatch', 'accounting', 'provider-metric']),
+                kind: z.enum(['tool-dispatch', 'accounting', 'provider-metric','transcript','agent-memory']),
+                transcript:z.object({hash:z.string().regex(/^[0-9a-f]{64}$/),clientId:z.string().min(1).max(256)}).strict().optional(),
               })
               .strict()
               .optional(),
@@ -29715,14 +29755,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       const messageId = aiTranscriptMessageId(conversationId, body.clientMessageId, new Set());
       const key = (parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
       if (body.effect) {
-        const rows =
-          await diagnosticsDb.$queryRaw<{dispatch:string}[]>`INSERT INTO admission_v1.generation_effect(operation,sequence,kind)
-          SELECT id,${body.effect.sequence}::integer,${body.effect.kind} FROM admission_v1.operation
+        const rows = await diagnosticsDb.$queryRaw<
+          { dispatch: string }[]
+        >`INSERT INTO admission_v1.generation_effect(operation,sequence,kind,payload_hash,message_key,actor_key)
+          SELECT id,${body.effect.sequence}::integer,${body.effect.kind},${body.effect.transcript?.hash ?? null},${body.effect.transcript ? key([project.id, conversationId, body.effect.transcript.clientId]) : null},${body.effect.transcript ? key(['actor', request.currentUser!.id]) : null} FROM admission_v1.operation
           WHERE id=${key(['turn', project.id, conversationId, messageId])}::uuid AND kind='generation'
           AND EXISTS (SELECT FROM admission_v1.operation_writer WHERE operation=id AND incarnation=${body.replica}::uuid)
           AND scope=${key(['project', project.id])}::uuid AND revision=${body.fingerprint.slice(0, 32)}::uuid AND state='running'
           ON CONFLICT DO NOTHING RETURNING dispatch`;
-        return rows.length === 1 ? { decision:'recorded', dispatch:rows[0].dispatch } : { decision:'unknown' };
+        return rows.length === 1 ? { decision: 'recorded', dispatch: rows[0].dispatch } : { decision: 'unknown' };
       }
       const rows = await diagnosticsDb.$queryRaw<{ decision: string }[]>`
         SELECT admission_v1.start_bound_turn(${key(['turn', project.id, conversationId, messageId])}::uuid,
@@ -29910,6 +29951,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     const body = parse(aiTranscriptSchema, request.body ?? {});
+    const dispatch = request.headers['x-vc-effect-dispatch'];
+    if (
+      dispatch !== undefined &&
+      (!qualifyAdmission ||
+        !hasInternalSecretHeader(request) ||
+        !(store instanceof PrismaApiStore) ||
+        body.messages.length !== 1 ||
+        !z.string().uuid().safeParse(dispatch).success)
+    )
+      throw Object.assign(new Error('TRANSCRIPT_EFFECT_UNCONFIRMED'), { statusCode: 409 });
     const existants = await store.listAiMessages(conversationId);
     const existingIds = new Set(existants.map((existant) => existant.id));
     const messages: Awaited<ReturnType<typeof store.createAiMessage>>[] = [];
@@ -29928,6 +29979,22 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         role: message.role,
         content: message.content,
         terminalReceipt: message.terminalReceipt,
+        ...(typeof dispatch === 'string'
+          ? {
+              effect: {
+                dispatch,
+                actorKey: createHash('sha256')
+                  .update(JSON.stringify(['actor', request.currentUser!.id]))
+                  .digest('hex')
+                  .slice(0, 32),
+                payloadHash: createHash('sha256').update(JSON.stringify(request.body)).digest('hex'),
+                messageKey: createHash('sha256')
+                  .update(JSON.stringify([project.id, conversationId, message.clientId]))
+                  .digest('hex')
+                  .slice(0, 32),
+              },
+            }
+          : {}),
       });
 
       if (result.stale) {

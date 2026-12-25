@@ -356,7 +356,10 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
    * l'attend. Le coût est d'un aller-retour, et l'échec ne bloque JAMAIS le tour.
    */
   let beforeEffect:
-    | ((kind: 'tool-dispatch' | 'accounting' | 'provider-metric') => Promise<string | undefined>)
+    | ((
+        kind: 'tool-dispatch' | 'accounting' | 'provider-metric' | 'transcript' | 'agent-memory',
+        transcript?: { hash: string; clientId: string },
+      ) => Promise<string | undefined>)
     | undefined;
 
   const injected = context.generationAdmission as GenerationAdmission | undefined;
@@ -376,7 +379,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             const bytes = new TextEncoder().encode(JSON.stringify(parsedBody));
             const fingerprint = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
 
-            const record = (effect?: { sequence: number; kind: 'tool-dispatch' | 'accounting' | 'provider-metric' }) =>
+            const record = (effect?: {
+              sequence: number;
+              kind: 'tool-dispatch' | 'accounting' | 'provider-metric' | 'transcript' | 'agent-memory';
+              transcript?: { hash: string; clientId: string };
+            }) =>
               apiRequest<{ decision: string; dispatch?: string }>(
                 req,
                 `/projects/${encodeURIComponent(projectId)}/ai/conversations/${encodeURIComponent(conversationId)}/admission`,
@@ -404,10 +411,13 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             // There is no durable producer seal for detached tools yet. Leave the row outstanding.
             let sequence = 0;
 
-            beforeEffect = async (kind) => {
-              const row = await record({ sequence: ++sequence, kind });
+            beforeEffect = async (kind, transcript) => {
+              const row = await record({ sequence: ++sequence, kind, transcript });
 
-              if (row.decision !== 'recorded' || (kind === 'provider-metric' && !row.dispatch)) {
+              if (
+                row.decision !== 'recorded' ||
+                ((kind === 'provider-metric' || kind === 'transcript' || kind === 'agent-memory') && !row.dispatch)
+              ) {
                 throw new Error('GENERATION_EFFECT_UNCONFIRMED');
               }
 
@@ -463,15 +473,41 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     return observeTurnEffect(() => recordChatUsage(input));
   }
 
+  async function effectHeadersForBody(
+    body: string,
+    clientId: string,
+    kind: 'agent-memory' | 'transcript' = 'transcript',
+  ) {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+
+    if (beforeEffect) {
+      const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))).toString('hex');
+      const dispatch = await beforeEffect(kind, { hash, clientId });
+      const internal = process.env.INTERNAL_API_SHARED_SECRET || process.env.WORKSPACE_MANAGER_SHARED_SECRET;
+
+      if (!dispatch || !internal) {
+        throw new Error('GENERATION_EFFECT_UNCONFIRMED');
+      }
+
+      headers['x-vc-effect-dispatch'] = dispatch;
+      headers['x-vibecore-internal'] = internal;
+    }
+
+    return headers;
+  }
+
   const demande = demandeAPersister({ conversationId, clientMessageId, messages });
 
   if (demande && projectId) {
     try {
+      const body = JSON.stringify({
+        messages: [{ clientId: demande.clientId, role: 'user', content: demande.content }],
+      });
       await apiRequest(request, `/projects/${projectId}/ai/conversations/${demande.conversationId}/transcript`, {
         method: 'PUT',
         redirectOn401: false,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [{ clientId: demande.clientId, role: 'user', content: demande.content }] }),
+        headers: await effectHeadersForBody(body, demande.clientId),
+        body,
       });
     } catch (error) {
       logger.warn(
@@ -1161,18 +1197,17 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           }
 
           try {
+            const body = JSON.stringify({
+              messages: [{ clientId: reponse.clientId, role: 'assistant', content: reponse.content, terminalReceipt }],
+            });
             const stored = await apiRequest<{ messages?: unknown; syncResults?: Array<{ stale: boolean }> }>(
               request,
               `/projects/${projectId}/ai/conversations/${reponse.conversationId}/transcript`,
               {
                 method: 'PUT',
                 redirectOn401: false,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  messages: [
-                    { clientId: reponse.clientId, role: 'assistant', content: reponse.content, terminalReceipt },
-                  ],
-                }),
+                headers: await effectHeadersForBody(body, reponse.clientId),
+                body,
               },
             );
             logger.info(
@@ -2461,6 +2496,9 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                     messages: processedMessages,
                     assistantText: content,
                     projectId,
+                    ...(beforeEffect
+                      ? { effectHeaders: (body: string) => effectHeadersForBody(body, 'agent-memory', 'agent-memory') }
+                      : {}),
                   });
                 }
 

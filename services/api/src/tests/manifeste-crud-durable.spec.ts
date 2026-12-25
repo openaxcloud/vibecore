@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
 import { TestApiStore } from './test-api-store.js';
 
@@ -390,4 +390,23 @@ describe('BUG-RUNTIME-DIVERGENCE — l’archive suit création, renommage et su
       await c.fermer();
     }
   });
+});
+
+it('refuses an explicit effect receipt before writing to the live agent without a matching durable contract', async () => {
+  vi.stubEnv('VC_QUALIFY_GENERATION_ADMISSION', '1');
+  const c = await contexte();
+  try {
+    const response = await c.app.inject({
+      method: 'PUT',
+      url: `/api/runtime/workspaces/${c.projectId}/files/write`,
+      headers: { authorization: `Bearer ${c.token}`, 'x-vc-effect-dispatch': crypto.randomUUID() },
+      payload: { path: 'qualified.txt', content: 'synthetic' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('GENERATION_EFFECT_UNCONFIRMED');
+    expect(c.runtime.appels).not.toContain('POST /files/write');
+  } finally {
+    await c.fermer();
+    vi.unstubAllEnvs();
+  }
 });

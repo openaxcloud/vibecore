@@ -194,7 +194,12 @@ export function isMeaningfulMemoryCandidate(userText: string): boolean {
 
 export async function persistAgentMemoryCandidate(
   request: Request,
-  input: { messages: Messages; assistantText: string; projectId?: string },
+  input: {
+    messages: Messages;
+    assistantText: string;
+    projectId?: string;
+    effectHeaders?: (body: string) => Promise<Record<string, string>>;
+  },
 ) {
   const userText = latestUserText(input.messages);
 
@@ -207,22 +212,20 @@ export async function persistAgentMemoryCandidate(
   }
 
   try {
-    await apiRequest(request, '/agent-memory', {
-      method: 'POST',
-      body: JSON.stringify({
-        scope: input.projectId ? 'project' : 'user',
-        projectId: input.projectId,
-        content: userText,
-        summary: userText,
-        memoryType: input.projectId ? 'procedural' : 'semantic',
-        tags: input.projectId ? ['project'] : ['user'],
-        source: 'chat',
-        metadata: {
-          assistantExcerpt: input.assistantText.slice(0, 800),
-          capturedAt: new Date().toISOString(),
-        },
-      }),
+    const body = JSON.stringify({
+      scope: input.projectId ? 'project' : 'user',
+      projectId: input.projectId,
+      content: userText,
+      summary: userText,
+      memoryType: input.projectId ? 'procedural' : 'semantic',
+      tags: input.projectId ? ['project'] : ['user'],
+      source: 'chat',
+      metadata: {
+        assistantExcerpt: input.assistantText.slice(0, 800),
+        capturedAt: new Date().toISOString(),
+      },
     });
+    await apiRequest(request, '/agent-memory', { method: 'POST', body, headers: await input.effectHeaders?.(body) });
   } catch (error) {
     logger.warn('Agent memory write skipped', error);
   }

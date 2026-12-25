@@ -3548,42 +3548,44 @@ export class PrismaApiStore implements ApiStore {
 
   private deploymentData(input: Parameters<ApiStore['createDeployment']>[0]) {
     return {
-          projectId: input.projectId,
-          workspaceId: input.workspaceId,
-          provider: input.provider,
-          environmentName: input.environment ?? 'preview',
-          status: input.status ?? 'QUEUED',
-          url: input.url,
-          previewUrl: input.previewUrl,
-          productionUrl: input.productionUrl,
-          framework: input.framework,
-          buildCommand: input.buildCommand,
-          outputDirectory: input.outputDirectory,
-          branch: input.branch,
-          commitSha: input.commitSha,
-          customDomain: input.customDomain,
-          logs: (input.logs ?? []) as any,
-          metadata: (input.metadata ?? {}) as any,
-          rolledBackFromId: input.rolledBackFromId,
-          parentDeploymentId: input.parentDeploymentId,
-          ...(input.machineSize ? { machineSize: input.machineSize } : {}),
-          startedAt: input.startedAt ? new Date(input.startedAt) : undefined,
-          finishedAt: input.finishedAt ? new Date(input.finishedAt) : undefined,
-          canceledAt: input.canceledAt ? new Date(input.canceledAt) : undefined,
-        } as Prisma.DeploymentUncheckedCreateInput;
+      projectId: input.projectId,
+      workspaceId: input.workspaceId,
+      provider: input.provider,
+      environmentName: input.environment ?? 'preview',
+      status: input.status ?? 'QUEUED',
+      url: input.url,
+      previewUrl: input.previewUrl,
+      productionUrl: input.productionUrl,
+      framework: input.framework,
+      buildCommand: input.buildCommand,
+      outputDirectory: input.outputDirectory,
+      branch: input.branch,
+      commitSha: input.commitSha,
+      customDomain: input.customDomain,
+      logs: (input.logs ?? []) as any,
+      metadata: (input.metadata ?? {}) as any,
+      rolledBackFromId: input.rolledBackFromId,
+      parentDeploymentId: input.parentDeploymentId,
+      ...(input.machineSize ? { machineSize: input.machineSize } : {}),
+      startedAt: input.startedAt ? new Date(input.startedAt) : undefined,
+      finishedAt: input.finishedAt ? new Date(input.finishedAt) : undefined,
+      canceledAt: input.canceledAt ? new Date(input.canceledAt) : undefined,
+    } as Prisma.DeploymentUncheckedCreateInput;
   }
 
   async createDeployment(input: Parameters<ApiStore['createDeployment']>[0]) {
-    return mapDeployment(await this.prisma.deployment.create({data: this.deploymentData(input)}));
+    return mapDeployment(await this.prisma.deployment.create({ data: this.deploymentData(input) }));
   }
 
   async createAdmittedDeployment(
     input: Parameters<ApiStore['createDeployment']>[0],
     prepare: (id: string, query: import('./deploy-admission.js').AdmissionQuery) => Promise<void>,
   ) {
-    return this.prisma.$transaction(async tx => {
-      const row = await tx.deployment.create({data: this.deploymentData(input)});
-      await prepare(row.id, async (sql, args) => ({rows: await tx.$queryRawUnsafe<{result:string}[]>(sql, ...args)}));
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.deployment.create({ data: this.deploymentData(input) });
+      await prepare(row.id, async (sql, args) => ({
+        rows: await tx.$queryRawUnsafe<{ result: string }[]>(sql, ...args),
+      }));
       return mapDeployment(row);
     });
   }
@@ -5335,19 +5337,40 @@ export class PrismaApiStore implements ApiStore {
     role: AiMessageRecord['role'];
     content: string;
     terminalReceipt?: TranscriptTerminal;
+    effect?: { dispatch: string; payloadHash: string; messageKey: string; actorKey: string };
   }): Promise<{ message: AiMessageRecord; stale: boolean }> {
     if (input.terminalReceipt) bindTranscriptTerminal(input.content, input.terminalReceipt, input.id);
     try {
       // Serializable protects insertion too. Only a terminal conflict can enter bounded, content-checked reconciliation.
       return await this.prisma.$transaction(
         async (tx) => {
+          const effect = input.effect;
+          const refused = () => Object.assign(new Error('TRANSCRIPT_EFFECT_UNCONFIRMED'), { statusCode: 409 });
+          if (effect) {
+            const rows = await tx.$queryRaw<{ id: string }[]>`SELECT o.id FROM admission_v1.operation o
+              JOIN admission_v1.generation_effect e ON e.operation=o.id WHERE e.dispatch=${effect.dispatch}::uuid
+              AND o.state='running' AND e.kind='transcript' AND e.payload_hash=${effect.payloadHash}
+              AND e.message_key=${effect.messageKey} AND e.actor_key=${effect.actorKey} FOR UPDATE OF o`;
+            if (rows.length !== 1) throw refused();
+            const count = await tx.$executeRaw`INSERT INTO admission_v1.effect_ack(operation,sequence,kind,receipt)
+              SELECT e.operation,e.sequence,e.kind,e.dispatch FROM admission_v1.generation_effect e
+              WHERE e.dispatch=${effect.dispatch}::uuid AND NOT EXISTS (
+                SELECT FROM admission_v1.generation_effect later JOIN admission_v1.effect_ack a USING(operation,sequence)
+                WHERE later.operation=e.operation AND later.message_key=e.message_key AND later.sequence>e.sequence)
+              ON CONFLICT DO NOTHING`;
+            if (count !== 1) throw refused();
+          }
           const current = await tx.aiMessage.findUnique({ where: { id: input.id } });
 
           if (current && current.conversationId !== input.conversationId) {
-            throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
+            throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), {
+              statusCode: 409,
+              code: 'TRANSCRIPT_CONFLICT',
+            });
           }
 
           if (current && !decisionEcritureMessage(current.content, input.content).ecrire) {
+            if (effect) throw refused();
             return { message: mapAiMessage(current), stale: true };
           }
 
@@ -5356,7 +5379,17 @@ export class PrismaApiStore implements ApiStore {
               ? terminalSnapshotDecision(current, { content: input.content, terminalReceipt: input.terminalReceipt })
               : 'write';
           if (decision === 'conflict')
-            throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
+            throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), {
+              statusCode: 409,
+              code: 'TRANSCRIPT_CONFLICT',
+            });
+          if (
+            effect &&
+            current &&
+            (decision === 'confirmed' || decision === 'receipt-only') &&
+            (current.content !== input.content || current.role !== input.role)
+          )
+            throw refused();
           if (decision === 'confirmed' && current) return { message: mapAiMessage(current), stale: false };
           const retained = current && readTranscriptTerminal(input.content, current.terminalReceipt, input.id);
           const receipt = input.role === 'assistant' ? (input.terminalReceipt ?? retained) : undefined;
@@ -5384,9 +5417,12 @@ export class PrismaApiStore implements ApiStore {
       );
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
-        if (input.terminalReceipt && input.role === 'assistant')
+        if (!input.effect && input.terminalReceipt && input.role === 'assistant')
           return this.reconcileTerminalSnapshot({ ...input, terminalReceipt: input.terminalReceipt });
-        throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
+        throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), {
+          statusCode: 409,
+          code: 'TRANSCRIPT_CONFLICT',
+        });
       }
 
       throw error;
@@ -5407,11 +5443,17 @@ export class PrismaApiStore implements ApiStore {
           Array<{ id: string }>
         >`SELECT id FROM "AiMessage" WHERE id = ${input.id} AND "conversationId" = ${input.conversationId} FOR UPDATE`;
         if (!locked.length)
-          throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
+          throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), {
+            statusCode: 409,
+            code: 'TRANSCRIPT_CONFLICT',
+          });
         const current = await tx.aiMessage.findUniqueOrThrow({ where: { id: input.id } });
         const decision = terminalSnapshotDecision(current, input);
         if (decision === 'conflict')
-          throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
+          throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), {
+            statusCode: 409,
+            code: 'TRANSCRIPT_CONFLICT',
+          });
         if (decision === 'confirmed' || decision === 'stale')
           return { message: mapAiMessage(current), stale: decision === 'stale' };
         const row = await tx.aiMessage.update({
@@ -5936,7 +5978,9 @@ export class PrismaApiStore implements ApiStore {
 
   // --- Replit-parity: credit packs -------------------------------------------
 
-  async grantStripeCreditPack(input: StripeCreditPackPurchase): Promise<{ packId: string; created: boolean; expiresAt: string }> {
+  async grantStripeCreditPack(
+    input: StripeCreditPackPurchase,
+  ): Promise<{ packId: string; created: boolean; expiresAt: string }> {
     const keys = creditPackPurchaseKeys(input);
 
     const locks = [

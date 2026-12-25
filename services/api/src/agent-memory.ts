@@ -51,6 +51,7 @@ export interface AgentMemorySearchInput {
 }
 
 export interface AgentMemoryWriteInput {
+  effectDispatch?: string;
   userId: string;
   organizationId?: string;
   projectId?: string;
@@ -98,6 +99,7 @@ export interface AgentMemoryRepository {
   ): Promise<AgentMemoryRecord>;
   get(input: { id: string; userId: string }): Promise<AgentMemoryRecord | undefined>;
   update(input: {
+    effectDispatch?: string;
     id: string;
     userId: string;
     content: string;
@@ -345,6 +347,18 @@ function inferMemoryType(content: string): AgentMemoryType {
   return 'semantic';
 }
 
+async function acknowledgeMemory(tx: Pick<DatabaseClient, '$executeRaw' | '$queryRaw'>, dispatch: string) {
+  await tx.$queryRaw`SELECT o.id FROM admission_v1.operation o JOIN admission_v1.generation_effect e ON e.operation=o.id
+    WHERE e.dispatch=${dispatch}::uuid FOR UPDATE OF o`;
+  const rows = await tx.$executeRaw`INSERT INTO admission_v1.effect_ack(operation,sequence,kind,receipt)
+    SELECT e.operation,e.sequence,e.kind,e.dispatch FROM admission_v1.generation_effect e WHERE e.dispatch=${dispatch}::uuid
+      AND e.kind='agent-memory' AND e.claimed AND NOT EXISTS(
+        SELECT FROM admission_v1.generation_effect later JOIN admission_v1.effect_ack a USING(operation,sequence)
+        WHERE later.operation=e.operation AND later.kind=e.kind AND later.sequence>e.sequence
+      ) ON CONFLICT DO NOTHING`;
+  if (rows !== 1) throw new Error('MEMORY_EFFECT_UNCONFIRMED');
+}
+
 export class PostgresAgentMemoryRepository implements AgentMemoryRepository {
   constructor(readonly prisma: DatabaseClient) {}
 
@@ -417,11 +431,13 @@ export class PostgresAgentMemoryRepository implements AgentMemoryRepository {
         input.expiresAt ? new Date(input.expiresAt) : null,
       );
 
+      if (input.effectDispatch) await acknowledgeMemory(tx, input.effectDispatch);
       return rowToMemory(rows[0]);
     });
   }
 
   async update(input: {
+    effectDispatch?: string;
     id: string;
     userId: string;
     content: string;
@@ -433,30 +449,34 @@ export class PostgresAgentMemoryRepository implements AgentMemoryRepository {
     references: string[];
     importance: number;
   }) {
-    const rows = await this.prisma.$queryRawUnsafe<Array<Record<string, any>>>(
-      `UPDATE "AgentMemory"
+    const update = async (db: Pick<DatabaseClient, '$queryRawUnsafe' | '$executeRaw' | '$queryRaw'>) => {
+      const rows = await db.$queryRawUnsafe<Array<Record<string, any>>>(
+        `UPDATE "AgentMemory"
        SET "content" = $2, "summary" = $3, "embedding" = $4::vector, "metadata" = $5::jsonb, "memoryType" = $6, "tags" = $7::text[], "references" = $8::text[], "importance" = $9, "lastUsedAt" = CURRENT_TIMESTAMP
        WHERE "id" = $1 AND "userId" = $10 AND "archivedAt" IS NULL
        RETURNING "id", "userId", "organizationId", "projectId", "sessionId", "scope", "content", "summary", "metadata", "memoryType", "tags", "references", "importance", "source", "embeddingModel", "embeddingDimensions", "createdAt", "updatedAt", "lastUsedAt", "expiresAt", "archivedAt", "accessCount"`,
-      input.id,
-      input.content,
-      input.summary,
-      vectorLiteral(input.embedding),
-      JSON.stringify(input.metadata),
-      input.memoryType,
-      input.tags,
-      input.references,
-      input.importance,
-      input.userId,
-    );
+        input.id,
+        input.content,
+        input.summary,
+        vectorLiteral(input.embedding),
+        JSON.stringify(input.metadata),
+        input.memoryType,
+        input.tags,
+        input.references,
+        input.importance,
+        input.userId,
+      );
 
-    /*
-     * The row can vanish between the caller's read and this update (archived /
-     * deleted concurrently): RETURNING then yields no row, so rows[0] is
-     * undefined and rowToMemory would crash. Return undefined like the sibling
-     * read methods; callers already treat that as "not found".
-     */
-    return rows[0] ? rowToMemory(rows[0]) : undefined;
+      /*
+       * The row can vanish between the caller's read and this update (archived /
+       * deleted concurrently): RETURNING then yields no row, so rows[0] is
+       * undefined and rowToMemory would crash. Return undefined like the sibling
+       * read methods; callers already treat that as "not found".
+       */
+      if (rows[0] && input.effectDispatch) await acknowledgeMemory(db, input.effectDispatch);
+      return rows[0] ? rowToMemory(rows[0]) : undefined;
+    };
+    return input.effectDispatch ? this.prisma.$transaction((tx) => update(tx)) : update(this.prisma);
   }
 
   async get(input: { id: string; userId: string }) {
@@ -819,6 +839,7 @@ export class AgentMemoryService {
 
     if (duplicate) {
       const updated = await this.repository.update({
+        ...(input.effectDispatch ? {effectDispatch:input.effectDispatch} : {}),
         id: duplicate.id,
         userId: input.userId,
         content,
