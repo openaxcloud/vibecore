@@ -63,11 +63,11 @@ vi.mock('~/lib/.server/ai-usage', async (original) => ({
 }));
 vi.mock('~/lib/.server/llm/project-skills', () => ({ retrieveSkillsForAgentContext: async () => null }));
 
-async function openTurn(id: string, extra = {}, cookie?: string) {
+async function openTurn(id: string, extra = {}, cookie?: string, bearer?: string) {
   return action({
     request: new Request('http://fixture.invalid/api/chat', {
       method: 'POST',
-      headers: cookie ? { cookie } : undefined,
+      headers: bearer ? { authorization: `Bearer ${bearer}` } : cookie ? { cookie } : undefined,
       body: JSON.stringify({
         projectId: 'p',
         clientMessageId: id,
@@ -656,8 +656,11 @@ test('a server-issued session reaches the real API audience lookup before the si
     const project = created.json().project.id;
     const account = (await seed.inject({ method: 'GET', url: '/auth/me', headers })).json().user.id;
     const scope = { account, organization: organization.id, project };
+    const { generateKeyPair } = await import('jose');
+    const pair = await generateKeyPair('EdDSA');
     issuer = await buildApiApp({
       ...options,
+      qualificationSessionSigningKey: pair.privateKey,
       qualificationGatewayExclusion: scope,
       qualificationAudienceRegistry: gatewayDb,
     });
@@ -692,8 +695,66 @@ test('a server-issued session reaches the real API audience lookup before the si
       calls.push('fixture-dispatch');
       return reply('max_tokens');
     };
-    await (await openTurn('attempt', { projectId: project }, cookie)).text();
-    await (await openTurn('again', { projectId: project }, cookie)).text();
+    const signed = await audienceApi.inject({
+      method: 'POST',
+      url: '/projects/' + project + '/qualification-session',
+      headers,
+    });
+    expect(signed.statusCode).toBe(200);
+    const dedicated = signed.json().session;
+    const ordinaryChat = await action({
+      request: new Request('http://fixture.invalid/api/chat', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + dedicated },
+      }),
+      params: {},
+      context: {},
+    } as Parameters<typeof action>[0]);
+    expect(ordinaryChat.status).toBe(403);
+    expect(calls).toHaveLength(0);
+    const ordinary = await seed.inject({
+      method: 'GET',
+      url: '/auth/me',
+      headers: { authorization: 'Bearer ' + dedicated },
+    });
+    expect(ordinary.statusCode).toBe(401);
+    if (process.env.QUALIFICATION_LEGACY_CHECKOUT) {
+      const { spawnSync } = await import('node:child_process');
+      // Send the ephemeral credential on stdin. Only the HTTP status exits the child.
+      const legacy = spawnSync(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          '--input-type=module',
+          '-e',
+          `
+        import { readFileSync } from 'node:fs';
+        import { buildApiApp } from './services/api/src/app.ts';
+        import { TestApiStore } from './services/api/src/tests/test-api-store.ts';
+        const app = await buildApiApp({ store: new TestApiStore() });
+        try {
+          const reply = await app.inject({ method: 'GET', url: '/auth/me',
+            headers: { authorization: 'Bearer ' + readFileSync(0, 'utf8') } });
+          process.exitCode = reply.statusCode === 401 ? 0 : 1;
+        } finally { await app.close(); }
+      `,
+        ],
+        {
+          cwd: process.env.QUALIFICATION_LEGACY_CHECKOUT,
+          input: dedicated,
+          encoding: 'utf8',
+          timeout: 30000,
+          env: { NODE_ENV: 'test', PATH: process.env.PATH },
+        },
+      );
+      expect(legacy.status, legacy.stderr.slice(-1500)).toBe(0);
+    }
+    Object.assign(q, { dedicatedSession: { verificationKey: pair.publicKey } });
+    expect((await openTurn('wrong', { projectId: project }, cookie)).status).toBe(503);
+    expect(calls).toHaveLength(0);
+    await (await openTurn('attempt', { projectId: project }, undefined, dedicated)).text();
+    await (await openTurn('again', { projectId: project }, undefined, dedicated)).text();
     expect(calls).toHaveLength(1);
   } finally {
     await issuer?.close();

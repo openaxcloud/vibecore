@@ -134,7 +134,7 @@ import { getGalleryDemoApp } from '@vibecore/template-catalog/server';
 import { DOMParser } from '@xmldom/xmldom';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { Redis } from 'ioredis';
-import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
+import { SignJWT, type KeyLike, createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import JSZip from 'jszip';
 import { MongoClient } from 'mongodb';
 import mysql from 'mysql2/promise';
@@ -642,6 +642,7 @@ export type WorkspacePodStaticBuild = (
 >;
 
 export interface ApiAppOptions {
+  qualificationSessionSigningKey?: KeyLike;
   qualificationAudienceRegistry?: { query(sql: string, values: string[]): Promise<{ rows: unknown[] }> };
   qualificationGatewayExclusion?: Readonly<{ account: string; project: string; organization: string }>;
   store?: ApiStore;
@@ -24146,7 +24147,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   });
   if (excluded) {
     const registry = options.qualificationAudienceRegistry;
-    app.get('/projects/:projectId/qualification-audience', async (request, reply) => {
+    const qualificationReceipt = (issueSession: boolean) => async (request: FastifyRequest, reply: FastifyReply) => {
       reply.header('cache-control', 'no-store');
       if (!request.currentSession || request.currentSession.impersonatedBy || !request.currentUser) {
         return reply.code(403).send({ code: 'QUALIFICATION_SESSION_REQUIRED' });
@@ -24164,11 +24165,29 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           [account, organization, project.id],
         );
         if (rows.length !== 1) return reply.code(403).send({ code: 'QUALIFICATION_SCOPE_REFUSED' });
-        return { account, organization, project: project.id, audience: 'qualification' };
+        if (!issueSession) return { account, organization, project: project.id, audience: 'qualification' };
+        const key = options.qualificationSessionSigningKey;
+        if (!key) return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
+        const envelopes = await registry.query(
+          'SELECT run, floor(extract(epoch FROM expires))::text AS expiry FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND expires > now()',
+          [account, organization, project.id],
+        );
+        const envelope = envelopes.rows[0] as { run?: string; expiry?: string } | undefined;
+        const now = Math.floor(Date.now() / 1000);
+        const expiry = Math.min(now + 120, Number(envelope?.expiry));
+        if (envelopes.rows.length !== 1 || !envelope?.run || !Number.isSafeInteger(expiry) || expiry <= now)
+          return reply.code(403).send({ code: 'QUALIFICATION_SCOPE_REFUSED' });
+        const session = await new SignJWT({ organization, project: project.id, run: envelope.run })
+          .setProtectedHeader({ alg: 'EdDSA', typ: 'vc-qualification+jwt' })
+          .setIssuer('vibecore-qualification').setAudience('vibecore-qualification-chat')
+          .setSubject(account).setIssuedAt(now).setExpirationTime(expiry).sign(key);
+        return { session: 'vcq1.' + session };
       } catch {
         return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
       }
-    });
+    };
+    app.get('/projects/:projectId/qualification-audience', qualificationReceipt(false));
+    app.post('/projects/:projectId/qualification-session', qualificationReceipt(true));
   }
   app.get('/projects/:projectId', async (request) => ({
     viewerId: request.currentUser!.id,

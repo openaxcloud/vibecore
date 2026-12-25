@@ -1,7 +1,7 @@
 // A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
 import { createHash, randomBytes } from 'node:crypto';
+import { jwtVerify, type KeyLike } from 'jose';
 import { createAnthropic } from '@ai-sdk/anthropic';
-
 
 const model = 'claude-haiku-4-5-20251001';
 const contextTokens = 200_000;
@@ -20,6 +20,8 @@ export interface Qualification {
   run: string;
   db: Sql;
 
+  dedicatedSession?: { verificationKey: KeyLike };
+
   dispatch(proof: {
     account: string;
     organization: string;
@@ -35,6 +37,27 @@ function check(value: unknown): asserts value {
   if (!value) {
     throw Error('Qualification stopped');
   }
+}
+
+export async function verifyDedicatedSession(request: Request, q: Qualification) {
+  const authorization = request.headers.get('authorization') ?? '';
+  const match = /^Bearer vcq1\.([A-Za-z0-9_.-]+)$/.exec(authorization);
+  check(match && q.dedicatedSession?.verificationKey && !request.headers.has('cookie'));
+  const { payload } = await jwtVerify(match[1], q.dedicatedSession.verificationKey, {
+    issuer: 'vibecore-qualification',
+    audience: 'vibecore-qualification-chat',
+    algorithms: ['EdDSA'],
+    typ: 'vc-qualification+jwt',
+    requiredClaims: ['exp', 'iat', 'sub'],
+    maxTokenAge: 120,
+  });
+  check(
+    payload.sub === q.account &&
+      payload.organization === q.organization &&
+      payload.project === q.project &&
+      payload.run === q.run,
+  );
+  return { account: q.account, organization: q.organization, project: q.project, audience: 'qualification' };
 }
 
 function fields(object: unknown, allowed: string[]): asserts object is Record<string, unknown> {

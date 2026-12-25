@@ -99,8 +99,16 @@ import {
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 
 export async function action(args: ActionFunctionArgs) {
+  const dedicatedBearer = args.request.headers.get('authorization')?.startsWith('Bearer vcq1.');
+  if (
+    dedicatedBearer &&
+    !(args.context?.isolatedAnthropicQualification as { dedicatedSession?: unknown } | undefined)?.dedicatedSession
+  )
+    return Response.json({ code: 'QUALIFICATION_ROUTE_REFUSED' }, { status: 403 });
   if (args.context && Object.hasOwn(args.context, 'isolatedAnthropicQualification')) {
-    const { qualificationExecution } = await import('~/lib/.server/llm/anthropic-qualification');
+    const { qualificationExecution, verifyDedicatedSession } = await import(
+      '~/lib/.server/llm/anthropic-qualification'
+    );
 
     const qualification = args.context
       .isolatedAnthropicQualification as import('~/lib/.server/llm/anthropic-qualification').Qualification;
@@ -108,11 +116,13 @@ export async function action(args: ActionFunctionArgs) {
     const { routeQualificationSpend, qualificationDenied } = await import('~/lib/.server/qualification-ingress');
     try {
       if (!qualification) return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
-      const scope = await apiRequest<{ account: string; organization: string; project: string; audience: string }>(
-        args.request,
-        '/projects/' + encodeURIComponent(qualification.project) + '/qualification-audience',
-        { redirectOn401: false },
-      );
+      const scope = Object.hasOwn(qualification, 'dedicatedSession')
+        ? await verifyDedicatedSession(args.request, qualification)
+        : await apiRequest<{ account: string; organization: string; project: string; audience: string }>(
+            args.request,
+            '/projects/' + encodeURIComponent(qualification.project) + '/qualification-audience',
+            { redirectOn401: false },
+          );
       if (
         scope.audience !== 'qualification' ||
         scope.account !== qualification.account ||
@@ -126,7 +136,9 @@ export async function action(args: ActionFunctionArgs) {
         async () => qualificationDenied(),
         async () => {
           try {
-            return await chatAction(args, await qualificationExecution(args.request, qualification));
+            const request = args.request.clone();
+            request.headers.delete('authorization');
+            return await chatAction({ ...args, request }, await qualificationExecution(request, qualification));
           } catch {
             return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
           }

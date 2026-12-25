@@ -4,7 +4,7 @@ import { action as repair } from './api.agent.self-repair';
 import { action as chat } from './api.chat';
 import { action as enhance } from './api.enhancer';
 import { action as llmCall } from './api.llmcall';
-import { qualificationIngress } from '~/lib/.server/qualification-ingress';
+import { qualificationIngress, signedQualificationIngress } from '~/lib/.server/qualification-ingress';
 
 it('the dedicated ingress keeps its deny decision when the permit is lost', async () => {
   let configured = true;
@@ -54,4 +54,13 @@ it('auxiliary web actions stop before authentication or provider transport even 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('keeps a signed-only backend closed when its verification key disappears', async () => {
+  const handle = vi.fn(async () => new Response(null));
+  const gate = signedQualificationIngress(async () => ({}), handle);
+  const request = (headers: HeadersInit) => new Request('http://fixture.invalid/api/chat', { method: 'POST', headers });
+  expect((await gate(request({ authorization: 'Bearer vcq1.fixture' }))).status).toBe(503);
+  expect((await gate(request({ cookie: 'fixture=ordinary' }))).status).toBe(403);
+  expect(handle).not.toHaveBeenCalled();
 });

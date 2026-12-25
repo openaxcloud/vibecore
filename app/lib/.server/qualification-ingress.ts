@@ -84,3 +84,21 @@ export async function routeQualificationSpend(
     return Response.json({ code: 'QUALIFICATION_UNAVAILABLE' }, { status: 503 });
   }
 }
+
+// Entry for a backend dedicated to signed sessions. Missing key material must
+// never select the earlier, cookie-based in-process qualification harness.
+export function signedQualificationIngress<T extends { dedicatedSession?: { verificationKey: unknown } }>(
+  resolve: () => Promise<T | undefined>,
+  handle: (request: Request, context: { readonly isolatedAnthropicQualification: T }) => Promise<Response>,
+) {
+  const route = qualificationIngress(async () => {
+    const value = await resolve();
+    return value?.dedicatedSession?.verificationKey ? value : undefined;
+  }, handle);
+  return (request: Request) => {
+    if (request.headers.has('cookie') || !request.headers.get('authorization')?.startsWith('Bearer vcq1.')) {
+      return Promise.resolve(qualificationDenied());
+    }
+    return route(request);
+  };
+}

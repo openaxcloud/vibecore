@@ -25,3 +25,17 @@ Depuis la racine avec les dépendances du lockfile :
     pnpm run i18n:check
 
 PGlite exécute la migration et le registre par défaut. Le mode optionnel `VIBECORE_QUALIFICATION_LOCAL_PG16=1` exige PostgreSQL 16 installé localement et démarre uniquement le cluster jetable de la fixture sur socket privé. Il ne lit aucun DSN existant. L'absence de PostgreSQL doit arrêter ce mode. L'exercice captif ne mesure ni facturation réelle, ni egress déployé, ni RPO/RTO. En l'absence de frontière complète, demander un plafond fournisseur indépendant vérifiable couvrant les appels en vol ; aucune valeur de plafond fournisseur n'est attestée ici.
+
+## Session dédiée et décision de déploiement
+
+L'API de recette peut échanger sa session de démarrage authentifiée contre une session dédiée (POST sur le projet, suffixe /qualification-session). Son audience, son organisation, son projet et son enveloppe viennent du serveur. Sa validité est limitée au minimum entre 120 secondes et la fin de l'enveloppe. Réserver la clé de signature Ed25519 à cet émetteur et distribuer uniquement la clé publique au backend dédié. La clé et la session de démarrage doivent rester hors du navigateur de qualification, du workspace, du terminal et des tâches de fond. L'adaptateur signé refuse les cookies. Le chat retire l'autorisation avant le traitement du prompt. Le ticket du gateway reste à usage unique.
+
+Le chart offre un Service interne désactivé par défaut. Avant de lui attribuer un ReplicaSet, vérifier les imageID de chaque conteneur, les owners du ReplicaSet, son rôle dédié, les endpoints et leur capacité disponible. Un pod-template-hash sert à sélectionner des pods et ne constitue pas une attestation de leur image. Le chart n'installe ni route publique, ni pod, ni clé. Les règles ordinaires de session affinity ne garantissent pas une version.
+
+**Blocage avant activation.** Le serveur Express actuel appelle createRequestHandler sans getLoadContext dédié. Il reste à fournir un point d'entrée qui ne puisse servir que signedQualificationIngress, avec accès au registre primaire et au gateway interne. Le processus historique /api/chat n'impose pas la nouvelle audience. Son refus sur /auth/me ne suffit pas à établir le refus sur ses surfaces de dépense. Exiger une frontière indépendante des rollbacks, qui refuse la qualification sur toute origine ordinaire avant sélection du backend. Vérifier également que le compte ne peut obtenir une session ordinaire auprès d'un ancien émetteur et que les sources d'identité et secrets montés sont séparés. Une réplique manquante ou une cible ambiguë doit rendre le test indisponible. Avant un rollback, fermer la route dédiée, constater zéro nouvelle admission, rapprocher les tickets en vol, puis retirer le backend du routage. Conserver les réservations de résultat inconnu. Ne pas lancer d'appel payant tant que ces conditions sont ouvertes.
+
+Pour reproduire le contrôle inter-processus, préparer un checkout propre de 56995f6edc8b4d96f855199c456404ad46300529 avec ses dépendances verrouillées, puis depuis le candidat :
+
+    QUALIFICATION_LEGACY_CHECKOUT=/chemin/checkout-historique pnpm exec vitest run anthropic-qualification.integration.spec.ts app/routes/qualification-egress.spec.ts
+
+La vérification optionnelle exécute l'API historique dans un second processus Node. Elle transmet le jeton synthétique sur stdin, vérifie le statut de /auth/me et ferme Fastify. Le chat historique et le routage inter-répliques ne sont pas exécutés par ce contrôle.
