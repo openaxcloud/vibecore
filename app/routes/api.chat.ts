@@ -103,6 +103,8 @@ export async function action(args: ActionFunctionArgs) {
   return chatAction(args);
 }
 
+let generationReplica: string | undefined;
+
 const logger = createScopedLogger('api.chat');
 const RECENT_HISTORY_MESSAGES = 12;
 const AGENT_MODES_GATED_PLAN_REASON = 'plan';
@@ -353,7 +355,9 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
    * `await` volontaire : « avant tout appel au modèle » n'a de sens que si on
    * l'attend. Le coût est d'un aller-retour, et l'échec ne bloque JAMAIS le tour.
    */
-  let beforeEffect: ((kind: 'tool-dispatch' | 'accounting') => Promise<void>) | undefined;
+  let beforeEffect:
+    | ((kind: 'tool-dispatch' | 'accounting' | 'provider-metric') => Promise<string | undefined>)
+    | undefined;
 
   const injected = context.generationAdmission as GenerationAdmission | undefined;
 
@@ -372,14 +376,19 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             const bytes = new TextEncoder().encode(JSON.stringify(parsedBody));
             const fingerprint = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
 
-            const record = (effect?: { sequence: number; kind: 'tool-dispatch' | 'accounting' }) =>
-              apiRequest<{ decision: string }>(
+            const record = (effect?: { sequence: number; kind: 'tool-dispatch' | 'accounting' | 'provider-metric' }) =>
+              apiRequest<{ decision: string; dispatch?: string }>(
                 req,
                 `/projects/${encodeURIComponent(projectId)}/ai/conversations/${encodeURIComponent(conversationId)}/admission`,
                 {
                   method: 'POST',
                   headers: { 'x-vibecore-internal': internal },
-                  body: JSON.stringify({ clientMessageId, fingerprint, effect }),
+                  body: JSON.stringify({
+                    clientMessageId,
+                    fingerprint,
+                    replica: (generationReplica ??= crypto.randomUUID()),
+                    effect,
+                  }),
                 },
               );
 
@@ -398,9 +407,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             beforeEffect = async (kind) => {
               const row = await record({ sequence: ++sequence, kind });
 
-              if (row.decision !== 'recorded') {
+              if (row.decision !== 'recorded' || (kind === 'provider-metric' && !row.dispatch)) {
                 throw new Error('GENERATION_EFFECT_UNCONFIRMED');
               }
+
+              return row.dispatch;
             };
 
             return { afterTerminal: () => Promise.resolve() };
@@ -430,8 +441,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   // Detached accounting can outlive the socket and the last provider frame.
   const pendingTurnEffects: Promise<boolean>[] = [];
 
-  function observeTurnEffect(start: () => Promise<unknown>) {
-    const effect = beforeEffect ? beforeEffect('accounting').then(start) : start();
+  function observeTurnEffect(
+    start: (effectDispatch?: string) => Promise<unknown>,
+    kind: 'provider-metric' | 'accounting' = 'accounting',
+  ) {
+    const effect = beforeEffect ? beforeEffect(kind).then(start) : start();
 
     if (admitted) {
       pendingTurnEffects.push(
@@ -2266,15 +2280,18 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                  * success unless the finishReason is itself an error. Fire-and-forget:
                  * recordProviderMetric never throws.
                  */
-                void observeTurnEffect(() =>
-                  recordProviderMetric({
-                    projectId,
-                    provider: completionProvider,
-                    model: completionModel,
-                    latencyMs: Date.now() - providerCallStartedAt,
-                    errored: terminalFinishReason === 'error',
-                    cookieHeader: request.headers.get('Cookie') ?? undefined,
-                  }),
+                void observeTurnEffect(
+                  (effectDispatch) =>
+                    recordProviderMetric({
+                      effectDispatch,
+                      projectId,
+                      provider: completionProvider,
+                      model: completionModel,
+                      latencyMs: Date.now() - providerCallStartedAt,
+                      errored: terminalFinishReason === 'error',
+                      cookieHeader: request.headers.get('Cookie') ?? undefined,
+                    }),
+                  'provider-metric',
                 );
               }
 
@@ -3070,15 +3087,18 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const failedProvider = routedTurnProvider;
 
         if (projectId && !suiviDeChaine.delaiDepasse() && !clientDisconnected && failedProvider) {
-          void observeTurnEffect(() =>
-            recordProviderMetric({
-              projectId,
-              provider: failedProvider,
-              model: routedTurnModel,
-              latencyMs: Date.now() - providerCallStartedAt,
-              errored: true,
-              cookieHeader: request.headers.get('Cookie') ?? undefined,
-            }),
+          void observeTurnEffect(
+            (effectDispatch) =>
+              recordProviderMetric({
+                effectDispatch,
+                projectId,
+                provider: failedProvider,
+                model: routedTurnModel,
+                latencyMs: Date.now() - providerCallStartedAt,
+                errored: true,
+                cookieHeader: request.headers.get('Cookie') ?? undefined,
+              }),
+            'provider-metric',
           );
         }
 

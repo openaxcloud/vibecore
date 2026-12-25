@@ -11,6 +11,7 @@
  * Exits non-zero on any failure (BullMQ refuses connection, queue name not
  * found, etc.) so the CronJob is marked Failed and the operator gets paged.
  */
+import { randomUUID } from 'node:crypto';
 import { admissionKey } from './admission-key.js';
 import { triggerDeployReap } from './deploy-jobs.js';
 import { Queue } from 'bullmq';
@@ -119,8 +120,8 @@ export async function enqueue(parsed: Parsed): Promise<string> {
     try {
       const id = admissionKey(['cli', parsed.queue, parsed.job, schedule]);
       const rows = await db.$queryRaw<{ decision: string }[]>`
-        SELECT admission_v1.accept(${id}::uuid,'queue',${admissionKey([parsed.queue, parsed.job])}::uuid,
-          ${admissionKey(parsed.data)}::uuid) AS decision`;
+        SELECT admission_v1.accept_from_cli(${id}::uuid,${admissionKey([parsed.queue, parsed.job])}::uuid,
+          ${admissionKey(parsed.data)}::uuid,${randomUUID()}::uuid) AS decision`;
       if (rows[0]?.decision !== 'accepted' && rows[0]?.decision !== 'existing')
         throw new Error('CLI admission refused');
       admittedId = id;

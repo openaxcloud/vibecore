@@ -425,6 +425,7 @@ test('server qualification refuses duplicate turns before opening the provider',
     expect(boundary.api.mock.calls[0][1]).toBe('/projects/project/ai/conversations/conversation/admission');
     expect(JSON.parse(boundary.api.mock.calls[0][2].body)).toEqual({
       clientMessageId: 'turn',
+      replica: expect.any(String),
       fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     expect(boundary.streamText).not.toHaveBeenCalled();

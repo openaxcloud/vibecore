@@ -192,7 +192,7 @@ it('requires both the service and the conversation owner context before touching
           authorization: `Bearer ${token}`,
           ...(internal ? { 'x-vibecore-internal': 'synthetic-admission' } : {}),
         },
-        payload: { clientMessageId: 'synthetic-turn', fingerprint: 'a'.repeat(64) },
+        payload: { replica: crypto.randomUUID(), clientMessageId: 'synthetic-turn', fingerprint: 'a'.repeat(64) },
       });
     expect((await call(conversationId, false)).statusCode).toBe(403);
     expect((await call('missing', true)).statusCode).toBe(404);

@@ -404,6 +404,7 @@ export async function recordChatUsage(input: RecordChatUsageInput): Promise<Reco
 
 /** Input to {@link recordProviderMetric} (F18 admin p95/error-rate metrics). */
 export interface RecordProviderMetricInput {
+  effectDispatch?: string;
   projectId: string;
   provider: string;
   model?: string;
@@ -439,6 +440,17 @@ export async function recordProviderMetric(input: RecordProviderMetricInput): Pr
 
   if (!applyApiAuthHeaders(headers, input)) {
     return;
+  }
+
+  if (input.effectDispatch) {
+    const internal = process.env.INTERNAL_API_SHARED_SECRET || process.env.WORKSPACE_MANAGER_SHARED_SECRET;
+
+    if (!internal) {
+      return;
+    }
+
+    headers['x-vibecore-internal'] = internal;
+    headers['x-vc-effect-dispatch'] = input.effectDispatch;
   }
 
   try {

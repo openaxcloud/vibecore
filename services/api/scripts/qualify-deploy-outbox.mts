@@ -50,7 +50,7 @@ try {
     const created=await firstApi.inject({method:'POST',url:path,headers,payload:{title:'Fixture'}});
     assert.equal(created.statusCode,201);
     const url=path+'/'+created.json().conversation.id+'/admission';
-    const body={clientMessageId:'fixture-turn',fingerprint:'a'.repeat(64)};
+    const body={replica:crypto.randomUUID(),clientMessageId:'fixture-turn',fingerprint:'a'.repeat(64)};
     const post=async (instance:typeof firstApi,payload:object)=>{
       const response=await instance.inject({method:'POST',url,headers,payload});
       assert.equal(response.statusCode,200);
@@ -63,6 +63,24 @@ try {
     assert.equal(await post(secondApi,effect),'recorded');
     assert.equal(await post(firstApi,effect),'unknown');
     assert.equal((await db.query('select count(*)::int as n from admission_v1.generation_effect')).rows[0].n,1);
+    const metric = async (dispatch:string) => secondApi.inject({method:'POST',url:'/projects/'+scopedProject.id+'/ai/provider-metric',
+      headers:{...headers,'x-vc-effect-dispatch':dispatch},payload:{provider:'fixture',latencyMs:1}});
+    const registerMetric = async (sequence:number) => {
+      const reply=await firstApi.inject({method:'POST',url,headers,payload:{...body,effect:{sequence,kind:'provider-metric'}}});
+      assert.equal(reply.json().decision,'recorded');
+      return reply.json().dispatch;
+    };
+    const failedDispatch=await registerMetric(2);
+    await db.exec("ALTER TABLE \"ProviderRequestMetric\" ADD CONSTRAINT fixture_rejection CHECK(provider <> 'fixture')");
+    assert.equal((await metric(failedDispatch)).statusCode,500);
+    assert.equal((await db.query('select count(*)::int as n from admission_v1.effect_ack')).rows[0].n,0);
+    await db.exec('ALTER TABLE "ProviderRequestMetric" DROP CONSTRAINT fixture_rejection');
+    const dispatch=await registerMetric(3);
+    assert.equal((await metric(dispatch)).statusCode,200);
+    assert.equal((await metric(dispatch)).statusCode,409);
+    assert.equal(await prisma.providerRequestMetric.count({where:{id:dispatch}}),1);
+    assert.equal((await db.query('select count(*)::int as n from admission_v1.effect_ack')).rows[0].n,1);
+    console.log('PASS metric and receipt committed together; failed metric leaves no receipt; duplicate refused');
     console.log('PASS two Fastify instances on one Prisma/PGlite connection: accepted, duplicate, conflict, unique effect');
   } finally {
     await firstApi.close();

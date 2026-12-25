@@ -1,5 +1,5 @@
 import { admissionKey } from './admission-key.js';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { createDatabaseClient } from '@vibecore/database';
 import { decryptJson } from '@vibecore/security';
@@ -40,11 +40,13 @@ function getPrisma() {
   return prismaSingleton;
 }
 
+let workerIncarnation: string | undefined;
+
 async function claimCron(queue: string, job: { id?: string; name: string; data: unknown }) {
   if (process.env.VC_QUALIFY_GENERATION_ADMISSION !== '1') return;
   if (!job.id || !/^[0-9a-f]{32}$/.test(job.id)) throw new Error('CLI operation identity unconfirmed');
-  const rows = await getPrisma().$queryRaw<{ claimed: boolean }[]>`SELECT admission_v1.claim_cron(
-    ${job.id}::uuid,${admissionKey([queue, job.name])}::uuid,${admissionKey(job.data)}::uuid) AS claimed`;
+  const rows = await getPrisma().$queryRaw<{ claimed: boolean }[]>`SELECT admission_v1.claim_bound_cron(
+    ${job.id}::uuid,${admissionKey([queue, job.name])}::uuid,${admissionKey(job.data)}::uuid,${(workerIncarnation ??= randomUUID())}::uuid) AS claimed`;
   if (rows[0]?.claimed !== true) throw new Error('CLI claim unavailable or already consumed');
   // No terminal receipt until detached writes and downstream workers can attest completion.
 }

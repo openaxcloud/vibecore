@@ -29694,12 +29694,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       const body = parse(
         z
           .object({
+            replica: z.string().uuid(),
             clientMessageId: z.string().min(1).max(256),
             fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
             effect: z
               .object({
                 sequence: z.number().int().positive().max(2147483647),
-                kind: z.enum(['tool-dispatch', 'accounting']),
+                kind: z.enum(['tool-dispatch', 'accounting', 'provider-metric']),
               })
               .strict()
               .optional(),
@@ -29714,17 +29715,18 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       const messageId = aiTranscriptMessageId(conversationId, body.clientMessageId, new Set());
       const key = (parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
       if (body.effect) {
-        const count =
-          await diagnosticsDb.$executeRaw`INSERT INTO admission_v1.generation_effect(operation,sequence,kind)
+        const rows =
+          await diagnosticsDb.$queryRaw<{dispatch:string}[]>`INSERT INTO admission_v1.generation_effect(operation,sequence,kind)
           SELECT id,${body.effect.sequence}::integer,${body.effect.kind} FROM admission_v1.operation
           WHERE id=${key(['turn', project.id, conversationId, messageId])}::uuid AND kind='generation'
+          AND EXISTS (SELECT FROM admission_v1.operation_writer WHERE operation=id AND incarnation=${body.replica}::uuid)
           AND scope=${key(['project', project.id])}::uuid AND revision=${body.fingerprint.slice(0, 32)}::uuid AND state='running'
-          ON CONFLICT DO NOTHING`;
-        return { decision: count === 1 ? 'recorded' : 'unknown' };
+          ON CONFLICT DO NOTHING RETURNING dispatch`;
+        return rows.length === 1 ? { decision:'recorded', dispatch:rows[0].dispatch } : { decision:'unknown' };
       }
       const rows = await diagnosticsDb.$queryRaw<{ decision: string }[]>`
-        SELECT admission_v1.start_turn(${key(['turn', project.id, conversationId, messageId])}::uuid,
-          ${key(['project', project.id])}::uuid, ${body.fingerprint.slice(0, 32)}::uuid) AS decision`;
+        SELECT admission_v1.start_bound_turn(${key(['turn', project.id, conversationId, messageId])}::uuid,
+          ${key(['project', project.id])}::uuid, ${body.fingerprint.slice(0, 32)}::uuid, ${body.replica}::uuid) AS decision`;
       return { decision: rows[0]?.decision ?? 'unknown' };
     });
   }
@@ -30149,6 +30151,24 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     await requireOrganizationNotSuspended(store, project.organizationId);
 
     const body = parse(providerMetricSchema, request.body ?? {});
+
+    const dispatch=request.headers['x-vc-effect-dispatch'];
+    if (qualifyAdmission || dispatch !== undefined) {
+      if (!qualifyAdmission || !hasInternalSecretHeader(request) || !diagnosticsDb || !z.string().uuid().safeParse(dispatch).success)
+        return reply.code(409).send({recorded:false});
+      const scope=createHash('sha256').update(JSON.stringify(['project',project.id])).digest('hex').slice(0,32);
+      const recorded=await diagnosticsDb.$transaction(async tx=>{
+        const rows=await tx.$queryRaw<{receipt:string}[]>`INSERT INTO admission_v1.effect_ack(operation,sequence,kind,receipt)
+          SELECT e.operation,e.sequence,e.kind,e.dispatch FROM admission_v1.generation_effect e
+          JOIN admission_v1.operation o ON o.id=e.operation WHERE e.dispatch=${dispatch}::uuid AND e.kind='provider-metric'
+          AND o.scope=${scope}::uuid AND o.state='running' ON CONFLICT DO NOTHING RETURNING receipt`;
+        if(!rows.length) return false;
+        await tx.providerRequestMetric.create({data:{id:rows[0].receipt,provider:body.provider,model:body.model,
+          latencyMs:body.latencyMs,errored:body.errored ?? false,statusCode:body.statusCode,source:body.source}});
+        return true;
+      });
+      return reply.code(recorded ? 200 : 409).send({recorded});
+    }
 
     try {
       await store.createProviderRequestMetric({

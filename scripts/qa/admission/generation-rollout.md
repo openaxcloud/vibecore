@@ -13,3 +13,19 @@ L'API exige la session autorisée en écriture, le projet de la conversation et 
 Le CLI exige une identité de déclenchement stable. La fermeture laisse traiter les travaux SQL acceptés auparavant. Une seule prise en charge est possible pour le triplet opération/file et type/empreinte du contenu. Après interruption du worker, le résultat reste à réconcilier. Après interruption du CLI entre SQL et Redis, la même invocation peut retransmettre son enveloppe. Le reaper de qualification utilise une route distincte qui autorise seulement la reconstruction des déploiements inscrits, sans GC ni expiration de publication.
 
 La vue `deploy_quiet` porte sur le registre SQL. Une flotte ancienne, une session terminal inscriptible ou un inventaire inconnu interdisent de conclure à un gel global, même si cette vue renvoie vrai. Le bootstrap ne fournit pas de verdict global autorisant une bascule. Avant toute qualification de bascule, inventorier et clôturer les producteurs historiques, obtenir des accusés aval durables et exercer PostgreSQL natif sur deux connexions et la file réelle. Pour un retour arrière, suspendre les producteurs, prouver ces absences, clôturer les opérations connues puis seulement utiliser le script de rollback gardé. Une opération incertaine interdit de supprimer le registre.
+
+### Preuve par époque de fermeture
+Le schéma de qualification lie chaque tour à l’incarnation du web qui le produit, chaque envoi du CLI au processus qui le transmet et chaque opération cron au worker qui la réclame. Le marqueur de web reste dans le canal du serveur authentifié. Les appels de métrique qualifiés inscrivent la mesure et son ACK exact dans la même transaction Prisma. Un rejet, un doublon, une erreur de transport ou une réponse HTTP générique ne clôturent aucun autre effet.
+
+Le contrat de qualification exige un reçu du destinataire par effet et un scellement de l'ensemble des producteurs de l'opération avant sa clôture. L'inventaire de la fermeture doit couvrir les anciens binaires, les montages en écriture, les terminaux et leurs descendants. Deux autorités doivent maintenir leurs barrières durant toute la maintenance (population des écrivains autorisés et capacité d’écriture des terminaux). Leurs reçus ne peuvent être installés que par le banc synthétique aujourd'hui. Aucun service existant ne relie de façon démontrée ces barrières à ces tables. Un enregistrement manuel ou un heartbeat périmé n'autorise donc aucune intervention. Un contact après clôture invalide le recensement. Le retour d'un écrivain déjà déclaré arrêté invalide l'époque même si le recensement est renouvelé.
+
+Avant activation :
+
+1. Lier les reçus de tous les autres destinataires à leur commit ou à une preuve durable de refus définitif. Donner à chaque autorité de preuve des droits séparés de ceux des producteurs. Couvrir les incarnations API, agent et reaper et inventorier les anciens déploiements, porteurs de montages et sous-processus.
+2. Figer réellement toute nouvelle autorisation d'écriture, y compris à travers une ancienne réplique, et maintenir cette précondition jusqu'à la reprise. Une lecture isolée de la vue SQL ne constitue pas un verrou externe.
+3. Qualifier deux connexions PostgreSQL 16 et la file Redis/BullMQ sur le même scénario, reprise après crash incluse. Exécuter le rollback sur une base jetable fermée. Ne retirer le schéma qu'après réconciliation complète. Les instantanés de sauvegarde nécessitent aussi un essai de restauration indépendant.
+
+Pour reproduire hors réseau depuis la racine du dépôt, pointer LOCAL_PGLITE_MODULE et LOCAL_PGLITE_SOCKET_MODULE sur les deux modules locaux déjà installés, puis exécuter :
+
+    node --experimental-transform-types --test scripts/qa/admission/*.test.mjs
+    services/api/node_modules/.bin/tsx services/api/scripts/qualify-deploy-outbox.mts
