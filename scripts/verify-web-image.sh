@@ -21,9 +21,13 @@ cleanup() {
 }
 trap 'status=$?; cleanup || exit 1; exit "$status"' EXIT
 
+# Staging uses umask 077. docker cp preserves mode but creates a root-owned
+# file, so USER node must be able to read this verified script as "other".
+cp "$source_script" "$work/guard.mjs"
+chmod 0644 "$work/guard.mjs"
 guard=/tmp/verifier-mode-runtime-bundle.mjs
 container=$(docker create --network none --entrypoint node "$image_id" "$guard" /app/build/client)
-docker cp "$source_script" "$container:$guard"
+docker cp "$work/guard.mjs" "$container:$guard"
 docker cp "$container:$guard" "$work/copied.mjs"
 check_source "$work/copied.mjs"
 
