@@ -38,6 +38,26 @@ describe('ai usage API authentication', () => {
     );
   });
 
+  it.each([401, 403, 503])('preserves the existing degraded preflight behavior for %i', async (status) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status })),
+    );
+    expect(await checkChatQuota({ projectId: 'fixture', estimatedInputTokens: 10, bearerToken: 'fixture' })).toEqual({
+      ok: true,
+    });
+  });
+
+  it('preserves the 429 quota refusal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ code: 'QUOTA_EXCEEDED' }, { status: 429 })),
+    );
+    expect(
+      await checkChatQuota({ projectId: 'fixture', estimatedInputTokens: 10, bearerToken: 'fixture' }),
+    ).toMatchObject({ ok: false, statusCode: 429, code: 'QUOTA_EXCEEDED' });
+  });
+
   it('preserves a refused credit reservation before a provider call', async () => {
     vi.stubGlobal(
       'fetch',
