@@ -684,6 +684,11 @@ jobs:
           echo "admin=${ADMIN}" >> "$GITHUB_OUTPUT"
           echo "Tiers to build -> runtime=${RUNTIME} web=${WEB} wsagent=${WSAGENT} admin=${ADMIN}"
 
+      - name: Stage committed Cloud Build inputs
+        env:
+          GATED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
+        run: bash scripts/ci/stage-build-source.sh "$GATED_SHA"
+
       - name: Authenticate to Google Cloud (Workload Identity Federation)
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
@@ -717,7 +722,7 @@ jobs:
             --substitutions=_SHORT_SHA="${SHORT_SHA}" \
             --machine-type=e2-highcpu-8 \
             --timeout=3600s \
-            . )"
+            "${BUILD_SOURCE_DIR:?}" )"
           echo "RUNTIME_BUILD_ID=${RUNTIME_BUILD_ID}" >> "$GITHUB_ENV"
           echo "runtime-tier build id: ${RUNTIME_BUILD_ID}"
           echo "::endgroup::"
@@ -763,7 +768,7 @@ jobs:
             --substitutions=_DEPS_TAG="${DEPS_TAG}",_SHORT_SHA="${SHORT_SHA}",_VITE_RUNTIME_MODE=remote-kubernetes,_VITE_RUNTIME_API_BASE_URL=https://api.e-code.ai/api/runtime,_VITE_BYOK_DISABLED=true \
             --machine-type=e2-highcpu-8 \
             --timeout=1800s \
-            . )"
+            "${BUILD_SOURCE_DIR:?}" )"
           echo "WEB_BUILD_ID=${WEB_BUILD_ID}" >> "$GITHUB_ENV"
           echo "single-web build id: ${WEB_BUILD_ID}"
           echo "::endgroup::"
@@ -795,7 +800,7 @@ jobs:
             --substitutions=_SHORT_SHA="${SHORT_SHA}" \
             --machine-type=e2-highcpu-8 \
             --timeout=1800s \
-            . )"
+            "${BUILD_SOURCE_DIR:?}" )"
           echo "WSAGENT_BUILD_ID=${WSAGENT_BUILD_ID}" >> "$GITHUB_ENV"
           echo "workspace-agent build id: ${WSAGENT_BUILD_ID}"
           echo "::endgroup::"
@@ -842,7 +847,7 @@ jobs:
             --substitutions=_DEPS_TAG="${DEPS_TAG}",_SHORT_SHA="${SHORT_SHA}" \
             --machine-type=e2-highcpu-8 \
             --timeout=1800s \
-            . )"
+            "${BUILD_SOURCE_DIR:?}" )"
           echo "ADMIN_BUILD_ID=${ADMIN_BUILD_ID}" >> "$GITHUB_ENV"
           echo "admin build id: ${ADMIN_BUILD_ID}"
           echo "::endgroup::"

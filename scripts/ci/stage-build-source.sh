@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Keep the gated tree and its actual .gcloudignore. Never archive runner-generated files.
+set -euo pipefail
+umask 077
+sha=$(git rev-parse --verify HEAD)
+[[ "$sha" == "${1:?expected gated SHA}" ]]
+git cat-file -e "$sha:.gcloudignore"
+# Require review before relying on git archive with links, submodules or archive attributes.
+git ls-tree -rz "$sha" | python3 -c '
+import sys
+for entry in sys.stdin.buffer.read().split(b"\0"):
+    if entry:
+        hdr, name = entry.split(b"\t", 1)
+        if hdr.split()[0] not in (b"100644", b"100755") or name.split(b"/")[-1] == b".gitattributes":
+            sys.exit("Unsupported archive entry; review before staging")
+'
+skip=()
+for name in '.env' '.env.*' '*.env' 'gha-creds-*.json' 'application_default_credentials.json' 'credentials.json' '.netrc' '.npmrc' '.dev.vars' 'id_rsa' 'id_ed25519' 'id_ecdsa' 'id_dsa' '*.pem' '*.key' '*.p12' '*.pfx'; do
+  skip+=(":(exclude,icase,glob)**/$name")
+done
+dest=$(mktemp -d "${RUNNER_TEMP:?}/build-source.XXXXXXXX")
+git archive "$sha" -- . "${skip[@]}" | tar -x -C "$dest"
+printf 'BUILD_SOURCE_DIR=%s\n' "$dest" >> "${GITHUB_ENV:?}"
