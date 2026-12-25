@@ -881,6 +881,7 @@ export const Preview = memo(
     const [isRefreshingPorts, setIsRefreshingPorts] = useState(false);
     const [isStartingPreview, setIsStartingPreview] = useState(false);
     const [previewStatus, setPreviewStatus] = useState<string | undefined>();
+    const lastContentAt = useRef<Date>();
     const previewDocumentErrorRef = useRef<string | undefined>();
 
     const [reportedPreviewError, setReportedPreviewError] = useState<{
@@ -1054,6 +1055,7 @@ export const Preview = memo(
       }
 
       previewLoadIdentityRef.current = previewLoadIdentity;
+      lastContentAt.current = undefined;
       previewDocumentErrorRef.current = undefined;
       setReportedPreviewError(undefined);
       previewLoadRetryRef.current = 0;
@@ -2481,6 +2483,19 @@ export const Preview = memo(
           return;
         }
 
+        if (event.data.type === 'PREVIEW_CONTENT_VISIBLE') {
+          // This annotation is never used as a save receipt or a successful build.
+          if (
+            !previewDocumentErrorRef.current &&
+            !frame.srcdoc &&
+            workbenchStore.previewServerState.get().status !== 'error'
+          ) {
+            lastContentAt.current = new Date();
+          }
+
+          return;
+        }
+
         if (event.data.type === 'INSPECTOR_READY') {
           if (iframeRef.current?.contentWindow) {
             iframeRef.current.contentWindow.postMessage(
@@ -2772,6 +2787,9 @@ export const Preview = memo(
           : previewDevice === 'custom'
             ? 'min(520px, 100%)'
             : '100%';
+
+    const failedRunWithFrame = Boolean(activePreview && (previewServerState.status === 'error' || previewRunFailed));
+    const showPreviewWarning = !previewStoppedByUser && (reportedPreviewError || failedRunWithFrame);
 
     const inspectToCodeHint = selectedPreviewElement
       ? t('idePanels.preview.inspectSelected')
@@ -3097,22 +3115,46 @@ export const Preview = memo(
           </div>
         </div>
 
-        {reportedPreviewError && !previewStoppedByUser ? (
+        {projectId && activePreview && !showPreviewWarning ? (
+          <p data-testid="preview-version-note" className="shrink-0 px-3 py-1 text-xs text-bolt-elements-textSecondary">
+            {t('idePanels.preview.checkVersion')}
+          </p>
+        ) : null}
+        {showPreviewWarning ? (
           <div
             role="alert"
             className="shrink-0 border-t border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-3 text-sm"
           >
             <p className="font-medium">{t('idePanels.preview.reportedErrorTitle')}</p>
-            <p className="mt-1 text-bolt-elements-textSecondary">{t('idePanels.preview.reportedErrorBody')}</p>
+            <p className="mt-1 text-bolt-elements-textSecondary">
+              {lastContentAt.current ? (
+                <>
+                  {t('idePanels.preview.previousContent')}{' '}
+                  <time dateTime={lastContentAt.current.toISOString()}>
+                    {lastContentAt.current.toLocaleString(activeLanguage)}
+                  </time>
+                </>
+              ) : (
+                t('idePanels.preview.unconfirmedContent')
+              )}
+            </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button
                 type="button"
-                className="min-h-11 rounded border border-bolt-elements-borderColor px-3"
+                className="min-h-[44px] rounded border border-bolt-elements-borderColor px-3"
+                disabled={failedRunWithFrame && isStartingPreview}
+                onClick={failedRunWithFrame ? relancerLeDemarrage : () => reloadPreview()}
+              >
+                {t(failedRunWithFrame ? 'idePanels.preview.runPreview' : 'idePanels.preview.refresh')}
+              </button>
+              <button
+                type="button"
+                className="min-h-[44px] rounded border border-bolt-elements-borderColor px-3"
                 onClick={openPreviewLogs}
               >
                 {t('idePanels.preview.viewLogs')}
               </button>
-              {reportedPreviewError.source ? (
+              {reportedPreviewError?.source ? (
                 <button
                   type="button"
                   className="min-h-11 rounded border border-bolt-elements-borderColor px-3"
