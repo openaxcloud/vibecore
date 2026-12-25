@@ -35091,6 +35091,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       provisioner.active && instances.length ? await provisioner.backupActivity?.().catch(() => undefined) : undefined,
     );
 
+    const unconfirmedReason = 'BACKUP_ADMISSION_OR_SUBMISSION_UNCONFIRMED';
+
     let submitted = 0;
     let blocked = 0;
 
@@ -35099,7 +35101,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         const result = await dailyAdmission(store, instance, provisioner, activity, nowMs).catch((error) => ({
           submitted: false as const,
           cluster: clusterName(instance.projectId, instance.environment),
-          reason: error instanceof BackupPaused ? error.code : 'BACKUP_ADMISSION_OR_SUBMISSION_UNCONFIRMED',
+          reason: error instanceof BackupPaused ? error.code : unconfirmedReason,
           blockedSeconds: null,
         }));
 

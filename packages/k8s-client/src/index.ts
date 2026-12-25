@@ -1552,7 +1552,9 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
       const parsed = JSON.parse(stdout) as { items?: K8sObject[]; metadata?: { continue?: string } };
 
       if (inventory && (!Array.isArray(parsed.items) || parsed.metadata?.continue)) {
-        throw new Error('Incomplete inventory');
+        const code = 'KUBECTL_INCOMPLETE_INVENTORY';
+
+        throw Object.assign(new Error(code), { code });
       }
 
       return parsed.items ?? [];

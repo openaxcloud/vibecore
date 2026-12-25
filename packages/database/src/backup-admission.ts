@@ -4,6 +4,12 @@ export const backupPausePrefix = 'cnpg.backup.pause.v1/';
 type Tx = Prisma.TransactionClient;
 type Target = { projectId: string; instanceId: string; environment: string };
 
+export class BackupScopeError extends Error {
+  constructor(readonly code: 'INVALID_BACKUP_PAUSE_SCOPE' | 'BACKUP_SCOPE_UNKNOWN') {
+    super(code);
+  }
+}
+
 export class BackupPaused extends Error {
   readonly code = 'BACKUP_CREATION_PAUSED';
   readonly statusCode = 409;
@@ -29,7 +35,7 @@ export async function requireBackupAdmission(tx: Tx, target: Target) {
     typeof gate.paused !== 'boolean' ||
     Object.keys(gate).length !== 4
   ) {
-    throw new Error('INVALID_BACKUP_PAUSE_SCOPE');
+    throw new BackupScopeError('INVALID_BACKUP_PAUSE_SCOPE');
   }
 
   if (gate.paused) {
@@ -47,7 +53,7 @@ export async function lockBackupTarget(tx: Tx, target: Target) {
   });
 
   if (!db || db.projectId !== target.projectId || db.environment !== target.environment) {
-    throw new Error('INVALID_BACKUP_PAUSE_SCOPE');
+    throw new BackupScopeError('INVALID_BACKUP_PAUSE_SCOPE');
   }
 
   return db;
@@ -67,7 +73,7 @@ export async function setBackupPause(tx: Tx, key: string, value: unknown) {
     typeof gate.paused !== 'boolean' ||
     Object.keys(gate).length !== 4
   ) {
-    throw new Error('INVALID_BACKUP_PAUSE_SCOPE');
+    throw new BackupScopeError('INVALID_BACKUP_PAUSE_SCOPE');
   }
 
   const data = {
@@ -84,7 +90,7 @@ export async function setBackupPause(tx: Tx, key: string, value: unknown) {
 // Derive the target from the actual cluster. Labels cannot redirect the decision.
 export async function checkBackupCreation(prisma: DatabaseClient, cluster: string, expectedInstance?: string) {
   if (!cluster.startsWith('db-') || cluster.length > 53) {
-    throw new Error('BACKUP_SCOPE_UNKNOWN');
+    throw new BackupScopeError('BACKUP_SCOPE_UNKNOWN');
   }
 
   const suffix = cluster.slice(3);
@@ -103,14 +109,14 @@ export async function checkBackupCreation(prisma: DatabaseClient, cluster: strin
     const row = rows[0];
 
     if (rows.length !== 1 || !row || (expectedInstance !== undefined && row.id !== expectedInstance)) {
-      throw new Error('BACKUP_SCOPE_UNKNOWN');
+      throw new BackupScopeError('BACKUP_SCOPE_UNKNOWN');
     }
 
     const target = { instanceId: row.id, projectId: row.projectId, environment: row.environment };
     const current = await lockBackupTarget(tx, target);
 
     if (current.status !== 'ACTIVE' || current.activeTargetRef !== null) {
-      throw new Error('BACKUP_SCOPE_UNKNOWN');
+      throw new BackupScopeError('BACKUP_SCOPE_UNKNOWN');
     }
 
     await requireBackupAdmission(tx, target);

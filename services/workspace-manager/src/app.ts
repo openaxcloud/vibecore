@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { BackupPaused } from '@vibecore/database';
+import { BackupPaused, BackupScopeError } from '@vibecore/database';
 import { getClusterCapacity } from '@vibecore/k8s-client';
 import Fastify from 'fastify';
 import { z } from 'zod';
@@ -761,7 +761,7 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
           !cluster ||
           !metadata.name
         ) {
-          throw new Error('Invalid backup identity');
+          throw new BackupScopeError('BACKUP_SCOPE_UNKNOWN');
         }
 
         const phase = item.status?.phase;
@@ -795,7 +795,7 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
 
     try {
       if (!parsed.success || (!manager.store.checkBackupCreation && process.env.NODE_ENV === 'production')) {
-        throw new Error('BACKUP_SCOPE_UNKNOWN');
+        throw new BackupScopeError('BACKUP_SCOPE_UNKNOWN');
       }
 
       await manager.store.checkBackupCreation?.(

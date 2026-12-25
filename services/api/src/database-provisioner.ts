@@ -1008,7 +1008,10 @@ export class CnpgProvisioner implements DatabaseProvisioner {
     }
 
     if (failures.size) {
-      throw new Error(`Database teardown unconfirmed: ${[...failures].join(', ')}`);
+      const code = 'DATABASE_TEARDOWN_UNCONFIRMED';
+      const kinds = [...failures];
+
+      throw Object.assign(new Error([code, ...kinds].join(': ')), { code, kinds });
     }
   }
 }
@@ -1051,7 +1054,9 @@ export class ManagerK8sPort implements K8sApplyPort {
 
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      throw new Error('BACKUP_INVENTORY_UNAVAILABLE');
+
+      const code = 'BACKUP_INVENTORY_UNAVAILABLE';
+      throw Object.assign(new Error(code), { code });
     }
 
     return res.json();
@@ -1101,7 +1106,8 @@ export class ManagerK8sPort implements K8sApplyPort {
     await res.body?.cancel().catch(() => {});
 
     if (!res.ok) {
-      throw new Error(`manager delete ${kind} failed: ${res.status}`);
+      const code = 'DATABASE_DELETE_FAILED';
+      throw Object.assign(new Error([code, kind, res.status].join(': ')), { code, kind, status: res.status });
     }
   }
 
