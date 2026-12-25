@@ -1123,6 +1123,10 @@
     "en": "Static deploy: snapshot stored at {path}",
     "fr": "Déploiement statique : instantané stocké dans {path}."
   },
+  "DEPLOY_STATIC_RUNNER_FAILED": {
+    "en": "The app could not be published. Please try again.",
+    "fr": "Impossible de publier l’application. Réessayez."
+  },
   "DEPLOY_STATIC_SNAPSHOT_FAILED": {
     "en": "Static deploy: snapshot failed.",
     "fr": "Déploiement statique : échec de la création de l’instantané."

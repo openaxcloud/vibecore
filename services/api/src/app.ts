@@ -38558,15 +38558,28 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           };
         }
       } else {
-        staticBuild = await staticBuildRunner({
-          projectId: project.id,
-          workspaceId: secondaryWorkspaceId,
-          buildCommand: body.buildCommand,
-          outputDirectory: body.outputDirectory,
-          envVars: body.envVars,
-          timeoutSeconds: body.timeoutSeconds,
-          artifactSizeLimitMb: body.artifactSizeLimitMb,
-        });
+        try {
+          staticBuild = await staticBuildRunner({
+            projectId: project.id,
+            workspaceId: secondaryWorkspaceId,
+            buildCommand: body.buildCommand,
+            outputDirectory: body.outputDirectory,
+            envVars: body.envVars,
+            timeoutSeconds: body.timeoutSeconds,
+            artifactSizeLimitMb: body.artifactSizeLimitMb,
+          });
+        } catch {
+          /*
+           * An injected runner can reject before returning its normal failure result.
+           * Use the same terminal transition without forwarding internal error text.
+           */
+          const message = appPublicEnglish('DEPLOY_STATIC_RUNNER_FAILED');
+          staticBuild = {
+            ok: false,
+            error: message,
+            logs: [{ timestamp: new Date().toISOString(), level: 'error', message }],
+          };
+        }
       }
 
       /*
