@@ -133,6 +133,9 @@ export const workbenchRuntimeEn = {
   'workbenchRuntime.storage.skippedLargeFile': 'Project storage sync skipped the large file {file}.',
   'workbenchRuntime.storage.sizeLimit': 'Project storage sync stopped at the size limit.',
   'workbenchRuntime.storage.synced': 'Project storage synced {count} files after {artifact}.',
+  'workbenchRuntime.storage.unconfirmedTitle': 'Project save unconfirmed',
+  'workbenchRuntime.storage.unconfirmedDetail':
+    'Keep this project open and check the saved files before resuming. The preview was not restarted.',
   'workbenchRuntime.storage.skipped': 'Project storage sync was skipped after {artifact}.',
   'workbenchRuntime.snapshot.beforeAi': 'Before AI changes {artifact}',
   'workbenchRuntime.repository.credentialsMissing': '{provider} credentials are unavailable.',
@@ -295,6 +298,9 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
     'Synchronisation du stockage du projet : fichier volumineux {file} ignoré.',
   'workbenchRuntime.storage.sizeLimit': 'Synchronisation du stockage du projet arrêtée à la limite de taille.',
   'workbenchRuntime.storage.synced': 'Le stockage du projet a synchronisé {count} fichiers après {artifact}.',
+  'workbenchRuntime.storage.unconfirmedTitle': 'Enregistrement du projet à vérifier',
+  'workbenchRuntime.storage.unconfirmedDetail':
+    'Gardez le projet ouvert et vérifiez les fichiers enregistrés avant de reprendre. L’aperçu n’a pas été relancé.',
   'workbenchRuntime.storage.skipped': 'La synchronisation du stockage du projet a été ignorée après {artifact}.',
   'workbenchRuntime.snapshot.beforeAi': 'Avant les modifications de l’IA : {artifact}',
   'workbenchRuntime.repository.credentialsMissing': 'Les identifiants {provider} sont indisponibles.',

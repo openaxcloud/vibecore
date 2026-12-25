@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 
+import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
 import type { ArtifactCallbackData } from '~/lib/runtime/message-parser';
@@ -252,6 +253,63 @@ describe('réouverture — un artefact rejoué ne remplace pas la copie serveur 
       store.addToExecutionQueue(async () => resolve());
     });
   }
+
+  it.each(['refused', 'unknown', 'missing-file', 'wrong-size', 'acknowledged'] as const)(
+    'only refreshes the closed project after a complete save receipt (%s)',
+    async (outcome) => {
+      const store = nouveauMagasin();
+      runtimeFiles.set('package.json', JSON.stringify({ scripts: { dev: 'vite' } }));
+
+      const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('fixture');
+
+      const importer = vi.fn(async (body: string) => {
+        if (outcome === 'unknown') {
+          throw new TypeError('fixture connection lost');
+        }
+
+        const archive = await JSZip.loadAsync(JSON.parse(body).zipBase64, { base64: true });
+
+        const files = await Promise.all(
+          Object.values(archive.files)
+            .filter((file) => !file.dir)
+            .map(async (file) => {
+              const content = await file.async('string');
+              expect(content).toBe(runtimeFiles.get(file.name));
+
+              return { path: file.name, sizeBytes: new TextEncoder().encode(content).length };
+            }),
+        );
+
+        if (outcome === 'wrong-size') {
+          files[0].sizeBytes++;
+        }
+
+        return Response.json(
+          { files: outcome === 'missing-file' ? files.slice(1) : files },
+          { status: outcome === 'refused' ? 409 : 200 },
+        );
+      });
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+        String(url).includes('/files/import/zip') ? importer(String(init?.body)) : Response.json({}),
+      );
+      await fermerUnArtefact(store, 'synthetic-new-project');
+      expect(importer).toHaveBeenCalledTimes(1);
+      expect(restart).toHaveBeenCalledTimes(outcome === 'acknowledged' ? 1 : 0);
+
+      if (outcome !== 'acknowledged') {
+        expect(store.actionAlert.get()?.type).toBe('error');
+      }
+    },
+  );
+
+  it('keeps the previous project intact when a replacement archive would omit a required file', async () => {
+    runtimeFiles.set('src/oversized.ts', 'a'.repeat(512_001));
+
+    const store = nouveauMagasin();
+    await fermerUnArtefact(store, 'synthetic-new-project');
+    expect(imports).toEqual([]);
+    expect(store.actionAlert.get()?.type).toBe('error');
+  });
 
   it('message relu depuis le serveur à la réouverture : AUCUN import destructif vers la copie serveur', async () => {
     const store = nouveauMagasin();
