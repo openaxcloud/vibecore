@@ -5,7 +5,7 @@
  */
 export function repositoryAccess({ admission, loadConnection, request = fetch }) {
   return async (binding, operation) => {
-    const fail = (status) => Object.assign(new Error('PRIVATE_GIT_ACCESS'), { status });
+    const fail = (status) => Object.assign(new Error(), { status });
 
     if (
       !['clone', 'push'].includes(operation) ||
