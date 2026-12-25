@@ -48,6 +48,8 @@ export const importRoutesEn = {
   'importRoutes.git.page.title': 'Import a Git repository',
   'importRoutes.git.page.description':
     'Import a GitHub, GitLab, or Bitbucket repository into a persistent project, then open it in the E-Code IDE.',
+  'importRoutes.git.form.connection': 'GitHub account for private repository access',
+  'importRoutes.git.form.publicAccess': 'Public repository',
   'importRoutes.git.form.repositoryUrl': 'Repository URL',
   'importRoutes.git.form.repositoryPlaceholder': 'https://github.com/organization/repository',
   'importRoutes.git.form.branch': 'Branch',
@@ -120,6 +122,8 @@ export const importRoutesFr: ImportRoutesCopy = {
   'importRoutes.git.page.title': 'Importer un dépôt Git',
   'importRoutes.git.page.description':
     'Importez un dépôt GitHub, GitLab ou Bitbucket dans un projet persistant, puis ouvrez-le dans l’IDE E-Code.',
+  'importRoutes.git.form.connection': 'Compte GitHub pour accéder au dépôt privé',
+  'importRoutes.git.form.publicAccess': 'Dépôt public',
   'importRoutes.git.form.repositoryUrl': 'URL du dépôt',
   'importRoutes.git.form.repositoryPlaceholder': 'https://github.com/organisation/depot',
   'importRoutes.git.form.branch': 'Branche',

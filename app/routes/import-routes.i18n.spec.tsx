@@ -11,7 +11,11 @@ const firstOrganizationOrNullMock = vi.hoisted(() => vi.fn());
 
 const routeState = vi.hoisted(() => ({
   actionData: undefined as unknown,
-  loaderData: { language: 'fr', source: null as 'bolt' | 'lovable' | 'base44' | 'previous-agent-export' | null },
+  loaderData: {
+    connections: [],
+    language: 'fr',
+    source: null as 'bolt' | 'lovable' | 'base44' | 'previous-agent-export' | null,
+  },
   navigationState: 'idle',
 }));
 
@@ -77,7 +81,7 @@ function readData<T>(result: unknown): T {
 afterEach(() => {
   cleanup();
   routeState.actionData = undefined;
-  routeState.loaderData = { language: 'fr', source: null };
+  routeState.loaderData = { connections: [], language: 'fr', source: null };
   routeState.navigationState = 'idle';
   apiRequestMock.mockReset();
   firstOrganizationMock.mockReset();

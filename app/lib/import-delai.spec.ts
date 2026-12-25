@@ -16,7 +16,7 @@ function sansCommentaires(source: string) {
     .join('\n');
 }
 
-const ROUTES = ['app/routes/import-github.tsx', 'app/routes/import-zip.tsx'] as const;
+const ROUTES = ['app/lib/import-github-action.server.ts', 'app/routes/import-zip.tsx'] as const;
 
 describe('le budget client couvre le travail réel du serveur', () => {
   /*
@@ -84,6 +84,13 @@ describe('estAbandonDeRequete — un abandon n’est pas une réponse', () => {
  * et cela ne se lit pas sur un `AbortSignal` — mais cela se lit dans le code.
  */
 describe('GARDE — les deux routes d’import posent le budget long', () => {
+  it('la route Git délègue au gestionnaire dont le budget est vérifié', () => {
+    const code = sansCommentaires(readFileSync(join(process.cwd(), 'app/routes/import-github.tsx'), 'utf8'));
+
+    expect(code).toMatch(/import\s*\{\s*action as importGit\b[^}]*\}\s*from '~\/lib\/import-github-action\.server'/u);
+    expect(code).toMatch(/export function action\([^)]*\)\s*\{\s*return importGit\(args\);\s*\}/u);
+  });
+
   it.each(ROUTES)('%s passe explicitement IMPORT_REQUEST_TIMEOUT_MS à apiRequest', (chemin) => {
     const code = sansCommentaires(readFileSync(join(process.cwd(), chemin), 'utf8'));
 

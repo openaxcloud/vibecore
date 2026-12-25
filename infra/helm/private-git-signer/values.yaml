@@ -1,0 +1,8 @@
+enabled: false
+image: ""
+credentialsSecret: ""
+authorityOrigin: ""
+transportNamespace: ""
+# Operator-reviewed external addresses permitted on TCP 443. No default egress.
+githubCidrs: []
+authorityNamespace: ""

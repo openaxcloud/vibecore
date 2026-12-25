@@ -5337,9 +5337,134 @@ ReactDOM.createRoot(document.getElementById('root')!).render(<main>Recovered pre
     await app.close();
   });
 
+  it('admits only the owner of the selected connection to the private Git reservation broker', async () => {
+    const store = new TestApiStore();
+    const reservationId = '42746d94-76af-42ce-8353-e1c97d840f84';
+    const reserve = vi.fn(async () => ({ reservationId }));
+
+    const app = await buildTestApiApp({
+      store,
+      privateGithub: { reserve, importReserved: vi.fn(), activate: vi.fn(), push: vi.fn() },
+    });
+
+    try {
+      const owner = await register(app, { email: 'reservation-owner@example.invalid' });
+      const other = await register(app, { email: 'reservation-other@example.invalid' });
+
+      const connection = await store.upsertUserConnection({
+        userId: owner.user.id,
+        createdByUserId: owner.user.id,
+        provider: 'github',
+        externalAccountId: 'fixture-owner',
+        externalAccountLabel: 'Fixture',
+        accessTokenEncrypted: 'unused-fixture',
+        scopes: [],
+      });
+
+      const request = (auth: typeof owner) =>
+        app.inject({
+          method: 'POST',
+          url: `/orgs/${auth.organization.id}/projects/import/github/reservations`,
+          headers: { authorization: `Bearer ${auth.token}` },
+          payload: { connectionId: connection.id, repositoryId: 42 },
+        });
+
+      const denied = await request(other);
+      expect(denied.statusCode).toBe(401);
+      expect(reserve).not.toHaveBeenCalled();
+
+      const accepted = await request(owner);
+      expect(accepted.statusCode).toBe(201);
+      expect(accepted.json()).toEqual({ reservationId });
+      expect(reserve).toHaveBeenCalledWith({
+        actorId: owner.user.id,
+        organizationId: owner.organization.id,
+        connectionId: connection.id,
+        repositoryId: 42,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps the published project and manifest when private Git activation is interrupted', async () => {
+    const store = new TestApiStore();
+    const projectId = '604e1a1f-edaf-485e-bf56-7d85727e8c04';
+    const reservationId = '7862726b-c0bf-4b5b-bfea-836121a30ad1';
+    const repositoryUrl = 'https://github.com/fixture/one.git';
+    const content = 'été B\r\n';
+    const diagnosticMarker = 'fixture-private-activation-detail';
+    const logs: string[] = [];
+
+    const activate = vi.fn(async () => {
+      const state = await store.getProjectIdeState(projectId);
+      expect(state?.state).toMatchObject({ files: { entries: [{ path: 'proof.txt', content }] } });
+      throw new Error(diagnosticMarker);
+    });
+    const app = await buildTestApiApp({
+      store,
+      loggerStream: { write: (line) => logs.push(line) },
+      privateGithub: {
+        reserve: vi.fn(),
+        importReserved: async () => ({
+          projectId,
+          imported: {
+            defaultBranch: 'main',
+            remoteUrl: repositoryUrl,
+            files: [{ path: 'proof.txt', content, updatedAt: new Date().toISOString() }],
+          },
+        }),
+        activate,
+        push: vi.fn(),
+      },
+    });
+
+    try {
+      const auth = await register(app, { email: 'private-import@example.invalid' });
+
+      const result = await app.inject({
+        method: 'POST',
+        url: `/orgs/${auth.organization.id}/projects/import/github`,
+        headers: { authorization: `Bearer ${auth.token}` },
+        payload: { repositoryUrl, reservationId },
+      });
+      expect(result.statusCode).toBe(500);
+      expect(result.body).not.toContain(diagnosticMarker);
+      expect(logs.join('')).not.toContain(diagnosticMarker);
+      expect(activate).toHaveBeenCalledTimes(1);
+      expect((await store.listProjects(auth.organization.id)).map((project) => project.id)).toEqual([projectId]);
+
+      const manifest = await store.getProjectIdeState(projectId);
+      expect(manifest?.state).toMatchObject({ files: { entries: [{ path: 'proof.txt', content }] } });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('tests GitHub import and git operations', async () => {
     const app = await buildTestApiApp({ store: new TestApiStore() });
     const auth = await register(app, { email: 'git@example.com', organizationName: 'Git Org' });
+
+    const reservation = await app.inject({
+      method: 'POST',
+      url: `/orgs/${auth.organization.id}/projects/import/github/reservations`,
+      headers: { authorization: `Bearer ${auth.token}` },
+      payload: { connectionId: 'synthetic-connection', repositoryId: 42 },
+    });
+    expect(reservation.statusCode).toBe(503);
+    expect(reservation.json().code).toBe('PRIVATE_GIT_UNAVAILABLE');
+
+    const unavailable = await app.inject({
+      method: 'POST',
+      url: `/orgs/${auth.organization.id}/projects/import/github`,
+      headers: { authorization: `Bearer ${auth.token}` },
+      payload: {
+        repositoryUrl: 'https://github.com/acme/app',
+        reservationId: '9882d93c-2763-4d75-8d34-866a1037521f',
+      },
+    });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json().code).toBe('PRIVATE_GIT_UNAVAILABLE');
 
     const imported = await app.inject({
       method: 'POST',

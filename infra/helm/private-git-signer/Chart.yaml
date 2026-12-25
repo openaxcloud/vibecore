@@ -1,0 +1,4 @@
+apiVersion: v2
+name: private-git-signer
+description: Optional internal Git protocol relay
+version: 0.1.0

@@ -133,6 +133,9 @@ jobs:
         with:
           version: v3.16.2
 
+      - name: Private Git signer and wire isolation (Helm render only)
+        run: node services/private-git-signer/check-chart.mjs
+
       - name: Image provenance roundtrip (real Helm, Bash and jq)
         run: node --test scripts/release-gate/image-provenance-roundtrip.checks.mjs
 
@@ -248,7 +251,9 @@ jobs:
         run: node scripts/exceptions-securite-echeance.mjs --bloquant
 
       - name: Unit tests
-        run: pnpm run test
+        run: |
+          node --test scripts/qa/private-git-transport/*.checks.mjs
+          pnpm run test
 
       - name: Integration tests
         # services/** is excluded from the root `pnpm run test` (see
@@ -272,6 +277,10 @@ jobs:
       - name: PostgreSQL restore and ownership regressions
         timeout-minutes: 15
         run: node --import tsx scripts/qa/database-restore-ci.ts
+
+      - name: Private Git restart and concurrent recovery (native PostgreSQL 16)
+        timeout-minutes: 10
+        run: node --test services/private-git-authority/crash-api.ci.test.mjs
 
       # Fresh socket-only PostgreSQL clusters under /tmp inside the existing
       # disposable service. Never its live PGDATA, a cloud DB, or production.
