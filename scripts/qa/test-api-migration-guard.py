@@ -23,7 +23,9 @@ exec sh -ec "$script"
 
 class Guard(unittest.TestCase):
     def test_image(self):
-        for mode in ("good", "config", "schema", "migration", "cli", "invalid", "silent", "no-verdict", "root"):
+        for mode in ("good", "config", "schema", "migration", "cli", "invalid", "silent", "no-verdict", "root",
+                     "extra", "missing", "file-link", "dir-link", "root-link", "hidden", "unexpected",
+                     "both-invalid", "fifo", "source-link", "renamed"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 src = root / "packages/database"
@@ -37,11 +39,36 @@ class Guard(unittest.TestCase):
                 cli = db / "node_modules/prisma/build/index.js"
                 cli.parent.mkdir(parents=True)
                 cli.write_text("""
+require('fs').writeFileSync('cli-called', 'yes');
 if (process.argv.slice(2).join(' ') !== 'validate --config ./prisma.config.ts' ||
     process.env.DATABASE_URL !== 'postgresql://localhost:1/offline_validation') process.exit(88);
 if (process.env.MODE !== 'no-verdict') console.log('The schema is valid');
 if (process.env.MODE === 'invalid') process.exit(1);
 """)
+                migrations = db / "prisma/migrations"
+                folder = migrations / "001"
+                sql = folder / "migration.sql"
+                if mode == "extra":
+                    (migrations / "999_fixture").mkdir()
+                    (migrations / "999_fixture/migration.sql").write_text("fixture")
+                if mode == "missing":
+                    sql.unlink()
+                if mode in ("file-link", "dir-link", "root-link", "source-link"):
+                    target = {"file-link": sql, "dir-link": folder, "root-link": migrations,
+                              "source-link": src / "prisma/migrations/001/migration.sql"}[mode]
+                    target.rename(root / "same-bytes")
+                    target.symlink_to(root / "same-bytes")
+                if mode == "hidden":
+                    (migrations / ".hidden").mkdir()
+                if mode == "unexpected":
+                    (folder / "untracked.sql").write_text("fixture")
+                if mode == "both-invalid":
+                    for base in (db, src):
+                        (base / "prisma/migrations/001").rename(base / "prisma/migrations/invalid name")
+                if mode == "fifo":
+                    os.mkfifo(folder / "extra")
+                if mode == "renamed":
+                    folder.rename(migrations / "002")
                 if mode == "config":
                     (db / "prisma.config.ts").unlink()
                 if mode == "migration":
@@ -54,9 +81,10 @@ if (process.env.MODE === 'invalid') process.exit(1);
                     (root / name).write_text(data)
                     (root / name).chmod(0o755)
                 result = subprocess.run(["bash", ROOT / "scripts/verify-api-migrations.sh", "fixture:api"],
-                                        cwd=root, capture_output=True, text=True,
+                                        cwd=root, timeout=15, capture_output=True, text=True,
                                         env={"PATH": tmp + ":" + os.environ["PATH"], "MODE": mode})
                 self.assertEqual(result.returncode == 0, mode == "good", result.stderr)
+                self.assertEqual((db / "cli-called").exists(), mode in ("good", "no-verdict", "invalid"))
                 self.assertEqual(result.stdout.strip(), "API_MIGRATION_INPUTS_OK" if mode == "good" else "")
 
 
