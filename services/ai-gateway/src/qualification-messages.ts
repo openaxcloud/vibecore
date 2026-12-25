@@ -105,7 +105,7 @@ export function registerQualificationMessages(
         !upstream.ok ||
         upstream.redirected ||
         !upstream.body ||
-        !upstream.headers.get('content-type')?.startsWith('text/event-stream')
+        upstream.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'text/event-stream'
       )
         return deny();
       return reply.type('text/event-stream').send(upstream.body);

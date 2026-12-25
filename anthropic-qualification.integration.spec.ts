@@ -812,3 +812,21 @@ test('one-call envelope serializes two competing admissions and retains a lost r
   );
   expect(receipt).toEqual({ amount, pending: first!.slot, calls: 1, consumed: true });
 });
+
+test('a provider response with a different media subtype keeps the original commitment pending', async () => {
+  fakeProvider = async () => {
+    calls.push('captive response');
+
+    const response = reply();
+    response.headers.set('content-type', 'text/event-stream-summary');
+
+    return response;
+  };
+  await turn('media-type');
+
+  const { rows } = await db.query('SELECT committed, pending FROM qualification_envelope');
+  expect(rows[0].pending).toBe('media-type:0');
+  expect(Number(rows[0].committed)).toBe(amount);
+  await turn('next');
+  expect(calls).toHaveLength(1);
+});

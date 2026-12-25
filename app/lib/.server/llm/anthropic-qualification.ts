@@ -192,7 +192,10 @@ export async function qualificationExecution(request: Request, q: Qualification)
         wire: init.body,
       });
       check(response.ok && !response.redirected);
-      check(response.body && response.headers.get('content-type')?.startsWith('text/event-stream'));
+      check(
+        response.body &&
+          response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'text/event-stream',
+      );
 
       return new Response(
         validateStream(response.body, async () => {
