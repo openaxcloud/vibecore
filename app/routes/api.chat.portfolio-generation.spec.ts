@@ -480,3 +480,51 @@ test('a tool registration without a durable acknowledgement stops before the pro
     vi.unstubAllEnvs();
   }
 });
+
+test.each(['unknown', 'recorded'])('a completed provider turn respects accounting admission %s', async (decision) => {
+  vi.stubEnv('VC_QUALIFY_GENERATION_ADMISSION', '1');
+  vi.stubEnv('INTERNAL_API_SHARED_SECRET', 'synthetic-admission');
+
+  const effects: string[] = [];
+  boundary.api.mockImplementation(async (_request, path, init) => {
+    if (!path.endsWith('/admission')) {
+      return { connections: [] };
+    }
+
+    const { effect } = JSON.parse(init.body);
+
+    if (!effect) {
+      return { decision: 'accepted' };
+    }
+
+    effects.push(effect.kind);
+
+    return effect.kind === 'accounting' ? { decision } : { decision: 'recorded', dispatch: crypto.randomUUID() };
+  });
+
+  try {
+    const response = await action({
+      request: new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId: 'project',
+          conversationId: 'conversation',
+          clientMessageId: 'turn',
+          messages: [{ id: 'turn', role: 'user', content: englishPrompt }],
+          files: {},
+          chatMode: 'build',
+          maxLLMSteps: 1,
+          agentPower: { buildTier: 'lite' },
+        }),
+      }),
+      params: {},
+      context: {},
+    } as Parameters<typeof action>[0]);
+    await response.text();
+    expect(boundary.streamText).toHaveBeenCalledTimes(1);
+    expect(boundary.usage).toHaveBeenCalledTimes(decision === 'recorded' ? 1 : 0);
+    expect(effects).toContain('accounting');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

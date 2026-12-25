@@ -441,8 +441,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   // Detached accounting can outlive the socket and the last provider frame.
   const pendingTurnEffects: Promise<boolean>[] = [];
 
-  function observeTurnEffect(
-    start: (effectDispatch?: string) => Promise<unknown>,
+  function observeTurnEffect<T>(
+    start: (effectDispatch?: string) => Promise<T>,
     kind: 'provider-metric' | 'accounting' = 'accounting',
   ) {
     const effect = beforeEffect ? beforeEffect(kind).then(start) : start();
@@ -457,6 +457,10 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     }
 
     return effect;
+  }
+
+  function recordTurnUsage(input: Parameters<typeof recordChatUsage>[0]) {
+    return observeTurnEffect(() => recordChatUsage(input));
   }
 
   const demande = demandeAPersister({ conversationId, clientMessageId, messages });
@@ -943,7 +947,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           }),
         );
 
-        void recordChatUsage({
+        void recordTurnUsage({
           projectId: projetFacture,
           provider: routedTurnProvider ?? 'unknown',
           model: routedTurnModel ?? 'unknown',
@@ -2237,7 +2241,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                  * data stream or abort the rest of onFinish (cleanup still runs).
                  */
                 try {
-                  factureDuTour = await recordChatUsage({
+                  factureDuTour = await recordTurnUsage({
                     projectId,
                     provider: completionProvider,
                     model: completionModel,
