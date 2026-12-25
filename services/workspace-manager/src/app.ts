@@ -605,7 +605,7 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
    */
   app.get('/capacity', async () =>
     getClusterCapacity({
-      nodePool: process.env.WORKSPACE_NODE_POOL ?? 'sandbox-gvisor',
+      nodePool: process.env.WORKSPACE_NODE_POOL,
       workspacesNamespace: runtimeNamespace(),
       orgLabelKey: 'vibecore.ai/org-id',
     }),

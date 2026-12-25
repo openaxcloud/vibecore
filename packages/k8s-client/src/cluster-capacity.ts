@@ -69,6 +69,7 @@ export function memoryToBytes(quantity: string | undefined | null): number {
 export interface NodeCapacity {
   name: string;
   nodePool: string;
+  zone?: string;
   allocatableCpuMillicores: number;
   allocatableMemoryBytes: number;
 
@@ -119,7 +120,8 @@ export interface ClusterCapacity {
 
 interface RawNode {
   metadata?: { name?: string; labels?: Record<string, string> };
-  status?: { allocatable?: { cpu?: string; memory?: string } };
+  spec?: { unschedulable?: boolean; taints?: Array<{ key: string; value?: string; effect: string }> };
+  status?: { conditions?: Array<{ type: string; status: string }>; allocatable?: { cpu?: string; memory?: string } };
 }
 
 interface RawPod {
@@ -128,7 +130,9 @@ interface RawPod {
   spec?: {
     nodeName?: string;
     containers?: Array<{ resources?: { requests?: { cpu?: string; memory?: string } } }>;
-    initContainers?: Array<{ resources?: { requests?: { cpu?: string; memory?: string } } }>;
+    overhead?: { cpu?: string; memory?: string };
+    resources?: { requests?: { cpu?: string; memory?: string } };
+    initContainers?: Array<{ restartPolicy?: string; resources?: { requests?: { cpu?: string; memory?: string } } }>;
   };
 }
 
@@ -170,7 +174,7 @@ export function parseAutoscalerStatus(statusText: string, nodePool: string): Nod
   for (const block of groups) {
     const nameMatch = block.match(/name:\s*(\S+)/);
 
-    if (!nameMatch || !nameMatch[1].includes(nodePool)) {
+    if (!nameMatch || !nameMatch[1].replace(/-[0-9a-f]{8}-grp$/, '').endsWith('-' + nodePool)) {
       continue;
     }
 
@@ -181,9 +185,10 @@ export function parseAutoscalerStatus(statusText: string, nodePool: string): Nod
     const readyMatch = block.match(/ready:\s*(\d+)/);
     const statusMatch = block.match(/status:\s*(\w+)/);
 
-    min += minMatch ? Number(minMatch[1]) : 0;
-    max += maxMatch ? Number(maxMatch[1]) : 0;
-    current += readyMatch ? Number(readyMatch[1]) : 0;
+    if (!minMatch || !maxMatch || !readyMatch || !statusMatch) return null;
+    min += Number(minMatch[1]);
+    max += Number(maxMatch[1]);
+    current += Number(readyMatch[1]);
 
     if (statusMatch && statusMatch[1] !== 'Healthy') {
       healthy = false;
@@ -198,17 +203,22 @@ export function parseAutoscalerStatus(statusText: string, nodePool: string): Nod
 }
 
 function sumRequests(pod: RawPod): { cpu: number; memory: number } {
-  const containers = [...(pod.spec?.containers ?? []), ...(pod.spec?.initContainers ?? [])];
-
-  let cpu = 0;
-  let memory = 0;
-
-  for (const container of containers) {
-    cpu += cpuToMillicores(container.resources?.requests?.cpu);
-    memory += memoryToBytes(container.resources?.requests?.memory);
-  }
-
-  return { cpu, memory };
+  const effective = (key: 'cpu' | 'memory', parse: (value?: string) => number) => {
+    const spec = pod.spec;
+    const steady = (spec?.containers ?? []).reduce((sum, c) => sum + parse(c.resources?.requests?.[key]), 0);
+    let sidecars = 0;
+    let peak = 0;
+    for (const init of spec?.initContainers ?? []) {
+      const request = parse(init.resources?.requests?.[key]);
+      peak = Math.max(peak, sidecars + request);
+      if (init.restartPolicy === 'Always') sidecars += request;
+    }
+    const podRequest = spec?.resources?.requests?.[key];
+    return (
+      (podRequest === undefined ? Math.max(peak, steady + sidecars) : parse(podRequest)) + parse(spec?.overhead?.[key])
+    );
+  };
+  return { cpu: effective('cpu', cpuToMillicores), memory: effective('memory', memoryToBytes) };
 }
 
 export interface ClusterCapacityInputs {
@@ -225,7 +235,7 @@ export interface ClusterCapacityInputs {
   autoscalerStatus: string;
 
   /** The gke node-pool label value to scope to, e.g. `sandbox-gvisor`. */
-  nodePool: string;
+  nodePool?: string;
 
   /** The workspaces namespace, e.g. `workspaces`. */
   workspacesNamespace: string;
@@ -243,13 +253,35 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
 
   // Nodes scoped to the target pool.
   const poolNodes: NodeCapacity[] = (input.nodes.items ?? [])
-    .filter((node) => node.metadata?.labels?.[NODE_POOL_LABEL] === input.nodePool)
+    .filter((node) => {
+      const labels = node.metadata?.labels;
+      if (input.nodePool) return labels?.[NODE_POOL_LABEL] === input.nodePool;
+      if (
+        !node.metadata?.name ||
+        !labels?.[NODE_POOL_LABEL] ||
+        labels['vibecore.ai/node-pool'] !== 'sandbox' ||
+        labels['sandbox.gke.io/runtime'] !== 'gvisor' ||
+        node.spec?.unschedulable ||
+        !node.status?.conditions?.some((c) => c.type === 'Ready' && c.status === 'True')
+      )
+        return false;
+      return !(node.spec?.taints ?? []).some(
+        (t) =>
+          t.effect !== 'PreferNoSchedule' &&
+          !(
+            t.effect === 'NoSchedule' &&
+            ((t.key === 'sandbox.gke.io/runtime' && t.value === 'gvisor') ||
+              (t.key === 'vibecore.ai/sandbox' && t.value === 'true'))
+          ),
+      );
+    })
     .map((node) => {
       const name = node.metadata?.name ?? '';
 
       return {
         name,
-        nodePool: input.nodePool,
+        nodePool: node.metadata!.labels![NODE_POOL_LABEL],
+        zone: node.metadata?.labels?.['topology.kubernetes.io/zone'],
         allocatableCpuMillicores: cpuToMillicores(node.status?.allocatable?.cpu),
         allocatableMemoryBytes: memoryToBytes(node.status?.allocatable?.memory),
         requestedCpuMillicores: 0,
@@ -270,7 +302,7 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
   for (const pod of input.pods.items ?? []) {
     const node = pod.spec?.nodeName ? nodeByName.get(pod.spec.nodeName) : undefined;
 
-    if (node) {
+    if (node && pod.status?.phase !== 'Succeeded' && pod.status?.phase !== 'Failed') {
       const { cpu, memory } = sumRequests(pod);
       node.requestedCpuMillicores += cpu;
       node.requestedMemoryBytes += memory;
@@ -305,6 +337,26 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
 
   const ratio = (num: number, den: number) => (den > 0 ? num / den : 0);
 
+  const names = [...new Set(poolNodes.map((node) => node.nodePool))].sort();
+  const name = input.nodePool ?? (names.join(', ') || 'sandbox');
+  const groups = names.map((pool) => parseAutoscalerStatus(input.autoscalerStatus, pool));
+  // Only report a combined ceiling when all observed pools have matching telemetry.
+  const autoscaling = input.nodePool
+    ? parseAutoscalerStatus(input.autoscalerStatus, input.nodePool)
+    : groups.length &&
+        groups.every((g, i) => g && g.currentNodes === poolNodes.filter((n) => n.nodePool === names[i]).length)
+      ? groups.reduce<NodePoolAutoscaling>(
+          (a, g) => ({
+            nodePool: name,
+            minNodes: a.minNodes + g!.minNodes,
+            maxNodes: a.maxNodes + g!.maxNodes,
+            currentNodes: a.currentNodes + g!.currentNodes,
+            healthy: a.healthy && g!.healthy,
+          }),
+          { nodePool: name, minNodes: 0, maxNodes: 0, currentNodes: 0, healthy: true },
+        )
+      : null;
+
   return {
     runningWorkspaces,
     totalWorkspacePods,
@@ -313,7 +365,7 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
       .sort((a, b) => b.count - a.count),
     nodes: poolNodes,
     nodePool: {
-      name: input.nodePool,
+      name,
       nodeCount: poolNodes.length,
       allocatableCpuMillicores: agg.allocCpu,
       allocatableMemoryBytes: agg.allocMem,
@@ -325,7 +377,7 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
       reservedMemoryRatio: ratio(agg.reqMem, agg.allocMem),
       usedCpuRatio: ratio(agg.usedCpu, agg.allocCpu),
     },
-    autoscaling: parseAutoscalerStatus(input.autoscalerStatus, input.nodePool),
+    autoscaling,
   };
 }
 
