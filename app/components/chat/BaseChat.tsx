@@ -6518,18 +6518,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const closeWorkspacePanel = useCallback(
       (panel: IdeWorkspacePanel, paneId = activePaneId, tabId?: string) => {
-        setWorkspaceTabs((currentTabs) => {
-          const nextTabs = currentTabs.filter((tab) => tab !== panel);
-          const safeTabs: IdeWorkspacePanel[] = nextTabs.length ? nextTabs : ['editor'];
+        const nextTabs = workspaceTabs.filter((tab) => tab !== panel);
+        const safeTabs: IdeWorkspacePanel[] = nextTabs.length ? nextTabs : ['editor'];
+        const destination = activeWorkspacePanel === panel ? safeTabs[safeTabs.length - 1] : undefined;
 
-          if (activeWorkspacePanel === panel) {
-            const nextActive = safeTabs[safeTabs.length - 1] ?? 'editor';
-            setActiveWorkspacePanel(nextActive);
-            setProjectPanelSearchParam(nextActive);
-          }
+        setWorkspaceTabs(safeTabs);
 
-          return safeTabs;
-        });
+        if (destination) {
+          setActiveWorkspacePanel(destination);
+          setProjectPanelSearchParam(destination);
+        }
+
         setPaneTree((currentTree) =>
           updateLeaf(currentTree, paneId, (leaf) => {
             const targetTab = tabId
@@ -6542,15 +6541,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
             const tabs = leaf.tabs.filter((tab) => tab.id !== targetTab.id);
 
+            // Match the URL immediately so its echo cannot move selection away from keyboard focus.
+            const next = tabs.find((tab) => tab.panel === destination) ?? tabs[tabs.length - 1];
+
             return {
               ...leaf,
               tabs,
-              activeTabId: leaf.activeTabId === targetTab.id ? tabs[tabs.length - 1]?.id : leaf.activeTabId,
+              activeTabId: leaf.activeTabId === targetTab.id ? next?.id : leaf.activeTabId,
             };
           }),
         );
       },
-      [activeWorkspacePanel, setProjectPanelSearchParam],
+      [activePaneId, activeWorkspacePanel, setProjectPanelSearchParam, workspaceTabs],
     );
 
     useEffect(() => {
