@@ -825,6 +825,7 @@ describe('project IDE memory ETag / If-Match', () => {
     const projectId = 'project-etag-independent-fields';
     const versions: Array<string | undefined> = [];
     const writes: unknown[] = [];
+
     const snapshot = (version: number) => ({
       ideState: {
         version,
