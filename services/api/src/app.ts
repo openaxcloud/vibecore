@@ -288,6 +288,7 @@ import {
   retentionFloorMs,
   validateRestoreTarget,
 } from './database-rollback-service.js';
+import type { DeployAdmission } from './deploy-admission.js';
 import { enqueueDeployBuildJob } from './deploy-queue.js';
 import { reapStaleDeployments, resolveDeployBuildTimeoutMs } from './deploy-reaper.js';
 import { meterServerDeploymentRuntime } from './deploy-runtime-metering.js';
@@ -708,6 +709,7 @@ export interface ApiAppOptions {
    * sync/injected-runner path never enqueues, so this is only exercised by the
    * async workspace-pod path).
    */
+  deployAdmission?: DeployAdmission;
   enqueueDeployJob?: typeof enqueueDeployBuildJob;
 
   /**
@@ -9688,7 +9690,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    * nothing, so the workspace-pod build (P1) is the real default.
    */
   const useWorkspacePodBuild = options.useWorkspacePodBuild ?? !options.staticBuildRunner;
-  const enqueueDeployJob = options.enqueueDeployJob ?? enqueueDeployBuildJob;
+  const sendDeployJob = options.enqueueDeployJob ?? enqueueDeployBuildJob;
+  const enqueueDeployJob: typeof enqueueDeployBuildJob = (job) => options.deployAdmission
+    ? options.deployAdmission.enqueue(job, () => sendDeployJob(job))
+    : sendDeployJob(job);
   const emailProvider = options.emailProvider ?? createEmailProvider();
   const isProduction = options.isProduction ?? process.env.NODE_ENV === 'production';
 
@@ -38905,6 +38910,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           buildInput: { ...body, secondaryWorkspaceId },
         });
       } catch (error) {
+        if (options.deployAdmission) {
+          const closed = error instanceof Error && error.message === 'DEPLOY_ADMISSION_CLOSED';
+          return reply.code(503).send({ code: closed ? 'DEPLOY_ADMISSION_CLOSED' : 'DEPLOY_ENQUEUE_UNCONFIRMED', deploymentId: queued.id, retryable: false });
+        }
         /*
          * Could not reach Redis to enqueue. Don't leave the row stuck at QUEUED —
          * fail it immediately with a retryable message (the reaper would also
@@ -38977,7 +38986,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * (READY/FAILED/CANCELED) — e.g. reaped, canceled, or a duplicate job — is a
      * no-op returned as-is.
      */
-    if (deployment.status !== 'QUEUED' && deployment.status !== 'BUILDING') {
+    if (!options.deployAdmission && deployment.status !== 'QUEUED' && deployment.status !== 'BUILDING') {
       return { deployment };
     }
 
@@ -38999,7 +39008,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       raw: { aborted: false },
     };
 
-    const ready = await runDeploymentBuildFlow({
+    const drive = async () => {
+      if (deployment.status !== 'QUEUED' && deployment.status !== 'BUILDING') return deployment;
+      return runDeploymentBuildFlow({
       request: syntheticRequest,
       project,
       queued: deployment,
@@ -39011,6 +39022,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       body: data.buildInput as CreateDeploymentRequest,
       secondaryWorkspaceId: data.buildInput.secondaryWorkspaceId,
     });
+    };
+    const ready = options.deployAdmission ? await options.deployAdmission.drive(data, request.body, deployment, drive) : await drive();
 
     return { deployment: ready };
   });
@@ -40400,6 +40413,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             buildInput: { ...body, secondaryWorkspaceId },
           });
         } catch (error) {
+          if (options.deployAdmission) {
+            const closed = error instanceof Error && error.message === 'DEPLOY_ADMISSION_CLOSED';
+            return reply.code(503).send({ code: closed ? 'DEPLOY_ADMISSION_CLOSED' : 'DEPLOY_ENQUEUE_UNCONFIRMED', deploymentId: redeploy.id, retryable: false });
+          }
           request.log?.error?.({ err: error, deploymentId: redeploy.id }, 'deployment build enqueue failed');
 
           const failed = await store.updateDeployment(project.id, redeploy.id, {
