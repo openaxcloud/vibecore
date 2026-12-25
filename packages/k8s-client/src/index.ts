@@ -1571,7 +1571,7 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
  * returns node/pod/request data with used metrics zeroed and autoscaling null.
  */
 export interface ClusterCapacityOptions {
-  nodePool: string;
+  nodePool?: string;
   workspacesNamespace: string;
   orgLabelKey?: string;
   kubectl?: string;
@@ -1602,17 +1602,19 @@ export async function getClusterCapacity(options: ClusterCapacityOptions): Promi
     ),
   ]);
 
-  const safeParse = (raw: string): { items?: unknown[] } => {
-    try {
-      return JSON.parse(raw || '{}');
-    } catch {
-      return {};
+  const inventory = (raw: string): { items: unknown[] } => {
+    const parsed = JSON.parse(raw);
+
+    if (!Array.isArray(parsed?.items)) {
+      throw Object.assign(new Error(), { code: 'CLUSTER_CAPACITY_INVENTORY_INCOMPLETE' });
     }
+
+    return parsed;
   };
 
   return parseClusterCapacity({
-    nodes: safeParse(nodesRaw) as Parameters<typeof parseClusterCapacity>[0]['nodes'],
-    pods: safeParse(podsRaw) as Parameters<typeof parseClusterCapacity>[0]['pods'],
+    nodes: inventory(nodesRaw) as Parameters<typeof parseClusterCapacity>[0]['nodes'],
+    pods: inventory(podsRaw) as Parameters<typeof parseClusterCapacity>[0]['pods'],
     topNodes,
     autoscalerStatus,
     nodePool: options.nodePool,
