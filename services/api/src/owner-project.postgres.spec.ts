@@ -1,0 +1,177 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { buildApiApp } from './app.js';
+import { PrismaApiStore } from './prisma-store.js';
+
+const target = process.env.RESTORE_TEST_DATABASE_URL;
+
+describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL 16', () => {
+  let store: PrismaApiStore;
+  let observer: PrismaApiStore;
+  let app: Awaited<ReturnType<typeof buildApiApp>>;
+  let directory: string;
+
+  beforeAll(async () => {
+    const url = new URL(target!);
+    const suffix = /^\/vibecore_restore_ci_([0-9a-f]+)$/.exec(url.pathname)?.[1];
+
+    if (
+      !suffix ||
+      target !== process.env.DATABASE_URL ||
+      process.env.CI !== 'true' ||
+      url.hostname !== '127.0.0.1' ||
+      url.port !== '55432' ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error('Expected the database owned by the local Production CI recipe');
+    }
+
+    store = new PrismaApiStore();
+    observer = new PrismaApiStore();
+
+    const [identity] = await observer.prisma.$queryRaw<Array<{ version: number; marker: string }>>`
+      SELECT current_setting('server_version_num')::int / 10000 AS version,
+             shobj_description(oid, 'pg_database') AS marker FROM pg_database WHERE datname = current_database()
+    `;
+    expect(identity).toEqual({ version: 16, marker: 'restore-ci-' + suffix });
+
+    directory = await mkdtemp(join(tmpdir(), 'owner-project-'));
+    vi.stubEnv('PROJECT_STORAGE_DIR', directory);
+    app = await buildApiApp({
+      store,
+      emailProvider: { send: vi.fn().mockResolvedValue(undefined) },
+      loggerStream: { write: vi.fn() },
+    });
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await observer?.prisma.$disconnect();
+    await store?.prisma.$disconnect();
+    vi.unstubAllEnvs();
+
+    if (directory) {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  function request(method: 'GET' | 'POST' | 'PATCH', url: string, token?: string, payload?: Record<string, unknown>) {
+    return app.inject({ method, url, headers: token ? { authorization: 'Bearer ' + token } : {}, payload });
+  }
+
+  async function register() {
+    const email = randomUUID() + '@example.test';
+    const password = 'Synthetic-only-password-123';
+    const response = await request('POST', '/auth/register', undefined, { name: 'Fixture', email, password });
+    expect(response.statusCode).toBe(201);
+
+    const { user, token, organization, verificationToken } = response.json();
+    expect((await request('POST', '/auth/verify-email', undefined, { token: verificationToken })).statusCode).toBe(200);
+
+    return { email, password, id: user.id as string, token: token as string, org: organization.id as string };
+  }
+
+  it('creates one complete project for two ordinary requests competing for one slot', async () => {
+    const owner = await register();
+    await store.createQuotaOverride({ organizationId: owner.org, key: 'projects.count', limit: 1, reason: 'fixture' });
+
+    const responses = await Promise.all(
+      ['First', 'Second'].map((name) => request('POST', '/orgs/' + owner.org + '/projects', owner.token, { name })),
+    );
+    expect(responses.map((r) => r.statusCode).sort()).toEqual([201, 429]);
+    expect(responses.find((r) => r.statusCode === 429)?.json().code).toBe('QUOTA_EXCEEDED');
+
+    const id = responses.find((r) => r.statusCode === 201)!.json().project.id;
+    expect(
+      await observer.prisma.project.findMany({ where: { organizationId: owner.org }, select: { id: true } }),
+    ).toEqual([{ id }]);
+    expect((await observer.getProjectIdeState(id))?.state).toMatchObject({
+      files: { entries: expect.arrayContaining([expect.objectContaining({ path: 'README.md' })]) },
+    });
+    expect((await request('GET', '/projects/' + id, owner.token)).statusCode).toBe(200);
+  });
+
+  it('rolls back the inserted project when the lock transaction aborts before commit', async () => {
+    const owner = await register();
+    const original = store.createProject.bind(store);
+
+    let faultReached = false;
+
+    const fault = vi.spyOn(store, 'createProject').mockImplementation(async (...args) => {
+      const project = await original(...args);
+
+      if (args[0].organizationId === owner.org) {
+        faultReached = true;
+        throw new Error('Synthetic abort after insert');
+      }
+
+      return project;
+    });
+
+    try {
+      const response = await request('POST', '/orgs/' + owner.org + '/projects', owner.token, {
+        name: 'Rollback fixture',
+      });
+      expect(faultReached).toBe(true);
+      expect(response.statusCode).toBe(500);
+      expect(await observer.prisma.project.count({ where: { organizationId: owner.org } })).toBe(0);
+    } finally {
+      fault.mockRestore();
+    }
+  });
+
+  it('accepts a new editor once, enforces preview and viewer access, and rejects an expired invitation', async () => {
+    const owner = await register();
+    const editor = await register();
+    const viewer = await register();
+    const outside = await register();
+    await store.createQuotaOverride({ organizationId: owner.org, key: 'team.members', limit: 6, reason: 'fixture' });
+
+    const create = await request('POST', '/orgs/' + owner.org + '/projects', owner.token, { name: 'Private fixture' });
+    expect(create.statusCode).toBe(201);
+
+    const id = create.json().project.id;
+    const project = '/projects/' + id;
+    const ws = await store.createWorkspace({ projectId: id, name: 'Private fixture', runtimeMode: 'container' });
+    const invitePath = '/orgs/' + owner.org + '/invitations';
+    const invite = await request('POST', invitePath, owner.token, { email: editor.email, roleKey: 'editor' });
+    expect(invite.statusCode).toBe(201);
+    expect(await observer.getMembership(editor.id, owner.org)).toBeFalsy();
+
+    const accept = (token: string, invitation: string) =>
+      request('POST', '/invitations/accept', token, { token: invitation });
+    expect((await accept(editor.token, invite.json().token)).statusCode).toBe(200);
+    expect((await accept(editor.token, invite.json().token)).statusCode).toBe(400);
+
+    const login = await request('POST', '/auth/login', undefined, { email: editor.email, password: editor.password });
+    expect(login.statusCode).toBe(200);
+    expect(login.json().user.id).toBe(editor.id);
+    expect(
+      (await request('PATCH', project + '/settings', login.json().token, { description: 'Edited' })).statusCode,
+    ).toBe(200);
+    expect((await observer.prisma.project.findUniqueOrThrow({ where: { id } })).description).toBe('Edited');
+
+    await store.addMember({ organizationId: owner.org, userId: viewer.id, roleKey: 'viewer' });
+    expect((await request('GET', project, viewer.token)).statusCode).toBe(200);
+    expect((await request('PATCH', project + '/settings', viewer.token, { description: 'Denied' })).statusCode).toBe(
+      403,
+    );
+    expect((await request('GET', project, outside.token)).statusCode).toBe(404);
+    expect((await request('GET', '/api/runtime/workspaces/' + ws.id + '/preview/3000', outside.token)).statusCode).toBe(
+      404,
+    );
+
+    const late = await request('POST', invitePath, owner.token, { email: outside.email, roleKey: 'viewer' });
+    expect(late.statusCode).toBe(201);
+    await store.prisma.organizationInvite.update({
+      where: { id: late.json().invitation.id },
+      data: { expiresAt: new Date(0) },
+    });
+    expect((await accept(outside.token, late.json().token)).statusCode).toBe(400);
+    expect(await observer.getMembership(outside.id, owner.org)).toBeFalsy();
+  });
+});

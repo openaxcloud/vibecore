@@ -906,17 +906,48 @@ export class PrismaApiStore implements ApiStore {
     return mapMembership(membership);
   }
 
-  async createProject(input: {
-    id?: string;
-    organizationId: string;
-    name: string;
-    slug: string;
-    description?: string;
-    sourceType?: ProjectRecord['sourceType'];
-    templateName?: string;
-    gitRepositoryUrl?: string;
-    gitDefaultBranch?: string;
-  }) {
+  async createProjectWithinQuota(
+    input: Parameters<ApiStore['createProject']>[0],
+    checkQuota: (
+      reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride' | 'countProjects'>,
+    ) => Promise<void>,
+  ) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.lockClient.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'projects:' + input.organizationId);
+          await checkQuota({
+            getSubscription: (org) => this.getSubscription(org, tx),
+            getBillingPlan: (plan) => this.getBillingPlan(plan, tx),
+            getQuotaOverride: (org, key) => this.getQuotaOverride(org, key, tx),
+            countProjects: (org) => this.countProjects(org, tx),
+          });
+
+          return this.createProject(input, tx);
+        });
+      } catch (error) {
+        // A competing slug insert aborts the transaction; retry with a fresh snapshot.
+        if (!isPrismaKnownRequestError(error) || error.code !== 'P2002' || attempt >= 5) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  async createProject(
+    input: {
+      id?: string;
+      organizationId: string;
+      name: string;
+      slug: string;
+      description?: string;
+      sourceType?: ProjectRecord['sourceType'];
+      templateName?: string;
+      gitRepositoryUrl?: string;
+      gitDefaultBranch?: string;
+    },
+    client: Pick<DatabaseClient, 'project'> = this.prisma,
+  ) {
     const base = projectSlugBase(input);
 
     /*
@@ -927,11 +958,11 @@ export class PrismaApiStore implements ApiStore {
      * time) instead of crashing the request.
      */
     for (let attempt = 0; ; attempt += 1) {
-      const slug = await this._nextProjectSlug(input.organizationId, base);
+      const slug = await this._nextProjectSlug(input.organizationId, base, client);
 
       try {
         return mapProject(
-          await this.prisma.project.create({
+          await client.project.create({
             data: {
               id: input.id,
               organizationId: input.organizationId,
@@ -947,7 +978,7 @@ export class PrismaApiStore implements ApiStore {
           }),
         );
       } catch (error) {
-        if (isPrismaKnownRequestError(error) && error.code === 'P2002' && attempt < 5) {
+        if (client === this.prisma && isPrismaKnownRequestError(error) && error.code === 'P2002' && attempt < 5) {
           continue;
         }
 
@@ -1122,8 +1153,8 @@ export class PrismaApiStore implements ApiStore {
     ).map(mapProject);
   }
 
-  async countProjects(organizationId: string) {
-    return this.prisma.project.count({ where: { organizationId, deletedAt: null } });
+  async countProjects(organizationId: string, client: Pick<DatabaseClient, 'project'> = this.prisma) {
+    return client.project.count({ where: { organizationId, deletedAt: null } });
   }
 
   async subscribeNewsletter(input: { email: string; source?: string }) {
@@ -6594,8 +6625,8 @@ export class PrismaApiStore implements ApiStore {
     return (await this.prisma.plan.findMany({ orderBy: { monthlyCents: 'asc' } })).map(mapBillingPlan);
   }
 
-  async getBillingPlan(key: PlanKey) {
-    const plan = await this.prisma.plan.findUnique({ where: { key } });
+  async getBillingPlan(key: PlanKey, client: Pick<DatabaseClient, 'plan'> = this.prisma) {
+    const plan = await client.plan.findUnique({ where: { key } });
     return plan ? mapBillingPlan(plan) : undefined;
   }
 
@@ -6709,8 +6740,8 @@ export class PrismaApiStore implements ApiStore {
     return mapSubscription(await this.prisma.subscription.create({ data, include: { plan: true } }));
   }
 
-  async getSubscription(organizationId: string) {
-    const subscription = await this.prisma.subscription.findFirst({
+  async getSubscription(organizationId: string, client: Pick<DatabaseClient, 'subscription'> = this.prisma) {
+    const subscription = await client.subscription.findFirst({
       where: { organizationId },
       include: { plan: true },
       orderBy: { createdAt: 'desc' },
@@ -6798,8 +6829,12 @@ export class PrismaApiStore implements ApiStore {
     ).map(mapQuotaOverride);
   }
 
-  async getQuotaOverride(organizationId: string, key: QuotaKey) {
-    const override = await this.prisma.quotaOverride.findFirst({
+  async getQuotaOverride(
+    organizationId: string,
+    key: QuotaKey,
+    client: Pick<DatabaseClient, 'quotaOverride'> = this.prisma,
+  ) {
+    const override = await client.quotaOverride.findFirst({
       where: { organizationId, key, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       orderBy: { createdAt: 'desc' },
     });

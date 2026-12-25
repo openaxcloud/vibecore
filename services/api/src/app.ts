@@ -17794,13 +17794,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
   };
 
-  const billingState = async (organizationId: string) => {
-    const subscription = await store.getSubscription(organizationId);
+  const billingState = async (
+    organizationId: string,
+    reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan'> = store,
+  ) => {
+    const subscription = await reader.getSubscription(organizationId);
 
     const entitledPlanKey =
       subscription && ['ACTIVE', 'TRIALING', 'PAST_DUE'].includes(subscription.status) ? subscription.planKey : 'free';
-    const plan = (await store.getBillingPlan(entitledPlanKey)) ??
-      (await store.getBillingPlan('free')) ?? {
+    const plan = (await reader.getBillingPlan(entitledPlanKey)) ??
+      (await reader.getBillingPlan('free')) ?? {
         key: 'free' as PlanKey,
         limits: planByKey('free').limits,
       };
@@ -18034,11 +18037,20 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     return new Date(override.expiresAt).getTime() > Date.now();
   };
 
-  const ensureQuota = async (request: any, organizationId: string, key: QuotaKey, increment = 1) => {
-    const { limits } = await billingState(organizationId);
-    const override = await store.getQuotaOverride(organizationId, key);
+  const quotaLimit = async (
+    organizationId: string,
+    key: QuotaKey,
+    reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride'> = store,
+  ) => {
+    const { limits } = await billingState(organizationId, reader);
+    const override = await reader.getQuotaOverride(organizationId, key);
     const activeOverride = isQuotaOverrideActive(override) ? override : undefined;
-    const limit = activeOverride?.limit ?? limits[key] ?? 0;
+
+    return activeOverride?.limit ?? limits[key] ?? 0;
+  };
+
+  const ensureQuota = async (request: any, organizationId: string, key: QuotaKey, increment = 1) => {
+    const limit = await quotaLimit(organizationId, key);
     const used = await usageForQuota(organizationId, key, request);
 
     try {
@@ -22988,17 +23000,45 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * Serialize quota + create so concurrent creates can't both pass the
      * projects.count check via TOCTOU.
      */
-    const project = await store.withSerializedMutation(`projects:${orgId}`, async () => {
-      await ensureQuota(request, orgId, 'projects.count');
+    const input = {
+      organizationId: orgId,
+      name: body.name,
+      slug: body.slug ?? slugify(body.name),
+      description: body.description,
+      sourceType: 'blank' as const,
+    };
+    const project =
+      store instanceof PrismaApiStore
+        ? await store
+            .createProjectWithinQuota(input, async (reader) => {
+              const limit = await quotaLimit(orgId, 'projects.count', reader);
+              const used = await reader.countProjects(orgId);
+              assertQuota({ key: 'projects.count', used, limit, increment: 1 });
+            })
+            .catch(async (error: unknown) => {
+              if (
+                error instanceof Error &&
+                'code' in error &&
+                error.code === 'QUOTA_EXCEEDED' &&
+                'used' in error &&
+                'limit' in error
+              ) {
+                await audit(request, store, {
+                  organizationId: orgId,
+                  action: 'quota.exceeded',
+                  resourceType: 'quota',
+                  resourceId: 'projects.count',
+                  metadata: { used: error.used, limit: error.limit, increment: 1 },
+                });
+              }
 
-      return store.createProject({
-        organizationId: orgId,
-        name: body.name,
-        slug: body.slug ?? slugify(body.name),
-        description: body.description,
-        sourceType: 'blank',
-      });
-    });
+              throw error;
+            })
+        : await store.withSerializedMutation(`projects:${orgId}`, async () => {
+            await ensureQuota(request, orgId, 'projects.count');
+
+            return store.createProject(input);
+          });
     const files = await projectStorage.writeFiles(
       project.id,
       starterFiles({ sourceType: 'blank', name: project.name, locale: transactionalLocaleForRequest(request) }),
