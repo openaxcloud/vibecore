@@ -223,6 +223,17 @@ test('API budget/auth refusal is fail closed and private', async () => {
   expect(boundary.streamText).not.toHaveBeenCalled();
 });
 
+test('ordinary chat bounds tool steps when the saved configuration is unavailable', async () => {
+  vi.mocked(loadUserMcpConfig).mockRejectedValueOnce(new Error('synthetic configuration unavailable'));
+  await invoke({
+    explicitModelChoice: undefined,
+    explicitRunId: undefined,
+    maxLLMSteps: 51,
+    contextOptimization: false,
+  });
+  expect(boundary.streamText.mock.calls[0][0].options.maxSteps).toBe(50);
+});
+
 test('Auto retains its existing helper path and carries no strict permit', async () => {
   // Stop after one output; ordinary continuation behaviour is covered separately.
   boundary.streamText.mockImplementation(async (input) => ({
