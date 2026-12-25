@@ -335,7 +335,11 @@ import {
 } from './integrations/oauth-state.js';
 import { bitbucketConnector, resolveBitbucketCredentials } from './integrations/providers/bitbucket.js';
 import { registerGithubVerification } from './integrations/github-verification.js';
-import { githubConnector, resolveGithubCredentials } from './integrations/providers/github.js';
+import {
+  githubConnector,
+  githubConnectorRedirectUri,
+  resolveGithubCredentials,
+} from './integrations/providers/github.js';
 import { gitlabConnector, resolveGitLabCredentials } from './integrations/providers/gitlab.js';
 import { netlifyConnector } from './integrations/providers/netlify.js';
 import { connectorPublicErrorMessage } from './integrations/providers/public-error-copy.js';
@@ -8478,8 +8482,10 @@ async function connectorCredentialsFor(provider: string, store: ApiStore): Promi
             clientSecret,
             scopes: cat.scopes && cat.scopes.length > 0 ? cat.scopes : [],
             redirectUri:
-              process.env[`${provider.toUpperCase()}_REDIRECT_URI`] ??
-              `https://app.e-code.ai/integrations/oauth/${provider}/callback`,
+              provider === 'github'
+                ? githubConnectorRedirectUri()
+                : (process.env[`${provider.toUpperCase()}_REDIRECT_URI`] ??
+                  `https://app.e-code.ai/integrations/oauth/${provider}/callback`),
           };
         }
       }
