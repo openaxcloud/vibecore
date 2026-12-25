@@ -1,7 +1,7 @@
 import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-import { appPublicEnglish } from './app-public-copy.js';
+const unavailable = 'PRIVATE_GIT_UNAVAILABLE';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -9,7 +9,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const base = 'https://api.github.com';
 const directory = '/var/run/vibecore-private-git';
-const fail = (status: number) => Object.assign(new Error(appPublicEnglish('PRIVATE_GIT_UNAVAILABLE')), { status });
+const fail = (status: number) => Object.assign(new Error(unavailable), { status });
 
 /** Loads only the API's projected Secret, never login or connector OAuth credentials. */
 export function loadGithubAppInstallation(
