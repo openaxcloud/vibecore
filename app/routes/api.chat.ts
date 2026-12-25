@@ -105,10 +105,35 @@ export async function action(args: ActionFunctionArgs) {
     const qualification = args.context
       .isolatedAnthropicQualification as import('~/lib/.server/llm/anthropic-qualification').Qualification;
 
+    const { routeQualificationSpend, qualificationDenied } = await import('~/lib/.server/qualification-ingress');
     try {
-      return chatAction(args, await qualificationExecution(args.request, qualification));
+      if (!qualification) return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+      const scope = await apiRequest<{ account: string; organization: string; project: string; audience: string }>(
+        args.request,
+        '/projects/' + encodeURIComponent(qualification.project) + '/qualification-audience',
+        { redirectOn401: false },
+      );
+      if (
+        scope.audience !== 'qualification' ||
+        scope.account !== qualification.account ||
+        scope.organization !== qualification.organization ||
+        scope.project !== qualification.project
+      )
+        return qualificationDenied();
+      return await routeQualificationSpend(
+        scope,
+        qualification.db,
+        async () => qualificationDenied(),
+        async () => {
+          try {
+            return await chatAction(args, await qualificationExecution(args.request, qualification));
+          } catch {
+            return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+          }
+        },
+      );
     } catch {
-      return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+      return Response.json({ code: 'QUALIFICATION_UNAVAILABLE' }, { status: 503 });
     }
   }
 

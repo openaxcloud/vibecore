@@ -2,7 +2,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createAnthropic } from '@ai-sdk/anthropic';
 
-import { apiRequest } from '~/lib/enterprise-api.server';
 
 const model = 'claude-haiku-4-5-20251001';
 const contextTokens = 200_000;
@@ -83,21 +82,6 @@ export async function qualificationExecution(request: Request, q: Qualification)
     | { buildTier?: string; extendedThinking?: boolean; highPowerModel?: boolean; turboMode?: boolean }
     | undefined;
   check(power?.buildTier === 'lite' && !power.extendedThinking && !power.highPowerModel && !power.turboMode);
-
-  const me = await apiRequest<{ user: { id: string } }>(request, '/auth/me', { redirectOn401: false });
-  check(me.user.id === q.account);
-
-  const membership = await apiRequest<{ viewerId: string; project: { id: string; organizationId: string } }>(
-    request,
-    '/projects/' + encodeURIComponent(q.project),
-    { redirectOn401: false },
-  );
-  check(
-    q.organization &&
-      membership.viewerId === q.account &&
-      membership.project.id === q.project &&
-      membership.project.organizationId === q.organization,
-  );
 
   let nextSegment = 0;
 

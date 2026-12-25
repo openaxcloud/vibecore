@@ -63,31 +63,24 @@ vi.mock('~/lib/.server/ai-usage', async (original) => ({
 }));
 vi.mock('~/lib/.server/llm/project-skills', () => ({ retrieveSkillsForAgentContext: async () => null }));
 
-async function openTurn(id: string, extra = {}) {
-  return routeQualificationSpend(
-    { account: 'qa', organization: 'org', project: 'p', audience: 'qualification' },
-    db,
-    async () => {
-      throw Error('unexpected ordinary dispatch');
-    },
-    async () =>
-      action({
-        request: new Request('http://fixture.invalid/api/chat', {
-          method: 'POST',
-          body: JSON.stringify({
-            projectId: 'p',
-            clientMessageId: id,
-            agentPower: { buildTier: 'lite' },
-            chatMode: 'build',
-            files: {},
-            messages: [{ id, role: 'user', content: 'Create a tiny interactive counter' }],
-            ...extra,
-          }),
-        }),
-        context: { isolatedAnthropicQualification: q },
-        params: {},
-      } as Parameters<typeof action>[0]),
-  );
+async function openTurn(id: string, extra = {}, cookie?: string) {
+  return action({
+    request: new Request('http://fixture.invalid/api/chat', {
+      method: 'POST',
+      headers: cookie ? { cookie } : undefined,
+      body: JSON.stringify({
+        projectId: 'p',
+        clientMessageId: id,
+        agentPower: { buildTier: 'lite' },
+        chatMode: 'build',
+        files: {},
+        messages: [{ id, role: 'user', content: 'Create a tiny interactive counter' }],
+        ...extra,
+      }),
+    }),
+    context: { isolatedAnthropicQualification: q },
+    params: {},
+  } as Parameters<typeof action>[0]);
 }
 
 async function turn(id: string, extra = {}) {
@@ -116,8 +109,8 @@ beforeEach(async () => {
   calls.length = 0;
   api.mockReset();
   api.mockImplementation(async (_request, path) =>
-    path === '/projects/p'
-      ? { viewerId: 'qa', project: { id: 'p', organizationId: 'org' } }
+    path === '/projects/p/qualification-audience'
+      ? { account: 'qa', organization: 'org', project: 'p', audience: 'qualification' }
       : { user: { id: 'qa' }, connections: [] },
   );
   await db.exec('TRUNCATE qualification_envelope');
@@ -382,7 +375,7 @@ test('verified scope, tier, admission and tariff precede transport', async () =>
   expect((await turn('power', { agentPower: { buildTier: 'power' } })).status).toBe(409);
   expect((await turn('mcp', { enabledMcpServers: ['external'] })).status).toBe(409);
   api.mockResolvedValueOnce({ user: { id: 'other' } });
-  expect((await turn('who')).status).toBe(409);
+  expect((await turn('who')).status).toBe(403);
   await db.exec("UPDATE qualification_envelope SET tariff='unpriced'");
   await turn('price');
   q.db = {
@@ -479,12 +472,13 @@ test('budget shared across eight continuations and a second turn rejects physica
 });
 
 test.each([
-  { viewerId: 'different', project: { id: 'p', organizationId: 'org' } },
-  { viewerId: 'qa', project: { id: 'other', organizationId: 'org' } },
-  { viewerId: 'qa', project: { id: 'p', organizationId: 'other' } },
-])('authenticated project membership must agree before transport', async (receipt) => {
-  api.mockResolvedValueOnce({ user: { id: 'qa' } }).mockResolvedValueOnce(receipt);
-  expect((await turn('scope')).status).toBe(409);
+  { account: 'different', organization: 'org', project: 'p', audience: 'qualification' },
+  { account: 'qa', organization: 'other', project: 'p', audience: 'qualification' },
+  { account: 'qa', organization: 'org', project: 'other', audience: 'qualification' },
+  { account: 'qa', organization: 'org', project: 'p', audience: 'ordinary' },
+])('requires the API audience even if the browser declares qualification', async (receipt) => {
+  api.mockResolvedValueOnce(receipt);
+  expect((await turn('scope', { audience: 'qualification' })).status).toBe(403);
   expect(calls).toHaveLength(0);
 });
 test('the database refuses a mismatched organization before a ticket is issued', async () => {
@@ -628,3 +622,81 @@ test.each(['max_tokens', 'lost-response'])(
     }
   },
 );
+
+test('a server-issued session reaches the real API audience lookup before the single SDK send', async () => {
+  const { buildApiApp } = await import('./services/api/src/app');
+  const { TestApiStore } = await import('./services/api/src/tests/test-api-store');
+  const { apiRequest, sessionCookie } =
+    await vi.importActual<typeof import('~/lib/enterprise-api.server')>('~/lib/enterprise-api.server');
+  const store = new TestApiStore();
+  const options = { store, emailProvider: { send: async () => {} } };
+  const seed = await buildApiApp(options);
+  let issuer;
+  try {
+    const reg = await seed.inject({
+      method: 'POST',
+      url: '/auth/register',
+      payload: {
+        email: 'auth@qualification.invalid',
+        password: 'synthetic-password',
+        name: 'Fixture',
+        organizationName: 'Fixture',
+      },
+    });
+    expect(reg.statusCode).toBe(201);
+    const { token, organization } = reg.json();
+    const headers = { authorization: 'Bearer ' + token };
+    const created = await seed.inject({
+      method: 'POST',
+      url: '/orgs/' + organization.id + '/projects',
+      headers,
+      payload: { name: 'fixture' },
+    });
+    expect(created.statusCode).toBe(201);
+    const project = created.json().project.id;
+    const account = (await seed.inject({ method: 'GET', url: '/auth/me', headers })).json().user.id;
+    const scope = { account, organization: organization.id, project };
+    issuer = await buildApiApp({
+      ...options,
+      qualificationGatewayExclusion: scope,
+      qualificationAudienceRegistry: gatewayDb,
+    });
+    const audienceApi = issuer;
+    await db.query('INSERT INTO qualification_member(account,organization,project) VALUES($1,$2,$3)', [
+      account,
+      organization.id,
+      project,
+    ]);
+    await db.query(
+      "INSERT INTO qualification_envelope(account,organization,project,run,expires,tariff,cap,max_calls) VALUES($1,$2,$3,'session-proof',now()+interval '1 hour','haiku45-standard-usd-v1',$4,1)",
+      [account, organization.id, project, 2 * amount],
+    );
+    Object.assign(q, scope, { run: 'session-proof' });
+    api.mockImplementation(apiRequest);
+    // Only the local HTTP transport is replaced. Cookie selection, bearer auth,
+    // session lookup, project authorization and SQL membership run normally.
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      expect(new URL(url).pathname).toBe('/projects/' + project + '/qualification-audience');
+      const result = await audienceApi.inject({
+        method: 'GET',
+        url: new URL(url).pathname,
+        headers: Object.fromEntries(new Headers(init.headers)),
+      });
+      return new Response(result.body, { status: result.statusCode, headers: { 'content-type': 'application/json' } });
+    });
+    const before = await openTurn('unclassified', { projectId: project, audience: 'qualification' });
+    expect(before.status).toBe(503);
+    expect(calls).toHaveLength(0);
+    const cookie = sessionCookie(token).split(';')[0];
+    fakeProvider = async () => {
+      calls.push('fixture-dispatch');
+      return reply('max_tokens');
+    };
+    await (await openTurn('attempt', { projectId: project }, cookie)).text();
+    await (await openTurn('again', { projectId: project }, cookie)).text();
+    expect(calls).toHaveLength(1);
+  } finally {
+    await issuer?.close();
+    await seed.close();
+  }
+});

@@ -642,6 +642,7 @@ export type WorkspacePodStaticBuild = (
 >;
 
 export interface ApiAppOptions {
+  qualificationAudienceRegistry?: { query(sql: string, values: string[]): Promise<{ rows: unknown[] }> };
   qualificationGatewayExclusion?: Readonly<{ account: string; project: string; organization: string }>;
   store?: ApiStore;
   agentMemory?: AgentMemoryService;
@@ -24143,6 +24144,32 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       redirectedFromOldSlug,
     };
   });
+  if (excluded) {
+    const registry = options.qualificationAudienceRegistry;
+    app.get('/projects/:projectId/qualification-audience', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!request.currentSession || request.currentSession.impersonatedBy || !request.currentUser) {
+        return reply.code(403).send({ code: 'QUALIFICATION_SESSION_REQUIRED' });
+      }
+      const project = await requireProject(request, store, parse(projectParams, request.params).projectId, 'projects:write');
+      const account = request.currentUser.id;
+      const organization = project.organizationId;
+      if (account !== excludedAccount || project.id !== excludedProject || organization !== excludedOrganization) {
+        return reply.code(403).send({ code: 'QUALIFICATION_SCOPE_REFUSED' });
+      }
+      try {
+        if (!registry) return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
+        const { rows } = await registry.query(
+          'SELECT account FROM qualification_member WHERE account=$1 AND organization=$2 AND project=$3',
+          [account, organization, project.id],
+        );
+        if (rows.length !== 1) return reply.code(403).send({ code: 'QUALIFICATION_SCOPE_REFUSED' });
+        return { account, organization, project: project.id, audience: 'qualification' };
+      } catch {
+        return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
+      }
+    });
+  }
   app.get('/projects/:projectId', async (request) => ({
     viewerId: request.currentUser!.id,
     project: await requireProject(request, store, parse(projectParams, request.params).projectId, 'projects:read'),

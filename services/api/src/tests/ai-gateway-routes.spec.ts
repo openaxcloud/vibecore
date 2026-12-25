@@ -61,6 +61,32 @@ describe('AI conversation message routes', () => {
     process.env = { ...originalEnv };
   });
 
+  it('issues the qualification audience from the session, authorized project and enrolled scope', async () => {
+    const store=new TestApiStore();
+    const seed=await buildTestApiApp({store});
+    const owner=await registerUser(seed,'issuer@qualification.invalid');
+    const target=await createConversation(seed,owner.token,owner.organizationId);
+    const headers={authorization:'Bearer '+owner.token};
+    const me=await seed.inject({method:'GET',url:'/auth/me',headers});
+    const scope={account:me.json().user.id,organization:owner.organizationId,project:target.projectId};
+    const url='/projects/'+target.projectId+'/qualification-audience';
+    const find=vi.fn(async()=>({rows:[scope]}));
+    const app=await buildTestApiApp({store,qualificationGatewayExclusion:scope,qualificationAudienceRegistry:{query:find}});
+    try {
+      const receipt=await app.inject({method:'GET',url,headers});
+      expect(receipt.statusCode).toBe(200);
+      expect(receipt.headers['cache-control']).toBe('no-store');
+      expect(receipt.json()).toEqual({...scope,audience:'qualification'});
+      expect(find.mock.calls[0]).toContainEqual([scope.account,scope.organization,scope.project]);
+      expect((await app.inject({method:'GET',url})).statusCode).toBe(401);
+      find.mockResolvedValueOnce({rows:[]});
+      expect((await app.inject({method:'GET',url,headers})).statusCode).toBe(403);
+      find.mockRejectedValueOnce(Error());
+      expect((await app.inject({method:'GET',url,headers})).statusCode).toBe(503);
+      expect((await seed.inject({method:'GET',url,headers})).statusCode).toBe(404);
+    } finally {await app.close();await seed.close();}
+  });
+
   it('refuses the ordinary gateway only for the pinned qualification scope before dispatch', async () => {
     const store=new TestApiStore();
     const seed=await buildTestApiApp({store});
