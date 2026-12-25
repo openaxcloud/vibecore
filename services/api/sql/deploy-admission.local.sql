@@ -91,12 +91,14 @@ END $$;
 CREATE TABLE admission_v1.generation_effect (
   operation uuid NOT NULL REFERENCES admission_v1.operation(id),
   sequence integer NOT NULL CHECK(sequence > 0),
-  kind text NOT NULL CHECK(kind IN ('tool-dispatch','accounting','provider-metric','transcript','agent-memory')),
+  kind text NOT NULL CHECK(kind IN ('tool-dispatch','accounting','provider-metric','transcript','agent-memory','workspace-file')),
   dispatch uuid UNIQUE DEFAULT gen_random_uuid(),
   claimed boolean NOT NULL DEFAULT false,
   payload_hash text,
   message_key text,
   actor_key text,
+  file_identity jsonb,
+  CHECK ((kind='workspace-file') = (file_identity IS NOT NULL)),
   CHECK ((kind IN ('transcript','agent-memory')) = (payload_hash IS NOT NULL AND message_key IS NOT NULL AND actor_key IS NOT NULL)),
   PRIMARY KEY(operation,sequence)
 );

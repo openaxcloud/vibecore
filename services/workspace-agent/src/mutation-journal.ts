@@ -89,6 +89,7 @@ export async function createObserved(
   workspace: string | undefined,
   max: number,
   raw: unknown,
+  readOnly = false,
 ) {
   const { content, ...identity } = requestSchema.parse(raw);
   const data = Buffer.from(content);
@@ -123,9 +124,9 @@ export async function createObserved(
       stage = join(op, 'stage');
     const target = join(base, identity.path);
     const entry = JSON.stringify(identity);
-    let fresh = true;
+    let fresh = !readOnly;
     try {
-      await mkdir(op, { mode: 0o700 });
+      if (!readOnly) await mkdir(op, { mode: 0o700 });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       fresh = false;
@@ -139,11 +140,20 @@ export async function createObserved(
       // link(2) publishes all staged bytes, fails on EEXIST, and cannot replace a user's entry.
       await link(stage, target);
     } else if ((await readFile(intent, 'utf8')) !== entry) unknown();
-    await syncDir(dirname(target));
+    if (!readOnly) await syncDir(dirname(target));
     await verifyFile(target, stage, data);
     if (!(await config.matchesManifest(identity))) unknown();
     await verifyFile(target, stage, data);
     const observed = join(op, 'observed');
+    if (readOnly) {
+      if ((await readFile(observed, 'utf8')) !== identity.after) unknown();
+      return {
+        operation: identity.operation,
+        revision: identity.revision,
+        sha256: identity.after,
+        state: 'observed' as const,
+      };
+    }
     try {
       await writeNew(observed, identity.after);
     } catch (error) {

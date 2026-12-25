@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
@@ -1127,6 +1127,15 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
   if (journal) {
     app.post('/internal/files/create-observed', async request =>
       createObserved(journal,root,workspaceId,maxFileBytes,request.body));
+    app.post('/internal/files/read-observed', async request => {
+      if (!options.tokenSecret) throw Object.assign(new Error('Observation unavailable'), {statusCode:409});
+      const challenge = z.string().uuid().parse(request.headers['x-vc-observation']);
+      const result = await createObserved(journal, root, workspaceId, maxFileBytes, request.body, true);
+      const {projectId, workspaceId: workspace, incarnation, path} = request.body as Record<string,string>;
+      const proof = createHmac('sha256',tokenSecret).update(JSON.stringify(['vc-file-observation-v1',challenge,
+        projectId,workspace,incarnation,result.revision,result.operation,path,result.sha256])).digest('hex');
+      return {proof};
+    });
   }
   app.post('/files/write', async (request) => {
     const body = writeSchema.parse(request.body);

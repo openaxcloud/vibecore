@@ -11,6 +11,7 @@ import { buildApiApp } from '../src/app.ts';
 import { AgentMemoryService,PostgresAgentMemoryRepository } from '../src/agent-memory.ts';
 import { buildWorkspaceAgentApp } from '../../workspace-agent/src/app.ts';
 import { signAgentToken } from '@vibecore/workspace-sdk';
+import { acknowledgeWorkspaceFile, registerWorkspaceFile } from '../src/workspace-file-ack.ts';
 import { DeployAdmission } from '../src/deploy-admission.ts';
 
 const {PGlite}=await import(process.env.LOCAL_PGLITE_MODULE!);
@@ -158,9 +159,10 @@ try {
   const scopedState=(content:string)=>({files:{entries:[{path:'demo.txt',content,ecrit:true}]}});
   const b=await store.upsertProjectIdeState({projectId:project.id,state:scopedState('B')});
   const incarnation=crypto.randomUUID(), operation=crypto.randomUUID();
-  const agent=buildWorkspaceAgentApp({workspaceRoot:dirRoot,workspaceId:ws.id,tokenSecret:'fixture-secret',
+  const allowedOperations=new Set<string>([operation]);
+  const restartAgent=()=>buildWorkspaceAgentApp({workspaceRoot:dirRoot,workspaceId:ws.id,tokenSecret:'fixture-secret',
     mutationJournal:{directory:journal,projectId:project.id,incarnation,async matchesManifest(i){
-      if (i.operation!==operation || i.incarnation!==incarnation || i.workspaceId!==ws.id) return false;
+      if (!allowedOperations.has(i.operation) || i.incarnation!==incarnation || i.workspaceId!==ws.id) return false;
       const rows=await prisma.$queryRaw<{content:string;encoding:string|null}[]>`SELECT file->>'content' AS content,
         file->>'encoding' AS encoding FROM "Workspace" w JOIN "ProjectIdeState" s ON s."projectId"=w."projectId"
         CROSS JOIN LATERAL jsonb_array_elements(s.state->'files'->'entries') AS file
@@ -169,16 +171,56 @@ try {
       return rows.length===1 && rows[0].encoding===null && typeof rows[0].content==='string'
         && createHash('sha256').update(rows[0].content).digest('hex')===i.after;
     }}});
+  let agent=restartAgent();
   try {
     const payload={projectId:project.id,workspaceId:ws.id,incarnation,revision:String(b.version),operation,
       path:'demo.txt',before:null,content:'B',after:createHash('sha256').update('B').digest('hex')};
     const call=()=>agent.inject({method:'POST',url:'/internal/files/create-observed',headers:{
       authorization:'Bearer '+signAgentToken({secret:'fixture-secret',workspaceId:ws.id,expiresAt:Date.now()+60000})},payload});
+    const {content,...identity}=payload;
+    const turn=crypto.randomUUID();
+    const scope=createHash('sha256').update(JSON.stringify(['project',project.id])).digest('hex').slice(0,32);
+    await db.query('SELECT admission_v1.start_turn($1,$2,$3)',[turn,scope,crypto.randomUUID()]);
+    assert.equal(await registerWorkspaceFile(prisma,turn,1,identity),true);
+    const read=async (_i:typeof identity,challenge:string)=>{
+      const r=await agent.inject({method:'POST',url:'/internal/files/read-observed',headers:{
+        'x-vc-observation':challenge,authorization:'Bearer '+signAgentToken({secret:'fixture-secret',workspaceId:ws.id,expiresAt:Date.now()+60000})},payload});
+      return r.json();
+    };
+    const ack=(observe=read)=>acknowledgeWorkspaceFile(prisma,operation,'fixture-secret',observe);
+    assert.equal(await ack(),false);
+    await assert.rejects(readFile(join(dirRoot,'demo.txt')), {code:'ENOENT'});
     assert.equal((await call()).statusCode,200);
     assert.equal(await readFile(join(dirRoot,'demo.txt'),'utf8'),'B');
-    await store.upsertProjectIdeState({projectId:project.id,state:scopedState('C'),expectedVersion:b.version});
+    await agent.close();
+    agent=restartAgent();
+    await prisma.$disconnect();
+    const captured=await read(identity,crypto.randomUUID());
+    assert.equal(await ack(async()=>captured),false);
+    assert.equal(await ack(),true);
+    assert.equal(await ack(),false);
+    // A second pending effect, and a genuine fresh B proof delayed until after C.
+    const pending=crypto.randomUUID();
+    const pendingIdentity={...identity,operation:pending,path:'second.txt'};
+    const stateBC={files:{entries:[...scopedState('B').files.entries,{path:'second.txt',content:'B',ecrit:true}]}};
+    const bc=await store.upsertProjectIdeState({projectId:project.id,state:stateBC,expectedVersion:b.version});
+    pendingIdentity.revision=String(bc.version);
+    allowedOperations.add(pending);
+    assert.equal(await registerWorkspaceFile(prisma,turn,2,pendingIdentity),true);
+    const req={method:'POST' as const,headers:{authorization:'Bearer '+signAgentToken({secret:'fixture-secret',workspaceId:ws.id,expiresAt:Date.now()+60000})},payload:{...pendingIdentity,content}};
+    assert.equal((await agent.inject({...req,url:'/internal/files/create-observed'})).statusCode,200);
+    const late=await acknowledgeWorkspaceFile(prisma,pending,'fixture-secret',async (_,challenge)=>{
+      const observation=await agent.inject({...req,url:'/internal/files/read-observed',headers:{...req.headers,'x-vc-observation':challenge}});
+      assert.equal(observation.statusCode,200);
+      await store.upsertProjectIdeState({projectId:project.id,state:scopedState('C'),expectedVersion:bc.version});
+      return observation.json();
+    });
+    assert.equal(late,false);
     assert.equal((await call()).statusCode,409);
     assert.equal(await readFile(join(dirRoot,'demo.txt'),'utf8'),'B');
+    assert.equal(await ack(),false);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM admission_v1.effect_ack WHERE kind='workspace-file'")).rows[0].n,1);
+    console.log('PASS authenticated inode readback, SQL manifest and unique effect ACK; stale challenge and missing receipt rejected');
     console.log('PASS agent creates B against stored project manifest; later manifest C refuses old receipt');
   } finally {await agent.close();}
   const first=await save();
