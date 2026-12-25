@@ -2057,6 +2057,7 @@ export class WorkbenchStore {
   async #detectPreviewCommand(forceInstall: boolean): Promise<PreviewCommand> {
     const rootHas = (path: string) => this.#packageDirectoryHasFile('package.json', path);
     const explicit = rootHas('Procfile');
+
     const unknownWebCommandMessage = () =>
       workbenchText('workbenchRuntime.preview.unknownWebCommand', {
         example: rootHas('main.py') && !rootHas('app.py') ? 'web: python3 main.py' : 'web: python3 app.py',
