@@ -94,6 +94,15 @@ test('persistent reservation and published grant survive reopening, isolate two 
       await db.query('INSERT INTO "OrganizationMember" VALUES ($1,$2)', [name, org]);
       await db.query("INSERT INTO \"UserConnection\" VALUES ($1,$2,'github','active',NULL)", [connection, name]);
 
+      await db.query(`INSERT INTO "GitHubGitEnrollment" VALUES ($1,$2,$3,$4,$5,$6,'write',NULL)`, [
+        org,
+        name,
+        connection,
+        8 + index,
+        42 + index,
+        name + '/repo',
+      ]);
+
       const g = await registry.reserve({
         organizationId: org,
         actorId: name,
@@ -197,6 +206,13 @@ test('persistent reservation and published grant survive reopening, isolate two 
     await assert.rejects(makeAuthority().consume(outstanding), { status: 403 });
     assert.ok(await registry.classified(a.reservedProjectId));
     assert.ok(await registry.binding(b.reservedProjectId, 'ws-two', b.connectionId));
+
+    const beforeUnenroll = await issue(scope(b, 'push', 'ws-two'));
+    await db.query('UPDATE "GitHubGitEnrollment" SET "revokedAt"=CURRENT_TIMESTAMP WHERE "connectionId"=$1', [
+      b.connectionId,
+    ]);
+    await assert.rejects(makeAuthority().consume(beforeUnenroll), { status: 403 });
+    assert.equal(await registry.reserve(b), undefined);
     await assert.rejects(
       db.exec(await readFile(new URL('./down.sql', import.meta.url), 'utf8')),
       /PRIVATE_GIT_REGISTRY_NOT_EMPTY/,

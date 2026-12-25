@@ -1,3 +1,15 @@
+-- Verified installation enrollment. Only the isolated enrollment authority writes this table.
+CREATE TABLE "GitHubGitEnrollment" (
+  "organizationId" text NOT NULL,
+  "actorId" text NOT NULL,
+  "connectionId" text NOT NULL,
+  "installationId" bigint NOT NULL CHECK ("installationId" BETWEEN 1 AND 9007199254740991),
+  "repositoryId" bigint NOT NULL CHECK ("repositoryId" BETWEEN 1 AND 9007199254740991),
+  "fullName" text NOT NULL,
+  "permission" text NOT NULL CHECK ("permission" IN ('read','write')),
+  "revokedAt" timestamptz,
+  PRIMARY KEY ("organizationId","actorId","connectionId","installationId","repositoryId")
+);
 CREATE TABLE "GitHubPrivateImport" (
   "reservationId" uuid PRIMARY KEY,
   "reservedProjectId" text NOT NULL UNIQUE,

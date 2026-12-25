@@ -34,7 +34,7 @@ export function authorityClient(address, tls) {
           (async () => {
             if (res.statusCode !== 200) {
               res.destroy();
-              throw Object.assign(new Error(), { status: res.statusCode === 403 ? 403 : 503 });
+              throw Object.assign(new Error(), { status: [401, 403].includes(res.statusCode) ? res.statusCode : 503 });
             }
 
             const chunks = [];

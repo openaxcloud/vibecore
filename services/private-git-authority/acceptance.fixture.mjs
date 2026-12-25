@@ -1,9 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { createWireAuthority } from './authority.mjs';
+import { productAuthority } from './bootstrap.mjs';
 import { gitCommands } from './commands.mjs';
 import { privateRepositoryRegistry } from './registry.mjs';
-import { createAuthorityServer } from './server.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -32,36 +31,68 @@ export async function acceptanceAuthority({
 
   let registry = privateRepositoryRegistry(db);
 
-  const authority = () =>
-    createWireAuthority({
-      db,
-      registry,
-      signingKey,
-      transportFingerprint,
-      takeCommand: gitCommands(db).take,
-      currentAccess: async (b, operation) => ({
-        projectWrite: await admission(b, operation),
-        id: b.repositoryId,
-        fullName: b.fullName,
-        read: true,
-        write: true,
-      }),
-    });
-  const handlers = {
-    issue: (id) => authority().issue(id),
-    consume: (g) => authority().consume(g),
-    authorize: (g) => authority().authorize(g),
-  };
+  const accounts = new Map();
 
-  const server = createAuthorityServer({ tls, signerFingerprint, transportFingerprint, authority: handlers });
+  const server = await productAuthority({
+    signingKey,
+    transportFingerprint,
+    signerFingerprint,
+    tls,
+    store: { prisma: { $queryRawUnsafe: async (sql, ...params) => (await db.query(sql, params)).rows } },
+    admission: (_store, binding, operation) => admission(binding, operation),
+    loadConnection: async (_store, id, actorId) => {
+      const account = accounts.get(id);
+      return account?.userId === actorId ? account : undefined;
+    },
+    request: async (url, opts) => {
+      const account = [...accounts.values()].find((a) => opts.headers.authorization === 'Bearer ' + a.token);
+
+      if (!account) {
+        return Response.json({}, { status: 401 });
+      }
+
+      if (url === 'https://api.github.com/user') {
+        return Response.json({ id: Number(account.externalAccountId) });
+      }
+
+      if (url !== 'https://api.github.com/repositories/' + account.repositoryId) {
+        return Response.json({}, { status: 403 });
+      }
+
+      return Response.json({
+        id: account.repositoryId,
+        full_name: account.fullName,
+        permissions: { pull: true, push: true },
+      });
+    },
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
   return {
     port: server.address().port,
     admit: (scope) => gitCommands(db).admit(scope),
     async reserve(owner, i, actorId = owner, organizationId = 'org-' + owner, connectionId = 'connection-' + owner) {
+      accounts.set(connectionId, {
+        id: connectionId,
+        userId: actorId,
+        status: 'active',
+        provider: 'github',
+        externalAccountId: String(27 + i),
+        token: 'fixture-account-' + i,
+        repositoryId: 100 + i,
+        fullName: owner + '/repo',
+      });
       await db.query('INSERT INTO "OrganizationMember" VALUES ($1,$2)', [actorId, organizationId]);
       await db.query("INSERT INTO \"UserConnection\" VALUES ($1,$2,'github','active',NULL)", [connectionId, actorId]);
+
+      await db.query(`INSERT INTO "GitHubGitEnrollment" VALUES ($1,$2,$3,$4,$5,$6,'write',NULL)`, [
+        organizationId,
+        actorId,
+        connectionId,
+        8 + i,
+        100 + i,
+        owner + '/repo',
+      ]);
 
       const g = await registry.reserve({
         actorId,

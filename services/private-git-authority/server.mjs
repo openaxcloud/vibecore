@@ -58,7 +58,7 @@ export function createAuthorityServer({ tls, signerFingerprint, transportFingerp
           .writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
           .end(JSON.stringify(result));
       } catch (error) {
-        res.writeHead(error?.status === 403 ? 403 : 503, { 'cache-control': 'no-store' }).end();
+        res.writeHead([401, 403].includes(error?.status) ? error.status : 503, { 'cache-control': 'no-store' }).end();
       }
     },
   );

@@ -4,10 +4,15 @@
  */
 import { randomUUID } from 'node:crypto';
 
+const liveEnrollment = `EXISTS (SELECT 1 FROM "GitHubGitEnrollment" e
+ WHERE e."organizationId"=g."organizationId" AND e."actorId"=g."actorId" AND e."connectionId"=g."connectionId"
+ AND e."installationId"=g."installationId" AND e."repositoryId"=g."repositoryId" AND e."fullName"=g."fullName"
+ AND (e.permission='write' OR g.permission='read') AND e."revokedAt" IS NULL)`;
+
 const liveConnection = `EXISTS (SELECT 1 FROM "UserConnection" c
  WHERE c.id=g."connectionId" AND c."userId"=g."actorId" AND c.provider='github'
  AND c.status='active' AND c."revokedAt" IS NULL)
- AND EXISTS (SELECT 1 FROM "OrganizationMember" m WHERE m."userId"=g."actorId" AND m."organizationId"=g."organizationId")`;
+ AND EXISTS (SELECT 1 FROM "OrganizationMember" m WHERE m."userId"=g."actorId" AND m."organizationId"=g."organizationId") AND ${liveEnrollment}`;
 
 function row(result) {
   const g = result.rows[0];
@@ -41,7 +46,10 @@ export function privateRepositoryRegistry(db) {
         ("reservationId","reservedProjectId","organizationId","actorId","connectionId","installationId","repositoryId","fullName","permission")
         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 FROM "UserConnection" c JOIN "OrganizationMember" m
         ON m."userId"=c."userId" AND m."organizationId"=$3 WHERE c.id=$5 AND c."userId"=$4
-        AND c.provider='github' AND c.status='active' AND c."revokedAt" IS NULL RETURNING *`,
+        AND c.provider='github' AND c.status='active' AND c."revokedAt" IS NULL
+        AND EXISTS (SELECT 1 FROM "GitHubGitEnrollment" e WHERE e."organizationId"=$3 AND e."actorId"=$4
+          AND e."connectionId"=$5 AND e."installationId"=$6 AND e."repositoryId"=$7 AND e."fullName"=$8
+          AND (e.permission='write' OR $9='read') AND e."revokedAt" IS NULL) RETURNING *`,
         fields,
       );
 
