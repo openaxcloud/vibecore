@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import git from 'isomorphic-git';
-import { exportTip } from './checkout-objects.mjs';
+import { exportTip } from '#private-git-checkout';
 
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
 const forbidden = () => failure(403, 'REPOSITORY_ACCESS_DENIED');

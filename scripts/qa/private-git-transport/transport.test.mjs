@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { installationProvider } from './installation-provider.mjs';
-import { receiveTip } from './checkout-objects.mjs';
+import { receiveTip } from '#private-git-checkout';
 import { transfer } from './transport.mjs';
 
 for (const [actor, repositoryId, installationId] of [

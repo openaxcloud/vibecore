@@ -66,6 +66,98 @@ export function createWireAuthority({ registry, db, currentAccess, takeCommand, 
 
   return {
     authorize,
+
+    /*
+     * Recovery happens after the manifest exists and before a workspace is bound.
+     * Validate the persisted tuple and live access without issuing a Git grant.
+     */
+    async confirmEnrollment(commandId) {
+      const s = await takeCommand(commandId);
+
+      if (s?.purpose !== 'confirmEnrollment') {
+        throw denied();
+      }
+
+      const { rows } = await db.query(
+        `SELECT * FROM "GitHubGitEnrollment" WHERE "organizationId"=$1 AND "actorId"=$2 AND "connectionId"=$3
+        AND "installationId"=$4 AND "repositoryId"=$5 AND "fullName"=$6 AND permission=$7 AND "revokedAt" IS NULL`,
+        [s.organizationId, s.actorId, s.connectionId, s.installationId, s.repositoryId, s.fullName, s.permission],
+      );
+
+      if (rows.length !== 1) {
+        throw denied();
+      }
+
+      const binding = { ...rows[0], repositoryId: Number(rows[0].repositoryId) };
+      const a = await currentAccess(binding, 'clone');
+
+      if (
+        !a?.projectWrite ||
+        !a.read ||
+        a.id !== s.repositoryId ||
+        a.fullName !== s.fullName ||
+        (s.permission === 'write' && !a.write)
+      ) {
+        throw denied();
+      }
+
+      return { confirmed: commandId };
+    },
+    async confirmRecovery(commandId) {
+      const s = await takeCommand(commandId);
+
+      if (s?.purpose !== 'confirmRecovery' || !['read', 'write'].includes(s.permission)) {
+        throw denied();
+      }
+
+      const { rows } = await db.query(
+        `SELECT g."reservedProjectId",g."actorId",g."organizationId",g."connectionId",
+        g."repositoryId",g."fullName" FROM "GitHubPrivateImport" g
+        JOIN "GitHubGitEnrollment" e ON e."actorId"=g."actorId" AND e."organizationId"=g."organizationId"
+          AND e."connectionId"=g."connectionId" AND e."installationId"=g."installationId" AND e."repositoryId"=g."repositoryId"
+          AND e."fullName"=g."fullName" AND e."revokedAt" IS NULL AND (e.permission='write' OR g.permission='read')
+        JOIN "Project" p ON p.id=g."reservedProjectId" AND p."organizationId"=g."organizationId" AND p."deletedAt" IS NULL
+          AND p."gitRepositoryUrl"='https://github.com/'||g."fullName"||'.git'
+        WHERE g."reservationId"=$1 AND g."reservedProjectId"=$2 AND g."actorId"=$3 AND g."organizationId"=$4
+          AND g."connectionId"=$5 AND g."installationId"=$6 AND g."repositoryId"=$7 AND g."fullName"=$8
+          AND g.permission=$9 AND g."claimedAt" IS NOT NULL AND g."revokedAt" IS NULL
+          AND (g."projectId"=p.id OR (g."projectId" IS NULL AND g."expiresAt">CURRENT_TIMESTAMP
+            AND EXISTS (SELECT 1 FROM "ProjectIdeState" st WHERE st."projectId"=p.id AND st."updatedByUserId"=g."actorId"
+             AND sha256(convert_to((st.state->'files'->'entries')::text,'UTF8'))=g."expectedEntriesHash")))`,
+        [
+          s.reservationId,
+          s.projectId,
+          s.actorId,
+          s.organizationId,
+          s.connectionId,
+          s.installationId,
+          s.repositoryId,
+          s.fullName,
+          s.permission,
+        ],
+      );
+
+      if (rows.length !== 1) {
+        throw denied();
+      }
+
+      const grant = rows[0];
+      grant.repositoryId = Number(grant.repositoryId);
+
+      const access = await currentAccess(grant, s.permission === 'write' ? 'push' : 'clone');
+
+      if (
+        access?.projectWrite !== true ||
+        access.id !== s.repositoryId ||
+        access.fullName !== s.fullName ||
+        !access.read ||
+        (s.permission === 'write' && !access.write)
+      ) {
+        throw denied();
+      }
+
+      return { confirmed: commandId };
+    },
     async issue(commandId) {
       const scope = await takeCommand(commandId);
 

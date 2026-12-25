@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { checkServerIdentity, createSecureContext } from 'node:tls';
 
 const limit = 32 * 1024 * 1024;
-const fail = (status = 503) => Object.assign(new Error('PRIVATE_GIT_UNAVAILABLE'), { status });
+const fail = (status = 503) => Object.assign(new Error(), { code: 'PRIVATE_GIT_UNAVAILABLE', status });
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function collect(stream, maximum) {
@@ -135,19 +135,41 @@ export async function startWireSupervisor(options) {
 
       const commandId = req.headers['x-command-id'];
 
-      if (req.method !== 'POST' || req.url !== '/v1/git' || typeof commandId !== 'string' || !uuid.test(commandId)) {
+      const enrollment = req.url === '/v1/confirm-enrollment';
+      const confirm = enrollment || req.url === '/v1/confirm-recovery';
+
+      if (
+        req.method !== 'POST' ||
+        (!confirm && req.url !== '/v1/git') ||
+        typeof commandId !== 'string' ||
+        !uuid.test(commandId)
+      ) {
         throw fail(403);
       }
 
-      const body = await collect(req, limit);
+      const body = await collect(req, confirm ? 0 : limit);
 
       const receipt = await post(
         issuer,
-        '/v1/private-git/issue',
+        enrollment
+          ? '/v1/private-git/confirm-enrollment'
+          : confirm
+            ? '/v1/private-git/confirm-recovery'
+            : '/v1/private-git/issue',
         { 'content-type': 'application/json' },
         JSON.stringify({ commandId }),
         8192,
       );
+
+      if (confirm) {
+        if (JSON.parse(receipt.body.toString()).confirmed !== commandId) {
+          throw fail();
+        }
+
+        res.writeHead(204, { 'cache-control': 'no-store' }).end();
+
+        return;
+      }
 
       const { grant } = JSON.parse(receipt.body.toString());
 

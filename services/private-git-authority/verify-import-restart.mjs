@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { tsImport } from 'tsx/esm/api';
 import { recoverySupervisor } from './recovery-supervisor.fixture.mjs';
-import { privateRepositoryRegistry } from './registry.mjs';
+import { privateRepositoryRegistry } from '#private-git-registry';
 
 export async function verifyImportRestart({ db, connectionString, dir }) {
-  let child;
+  let child, supervisor;
 
   try {
     const migrations = new URL('../../packages/database/prisma/migrations/', import.meta.url);
@@ -39,20 +39,26 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
             API_HOST: '127.0.0.1',
             OTEL_ENABLED: 'false',
             ...(ordinaryPort ? { PRIVATE_GIT_SUPERVISOR_ENABLED: '1' } : {}),
-            ...(supervisor ? { PRIVATE_GIT_SUPERVISOR_PUBLIC_KEY: supervisor.publicKey } : {}),
+            ...(supervisor
+              ? {
+                  PRIVATE_GIT_IDENTITY_FD: '3',
+                  PRIVATE_GIT_WIRE_ORIGIN: supervisor.origin,
+                  PRIVATE_GIT_WIRE_PIN: supervisor.publicKey,
+                }
+              : {}),
             PROJECT_STORAGE_DIR: join(dir, 'files'),
             DATABASE_URL: connectionString,
             DATABASE_POOL_MAX: '1',
             JWT_SECRET: 'fictional-private-git-regression-only-0123456789',
           },
-          stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+          stdio: supervisor ? ['ignore', 'ignore', 'inherit', 'pipe', 'ipc'] : ['ignore', 'ignore', 'inherit', 'ipc'],
         },
       );
 
       const peer = child;
 
       if (supervisor) {
-        peer.on('message', (m) => supervisor.respond(peer, m));
+        peer.stdio[3].end(JSON.stringify(supervisor.identity));
       }
 
       const ready = await Promise.race([
@@ -102,13 +108,19 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
     const actor = auth.user.id,
       org = auth.organization.id,
       conn = 'fixture-conn',
-      remote = 'https://github.com/fixture/repo.git',
+      remote = 'https://github.com/one/repo.git',
       entries = [{ path: 'proof.txt', content: 'été B\r\n' }];
     await db.query(
       `INSERT INTO "UserConnection"(id,"userId",provider,"externalAccountId","externalAccountLabel",scopes,"createdByUserId","updatedAt") VALUES ($1,$2,'github','27','fixture','{}',$2,now())`,
       [conn, actor],
     );
-    await db.query(`INSERT INTO "GitHubGitEnrollment" VALUES ($1,$2,$3,8,31,'fixture/repo','write',NULL)`, [
+
+    const { encryptJson } = await tsImport('../../packages/security/src/index.ts', import.meta.url);
+    await db.query('UPDATE "UserConnection" SET "accessTokenEncrypted"=$1 WHERE id=$2', [
+      encryptJson({ value: 'local-provider-fixture' }, 'isolated-test-encryption'),
+      conn,
+    ]);
+    await db.query(`INSERT INTO "GitHubGitEnrollment" VALUES ($1,$2,$3,8,100,'one/repo','write',NULL)`, [
       org,
       actor,
       conn,
@@ -130,15 +142,35 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
       actorId: actor,
       organizationId: org,
       connectionId: conn,
-      repositoryId: 31,
+      repositoryId: 100,
       installationId: 8,
-      fullName: 'fixture/repo',
+      fullName: 'one/repo',
       permission: 'write',
     };
 
-    const supervisor = await recoverySupervisor({ dir, db, scope, remote, entries });
+    supervisor = await recoverySupervisor({ dir, connectionString, scope, entries });
+
     const destination = new URL(url).port;
     await stop();
+
+    for (const config of [undefined, { ...supervisor, identity: supervisor.workspaceIdentity }]) {
+      url = await start(destination, config);
+
+      const deniedReservation = await call('POST', '/orgs/' + org + '/projects/import/github/reservations', {
+        connectionId: conn,
+        repositoryUrl: remote,
+      });
+      assert.equal(deniedReservation.status, 503);
+      assert.deepEqual(
+        (
+          await db.query(
+            'SELECT (SELECT count(*)::int FROM "GitHubPrivateImport") AS reservations,(SELECT count(*)::int FROM "GitHubGitCommand") AS commands,(SELECT count(*)::int FROM "Project") AS projects',
+          )
+        ).rows[0],
+        { reservations: 0, commands: 0, projects: 0 },
+      );
+      await stop();
+    }
     url = await start(destination, supervisor);
 
     const path = '/orgs/' + org + '/projects/import/github';
@@ -146,7 +178,15 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
     assert.equal(reserve.status, 201, await reserve.clone().text());
 
     const g = await reserve.json();
-    assert.equal(g.reservationId, scope.reservationId);
+
+    const reservation = (
+      await db.query('SELECT "reservedProjectId" FROM "GitHubPrivateImport" WHERE "reservationId"=$1', [
+        g.reservationId,
+      ])
+    ).rows[0];
+    assert.ok(reservation);
+    scope.reservationId = g.reservationId;
+    scope.projectId = reservation.reservedProjectId;
 
     const p = scope.projectId;
 
@@ -230,13 +270,13 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
           [p, org],
         )
       ).rows[0];
-    supervisor.permit(false);
+    await supervisor.permit(false);
 
     const before = await counts();
     assert.equal((await retry()).status, 403);
     assert.deepEqual(await counts(), before);
     assert.deepEqual(await manifest(), entries);
-    supervisor.permit(true);
+    await supervisor.permit(true);
 
     const wrongRepo = await call('POST', importPath, {
       reservationId: g.reservationId,
@@ -273,7 +313,7 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
       `INSERT INTO "Workspace"(id,"projectId",name,"runtimeMode","updatedAt") VALUES ($1,$2,'primary','fixture',now())`,
       ['ws-' + p, p],
     );
-    supervisor.permit(false);
+    await supervisor.permit(false);
 
     const pushDenied = await call('POST', '/projects/' + p + '/git/push', { branch: 'main' });
     assert.equal(pushDenied.status, 403);
@@ -282,7 +322,7 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
         .rows[0].workspaceId,
       null,
     );
-    supervisor.permit(true);
+    await supervisor.permit(true);
 
     const edit = new JSZip();
     const changed = Buffer.from('commis après reprise\r\n');
@@ -366,6 +406,10 @@ export async function verifyImportRestart({ db, connectionString, dir }) {
     );
     assert.deepEqual(await manifest(), afterEditing);
   } finally {
+    if (supervisor) {
+      await supervisor.close();
+    }
+
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit');
       child.kill('SIGKILL');

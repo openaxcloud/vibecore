@@ -1,211 +1,263 @@
-// Test supervisor and provider use synthetic credentials and a fixed, disposable local repository.
+// Test resources only. The ordinary API and production authority, signer and supervisor handle the operations.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import fs from 'node:fs';
+import { execFileSync, fork } from 'node:child_process';
+import { createHash, generateKeyPairSync, X509Certificate } from 'node:crypto';
+import { once } from 'node:events';
+import fs, { readFileSync as read, writeFileSync as write } from 'node:fs';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
-import git from 'isomorphic-git';
-import { tsImport } from 'tsx/esm/api';
-import { repositoryAccess } from './current-access.mjs';
-import { privateRepositoryRegistry } from './registry.mjs';
 
-export async function recoverySupervisor({ dir, db, scope, remote, entries }) {
-  const { exportTip, receiveTip } = await tsImport(
-    '../../scripts/qa/private-git-transport/checkout-objects.mjs',
-    import.meta.url,
-  );
+export async function recoverySupervisor({ dir, connectionString, scope, entries }) {
+  const gitRoot = dir;
 
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const exec = (cmd, args, cwd = dir) =>
+    execFileSync(cmd, args, {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+    });
+
+  const gitExec = (cwd, args) => exec('git', args, cwd).toString().trim();
 
   const seed = join(dir, 'seed'),
-    bare = join(dir, 'remote.git');
+    bare = join(dir, 'one.git');
+  await mkdir(seed);
+  gitExec(seed, ['init', '-q', '-b', 'main']);
+  await writeFile(join(seed, 'proof.txt'), entries[0].content);
+  gitExec(seed, ['add', 'proof.txt']);
+  gitExec(seed, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'original']);
+  gitExec(dir, ['clone', '-q', '--bare', seed, bare]);
+  gitExec(bare, ['config', 'http.receivepack', 'true']);
 
-  const registry = privateRepositoryRegistry(db);
+  const original = gitExec(bare, ['rev-parse', 'HEAD']);
+  await mkdir(join(dir, 'files'), { recursive: true });
+  exec('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-nodes',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=fixture-ca',
+    '-keyout',
+    'ca.key',
+    '-out',
+    'ca.crt',
+  ]);
 
-  let work;
+  for (const name of ['client', 'api', 'workspace', 'signer', 'authority']) {
+    exec('openssl', [
+      'req',
+      '-new',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-subj',
+      '/CN=' + name,
+      '-keyout',
+      name + '.key',
+      '-out',
+      name + '.csr',
+    ]);
+    write(
+      join(dir, 'extensions'),
+      'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=' +
+        (name === 'authority'
+          ? 'serverAuth'
+          : ['client', 'signer'].includes(name)
+            ? 'serverAuth,clientAuth'
+            : 'clientAuth'),
+    );
+    exec('openssl', [
+      'x509',
+      '-req',
+      '-in',
+      name + '.csr',
+      '-CA',
+      'ca.crt',
+      '-CAkey',
+      'ca.key',
+      '-CAcreateserial',
+      '-days',
+      '1',
+      '-extfile',
+      'extensions',
+      '-out',
+      name + '.crt',
+    ]);
+  }
+
+  const cert = read(join(dir, 'client.crt')),
+    key = read(join(dir, 'client.key')),
+    ca = read(join(dir, 'ca.crt'));
+
+  const peer = new X509Certificate(cert).fingerprint256;
+  const authority = generateKeyPairSync('ed25519');
+  write(join(dir, 'authority.pub'), authority.publicKey.export({ format: 'pem', type: 'spki' }));
 
   const boundary = Promise.withResolvers();
+  write(join(dir, 'grant.fixture.key'), authority.privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 });
 
-  let pause = true;
-
-  const exec = (cwd, args) =>
-    execFileSync('git', args, {
-      cwd,
-      env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-      .toString()
-      .trim();
-  await mkdir(seed);
-  exec(seed, ['init', '-q', '-b', 'main']);
-  await writeFile(join(seed, entries[0].path), entries[0].content);
-  exec(seed, ['add', 'proof.txt']);
-  exec(seed, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'original']);
-  exec(dir, ['clone', '-q', '--bare', seed, bare]);
-
-  const original = exec(bare, ['rev-parse', 'HEAD']);
-  await mkdir(join(dir, 'files'), { recursive: true });
-
-  let permission = true;
-
-  const access = repositoryAccess({
-    admission: async (b) => Object.keys(scope).every((k) => scope[k] === b[k]),
-    loadConnection: async (id, actorId) => ({
-      id,
-      userId: actorId,
-      provider: 'github',
-      status: 'active',
-      externalAccountId: '27',
-      token: 'fixture-only',
-    }),
-    request: async (url, opts) => {
-      assert.equal(opts.redirect, 'error');
-      assert.equal(opts.headers.authorization, 'Bearer fixture-only');
-
-      if (url === 'https://api.github.com/user') {
-        return Response.json({ id: 27 });
-      }
-
-      assert.equal(url, 'https://api.github.com/repositories/' + scope.repositoryId);
-
-      return Response.json({
-        id: scope.repositoryId,
-        full_name: scope.fullName,
-        permissions: { pull: permission, push: permission },
-      });
+  const authorityProcess = fork(
+    new URL('./current-authority.fixture.mjs', import.meta.url),
+    [dir, peer, new X509Certificate(read(join(dir, 'signer.crt'))).fingerprint256],
+    {
+      execArgv: ['--import', import.meta.resolve('tsx')],
+      env: {
+        PATH: process.env.PATH,
+        NODE_ENV: 'test',
+        DATABASE_URL: connectionString,
+        DATABASE_POOL_MAX: '1',
+        CONFIG_ENCRYPTION_KEY: 'isolated-test-encryption',
+      },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     },
+  );
+
+  const [{ port: authPort }] = await Promise.race([
+    once(authorityProcess, 'message'),
+    once(authorityProcess, 'exit').then(() => {
+      throw Error('authority startup');
+    }),
+  ]);
+  authorityProcess.on('message', (m) => {
+    if (m.manifestBarrier === scope.projectId && m.manifestBarrier) {
+      boundary.resolve();
+    }
   });
+
+  const remote = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const owner = /^\/(one|two)\.git\//.exec(url.pathname)?.[1];
+
+    if (
+      !owner ||
+      req.headers.authorization !== 'Basic ' + Buffer.from('x-access-token:fixture-lease-' + owner).toString('base64')
+    ) {
+      res.writeHead(401).end();
+      return;
+    }
+
+    const data = [];
+
+    for await (const buf of req) {
+      data.push(buf);
+    }
+
+    const body = Buffer.concat(data);
+
+    const result = execFileSync('git', ['http-backend'], {
+      input: body,
+      env: {
+        PATH: process.env.PATH,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_PROJECT_ROOT: gitRoot,
+        GIT_HTTP_EXPORT_ALL: '1',
+        REMOTE_USER: 'fixture',
+        REQUEST_METHOD: req.method,
+        PATH_INFO: url.pathname,
+        QUERY_STRING: url.search.slice(1),
+        CONTENT_TYPE: req.headers['content-type'] ?? '',
+        CONTENT_LENGTH: String(body.length),
+      },
+    });
+
+    const split = result.indexOf('\r\n\r\n');
+    res
+      .writeHead(200, { 'content-type': /Content-Type: ([^\r]+)/i.exec(result.subarray(0, split).toString())[1] })
+      .end(result.subarray(split + 4));
+  });
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+
+  const mount = join(dir, 'wire-mount');
+  fs.mkdirSync(mount);
+
+  for (const [src, dst] of [
+    ['ca.crt', 'ca.crt'],
+    ['client.key', 'tls.key'],
+    ['client.crt', 'tls.crt'],
+  ]) {
+    fs.copyFileSync(join(dir, src), join(mount, dst));
+  }
+
+  for (const role of ['api', 'authority', 'signer']) {
+    write(join(mount, role + '.fingerprint'), new X509Certificate(read(join(dir, role + '.crt'))).fingerprint256);
+  }
+
+  const signer = fork(
+    new URL('../private-git-signer/signer.fixture.mjs', import.meta.url),
+    [dir, String(remote.address().port), peer, String(authPort)],
+    {
+      execArgv: ['--import', import.meta.resolve('tsx')],
+      env: { PATH: process.env.PATH },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    },
+  );
+
+  const [signerPort] = await once(signer, 'message');
+
+  const wire = fork(
+    new URL('../private-git-supervisor/wire.fixture.mjs', import.meta.url),
+    [mount, 'https://127.0.0.1:' + authPort, 'https://127.0.0.1:' + signerPort],
+    { execArgv: [], env: { PATH: process.env.PATH }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+  );
+
+  const [port] = await once(wire, 'message');
 
   return {
     boundary: boundary.promise,
-    publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
-    permit(value) {
-      permission = value;
+    publicKey: peer,
+    origin: 'https://127.0.0.1:' + port,
+    workspaceIdentity: {
+      ca: ca.toString(),
+      cert: read(join(dir, 'workspace.crt'), 'utf8'),
+      key: read(join(dir, 'workspace.key'), 'utf8'),
     },
-    async respond(child, message) {
-      if (message?.protocol !== 'vibecore-private-git/1') {
-        return;
+    identity: { ca: ca.toString(), cert: read(join(dir, 'api.crt'), 'utf8'), key: read(join(dir, 'api.key'), 'utf8') },
+    async permit(v) {
+      const ack = once(authorityProcess, 'message');
+      authorityProcess.send({ permitted: v });
+      assert.equal((await ack)[0].permitted, v);
+    },
+    async close() {
+      const children = [wire, signer, authorityProcess];
+      const exits = children.map((c) => once(c, 'exit'));
+
+      for (const c of children) {
+        c.kill();
       }
-
-      let value,
-        status = 200;
-
-      try {
-        const { input, op } = message;
-
-        if (op === 'hello') {
-          const operations = ['resolveRepositoryId', 'reserve', 'importReserved', 'authorizeRecovery', 'push'];
-          assert.deepEqual(input.operations, operations);
-          value = {
-            signature: sign(
-              null,
-              Buffer.from(JSON.stringify([message.protocol, input.nonce, ...operations])),
-              privateKey,
-            ).toString('base64url'),
-          };
-        } else if (op === 'resolveRepositoryId') {
-          assert.equal(input.fullName, scope.fullName);
-          assert.equal(input.connectionId, scope.connectionId);
-          assert.equal(input.actorId, scope.actorId);
-          assert.equal(input.organizationId, scope.organizationId);
-          await access(scope, 'clone');
-          value = scope.repositoryId;
-        } else if (op === 'reserve') {
-          assert.equal(input.repositoryId, scope.repositoryId);
-          assert.equal(input.connectionId, scope.connectionId);
-          assert.equal(input.actorId, scope.actorId);
-          assert.equal(input.organizationId, scope.organizationId);
-          await access(scope, 'clone');
-
-          const grant = await registry.reserve(scope);
-          assert.ok(grant);
-          scope.reservationId = grant.reservationId;
-          scope.projectId = grant.reservedProjectId;
-          value = { reservationId: grant.reservationId };
-        } else if (op === 'importReserved') {
-          assert.equal(input.actorId, scope.actorId);
-          assert.equal(input.organizationId, scope.organizationId);
-          assert.equal(input.repositoryUrl, remote);
-          assert.equal(input.reservationId, scope.reservationId);
-          await access(scope, 'clone');
-          assert.ok(await registry.claim(input.reservationId, input.actorId, input.organizationId));
-          work = join(dir, 'files', scope.projectId);
-
-          const trustedClone = join(dir, 'imported');
-          exec(dir, ['clone', '--no-local', '-q', bare, trustedClone]);
-
-          const materialized = await receiveTip(work, await exportTip(trustedClone, original), 'main', remote);
-          const importedFiles = materialized.map((f) => ({ path: f.path, content: f.bytes.toString('utf8') }));
-          assert.deepEqual(importedFiles, entries);
-          assert.ok(
-            await registry.expectEntries(input.reservationId, input.actorId, input.organizationId, importedFiles),
-          );
-          value = {
-            projectId: scope.projectId,
-            imported: {
-              remoteUrl: remote,
-              defaultBranch: 'main',
-              files: importedFiles.map((f) => ({ ...f, updatedAt: new Date().toISOString() })),
-            },
-          };
-        } else if (op === 'authorizeRecovery') {
-          if (pause) {
-            pause = false;
-            boundary.resolve();
-
-            return;
-          }
-
-          await access(input, input.permission === 'write' ? 'push' : 'clone');
-          value = { authorized: true, scope: input };
-        } else if (op === 'push') {
-          assert.equal(input.actorId, scope.actorId);
-          assert.equal(input.organizationId, scope.organizationId);
-          assert.equal(input.projectId, scope.projectId);
-          assert.equal(input.workspaceId, 'ws-' + scope.projectId);
-          assert.equal(input.branch, 'main');
-
-          const { rows } = await db.query(
-            'SELECT "projectId","revokedAt" FROM "GitHubPrivateImport" WHERE "reservationId"=$1',
-            [scope.reservationId],
-          );
-          assert.equal(rows[0].projectId, scope.projectId);
-          assert.equal(rows[0].revokedAt, null);
-          await access(scope, 'push');
-          assert.equal(await git.getConfig({ fs, dir: work, path: 'remote.origin.url' }), remote);
-
-          const target = join(dir, 'trusted-push');
-          exec(dir, ['clone', '-q', '--no-local', bare, target]);
-
-          const oid = await git.resolveRef({ fs, dir: work, ref: 'refs/heads/main' });
-          const tip = await exportTip(work, oid);
-
-          for (const { type, bytes, oid: expected } of tip.objects) {
-            assert.equal(await git.writeObject({ fs, dir: target, type, object: bytes, format: 'content' }), expected);
-          }
-          exec(target, ['update-ref', 'refs/heads/main', oid, original]);
-          exec(target, ['push', 'origin', 'refs/heads/main']);
-          value = { pushed: true, branch: 'main' };
-        } else {
-          throw Object.assign(Error(), { status: 503 });
-        }
-      } catch (e) {
-        status = e.status === 403 ? 403 : 503;
-      }
-      child.send({ protocol: message.protocol, id: message.id, status, value });
+      await Promise.all(exits);
+      remote.closeAllConnections();
+      await new Promise((r) => remote.close(r));
     },
     async verify(bytes) {
       const independent = join(dir, 'independent');
-      exec(dir, ['clone', '-q', '--no-local', bare, independent]);
+      gitExec(dir, ['clone', '-q', '--no-local', bare, independent]);
 
-      const oid = exec(work, ['rev-parse', 'HEAD']);
+      const oid = gitExec(join(dir, 'files', scope.projectId), ['rev-parse', 'HEAD']);
       assert.notEqual(oid, original);
-      assert.equal(exec(independent, ['rev-parse', 'HEAD']), oid);
-      assert.equal(exec(independent, ['rev-parse', 'HEAD^']), original);
-      assert.equal(exec(independent, ['branch', '--show-current']), 'main');
-      assert.equal(exec(bare, ['rev-parse', 'refs/heads/main']), oid);
+      assert.equal(gitExec(independent, ['rev-parse', 'HEAD']), oid);
+      assert.equal(gitExec(independent, ['rev-parse', 'HEAD^']), original);
+      assert.equal(gitExec(independent, ['branch', '--show-current']), 'main');
+      assert.equal(gitExec(bare, ['rev-parse', 'refs/heads/main']), oid);
       assert.deepEqual(await readFile(join(independent, 'proof.txt')), bytes);
+
+      const workspace = join(dir, 'files', scope.projectId);
+
+      for (const entry of fs.readdirSync(workspace, { recursive: true, withFileTypes: true })) {
+        if (entry.isFile()) {
+          const raw = read(join(entry.parentPath, entry.name));
+
+          for (const marker of ['PRIVATE KEY-----', 'local-provider-fixture', 'fixture-lease-one']) {
+            assert.equal(raw.includes(marker), false, 'credential marker in checkout');
+          }
+        }
+      }
 
       return {
         branch: 'main',

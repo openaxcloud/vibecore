@@ -3,10 +3,10 @@
  * customer files, installation key or installation token belongs in this process.
  */
 import { createWireAuthority } from './authority.mjs';
-import { gitCommands } from './commands.mjs';
 import { repositoryAccess } from './current-access.mjs';
-import { privateRepositoryRegistry } from './registry.mjs';
 import { createAuthorityServer } from './server.mjs';
+import { gitCommands } from '#private-git-commands';
+import { privateRepositoryRegistry } from '#private-git-registry';
 
 export async function productAuthority({
   store,

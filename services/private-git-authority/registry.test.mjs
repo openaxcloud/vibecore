@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createWireAuthority } from './authority.mjs';
-import { privateRepositoryRegistry } from './registry.mjs';
+import { privateRepositoryRegistry } from '#private-git-registry';
 
 const require = createRequire(import.meta.url);
 

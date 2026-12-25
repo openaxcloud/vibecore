@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { productAuthority } from './bootstrap.mjs';
-import { gitCommands } from './commands.mjs';
-import { privateRepositoryRegistry } from './registry.mjs';
+import { gitCommands } from '#private-git-commands';
+import { privateRepositoryRegistry } from '#private-git-registry';
 
 const require = createRequire(import.meta.url);
 

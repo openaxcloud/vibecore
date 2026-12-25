@@ -20,7 +20,9 @@ export function createAuthorityServer({ tls, signerFingerprint, transportFingerp
         }
 
         const peer = req.socket.getPeerCertificate().fingerprint256;
-        const issue = req.url === '/v1/private-git/issue';
+        const enrollment = req.url === '/v1/private-git/confirm-enrollment';
+        const confirm = enrollment || req.url === '/v1/private-git/confirm-recovery';
+        const issue = req.url === '/v1/private-git/issue' || confirm;
 
         if (
           !req.socket.authorized ||
@@ -57,7 +59,11 @@ export function createAuthorityServer({ tls, signerFingerprint, transportFingerp
             return;
           }
 
-          result = { grant: await authority.issue(input.commandId) };
+          result = confirm
+            ? await (enrollment
+                ? authority.confirmEnrollment(input.commandId)
+                : authority.confirmRecovery(input.commandId))
+            : { grant: await authority.issue(input.commandId) };
         } else if (req.url.endsWith('/consume')) {
           result = { consumed: await authority.consume(input) };
         } else {

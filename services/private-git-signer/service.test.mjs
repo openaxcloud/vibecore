@@ -334,6 +334,17 @@ test('isolated signer relays authenticated Git messages for two repository grant
     import.meta.url,
   );
 
+  const { privateGitWireClient } = await tsImport('../api/src/private-git-wire-client.ts', import.meta.url);
+
+  const wireClient = (role = 'api') =>
+    privateGitWireClient({
+      origin: 'https://127.0.0.1:' + wirePort,
+      ca,
+      key: read(join(dir, role + '.key')),
+      cert: read(join(dir, role + '.crt')),
+      fingerprint: peer,
+    });
+
   let previousToken;
 
   for (const [i, owner] of ['one', 'two'].entries()) {
@@ -402,7 +413,7 @@ test('isolated signer relays authenticated Git messages for two repository grant
         assert.equal(input.repositoryUrl, url);
         await checkIdentityAndReplay();
         checkout = join(gitRoot, binding.reservedProjectId);
-        await git.clone({ fs, http, dir: checkout, url, ref: 'topic', singleBranch: true });
+        await git.clone({ fs, http: httpFor('clone'), dir: checkout, url, ref: 'topic', singleBranch: true });
 
         return {
           projectId: binding.reservedProjectId,
@@ -420,12 +431,29 @@ test('isolated signer relays authenticated Git messages for two repository grant
 
         const manifest = await store.getProjectIdeState(input.projectId);
         await acl.publish(binding, manifest.state.files.entries);
+
+        const confirm = () =>
+          wireClient().confirmRecovery(() =>
+            acl.admit({
+              purpose: 'confirmRecovery',
+              actorId: binding.actorId,
+              organizationId: binding.organizationId,
+              connectionId: binding.connectionId,
+              reservationId: binding.reservationId,
+              projectId: binding.reservedProjectId,
+              installationId: binding.installationId,
+              repositoryId: binding.repositoryId,
+              fullName: binding.fullName,
+              permission: binding.permission,
+            }),
+          );
+        await confirm();
         workspaceId = await acl.resume(binding);
       },
       async push(input) {
         assert.equal(input.projectId, binding.reservedProjectId);
         assert.equal(await git.getConfig({ fs, dir: checkout, path: 'remote.origin.url' }), url);
-        await git.push({ fs, http, dir: checkout, url, ref: input.branch });
+        await git.push({ fs, http: httpFor('push'), dir: checkout, url, ref: input.branch });
 
         return { pushed: true, branch: input.branch };
       },
@@ -470,35 +498,20 @@ test('isolated signer relays authenticated Git messages for two repository grant
       await assert.rejects(signed(empty, 'clone', 'discovery', { actorId: 'other' }), { status: 403 });
     }
 
-    const http = {
-      request: async (r) => {
-        const chunks = [];
+    const httpFor = (op) =>
+      wireClient().forOperation(url, op, (phase, digest) => command(empty, op, phase, { digest }));
 
-        for await (const b of r.body ?? []) {
-          chunks.push(b);
-        }
-
-        const body = Buffer.concat(chunks);
-
-        const op = r.url.includes('git-receive-pack') ? 'push' : 'clone',
-          phase = r.method === 'GET' ? 'discovery' : 'rpc';
-
-        const id = await command(body, op, phase);
-        assert.equal((await send(id, body, 'workspace', true)).statusCode, 403);
-
-        const response = await send(id, body, true, true);
-        assert.equal(response.statusCode, 200);
-
-        return {
-          url: r.url,
-          method: r.method,
-          statusCode: 200,
-          statusMessage: 'OK',
-          headers: response.headers,
-          body: [response.data],
-        };
-      },
-    };
+    let rejectedAdmissions = 0;
+    await assert.rejects(
+      wireClient('workspace')
+        .forOperation(url, 'clone', () => {
+          rejectedAdmissions++;
+          return randomUUID();
+        })
+        .request({ method: 'GET', url: url + '/info/refs?service=git-upload-pack' }),
+      { status: 403 },
+    );
+    assert.equal(rejectedAdmissions, 0);
 
     const { action: importAction } = await tsImport('../../app/lib/import-github-action.server.ts', import.meta.url);
     const choices = await api('GET', path + '/connections');
@@ -555,6 +568,23 @@ test('isolated signer relays authenticated Git messages for two repository grant
 
     const outstanding = await signed(empty, 'push', 'discovery');
     await acl.revoke(binding);
+    await assert.rejects(
+      wireClient().confirmRecovery(() =>
+        acl.admit({
+          purpose: 'confirmRecovery',
+          actorId: binding.actorId,
+          organizationId: binding.organizationId,
+          connectionId: binding.connectionId,
+          reservationId: binding.reservationId,
+          projectId: binding.reservedProjectId,
+          installationId: binding.installationId,
+          repositoryId: binding.repositoryId,
+          fullName: binding.fullName,
+          permission: binding.permission,
+        }),
+      ),
+      { status: 403 },
+    );
     assert.equal((await send(outstanding, empty)).statusCode, 403);
 
     const check = join(gitRoot, owner + '-verify');
