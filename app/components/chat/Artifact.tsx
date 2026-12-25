@@ -5,7 +5,9 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createHighlighter, type BundledLanguage, type BundledTheme, type HighlighterGeneric } from 'shiki';
 import { DiffActionRow } from './DiffActionRow';
+import { ProjectActivity, projectPhase } from './ProjectActivity';
 import { type BundledArtifactState, deriveBundledArtifactState } from './bundled-artifact-state';
+import { getAssistantMessageCopy } from '~/lib/i18n/catalogs/assistant-message';
 import {
   type ChatRenderersCopy,
   formatChatRendererDuration,
@@ -41,11 +43,12 @@ if (import.meta.hot?.data) {
 }
 
 interface ArtifactProps {
+  projectBuild?: boolean;
   messageId: string;
   artifactId: string;
 }
 
-export const Artifact = memo(({ artifactId }: ArtifactProps) => {
+export const Artifact = memo(({ artifactId, projectBuild }: ArtifactProps) => {
   const { i18n } = useTranslation();
   const copy = getChatRenderersCopy(i18n.resolvedLanguage ?? i18n.language ?? 'en');
   const [showActions, setShowActions] = useState(false);
@@ -95,6 +98,32 @@ export const Artifact = memo(({ artifactId }: ArtifactProps) => {
    */
   if (!artifact) {
     return null;
+  }
+
+  if (projectBuild) {
+    const labels = getAssistantMessageCopy(i18n.resolvedLanguage ?? i18n.language);
+
+    return (
+      <section className="my-2 min-w-0">
+        <ProjectActivity phase={projectPhase(actions)} />
+        <details key={artifactId} className="min-w-0 text-sm">
+          <summary className="min-h-[44px] cursor-pointer rounded py-3 text-bolt-elements-textSecondary focus-visible:outline">
+            {labels['assistantMessage.project.details']}
+          </summary>
+          <div className="actions min-w-0 rounded-lg border border-bolt-elements-borderColor p-3">
+            <button
+              type="button"
+              className="min-h-[44px] break-words text-left underline focus-visible:outline"
+              onClick={() => workbenchStore.showWorkbench.set(true)}
+            >
+              {copy['chatRenderers.artifact.openWorkbench']}
+            </button>
+            {artifact.title ? <p className="break-words text-xs">{artifact.title}</p> : null}
+            <ActionList actions={actions} />
+          </div>
+        </details>
+      </section>
+    );
   }
 
   const isRestore = artifact?.id === 'restored-project-setup';

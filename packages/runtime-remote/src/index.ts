@@ -4,6 +4,7 @@ import {
   type CommandRequest,
   type CommandResult,
   type FileChange,
+  type FileWriteReceipt,
   type FileNode,
   type FileSearchMatch,
   type FileSearchOptions,
@@ -578,7 +579,16 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
    * faux « humain » coûte une mutation de trop, un faux « flux » reperd la
    * donnée. Sans marqueur, on persiste.
    */
-  async writeFile(path: string, content: string, options?: 'utf8' | 'base64' | { streaming?: boolean }): Promise<void> {
+  async writeFile(
+    path: string,
+    content: string,
+    options?: 'utf8' | 'base64' | { streaming?: boolean },
+    receipt?: FileWriteReceipt,
+  ): Promise<void> {
+    if (receipt) {
+      delete receipt.persistence;
+    }
+
     const streaming = typeof options === 'object' && options.streaming === true;
 
     /*
@@ -604,7 +614,7 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
         body: JSON.stringify({ path, content }),
         ...(streaming ? { headers: { 'x-vc-write-origin': 'stream' } } : {}),
       },
-      { retryIdempotentWrite: true },
+      { retryIdempotentWrite: true, receipt },
     );
 
     // Après succès seulement : un échec doit laisser le chemin réécrivable.
@@ -1261,7 +1271,12 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
   async #request<T>(
     path: string,
     init: RequestInit = {},
-    options: { retryReads?: boolean; retryIdempotentWrite?: boolean; ensureWorkspace?: boolean } = {},
+    options: {
+      retryReads?: boolean;
+      retryIdempotentWrite?: boolean;
+      receipt?: FileWriteReceipt;
+      ensureWorkspace?: boolean;
+    } = {},
   ): Promise<T> {
     /*
      * Self-healing re-provision. A stale ws-id (its pod GC'd / reaped after the
@@ -1300,7 +1315,12 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
   async #requestOnce<T>(
     path: string,
     init: RequestInit = {},
-    options: { retryReads?: boolean; retryIdempotentWrite?: boolean; ensureWorkspace?: boolean } = {},
+    options: {
+      retryReads?: boolean;
+      retryIdempotentWrite?: boolean;
+      receipt?: FileWriteReceipt;
+      ensureWorkspace?: boolean;
+    } = {},
   ): Promise<T> {
     /*
      * Idempotent reads (file/dir reads) AND idempotent writes (file overwrite,
@@ -1345,6 +1365,14 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
         const response = await this.#rawRequest(path, init);
 
         if (response.status === 204) {
+          if (options.receipt) {
+            const persistence = response.headers.get('x-vc-file-persistence');
+
+            if (persistence === 'manifest' || persistence === 'runtime-only') {
+              options.receipt.persistence = persistence;
+            }
+          }
+
           return undefined as T;
         }
 

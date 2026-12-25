@@ -5061,7 +5061,7 @@ function projectFilesFromIdeStateRoot(
 
 function projectFileManifestFromPersistedIdeState(state?: PersistedIdeStateLike): {
   exists: boolean;
-  files: Array<{ path: string; content: string; ecrit?: true }>;
+  files: Array<{ path: string; content: string; encoding?: FileEncoding; ecrit?: true }>;
 } {
   const entries = entreesDuManifeste(ideStateObject(state));
   return { exists: entries !== undefined, files: entries ?? [] };
@@ -5091,21 +5091,28 @@ function projectFilesWithUpdatedAt(files: Array<{ path: string; content: string 
   return files.map((file) => ({ ...file, updatedAt }));
 }
 
-function projectFilesMatch(left: ProjectFile[], right: Array<{ path: string; content: string }>) {
+type ManifestFile = Pick<ProjectFile, 'path' | 'content' | 'encoding'>;
+
+function projectFilesMatch(left: ManifestFile[], right: ManifestFile[]) {
   if (left.length !== right.length) {
     return false;
   }
 
-  const leftByPath = new Map(left.map((file) => [file.path, file.content]));
+  const entries = new Map(left.map((file) => [file.path, file]));
 
-  return right.every((file) => leftByPath.get(file.path) === file.content);
+  return right.every((file) => {
+    const entry = entries.get(file.path);
+
+    return entry?.content === file.content && (entry.encoding ?? 'utf8') === (file.encoding ?? 'utf8');
+  });
 }
 
 async function syncProjectStorageWithFileManifest(
+  store: ApiStore,
   projectStorage: ProjectStorage,
   projectId: string,
   existingFiles: ProjectFile[],
-  files: Array<{ path: string; content: string }>,
+  files: ManifestFile[],
   workspaceId?: string,
 ) {
   if (projectFilesMatch(existingFiles, files)) {
@@ -5116,6 +5123,33 @@ async function syncProjectStorageWithFileManifest(
     projectId,
     workspaceId,
     files: projectFilesWithUpdatedAt(files),
+    async supersededBy() {
+      /*
+       * An opening may have observed the new disk tree and the previous manifest.
+       * Recheck the same workspace scope under the writer's project lock.
+       */
+      const state =
+        (workspaceId ? await store.getWorkspaceIdeState(workspaceId) : undefined) ??
+        (await store.getProjectIdeState(projectId));
+
+      const current = projectFileManifestFromPersistedIdeState(state);
+
+      if (current.exists && projectFilesMatch(files, current.files)) {
+        return undefined;
+      }
+
+      // Never export untracked disk bytes when a newer revision wins this race.
+      const disk = await projectStorage.listFiles(projectId, workspaceId);
+
+      if (current.exists && projectFilesMatch(disk, current.files)) {
+        return disk;
+      }
+
+      throw Object.assign(new Error(appPublicEnglish('IDE_STATE_CONTENDED')), {
+        code: 'IDE_STATE_CONTENDED',
+        statusCode: 409,
+      });
+    },
   });
 }
 
@@ -5525,28 +5559,43 @@ async function ensureProjectStorageFromIdeState(
   projectStorage: ProjectStorage,
   projectId: string,
   measure: ProjectExportMeasure = (_stage, operation) => operation(),
-): Promise<ProjectFile[]> {
+): Promise<{ files: ProjectFile[]; manifestVersion?: number }> {
   const existingFiles = await measure('listFiles', () => projectStorage.listFiles(projectId));
   const ideState = await measure('ideState', () => store.getProjectIdeState(projectId));
   const persistedManifest = projectFileManifestFromPersistedIdeState(ideState);
 
   if (persistedManifest.exists) {
-    return measure('materialize', () =>
-      syncProjectStorageWithFileManifest(projectStorage, projectId, existingFiles, persistedManifest.files),
+    const files = await measure('materialize', () =>
+      syncProjectStorageWithFileManifest(store, projectStorage, projectId, existingFiles, persistedManifest.files),
     );
+
+    /*
+     * A materialized listing can be newer than the manifest read. Bind a
+     * version only when every exported entry matches that same manifest.
+     */
+    const entries = new Map(persistedManifest.files.map((entry) => [entry.path, entry]));
+
+    const exact =
+      files.length === entries.size &&
+      files.every((file) => {
+        const entry = entries.get(file.path);
+        return entry && entry.content === file.content && (entry.encoding ?? 'utf8') === (file.encoding ?? 'utf8');
+      });
+
+    return { files, manifestVersion: exact ? ideState?.version : undefined };
   }
 
   if (existingFiles.length > 0) {
-    return existingFiles;
+    return { files: existingFiles };
   }
 
   const recoveredFiles = projectFilesFromPersistedIdeState(ideState);
 
   if (!recoveredFiles.length) {
-    return existingFiles;
+    return { files: existingFiles };
   }
 
-  return measure('materialize', () => projectStorage.writeFiles(projectId, recoveredFiles));
+  return { files: await measure('materialize', () => projectStorage.writeFiles(projectId, recoveredFiles)) };
 }
 
 /*
@@ -5594,6 +5643,7 @@ async function listProjectFilesIncludingIdeState(
 
   if (persistedManifest.exists) {
     return syncProjectStorageWithFileManifest(
+      store,
       projectStorage,
       projectId,
       existingFiles,
@@ -7267,6 +7317,10 @@ function starterFiles(input: {
   ];
 }
 
+function workspacesInStorageOrder(workspaces: WorkspaceRecord[]) {
+  return [...workspaces].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+}
+
 async function resolveGitWorkspaceId(
   store: ApiStore,
   projectId: string,
@@ -7286,7 +7340,7 @@ async function resolveGitWorkspaceId(
     });
   }
 
-  const primary = [...workspaces].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))[0];
+  const [primary] = workspacesInStorageOrder(workspaces);
 
   return primary?.id === target.id ? undefined : target.id;
 }
@@ -16929,7 +16983,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let files: ProjectFile[];
 
     try {
-      files = await ensureProjectStorageFromIdeState(store, projectStorage, projectId);
+      ({ files } = await ensureProjectStorageFromIdeState(store, projectStorage, projectId));
     } catch {
       return { seeded: false, reason: 'persisted-read-failed' };
     }
@@ -19317,22 +19371,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
     await agentRequest(authorized.workspaceId, '/files/delete', { method: 'POST', body: JSON.stringify({ path }) });
 
-    /*
-     * BUG-RUNTIME-DIVERGENCE — même raison que la route d'écriture juste au-dessus :
-     * sans cette ligne, l'opération n'atteint que le POD. Au réamorçage suivant,
-     * `planReseedDeletions` supprime du pod « ce qui manque à l'archive » et
-     * `importZip` réécrit l'archive par-dessus — le fichier créé est détruit, le
-     * fichier supprimé ressuscite, le renommage revient en arrière. C'est le
-     * symptôme exact signalé à la réouverture sur un autre appareil.
-     *
-     * Non bloquant : l'opération a réussi dans le pod ; rendre 5xx ici ferait
-     * reprendre l'appelant sur une action déjà appliquée.
-     */
     if (authorized.projectId && !estEcritureDeFlux(request)) {
       try {
         await removeProjectFileEntries(store, authorized.projectId, path, request.currentUser?.id);
-      } catch (error) {
-        request.log.error({ err: error, projectId: authorized.projectId, path }, 'project manifest persist failed');
+      } catch {
+        return filePersistenceFailure(request, reply, true);
       }
     }
 
@@ -19347,25 +19390,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       body: JSON.stringify({ from: body.path, to: body.newPath }),
     });
 
-    /*
-     * BUG-RUNTIME-DIVERGENCE — même raison que la route d'écriture juste au-dessus :
-     * sans cette ligne, l'opération n'atteint que le POD. Au réamorçage suivant,
-     * `planReseedDeletions` supprime du pod « ce qui manque à l'archive » et
-     * `importZip` réécrit l'archive par-dessus — le fichier créé est détruit, le
-     * fichier supprimé ressuscite, le renommage revient en arrière. C'est le
-     * symptôme exact signalé à la réouverture sur un autre appareil.
-     *
-     * Non bloquant : l'opération a réussi dans le pod ; rendre 5xx ici ferait
-     * reprendre l'appelant sur une action déjà appliquée.
-     */
     if (authorized.projectId && !estEcritureDeFlux(request)) {
       try {
         await moveProjectFileEntries(store, authorized.projectId, body.path, body.newPath, request.currentUser?.id);
-      } catch (error) {
-        request.log.error(
-          { err: error, projectId: authorized.projectId, path: body.path },
-          'project manifest persist failed',
-        );
+      } catch {
+        return filePersistenceFailure(request, reply, true);
       }
     }
 
@@ -25519,6 +25548,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const body = parse(
       zipImportSchema.pick({ zipBase64: true, replaceExisting: true }).extend({
+        editorSessionId: z.string().min(1).optional(),
         sourceVersion: z.number().int().nonnegative().optional(),
         previousContents: z.record(z.string(), z.string().nullable()).optional(),
       }),
@@ -25526,55 +25556,178 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     );
 
     let files: ProjectFile[] = [];
-    let skipped: string[] = [];
 
-    if (body.previousContents) {
-      if (body.sourceVersion === undefined) return reply.code(400).send({ code: 'FILE_SOURCE_VERSION_REQUIRED' });
+    let editorSave: { projectId: string; sessionId: string; path: string; version: number } | undefined;
+
+    if (body.editorSessionId !== undefined) {
+      const target = await authorizeRuntimeWorkspace(request, body.editorSessionId, 'workspaces:write');
+      const primary = await resolveProjectWorkspaceId(store, project.id, request.currentUser!.id);
+
+      // Runtime selection can prefer a personal branch. The export and manifest belong to the project-root checkout.
+      const [root, next] = workspacesInStorageOrder(await store.listWorkspaces(project.id));
+
+      const projectRoot = root
+        ? root.id === target.workspaceId && (!next || next.createdAt !== root.createdAt)
+        : body.editorSessionId === project.id;
+
+      if (target.projectId !== project.id || target.workspaceId !== primary || !projectRoot) {
+        return reply.code(409).send({ code: 'WORKSPACE_PROJECT_MISMATCH' });
+      }
+
+      if (body.replaceExisting || body.sourceVersion === undefined || !body.previousContents) {
+        return reply.code(400).send({ code: 'FILE_SOURCE_VERSION_REQUIRED' });
+      }
+
+      const changes = await filesFromZipBase64(body.zipBase64);
+      const change = changes[0];
+      const previous = change && body.previousContents[change.path];
+
+      if (
+        changes.length !== 1 ||
+        !change ||
+        change.encoding !== 'utf8' ||
+        Object.keys(body.previousContents).length !== 1 ||
+        !Object.hasOwn(body.previousContents, change.path) ||
+        typeof previous !== 'string'
+      ) {
+        return reply.code(400).send({ code: 'INVALID_REQUEST' });
+      }
+
+      const sourceVersion = body.sourceVersion;
+
+      const committed = await mutateProjectIdeState(store, project.id, request.currentUser!.id, (_, existing) => {
+        const entries = entreesDuManifeste(existing?.state);
+        const matches = entries?.filter((entry) => entry.path === change.path);
+        const clock = fileWriteClock(existing);
+
+        if (
+          !existing ||
+          !entries ||
+          matches?.length !== 1 ||
+          matches[0]?.encoding ||
+          matches[0]?.content !== previous ||
+          sourceVersion > existing.version ||
+          Math.max(clock.replaced, Number(clock.paths[change.path]) || 0) > sourceVersion
+        ) {
+          throw Object.assign(new Error(appPublicEnglish('IDE_STATE_CONTENDED')), {
+            statusCode: 409,
+            code: 'IDE_STATE_VERSION_CONFLICT',
+          });
+        }
+
+        return {
+          ...mergeProjectIdeState(existing.state, {
+            files: {
+              entries: entries.map((entry) =>
+                entry.path === change.path ? { ...entry, content: change.content, ecrit: true } : entry,
+              ),
+              updatedAt: new Date().toISOString(),
+            },
+          }),
+          fileWriteClock: advanceFileWriteClock(existing, new Set([change.path])),
+        };
+      });
+      // A static build may read the project checkout before the next export hydrates it.
+      if (projectStorage.materializeEditorSave) {
+        const result = await projectStorage.materializeEditorSave(
+          project.id,
+          change.path,
+          previous,
+          change.content,
+          async () => {
+            const head = await store.getProjectIdeState(project.id);
+            const clock = fileWriteClock(head);
+            return (
+              clock.paths[change.path] === committed.version &&
+              clock.replaced < committed.version &&
+              entreesDuManifeste(head?.state)?.some(
+                (entry) => entry.path === change.path && !entry.encoding && entry.content === change.content,
+              ) === true
+            );
+          },
+        );
+
+        if (result === 'conflict') {
+          return reply.code(409).send({ code: 'PROJECT_FILE_PERSISTENCE_FAILED', retryable: false });
+        }
+      }
+
+      editorSave = {
+        projectId: project.id,
+        sessionId: body.editorSessionId,
+        path: change.path,
+        version: committed.version,
+      };
+      files = [{ ...change, updatedAt: committed.updatedAt }];
+    } else if (body.previousContents) {
+      if (body.sourceVersion === undefined) {
+        return reply.code(400).send({ code: 'FILE_SOURCE_VERSION_REQUIRED' });
+      }
+
       const sourceVersion = body.sourceVersion;
       const changes = await filesFromZipBase64(body.zipBase64);
       const previous = body.previousContents;
 
-      // Compare each confirmed write against the authoritative manifest inside the
-      // version-checked mutation. Retrying a conflict must repeat the comparison.
-      await mutateProjectFileManifestEntries(
-        store,
-        project.id,
-        request.currentUser!.id,
-        (entries, existing) => {
-          const clock = fileWriteClock(existing);
-          const byPath = new Map(entries.map((entry) => [entry.path, entry]));
-          files = [];
-          skipped = [];
+      const conflict = new Error();
 
-          for (const change of changes) {
-            const path = normalizeProjectPath(change.path);
-            if (!path || !Object.hasOwn(previous, path) || change.encoding !== 'utf8') {
-              skipped.push(change.path);
-              continue;
+      let skipped: string[] = [];
+
+      try {
+        // Recheck every path on each optimistic retry.
+        await mutateProjectFileManifestEntries(
+          store,
+          project.id,
+          request.currentUser!.id,
+          (entries, existing) => {
+            const clock = fileWriteClock(existing);
+            const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+            files = [];
+            skipped = [];
+
+            for (const change of changes) {
+              const path = normalizeProjectPath(change.path);
+
+              if (!path || !Object.hasOwn(previous, path) || change.encoding !== 'utf8') {
+                skipped.push(change.path);
+                continue;
+              }
+
+              const current = byPath.get(path);
+
+              if (current?.ecrit && !current.encoding && current.content === change.content) {
+                files.push({ ...change, updatedAt: existing!.updatedAt });
+                continue;
+              }
+
+              if (
+                Math.max(clock.replaced, Number(clock.paths[path]) || 0) > sourceVersion ||
+                current?.encoding ||
+                ((current?.content ?? null) !== previous[path] && current?.content !== change.content)
+              ) {
+                skipped.push(path);
+                continue;
+              }
+
+              files.push({ ...change, updatedAt: new Date().toISOString() });
+              byPath.set(path, { path, content: change.content, ecrit: true });
             }
 
-            const current = byPath.get(path);
-            if (current?.ecrit && !current.encoding && current.content === change.content) {
-              files.push({ ...change, updatedAt: existing!.updatedAt });
-              continue;
+            // Abort before any manifest write, including when a retry sees a newer revision.
+            if (skipped.length) {
+              throw conflict;
             }
 
-            if (
-              Math.max(clock.replaced, Number(clock.paths[path]) || 0) > sourceVersion ||
-              current?.encoding ||
-              ((current?.content ?? null) !== previous[path] && current?.content !== change.content)
-            ) {
-              skipped.push(path);
-              continue;
-            }
+            return [...byPath.values()];
+          },
+          true,
+        );
+      } catch (error) {
+        if (error !== conflict) {
+          throw error;
+        }
 
-            files.push({ ...change, updatedAt: new Date().toISOString() });
-            byPath.set(path, { path, content: change.content, ecrit: true });
-          }
-          return [...byPath.values()];
-        },
-        true,
-      );
+        return reply.code(409).send({ files: [], skipped });
+      }
     } else {
       // Track only the paths supplied by a merge import, including same-byte writes.
       // Parse their names before mutating the storage tree.
@@ -25584,14 +25737,26 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             .filter((entry) => !entry.dir)
             .map((entry) => normalizeProjectPath(entry.name))
             .filter((path): path is string => Boolean(path));
+
+      let committed = false;
+
+      const commitManifest = async (imported: ProjectFile[]) => {
+        await persistProjectFileManifest(store, project.id, imported, request.currentUser!.id, {
+          clearRecoveredChatFiles: body.replaceExisting === true,
+          ecrit: true,
+          writtenPaths,
+        });
+        committed = true;
+      };
       files = await projectStorage.importZip(project.id, body.zipBase64, {
         replaceExisting: body.replaceExisting === true,
+        commitManifest,
       });
-      await persistProjectFileManifest(store, project.id, files, request.currentUser!.id, {
-        clearRecoveredChatFiles: body.replaceExisting === true,
-        ecrit: true,
-        writtenPaths,
-      });
+
+      // Adapters without a filesystem lock retain their existing persistence path.
+      if (!committed) {
+        await commitManifest(files);
+      }
     }
 
     await store.recordProjectActivity({
@@ -25608,11 +25773,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       metadata: { files: files.length, replaceExisting: body.replaceExisting === true },
     });
 
-    if (skipped.length) {
-      return reply.code(409).send({ files: publicFiles(files), skipped });
-    }
-
-    return { files: publicFiles(files) };
+    return editorSave ? { editorSave } : { files: publicFiles(files) };
   });
   app.get('/projects/:projectId/export/zip', async (request) => {
     const started = performance.now();
@@ -25640,7 +25801,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         requireProject(request, store, parse(projectParams, request.params).projectId, 'projects:read'),
       );
 
-      const files = await ensureProjectStorageFromIdeState(store, projectStorage, project.id, measure);
+      const { files, manifestVersion } = await ensureProjectStorageFromIdeState(
+        store,
+        projectStorage,
+        project.id,
+        measure,
+      );
       fileCount = files.length;
 
       const archive = await measure('zip', () => archiveProjectFiles(project.id, files));
@@ -25665,7 +25831,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       );
       outcome = 'success';
 
-      return { archive };
+      return { archive, manifestVersion };
     } finally {
       // The request logger correlates this with reqId; never log paths or archive contents.
       request.log.info({
@@ -38406,15 +38572,28 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           };
         }
       } else {
-        staticBuild = await staticBuildRunner({
-          projectId: project.id,
-          workspaceId: secondaryWorkspaceId,
-          buildCommand: body.buildCommand,
-          outputDirectory: body.outputDirectory,
-          envVars: body.envVars,
-          timeoutSeconds: body.timeoutSeconds,
-          artifactSizeLimitMb: body.artifactSizeLimitMb,
-        });
+        try {
+          staticBuild = await staticBuildRunner({
+            projectId: project.id,
+            workspaceId: secondaryWorkspaceId,
+            buildCommand: body.buildCommand,
+            outputDirectory: body.outputDirectory,
+            envVars: body.envVars,
+            timeoutSeconds: body.timeoutSeconds,
+            artifactSizeLimitMb: body.artifactSizeLimitMb,
+          });
+        } catch {
+          /*
+           * An injected runner can reject before returning its normal failure result.
+           * Use the same terminal transition without forwarding internal error text.
+           */
+          const message = appPublicEnglish('DEPLOY_STATIC_RUNNER_FAILED');
+          staticBuild = {
+            ok: false,
+            error: message,
+            logs: [{ timestamp: new Date().toISOString(), level: 'error', message }],
+          };
+        }
       }
 
       /*

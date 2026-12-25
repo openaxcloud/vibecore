@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { describeAgentPatchFailure } from './agent-patch-failure';
-import { GeneratedFileJsonError, MissingImportError } from '~/services/agent/post-validate';
+import { GeneratedFileJsonError, MissingImportError, validateGeneratedFile } from '~/services/agent/post-validate';
 import { JsonValidationError } from '~/utils/sanitize-file-content';
 
 it.each([
@@ -22,4 +22,18 @@ it.each([
     reasonKey: `workbenchRuntime.patch.reason.${reason}`,
   });
   expect(JSON.stringify(describeAgentPatchFailure(error, 'save'))).not.toContain('secret');
+});
+
+it('reports confirmed TSX syntax errors without exposing generated content', async () => {
+  const path = 'src/pages/Home.tsx';
+  const invalid = { path, content: 'export default function Home() { return <main>private-marker</aside>; }' };
+
+  const verdict = validateGeneratedFile(invalid, new Map([[path, invalid.content]])).catch((error: unknown) =>
+    describeAgentPatchFailure(error, 'validation'),
+  );
+
+  await expect(verdict).resolves.toEqual({
+    stageKey: 'workbenchRuntime.patch.stage.validation',
+    reasonKey: 'workbenchRuntime.patch.reason.syntax',
+  });
 });
