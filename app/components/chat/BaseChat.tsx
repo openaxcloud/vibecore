@@ -38,6 +38,7 @@ import {
   pointsDeRestaurationParMessage,
   type PointDeRestauration,
 } from '~/components/chat/fin-de-tour';
+import { PreviewLanding, PreviewRecoveryProvider } from '~/components/workbench/PreviewRecovery';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { getFinDeTourCopy } from '~/lib/i18n/catalogs/fin-de-tour';
 import {
@@ -8888,9 +8889,46 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const clearPaneDropTarget = useCallback(() => setPaneDropTarget(null), []);
 
+    const showPreviewLanding =
+      projectIdeMode &&
+      !useMobileIde &&
+      !isSecondaryProjectEditorWindow &&
+      !searchParams.has('panel') &&
+      !floatingPanes.length &&
+      !unsavedFiles.size &&
+      paneTree.type === 'leaf' &&
+      paneTree.activeTabId === 'tab-editor-default' &&
+      paneTree.tabs.length === 2 &&
+      paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
+      (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile)) &&
+      projectFilePaths.some((path) => /(?:^|\/)index\.html$/i.test(path));
+    const canOpenPreview =
+      !previewStoppedByUser &&
+      Boolean(runtimePreviews[0]?.baseUrl && (runtimePreviews[0].serving ?? runtimePreviews[0].ready));
+
     const renderPaneContent = useCallback(
       (panel: IdeWorkspacePanel, paneId: string, filePath?: string) => {
         const paneDocument = filePath ? editorDocuments[filePath] : currentDocument;
+
+        if (panel === 'editor' && !filePath && showPreviewLanding) {
+          return (
+            <PreviewLanding
+              language={language}
+              status={previewServerStatus}
+              available={canOpenPreview}
+              onCode={() => openWorkspacePanel('editor', { paneId })}
+              onPreview={() => {
+                openWorkspacePanel('preview', { paneId });
+
+                if (!canOpenPreview) {
+                  void workbenchStore.startPreviewServer({ intent: 'user' }).catch(() => {
+                    // The preview panel surfaces the failure and offers a retry.
+                  });
+                }
+              }}
+            />
+          );
+        }
 
         const savePaneDocument = () => {
           if (paneDocument) {
@@ -9073,6 +9111,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       },
       [
         currentDocument,
+        canOpenPreview,
+        language,
+        openWorkspacePanel,
+        previewServerStatus,
+        showPreviewLanding,
         editorDocuments,
         editorMinimapEnabled,
         editorProjectFiles,
@@ -11721,7 +11764,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     return (
       <Tooltip.Provider delayDuration={500}>
-        {baseChat}
+        <PreviewRecoveryProvider
+          scope={projectIdeMode && projectId ? porteeDeLaDisposition : undefined}
+          state={workbenchStore.previewServerState}
+        >
+          {baseChat}
+        </PreviewRecoveryProvider>
         {projectIdeMode && <UnsavedEditorGuard dirty={unsavedFiles.size > 0} t={t} />}
       </Tooltip.Provider>
     );
