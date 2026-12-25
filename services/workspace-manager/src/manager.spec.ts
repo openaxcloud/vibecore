@@ -453,35 +453,40 @@ describe('WorkspaceManager', () => {
     busySpy.mockRestore();
   });
 
-  it('idle-stops a RUNNING workspace when the busy probe fails (fail-safe: unreachable agent = dead pod)', async () => {
+  it('keeps a Ready pod on unknown activity and reclaims it only on a later idle observation', async () => {
     const k8s = new TestWorkspaceK8sClient();
-    const store = new TestWorkspaceStore();
+    const store = new StrictTestWorkspaceStore();
     const manager = new WorkspaceManager(store, k8s, new TestEventBus(), 'test-workspace-agent-secret');
-
     await manager.startWorkspace(input);
-    await store.update(input.workspaceId, { lastActiveAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() });
+    await store.update(input.workspaceId, { lastActiveAt: new Date(Date.now() - 31 * 60_000).toISOString() });
+    vi.stubEnv('WORKSPACE_AGENT_BUSY_PROBE_TIMEOUT_MS', '3000');
 
-    /*
-     * Enable the REAL isAgentBusy fetch (the vitest config disables it with 0)
-     * and make the probe throw — the fail-safe must swallow it and still stop.
-     */
-    const previousTimeout = process.env.WORKSPACE_AGENT_BUSY_PROBE_TIMEOUT_MS;
-    process.env.WORKSPACE_AGENT_BUSY_PROBE_TIMEOUT_MS = '3000';
-    const fetchSpy = vi.fn(async () => {
-      throw new Error('ENOTFOUND workspace agent');
-    });
+    const fetchSpy = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('agent unavailable'))
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ busy: true }))
+      .mockResolvedValueOnce(Response.json({ busy: false, buildCount: 1 }))
+      .mockResolvedValueOnce(Response.json({ busy: false, buildCount: 0 }));
     vi.stubGlobal('fetch', fetchSpy);
 
     try {
-      await manager.garbageCollect('workspaces', 5 * 60 * 1000, 30 * 60 * 1000);
-
-      expect(fetchSpy).toHaveBeenCalled();
-      expect(fetchSpy.mock.calls[0]![0] as string).toContain('/busy');
-      // Fail-safe: probe error → treated as not busy → stopped (PVC kept).
+      for (let i = 0; i < 5; i++) {
+        await manager.garbageCollect('workspaces', 30 * 60_000, 86_400_000);
+        expect((await store.get(input.workspaceId))?.status).toBe('RUNNING');
+        expect(k8s.objects.has('workspaces:Pod:workspace-workspace_1')).toBe(true);
+      }
+      await manager.garbageCollect('workspaces', 30 * 60_000, 86_400_000);
+      expect(fetchSpy).toHaveBeenCalledTimes(6);
       expect((await store.get(input.workspaceId))?.status).toBe('STOPPED');
+      expect(k8s.objects.has('workspaces:Pod:workspace-workspace_1')).toBe(false);
+      expect(k8s.objects.has('workspaces:PersistentVolumeClaim:pvc-workspace_1')).toBe(true);
+      expect((await manager.startWorkspace(input)).status).toBe('RUNNING');
+      expect(k8s.events.filter((event) => event.startsWith('delete:PersistentVolumeClaim:'))).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
-      process.env.WORKSPACE_AGENT_BUSY_PROBE_TIMEOUT_MS = previousTimeout ?? '0';
+      vi.unstubAllEnvs();
     }
   });
 
