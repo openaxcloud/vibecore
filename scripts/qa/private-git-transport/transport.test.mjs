@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { installationProvider } from './installation-provider.mjs';
+import { receiveTip } from './checkout-objects.mjs';
 import { transfer } from './transport.mjs';
 
 test('authenticated smart HTTP clone and push, binding and failure boundaries', async (t) => {
@@ -20,25 +21,15 @@ test('authenticated smart HTTP clone and push, binding and failure boundaries', 
     });
   git(root, 'init', '-q', '-b', 'topic', 'seed');
   const seed = join(root, 'seed');
-  async function commit(version) {
-    await writeFile(join(seed, 'proof'), 'Été ' + version + '\r\n');
-    git(seed, 'add', 'proof');
-    git(seed, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', version);
-    return git(seed, 'rev-parse', 'HEAD').toString().trim();
+  async function commit(dir, version) {
+    await writeFile(join(dir, 'proof'), 'Été ' + version + '\r\n');
+    git(dir, 'add', 'proof');
+    git(dir, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', version);
+    return git(dir, 'rev-parse', 'HEAD').toString().trim();
   }
-  const a = await commit('A');
+  const a = await commit(seed, 'A');
   git(root, 'clone', '--bare', '-q', seed, 'repo.git');
   git(join(root, 'repo.git'), 'config', 'http.receivepack', 'true');
-  const b = await commit('B');
-  const objects = git(seed, 'rev-list', '--objects', 'HEAD')
-    .toString()
-    .trim()
-    .split('\n')
-    .map((line) => {
-      const oid = line.split(' ')[0],
-        type = git(seed, 'cat-file', '-t', oid).toString().trim();
-      return { oid, type, bytes: git(seed, 'cat-file', type, oid) };
-    });
   const remote = 'https://github.com/Fixture/Repo.git';
   const scope = {
     actorId: 'actor',
@@ -152,11 +143,29 @@ test('authenticated smart HTTP clone and push, binding and failure boundaries', 
       return fetch(local + '/repo.git' + url.slice(remote.length), init);
     },
   };
-  const clone = { kind: 'clone', remote, branch: 'topic' },
-    push = { ...clone, kind: 'push', objects, oid: b };
+  const clone = { kind: 'clone', remote, branch: 'topic' };
+  let push;
   await t.test('server requires authentication; clone reads A and independent clone reads B', async () => {
     assert.equal((await fetch(local + '/repo.git/info/refs?service=git-upload-pack')).status, 401);
-    assert.deepEqual(await transfer(scope, clone, ports), { oid: a });
+    const snapshot=await transfer(scope,{...clone,includeObjects:true},ports);
+    assert.equal(snapshot.oid,a);
+    const received=join(root,'project');
+    const files=await receiveTip(received,snapshot,'topic',remote);
+    assert.deepEqual(files,[{path:'proof',bytes:Buffer.from('Été A\r\n')}]);
+    assert.equal(git(received,'status','--porcelain').toString(),'');
+    assert.equal(git(received,'rev-parse','HEAD').toString().trim(),a);
+    assert.ok(!(await readFile(join(received,'.git/config'),'utf8')).includes(token));
+    const b = await commit(received, 'B');
+    const objects = git(received, 'rev-list', '--objects', 'HEAD')
+    .toString()
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const oid = line.split(' ')[0],
+        type = git(received, 'cat-file', '-t', oid).toString().trim();
+      return { oid, type, bytes: git(received, 'cat-file', type, oid) };
+    });
+    push = { ...clone, kind: 'push', objects, oid: b };
     assert.deepEqual(await transfer(scope, push, ports), { oid: b });
     git(root, 'clone', '-q', '--no-local', join(root, 'repo.git'), 'check');
     const dir = join(root, 'check');

@@ -687,6 +687,24 @@ export interface ApiAppOptions {
 
   /** Injectable for tests; defaults to an env-configured (inert-unless-set) capturer. */
   thumbnailCapturer?: ThumbnailCapturer;
+  /** Private imports use a server-issued reservation. The broker never returns credentials. */
+  privateGithub?: {
+    importReserved(input: {
+      reservationId: string;
+      actorId: string;
+      organizationId: string;
+      repositoryUrl: string;
+      branch?: string;
+    }): Promise<{ projectId: string; imported: Awaited<ReturnType<GitProvider['importRepository']>> }>;
+    activate(input: { reservationId: string; actorId: string; organizationId: string; projectId: string }): Promise<void>;
+    push(input: {
+      actorId: string;
+      organizationId: string;
+      projectId: string;
+      workspaceId?: string;
+      branch: string;
+    }): Promise<{ pushed: boolean; branch: string }>;
+  };
   gitProvider?: GitProvider;
   emailProvider?: EmailProvider;
   jwtSecret?: string;
@@ -23908,7 +23926,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
   app.post('/orgs/:orgId/projects/import/github', async (request, reply) => {
     const { orgId } = parse(orgParams, request.params);
-    const body = parse(githubImportSchema, request.body);
+    const body = parse(githubImportSchema.extend({ reservationId: z.string().uuid().optional() }), request.body);
     await requireOrg(request, store, orgId, 'projects:write');
     await requireOrganizationNotSuspended(store, orgId);
 
@@ -23918,16 +23936,31 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     await ensureQuota(request, orgId, 'projects.count');
 
-    const projectId = randomUUID();
-    const clone = await clonerLeDepotPourImport(request, body, projectId);
+    let projectId: string;
+    let imported: Awaited<ReturnType<GitProvider['importRepository']>>;
 
-    if (clone.echec) {
-      return reply
-        .code(clone.echec.statusCode)
-        .send({ error: appPublicEnglish(clone.echec.code), code: clone.echec.code });
+    if (body.reservationId) {
+      if (!options.privateGithub) {
+        return reply.code(503).send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+      }
+
+      const reserved = await options.privateGithub.importReserved({
+        reservationId: body.reservationId,
+        actorId: request.currentUser!.id,
+        organizationId: orgId,
+        repositoryUrl: body.repositoryUrl,
+        branch: body.branch,
+      });
+      projectId = reserved.projectId;
+      imported = reserved.imported;
+    } else {
+      projectId = randomUUID();
+      const clone = await clonerLeDepotPourImport(request, body, projectId);
+      if (clone.echec) {
+        return reply.code(clone.echec.statusCode).send({ error: appPublicEnglish(clone.echec.code), code: clone.echec.code });
+      }
+      imported = clone.imported;
     }
-
-    const imported = clone.imported;
 
     const name =
       body.name ??
@@ -23945,11 +23978,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       organizationId: orgId,
       name,
       slug: body.slug ?? slugify(name),
-      sourceType: 'github',
+      sourceType: body.reservationId ? 'github-private' : 'github',
       gitRepositoryUrl: imported.remoteUrl,
       gitDefaultBranch: imported.defaultBranch,
     });
     await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
+    if (body.reservationId && options.privateGithub) {
+      await options.privateGithub.activate({ reservationId: body.reservationId, actorId: request.currentUser!.id, organizationId: orgId, projectId });
+    }
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
       projectId: project.id,
@@ -35992,7 +36028,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return { commit };
   });
-  app.post('/projects/:projectId/git/push', async (request) => {
+  app.post('/projects/:projectId/git/push', async (request, reply) => {
     const project = await requireProject(
       request,
       store,
@@ -36003,7 +36039,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const body = parse(gitBranchSchema, request.body ?? {});
     const branch = body.branch ?? 'main';
     const workspaceId = await resolveGitWorkspaceId(store, project.id, body.workspaceId);
-    const result = await gitProvider.push({ projectId: project.id, workspaceId, branch });
+    if (project.sourceType === 'github-private' && !options.privateGithub) {
+      return reply.code(503).send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+    const result = project.sourceType === 'github-private'
+      ? await options.privateGithub!.push({ actorId: request.currentUser!.id, organizationId: project.organizationId, projectId: project.id, workspaceId: body.workspaceId, branch })
+      : await gitProvider.push({ projectId: project.id, workspaceId, branch });
     await store.recordProjectActivity({
       projectId: project.id,
       actorUserId: request.currentUser!.id,

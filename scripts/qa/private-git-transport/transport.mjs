@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import git from 'isomorphic-git';
+import { exportTip } from './checkout-objects.mjs';
 
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
 const forbidden = () => failure(403, 'REPOSITORY_ACCESS_DENIED');
@@ -116,7 +117,9 @@ async function transferOnce(scope, operation, ports) {
     const opts = { fs, dir, http, url, ref: operation.branch, singleBranch: true };
     if (!write) {
       await git.clone({ ...opts, depth: 1, noCheckout: true, noTags: true });
-      return { oid: await git.resolveRef({ fs, dir, ref: 'HEAD' }) };
+      const oid = await git.resolveRef({ fs, dir, ref: 'HEAD' });
+      if (operation.includeObjects === true) return await exportTip(dir, oid);
+      return {oid};
     }
 
     // Import object contents only. No .git/config, hooks, paths or commands from the workspace.
