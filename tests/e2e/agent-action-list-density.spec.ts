@@ -152,9 +152,17 @@ test.describe('panneau Agent en mobile — liste d’actions, pastille « descen
       await page.setViewportSize({ width: vue.width, height: vue.height });
       await page.goto(`/projects/${session.projectId}/ide`, { waitUntil: 'domcontentloaded' });
 
-      const ouvrir = page.getByRole('button', { name: /Afficher les actions|Show actions/ });
-      await expect(ouvrir).toHaveAttribute('aria-expanded', 'false', { timeout: 120_000 });
-      await ouvrir.click();
+      const details = page
+        .locator('details')
+        .filter({ has: page.locator('summary').filter({ hasText: /^(Détails du projet|Project details)$/ }) });
+
+      const ouvrir = details.locator(':scope > summary');
+      await expect(ouvrir).toBeVisible({ timeout: 120_000 });
+      await expect(details).toHaveJSProperty('open', false);
+      await expect(details.locator('.bolt-action-row').first()).toBeHidden();
+      await ouvrir.press('Enter');
+      await expect(details).toHaveJSProperty('open', true);
+
       const lignes = page.locator('.bolt-action-row');
       await expect(lignes.first()).toBeVisible({ timeout: 120_000 });
       await expect(lignes).toHaveCount(FICHIERS.length, { timeout: 60_000 });

@@ -2192,15 +2192,8 @@ export class PrismaApiStore implements ApiStore {
     expectedVersion?: number;
   }) {
     if (input.expectedVersion !== undefined) {
-      /*
-       * Atomic optimistic-concurrency write: only succeed if the row's version
-       * still equals what the caller read. The handler's separate
-       * read-then-version-check was not atomic, so two concurrent writers who
-       * both passed the check would both increment and last-write-wins clobbered
-       * one. A conditional updateMany closes that race — count===0 means another
-       * writer won, which the caller surfaces as 412.
-       */
-      const result = await this.prisma.projectIdeState.updateMany({
+      // Return the row from this CAS. A later SELECT can already see the next writer.
+      const [updated] = await this.prisma.projectIdeState.updateManyAndReturn({
         where: { projectId: input.projectId, version: input.expectedVersion },
         data: {
           state: input.state as any,
@@ -2209,17 +2202,10 @@ export class PrismaApiStore implements ApiStore {
         },
       });
 
-      if (result.count === 0) {
+      if (!updated) {
         throw Object.assign(new Error(appPublicEnglish('IDE_STATE_VERSION_CONFLICT')), {
           code: 'IDE_STATE_VERSION_CONFLICT',
         });
-      }
-
-      const updated = await this.prisma.projectIdeState.findUnique({ where: { projectId: input.projectId } });
-
-      if (!updated) {
-        // The row was deleted/archived between the updateMany and this read.
-        throw Object.assign(new Error(appPublicEnglish('IDE_STATE_NOT_FOUND')), { code: 'IDE_STATE_NOT_FOUND' });
       }
 
       return mapProjectIdeState(updated);

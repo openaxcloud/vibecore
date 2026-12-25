@@ -124,3 +124,48 @@ describe('<Artifact /> — densité de la liste d’actions', () => {
     expect(textes).toEqual(['Terminé', 'Terminé', 'En cours']);
   });
 });
+
+it('keeps build actions and recovery available without showing a technical title by default', () => {
+  const data = {
+    id: 'test',
+    title: 'src/components/App.tsx',
+    type: 'regular',
+    closed: true,
+    runner: { actions: actionsStore },
+  };
+  artifactsStore.set({ test: data });
+  actionsStore.set({ task: { type: 'shell', content: 'npm run build', status: 'running' } });
+
+  const { container } = render(
+    <I18nextProvider i18n={createI18nInstance('fr')}>
+      <Artifact artifactId="test" messageId="m" projectBuild />
+    </I18nextProvider>,
+  );
+  expect(screen.getByTestId('project-activity').textContent).toContain('Vérification');
+
+  const details = container.querySelector('details')!;
+  expect(details.open).toBe(false);
+  expect(details.textContent).toContain('App.tsx');
+  fireEvent.click(details.querySelector('summary')!);
+  expect(details.open).toBe(true);
+  cleanup();
+});
+
+it.each([
+  ['pending', 'shell', 'preparing'],
+  ['running', 'shell', 'building'],
+  ['running', 'start', 'preview'],
+  ['complete', 'start', 'unverified'],
+  ['failed', 'shell', 'failed'],
+  ['aborted', 'shell', 'stopped'],
+])('projects %s %s as %s without claiming a new preview', (status, type, phase) => {
+  artifactsStore.set({ test: { id: 'test', type: 'regular', closed: true, runner: { actions: actionsStore } } });
+  actionsStore.set({ task: { type, content: 'npm run dev', status } });
+  render(
+    <I18nextProvider i18n={createI18nInstance('en')}>
+      <Artifact artifactId="test" messageId="m" projectBuild />
+    </I18nextProvider>,
+  );
+  expect(screen.getByTestId('project-activity').getAttribute('data-phase')).toBe(phase);
+  cleanup();
+});

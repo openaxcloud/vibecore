@@ -231,3 +231,82 @@ it('uses neutral log text for a reported error and resets it on navigation and S
   });
   expect(logText().style.color).toBe('');
 });
+
+it('dates only an observed DOM before an error and offers a reload without exposing the exception', async () => {
+  const { frame, view } = await mountPreview();
+  fireEvent.load(frame);
+  report(frame, 'PREVIEW_CONTENT_VISIBLE');
+  report(frame);
+
+  const warning = view.getByRole('alert');
+  expect(warning.textContent).toContain('idePanels.preview.previousContent');
+  expect(warning.textContent).not.toContain('Unexpected token');
+  expect(warning.querySelector('time')?.dateTime).toBe(new Date().toISOString());
+  expect(warning.querySelector('button')?.textContent).toContain('idePanels.preview.refresh');
+});
+
+it('does not date a load, unrelated origin, or content reported after the failure', async () => {
+  const { frame, view } = await mountPreview();
+  fireEvent.load(frame);
+  report(frame, 'PREVIEW_CONTENT_VISIBLE', 'https://unrelated.invalid');
+  report(frame);
+  report(frame, 'PREVIEW_CONTENT_VISIBLE');
+  expect(view.getByRole('alert').textContent).toContain('idePanels.preview.unconfirmedContent');
+  expect(view.getByRole('alert').querySelector('time')).toBeNull();
+});
+
+it('warns when a new run fails while an earlier frame is still displayed', async () => {
+  const { frame, view } = await mountPreview();
+  fireEvent.load(frame);
+  report(frame, 'PREVIEW_CONTENT_VISIBLE');
+  act(() => {
+    workbenchStore.previewServerState.set({ status: 'error', error: 'private run diagnostic' });
+  });
+
+  const warning = view.getByRole('alert');
+  expect(warning.textContent).toContain('idePanels.preview.previousContent');
+  expect(warning.textContent).not.toContain('private run diagnostic');
+  expect(view.getByTestId('preview-iframe')).toBe(frame);
+  expect(workbenchStore.restartPreviewServer).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.runPreview' }));
+  expect(workbenchStore.restartPreviewServer).toHaveBeenCalledWith({ intent: 'user' });
+});
+
+it('rejects queued diagnostics from an earlier opaque static document', () => {
+  const update = (content: string) =>
+    workbenchStore.files.set({ [`${WORK_DIR}/index.html`]: { type: 'file', content, isBinary: false } });
+  update('<p>First</p>');
+
+  const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+  const current = () => view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  const previous = current().contentWindow;
+  act(() => {
+    update('<p>Second</p>');
+  });
+  expect(current().srcdoc).toContain('Second');
+  report(current(), 'PREVIEW_ERROR', 'null', previous);
+  expect(workbenchStore.appendWorkspaceLog).not.toHaveBeenCalled();
+  report(current(), 'PREVIEW_ERROR', window.location.origin);
+  expect(workbenchStore.appendWorkspaceLog).not.toHaveBeenCalled();
+  report(current(), 'PREVIEW_ERROR', 'null');
+  expect(workbenchStore.appendWorkspaceLog).toHaveBeenCalledOnce();
+});
+
+it('isolates automatic HTML without relying on the browser popup preference', () => {
+  workbenchStore.files.set({ [`${WORK_DIR}/index.html`]: { type: 'file', content: '<p>QA</p>', isBinary: false } });
+
+  const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+  const frame = view.getByTestId('preview-iframe');
+  const permissions = frame.getAttribute('sandbox')?.split(/\s+/);
+  expect(permissions).toEqual(expect.arrayContaining(['allow-scripts', 'allow-forms']));
+
+  for (const grant of [
+    'allow-same-origin',
+    'allow-popups',
+    'allow-popups-to-escape-sandbox',
+    'allow-top-navigation',
+    'allow-top-navigation-by-user-activation',
+  ]) {
+    expect(permissions).not.toContain(grant);
+  }
+});

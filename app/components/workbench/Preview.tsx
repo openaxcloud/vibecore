@@ -33,6 +33,7 @@ import { toast } from 'react-toastify';
 import { Inspector, type ElementInfo } from './Inspector';
 import { PortDropdown } from './PortDropdown';
 import styles from './Preview.module.scss';
+import { PreviousPreviewFailure } from './PreviewRecovery';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { decisionDeRepointage } from './cadre-apercu-repointage';
 import { evaluatePreviewReadyEdge, resolvePreviewAddress, type PreviewReadyEdgeState } from './preview-address';
@@ -67,6 +68,7 @@ import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { captureAndUploadThumbnail } from '~/lib/thumbnail-capture';
 import { WORK_DIR } from '~/utils/constants';
+import { generateId } from '~/utils/fileUtils';
 
 /*
  * F7 — resolve a preview-error `filename` (usually a full iframe URL such as
@@ -881,6 +883,7 @@ export const Preview = memo(
     const [isRefreshingPorts, setIsRefreshingPorts] = useState(false);
     const [isStartingPreview, setIsStartingPreview] = useState(false);
     const [previewStatus, setPreviewStatus] = useState<string | undefined>();
+    const lastContentAt = useRef<Date>();
     const previewDocumentErrorRef = useRef<string | undefined>();
 
     const [reportedPreviewError, setReportedPreviewError] = useState<{
@@ -961,6 +964,16 @@ export const Preview = memo(
     );
 
     const hasStaticPreview = Boolean(staticPreviewHtml && !activePreview);
+
+    /*
+     * Opaque srcdoc origins all serialize as "null". Give each document a new
+     * WindowProxy so a queued message cannot impersonate the next document.
+     */
+    const staticDocumentKey = useMemo(
+      () => (staticPreviewHtml ? `static-preview:${projectId ?? 'local'}:${generateId()}` : undefined),
+      [projectId, staticPreviewHtml],
+    );
+
     const lastPreviewableFilesSignature = useRef(previewableFilesSignature);
 
     const visiblePreviewUrl =
@@ -1047,13 +1060,18 @@ export const Preview = memo(
       previewStatus,
     });
     useEffect(() => {
-      const previewLoadIdentity = iframeUrl ? `${projectId ?? 'local'}:${iframeUrl}` : undefined;
+      const previewLoadIdentity = hasStaticPreview
+        ? staticDocumentKey
+        : iframeUrl
+          ? `${projectId ?? 'local'}:${iframeUrl}`
+          : undefined;
 
       if (previewLoadIdentityRef.current === previewLoadIdentity) {
         return;
       }
 
       previewLoadIdentityRef.current = previewLoadIdentity;
+      lastContentAt.current = undefined;
       previewDocumentErrorRef.current = undefined;
       setReportedPreviewError(undefined);
       previewLoadRetryRef.current = 0;
@@ -1063,7 +1081,7 @@ export const Preview = memo(
       if (previewLoadIdentity) {
         setPreviewStatus(t('idePanels.preview.loadingWebview'));
       }
-    }, [iframeUrl, projectId, t]);
+    }, [hasStaticPreview, staticDocumentKey, iframeUrl, projectId, t]);
 
     /*
      * BUG-IDE-006 — DIRE quand le démarrage n'avance plus.
@@ -2481,6 +2499,19 @@ export const Preview = memo(
           return;
         }
 
+        if (event.data.type === 'PREVIEW_CONTENT_VISIBLE') {
+          // This annotation is never used as a save receipt or a successful build.
+          if (
+            !previewDocumentErrorRef.current &&
+            !frame.srcdoc &&
+            workbenchStore.previewServerState.get().status !== 'error'
+          ) {
+            lastContentAt.current = new Date();
+          }
+
+          return;
+        }
+
         if (event.data.type === 'INSPECTOR_READY') {
           if (iframeRef.current?.contentWindow) {
             iframeRef.current.contentWindow.postMessage(
@@ -2773,6 +2804,9 @@ export const Preview = memo(
             ? 'min(520px, 100%)'
             : '100%';
 
+    const failedRunWithFrame = Boolean(activePreview && (previewServerState.status === 'error' || previewRunFailed));
+    const showPreviewWarning = !previewStoppedByUser && (reportedPreviewError || failedRunWithFrame);
+
     const inspectToCodeHint = selectedPreviewElement
       ? t('idePanels.preview.inspectSelected')
       : t('idePanels.preview.inspectHint');
@@ -2786,6 +2820,9 @@ export const Preview = memo(
             onClick={() => setIsPortDropdownOpen(false)}
           />
         )}
+        {activePreview && previewServerState.status === 'running' && !reportedPreviewError && !previewRunFailed ? (
+          <PreviousPreviewFailure language={activeLanguage} onRetry={relancerLeDemarrage} />
+        ) : null}
         <div className={`bolt-project-webview-toolbar ${styles.toolbar}`}>
           <div className="bolt-preview-toolbar-tools flex items-center gap-1">
             <IconButton
@@ -3097,22 +3134,46 @@ export const Preview = memo(
           </div>
         </div>
 
-        {reportedPreviewError && !previewStoppedByUser ? (
+        {projectId && activePreview && !showPreviewWarning ? (
+          <p data-testid="preview-version-note" className="shrink-0 px-3 py-1 text-xs text-bolt-elements-textSecondary">
+            {t('idePanels.preview.checkVersion')}
+          </p>
+        ) : null}
+        {showPreviewWarning ? (
           <div
             role="alert"
             className="shrink-0 border-t border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-3 text-sm"
           >
             <p className="font-medium">{t('idePanels.preview.reportedErrorTitle')}</p>
-            <p className="mt-1 text-bolt-elements-textSecondary">{t('idePanels.preview.reportedErrorBody')}</p>
+            <p className="mt-1 text-bolt-elements-textSecondary">
+              {lastContentAt.current ? (
+                <>
+                  {t('idePanels.preview.previousContent')}{' '}
+                  <time dateTime={lastContentAt.current.toISOString()}>
+                    {lastContentAt.current.toLocaleString(activeLanguage)}
+                  </time>
+                </>
+              ) : (
+                t('idePanels.preview.unconfirmedContent')
+              )}
+            </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button
                 type="button"
-                className="min-h-11 rounded border border-bolt-elements-borderColor px-3"
+                className="min-h-[44px] rounded border border-bolt-elements-borderColor px-3"
+                disabled={failedRunWithFrame && isStartingPreview}
+                onClick={failedRunWithFrame ? relancerLeDemarrage : () => reloadPreview()}
+              >
+                {t(failedRunWithFrame ? 'idePanels.preview.runPreview' : 'idePanels.preview.refresh')}
+              </button>
+              <button
+                type="button"
+                className="min-h-[44px] rounded border border-bolt-elements-borderColor px-3"
                 onClick={openPreviewLogs}
               >
                 {t('idePanels.preview.viewLogs')}
               </button>
-              {reportedPreviewError.source ? (
+              {reportedPreviewError?.source ? (
                 <button
                   type="button"
                   className="min-h-11 rounded border border-bolt-elements-borderColor px-3"
@@ -3161,12 +3222,12 @@ export const Preview = memo(
                  */}
                 {staticPreviewHtml && !activePreview ? (
                   <iframe
-                    key="static-preview"
+                    key={staticDocumentKey}
                     ref={iframeRef}
                     title={t('idePanels.preview.iframeTitle')}
                     className="border-none w-full h-full bg-white"
                     srcDoc={staticPreviewHtml}
-                    sandbox="allow-scripts allow-forms allow-popups allow-modals allow-storage-access-by-user-activation"
+                    sandbox="allow-scripts allow-forms allow-modals"
                     allow="cross-origin-isolated"
                     onLoad={() => recordPreviewLoad('static-preview')}
                     data-testid="preview-iframe"

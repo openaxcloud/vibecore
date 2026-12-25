@@ -1,10 +1,23 @@
 import { resolveMarketingLanguage } from './marketing';
 
 export const assistantMessageEn = {
+  'assistantMessage.project.preparing': 'Preparing your project…',
+  'assistantMessage.project.building': 'Building your changes…',
+  'assistantMessage.project.checking': 'Checking your changes…',
+  'assistantMessage.project.preview': 'Starting the preview. The result is not yet verified.',
+  'assistantMessage.project.unverified':
+    'Preview not verified in this reply. Open Preview to check which version is shown.',
+  'assistantMessage.project.failed': 'A step failed. Ask the agent to fix it before publishing.',
+  'assistantMessage.project.stopped': 'Work stopped. Ask the agent to continue when you’re ready.',
+  'assistantMessage.project.details': 'Project details',
+  'assistantMessage.project.error': 'An error interrupted the reply. Ask the agent to try again.',
+  'assistantMessage.project.incomplete': 'The reply stopped early. Ask the agent to continue.',
   'assistantMessage.activity.sourceIncomplete': 'The received technical content is incomplete. Review the changes.',
   'assistantMessage.activity.files': 'File and command details',
   'assistantMessage.activity.incomplete': 'This source is incomplete. No successful write is confirmed here.',
   'assistantMessage.activity.source': 'Source proposed by the assistant. This is not a write or test confirmation.',
+  'assistantMessage.project.writeRefused': 'Changes were refused. The preview does not include them.',
+  'assistantMessage.activity.unconfirmedReply': 'Agent reply · result not confirmed',
   'assistantMessage.activity.details': 'Technical details',
   'assistantMessage.activity.attention': 'Some work remains incomplete or unconfirmed. See the details.',
   'assistantMessage.activity.fallback': 'The requested model was unavailable; another model answered.',
@@ -157,12 +170,25 @@ export type AssistantMessageKey = keyof typeof assistantMessageEn;
 export type AssistantMessageCopy = Readonly<Record<AssistantMessageKey, string>>;
 
 export const assistantMessageFr: AssistantMessageCopy = {
+  'assistantMessage.project.preparing': 'Préparation du projet…',
+  'assistantMessage.project.building': 'Modification du projet…',
+  'assistantMessage.project.checking': 'Vérification des modifications…',
+  'assistantMessage.project.preview': 'Démarrage de l’aperçu. Le résultat reste à vérifier.',
+  'assistantMessage.project.unverified':
+    'Aperçu non vérifié dans cette réponse. Ouvrez l’aperçu pour vérifier la version affichée.',
+  'assistantMessage.project.failed': 'Une étape a échoué. Demandez à l’agent de la corriger avant de publier.',
+  'assistantMessage.project.stopped': 'Travail interrompu. Demandez à l’agent de reprendre quand vous le souhaitez.',
+  'assistantMessage.project.details': 'Détails du projet',
+  'assistantMessage.project.error': 'Une erreur a interrompu la réponse. Demandez à l’agent de réessayer.',
+  'assistantMessage.project.incomplete': 'La réponse s’est interrompue. Demandez à l’agent de reprendre.',
   'assistantMessage.activity.sourceIncomplete': 'Le contenu technique reçu est incomplet. Vérifiez les changements.',
   'assistantMessage.activity.files': 'Détails des fichiers et commandes',
   'assistantMessage.activity.incomplete':
     'Cette source est incomplète. Aucun enregistrement réussi n’est confirmé ici.',
   'assistantMessage.activity.source':
     'Source proposée par l’assistant. Cela ne confirme ni un enregistrement ni des tests.',
+  'assistantMessage.project.writeRefused': 'Des modifications ont été refusées. L’aperçu ne les inclut pas.',
+  'assistantMessage.activity.unconfirmedReply': 'Réponse de l’agent · résultat non confirmé',
   'assistantMessage.activity.details': 'Détails techniques',
   'assistantMessage.activity.attention':
     'Une partie du travail reste incomplète ou non confirmée. Consultez les détails.',

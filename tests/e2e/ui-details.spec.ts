@@ -1046,7 +1046,12 @@ async function mountMobileAgentComposerDocument(page: Page) {
                   </section>
                 </div>
                 <div class="bolt-project-agent-suggestions" aria-label="Agent suggestions" data-testid="mobile-agent-suggestions">
-                  ${['Get preview running', 'Continue last request', 'Improve responsive UI', 'Run validation checks']
+                  ${[
+                    'Ask the agent to start the preview',
+                    'Continue last request',
+                    'Improve responsive UI',
+                    'Run validation checks',
+                  ]
                     .map(
                       (label) => `
                         <button type="button">
@@ -2362,8 +2367,8 @@ test('aucun libellé du panneau Agent sous le plancher de l’échelle', async (
 });
 
 for (const [language, labels] of [
-  ['fr', ["Exécuter l'aperçu", 'Améliorer project/README.md', 'Ajouter une fonctionnalité']],
-  ['en', ['Get preview running', 'Improve project/README.md', 'Add a feature']],
+  ['fr', ['Demander à l’agent de lancer l’aperçu', 'Améliorer project/README.md', 'Ajouter une fonctionnalité']],
+  ['en', ['Ask the agent to start the preview', 'Improve project/README.md', 'Add a feature']],
 ] as const) {
   test(`initial agent actions keep their full labels and touch targets (${language})`, async ({ page }) => {
     await page.route(/^https?:/, (route) => route.abort());

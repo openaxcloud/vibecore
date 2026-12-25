@@ -424,6 +424,157 @@ describe('project storage hydration after returning to the IDE', () => {
     vi.restoreAllMocks();
   });
 
+  it('only offers the standalone document of the active project, revision and binding', async () => {
+    const { store, projectId } = setup();
+    const html = '<button>0</button>';
+    const base64 = await new JSZip().file('index.html', html).generateAsync({ type: 'base64' });
+    stubArchive(async () => new Response(JSON.stringify({ archive: { base64 }, manifestVersion: 7 })));
+    await store.loadProjectStorageFiles();
+
+    const current = () => store.standalonePreviewSource(projectId, 7);
+    expect(current()).toBe(html);
+    expect(store.standalonePreviewSource('other', 7)).toBeUndefined();
+    expect(store.standalonePreviewSource(projectId, 8)).toBeUndefined();
+    expect(store.standalonePreviewSource(projectId, undefined)).toBeUndefined();
+    store.previewServerState.set({ status: 'error', error: 'build failed' });
+    expect(current()).toBeUndefined();
+    store.previewServerState.set({ status: 'idle' });
+    store.previewStoppedByUser.set(true);
+    expect(current()).toBeUndefined();
+    store.previewStoppedByUser.set(false);
+    expect(current()).toBe(html);
+    store.configureProject('other');
+    store.configureProject(projectId);
+    expect(current()).toBeUndefined();
+  });
+
+  it.each(['missing revision', 'another file', 'nested path', 'script source'])(
+    'declines passive HTML for %s',
+    async (reason) => {
+      const { store, projectId } = setup();
+
+      const zip = new JSZip().file(
+        reason === 'nested path' ? 'dist/index.html' : 'index.html',
+        reason === 'script source' ? '<script src="main.js"></script>' : '<button>0</button>',
+      );
+
+      if (reason === 'another file') {
+        zip.file('package.json', '{}');
+      }
+
+      const base64 = await zip.generateAsync({ type: 'base64' });
+      stubArchive(
+        async () =>
+          new Response(
+            JSON.stringify({ archive: { base64 }, manifestVersion: reason === 'missing revision' ? undefined : 7 }),
+          ),
+      );
+      await store.loadProjectStorageFiles();
+      expect(store.standalonePreviewSource(projectId, 7)).toBeUndefined();
+    },
+  );
+
+  it.each(['confirmed', 'lost', 'conflict', 'revert', 'tab'] as const)(
+    'explicit WebContainer save with %s response',
+    async (outcome) => {
+      const { store, projectId } = setup();
+
+      const adapter = {
+        ...runtimeAdapterMock,
+        mode: 'webcontainer',
+        writeFile: async (filePath: string, value: string, _options: unknown, receipt?: { persistence?: string }) => {
+          runtimeFiles.set(filePath, value);
+
+          if (receipt) {
+            receipt.persistence = 'runtime-only';
+          }
+        },
+      };
+      store.configureRuntime(adapter as never, projectId);
+      store.workspaceStatus.set({
+        ...(await runtimeAdapterMock.startWorkspace()),
+        runtimeMode: 'webcontainer',
+        id: projectId,
+        metadata: { projectId },
+      });
+
+      const requests: Record<string, any>[] = [];
+
+      let dirtyDuringImport = false;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/export/zip')) {
+          return Response.json({ archive: { base64: await archiveBytes('A') }, manifestVersion: 7 });
+        }
+
+        if (!url.endsWith('/files/import/zip')) {
+          return Response.json({ proposals: [] });
+        }
+
+        const body = JSON.parse(String(init?.body));
+        requests.push(body);
+        dirtyDuringImport = store.unsavedFiles.get().has(path);
+
+        if (outcome === 'conflict') {
+          return Response.json({ code: 'IDE_STATE_VERSION_CONFLICT' }, { status: 409 });
+        }
+
+        if (outcome === 'lost') {
+          throw new Error('fixture disconnected');
+        }
+
+        return Response.json({ editorSave: { projectId, sessionId: projectId, path: 'audit.txt', version: 8 } });
+      });
+      await store.loadProjectStorageFiles();
+      store.setSelectedFile(path);
+      store.setCurrentDocumentContent('B');
+      await store.saveFile(path); // A completed workspace autosave never sends a durable write.
+      expect(requests).toHaveLength(0);
+
+      if (outcome === 'revert') {
+        store.setCurrentDocumentContent('A');
+        await store.saveCurrentDocument();
+        expect(runtimeFiles.get('audit.txt')).toBe('A');
+        expect(requests).toHaveLength(0);
+
+        return;
+      }
+
+      const saved =
+        outcome === 'tab' ? await store.saveExplicitTab(path) : await store.saveCurrentDocument('explicit-save');
+      expect(runtimeFiles.get('audit.txt')).toBe('B');
+
+      const unconfirmed = outcome === 'lost' || outcome === 'conflict';
+      expect(dirtyDuringImport).toBe(true);
+      expect(saved?.persistence).toBe(unconfirmed ? 'runtime-only' : 'manifest');
+      expect(store.unsavedFiles.get().has(path)).toBe(unconfirmed);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        sourceVersion: 7,
+        editorSessionId: projectId,
+        previousContents: { 'audit.txt': 'A' },
+      });
+
+      const zip = await JSZip.loadAsync(requests[0]!.zipBase64, { base64: true });
+      expect(Object.keys(zip.files)).toEqual(['audit.txt']);
+      expect(await zip.file('audit.txt')?.async('string')).toBe('B');
+
+      if (unconfirmed) {
+        const publish = vi.fn(async () => 'published');
+        await expect(store.withSavedFilesForPublication(projectId, publish)).rejects.toMatchObject({
+          code: 'PUBLICATION_FILES_NOT_SAVED',
+        });
+        expect(publish).not.toHaveBeenCalled();
+        expect(store.unsavedFiles.get().has(path)).toBe(true);
+        await store.saveCurrentDocument('explicit-save');
+        expect(store.unsavedFiles.get().has(path)).toBe(true);
+        expect(requests).toHaveLength(1);
+        store.setCurrentDocumentContent('C');
+        await store.saveFile(path);
+        expect(store.unsavedFiles.get().has(path)).toBe(true);
+      }
+    },
+  );
+
   describe('after a verified project checkpoint restore', () => {
     it('replaces stale bytes with an empty file while it stays selected, without an editor write', async () => {
       const { store, projectId } = setup();

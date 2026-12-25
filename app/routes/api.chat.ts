@@ -807,8 +807,6 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
      */
     const estimatedInputTokens = Math.ceil((totalMessageContent.length / 4) * 1.2);
 
-    let lastChunk: string | undefined = undefined;
-
     // Même garde atomique que flushUsage : aucune seconde écriture du tour.
     const solderUsageConnu = (code: string) => {
       const factureAbandon = decisionDeFacturationSurAbandon({
@@ -2972,36 +2970,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     }).pipeThrough(
       new TransformStream({
         transform: (chunk, controller) => {
-          if (!lastChunk) {
-            lastChunk = ' ';
-          }
-
-          if (typeof chunk === 'string') {
-            if (chunk.startsWith('g') && !lastChunk.startsWith('g')) {
-              controller.enqueue(encoder.encode(`0: "<div class=\\"__boltThought__\\">"\n`));
-            }
-
-            if (lastChunk.startsWith('g') && !chunk.startsWith('g')) {
-              controller.enqueue(encoder.encode(`0: "</div>\\n"\n`));
-            }
-          }
-
-          lastChunk = chunk;
-
-          let transformedChunk = chunk;
-
-          if (typeof chunk === 'string' && chunk.startsWith('g')) {
-            let content = chunk.split(':').slice(1).join(':');
-
-            if (content.endsWith('\n')) {
-              content = content.slice(0, content.length - 1);
-            }
-
-            transformedChunk = `0:${content}\n`;
-          }
-
-          // Convert the string stream to a byte stream
-          const str = typeof transformedChunk === 'string' ? transformedChunk : JSON.stringify(transformedChunk);
+          // Preserve SDK frame types: only text frames may contribute bytes to file actions.
+          const str = typeof chunk === 'string' ? chunk : JSON.stringify(chunk);
           const octets = encoder.encode(str);
 
           /*
@@ -3019,17 +2989,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
           controller.enqueue(octets);
         },
-        flush: (controller) => {
-          /*
-           * If the stream ended while still emitting reasoning tokens (the model
-           * was truncated mid-thought), the opening __boltThought__ div was never
-           * closed by the next non-`g` chunk. Close it here so the rest of the
-           * persisted message isn't swallowed into the (hidden) thought block.
-           */
-          if (typeof lastChunk === 'string' && lastChunk.startsWith('g')) {
-            controller.enqueue(encoder.encode(`0: "</div>\\n"\n`));
-          }
-
+        flush: () => {
           /*
            * LE VERDICT DU FLUX. Une reponse saine porte des milliers d'octets et un
            * `premierContenuMs` non nul ; une reponse tronquee porte quelques

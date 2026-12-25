@@ -70,6 +70,12 @@ function EditMessageButton({ messageId, text, onEdit }: { messageId: string; tex
   );
 }
 
+export function editableUserText(rawText: string, messageId?: string, firstIdeaProvenance?: FirstIdeaProvenance) {
+  return matchesFirstIdea(firstIdeaProvenance, messageId, rawText)
+    ? rawText.slice(firstIdeaProvenance.offset)
+    : stripMetadata(rawText);
+}
+
 export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProvenance }: UserMessageProps) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
@@ -89,9 +95,7 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
    */
   const rawText = Array.isArray(content) ? content.find((item) => item.type === 'text')?.text || '' : content;
 
-  const textContent = matchesFirstIdea(firstIdeaProvenance, messageId, rawText)
-    ? rawText.slice(firstIdeaProvenance.offset)
-    : stripMetadata(rawText);
+  const textContent = editableUserText(rawText, messageId, firstIdeaProvenance);
 
   const editable = Boolean(canEdit && messageId && textContent);
   const menuContextuel = useMenuContextuelDeMessage(messageId ? `user:${messageId}` : undefined, editable);

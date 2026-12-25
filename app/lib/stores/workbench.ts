@@ -4,7 +4,13 @@ import { requireMaterializedPreviewManifest } from './preview-manifest-materiali
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
 import { createSingleFlight } from '~/lib/ide/single-flight';
 import { requestProjectArchive, takeInitialProjectArchive } from '~/lib/ide/initial-project-archive';
-import type { CommandEvent, CommandRequest, RuntimeAdapter, WorkspaceSession } from '@vibecore/runtime-contract';
+import type {
+  CommandEvent,
+  CommandRequest,
+  FileWriteReceipt,
+  RuntimeAdapter,
+  WorkspaceSession,
+} from '@vibecore/runtime-contract';
 import fileSaver from 'file-saver';
 import Cookies from 'js-cookie';
 import JSZip from 'jszip';
@@ -302,6 +308,10 @@ export class WorkbenchStore {
   #runtime: RuntimeAdapter = getRuntimeAdapter();
   #runtimeWriteDestination: string | undefined;
   #projectStorageBinding = 0;
+  #editorOrigins = new Map<
+    string,
+    { binding: number; version: number; content: string; localContent: string; epoch: number; path: string }
+  >();
   #snapshotFileViewEpoch = 0;
   #selectedFileReadVersion = 0;
   #snapshotRefreshScope?: () => boolean;
@@ -354,6 +364,7 @@ export class WorkbenchStore {
 
   // Cleanup temporarily unbinds the project; retain the owner of editor buffers.
   #filesProjectId: string | undefined;
+  #singleHtmlArchive?: { projectId: string; binding: number; viewEpoch: number; version: number; content: string };
   #autosaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   /*
@@ -379,6 +390,9 @@ export class WorkbenchStore {
 
   // Scope pending receipts by project binding so a late save cannot affect another project.
   #pendingFileSaves = new Map<string, number>();
+
+  // A local autosave or a publication flush cannot acknowledge a pending or rejected editor import.
+  #unconfirmedEditorFiles = new Set<string>();
   artifactIdList: string[] = [];
   workspaceStatus: WritableAtom<WorkspaceSession | undefined> =
     hotData.workspaceStatus ?? atom<WorkspaceSession | undefined>(undefined);
@@ -797,6 +811,7 @@ export class WorkbenchStore {
     this.agentPatchSelfRepair.set({});
 
     if (clearUnsavedFiles) {
+      this.#unconfirmedEditorFiles.clear();
       this.unsavedFiles.set(new Set<string>());
     }
 
@@ -1028,6 +1043,35 @@ export class WorkbenchStore {
         .filter(([path, version]) => savesBeforeRequest.get(path) !== version)
         .map(([path]) => path),
     );
+
+    this.#editorOrigins.clear();
+
+    if (this.#runtime.mode === 'webcontainer' && Number.isSafeInteger(payload.manifestVersion)) {
+      for (const file of files) {
+        const fullPath = path.join(WORK_DIR, file.path);
+
+        if (!file.isBinary && !concurrentSavedPaths.has(fullPath) && !this.unsavedFiles.get().has(fullPath)) {
+          this.#editorOrigins.set(fullPath, {
+            binding,
+            version: payload.manifestVersion!,
+            content: file.content,
+            localContent: file.content,
+            epoch: viewEpoch,
+            path: file.path,
+          });
+        }
+      }
+    }
+
+    const entry = files[0];
+    this.#singleHtmlArchive =
+      files.length === 1 &&
+      entry.path === 'index.html' &&
+      !entry.isBinary &&
+      Number.isSafeInteger(payload.manifestVersion) &&
+      !concurrentSavedPaths.size
+        ? { projectId, binding, viewEpoch, version: payload.manifestVersion!, content: entry.content }
+        : undefined;
 
     this.#filesStore.replaceWithProjectStorageFiles(files, concurrentSavedPaths);
     this.setDocuments(this.files.get());
@@ -2224,6 +2268,33 @@ export class WorkbenchStore {
     });
   }
 
+  /** Only the exact HTML already hydrated for the current editor revision may open passively. */
+  standalonePreviewSource(projectId: string, version: number | undefined) {
+    const source = this.#singleHtmlArchive;
+
+    if (
+      !source ||
+      source.projectId !== projectId ||
+      this.#projectId !== projectId ||
+      source.binding !== this.#projectStorageBinding ||
+      source.viewEpoch !== this.#snapshotFileViewEpoch ||
+      source.version !== version ||
+      !this.filesHydrated.get() ||
+      this.unsavedFiles.get().size ||
+      this.previewStoppedByUser.get() ||
+      this.previews.get().length ||
+      this.previewServerState.get().status !== 'idle'
+    ) {
+      return undefined;
+    }
+
+    const file = this.files.get()[path.join(WORK_DIR, 'index.html')];
+
+    return file?.type === 'file' && !file.isBinary && file.content === source.content && this.#canUseStaticHtmlPreview()
+      ? source.content
+      : undefined;
+  }
+
   #canUseStaticHtmlPreview() {
     if (this.#findPackageJsonEntry()) {
       return false;
@@ -2814,7 +2885,9 @@ export class WorkbenchStore {
     const saveKey = `${this.#projectStorageBinding}:${filePath}`;
 
     const unsavedChanges =
-      this.#pendingFileSaves.has(saveKey) || (originalContent !== undefined && originalContent !== newContent);
+      this.#unconfirmedEditorFiles.has(filePath) ||
+      this.#pendingFileSaves.has(saveKey) ||
+      (originalContent !== undefined && originalContent !== newContent);
     this.#editorStore.updateFile(filePath, newContent);
 
     const previousUnsavedFiles = this.unsavedFiles.get();
@@ -2955,6 +3028,9 @@ export class WorkbenchStore {
     const saveKey = `${binding}:${filePath}`;
     this.#pendingFileSaves.set(saveKey, (this.#pendingFileSaves.get(saveKey) ?? 0) + 1);
 
+    const hydratedOrigin = this.#editorOrigins.get(filePath);
+    const previousLocal = this.#filesStore.getFile(filePath)?.content;
+
     let effectiveContent: string;
 
     try {
@@ -2973,6 +3049,16 @@ export class WorkbenchStore {
       return undefined;
     }
 
+    if (
+      hydratedOrigin &&
+      hydratedOrigin.binding === binding &&
+      this.#editorOrigins.get(filePath) === hydratedOrigin &&
+      hydratedOrigin.localContent === previousLocal &&
+      !this.#enregistrementsDeLAgent.has(filePath)
+    ) {
+      hydratedOrigin.localContent = effectiveContent;
+    }
+
     if (binding === this.#projectStorageBinding) {
       this.#projectStorageSaveVersions.set(filePath, (this.#projectStorageSaveVersions.get(filePath) ?? 0) + 1);
     }
@@ -2985,7 +3071,11 @@ export class WorkbenchStore {
     const currentDocument = this.#editorStore.documents.get()[filePath];
     const newUnsavedFiles = new Set(this.unsavedFiles.get());
 
-    if (currentDocument?.value === document.value && !this.#pendingFileSaves.has(saveKey)) {
+    if (
+      currentDocument?.value === document.value &&
+      !this.#pendingFileSaves.has(saveKey) &&
+      !this.#unconfirmedEditorFiles.has(filePath)
+    ) {
       newUnsavedFiles.delete(filePath);
     }
 
@@ -3054,14 +3144,135 @@ export class WorkbenchStore {
     return version;
   }
 
-  async saveCurrentDocument() {
-    const currentDocument = this.currentDocument.get();
+  async saveCurrentDocument(intent?: 'explicit-save') {
+    return this.#saveEditorDocument(() => this.currentDocument.get(), intent);
+  }
+
+  async saveExplicitTab(filePath: string) {
+    return this.#saveEditorDocument(() => this.#editorStore.documents.get()[filePath], 'explicit-save');
+  }
+
+  async #saveEditorDocument(readTarget: () => ReturnType<typeof this.currentDocument.get>, intent?: 'explicit-save') {
+    const currentDocument = readTarget();
 
     if (currentDocument === undefined) {
-      return;
+      return undefined;
     }
 
-    await this.saveFile(currentDocument.filePath);
+    const binding = this.#projectStorageBinding;
+    const origin = this.#editorOrigins.get(currentDocument.filePath);
+    const priorLocal = origin?.localContent;
+    const initialContent = this.#filesStore.getFile(currentDocument.filePath)?.content;
+    const epoch = this.#snapshotFileViewEpoch;
+    const projectId = this.#projectId;
+    const session = this.workspaceStatus.get();
+    const sameScope = this.captureRuntimeScope();
+    const receipt: FileWriteReceipt = {};
+    const content = await this.saveFile(currentDocument.filePath, { receipt });
+
+    if (
+      binding !== this.#projectStorageBinding ||
+      content === undefined ||
+      readTarget()?.filePath !== currentDocument.filePath ||
+      readTarget()?.value !== currentDocument.value
+    ) {
+      return undefined;
+    }
+
+    if (
+      intent === 'explicit-save' &&
+      this.#runtime.mode === 'webcontainer' &&
+      receipt.persistence === 'runtime-only' &&
+      origin?.binding === binding &&
+      origin.epoch === epoch &&
+      priorLocal === initialContent &&
+      projectId &&
+      session?.runtimeMode === 'webcontainer' &&
+      session.metadata?.projectId === projectId &&
+      session.id === (session.metadata.workspaceId ?? projectId) &&
+      this.#editorOrigins.get(currentDocument.filePath) === origin
+    ) {
+      const { filePath } = currentDocument;
+      this.#editorOrigins.delete(filePath);
+      this.#unconfirmedEditorFiles.add(filePath);
+      this.unsavedFiles.set(new Set(this.unsavedFiles.get()).add(filePath));
+
+      try {
+        const zip = new JSZip();
+        zip.file(origin.path, content);
+
+        const zipBase64 = await zip.generateAsync({ type: 'base64' });
+
+        if (!sameScope() || epoch !== this.#snapshotFileViewEpoch || this.workspaceStatus.get()?.id !== session.id) {
+          return undefined;
+        }
+
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
+          method: 'POST',
+          redirect: 'error',
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            editorSessionId: session.id,
+            sourceVersion: origin.version,
+            previousContents: { [origin.path]: origin.content },
+            zipBase64,
+          }),
+        });
+        const data = response.ok
+          ? ((await response.json()) as {
+              editorSave?: { projectId?: unknown; sessionId?: unknown; path?: unknown; version?: unknown };
+            } | null)
+          : undefined;
+
+        const ack = data?.editorSave;
+
+        if (
+          ack?.projectId === projectId &&
+          ack.sessionId === session.id &&
+          ack.path === origin.path &&
+          typeof ack.version === 'number' &&
+          Number.isSafeInteger(ack.version) &&
+          ack.version > origin.version &&
+          sameScope() &&
+          epoch === this.#snapshotFileViewEpoch &&
+          this.workspaceStatus.get()?.id === session.id &&
+          !this.#editorOrigins.has(currentDocument.filePath)
+        ) {
+          this.#editorOrigins.set(currentDocument.filePath, {
+            ...origin,
+            version: ack.version,
+            content,
+            localContent: content,
+          });
+          receipt.persistence = 'manifest';
+          this.#unconfirmedEditorFiles.delete(filePath);
+
+          if (
+            this.#editorStore.documents.get()[filePath]?.value === currentDocument.value &&
+            !this.#pendingFileSaves.has(`${binding}:${filePath}`)
+          ) {
+            const remaining = new Set(this.unsavedFiles.get());
+            remaining.delete(filePath);
+            this.unsavedFiles.set(remaining);
+          }
+        }
+      } catch {
+        // Keep the completed local write. Only fresh hydration can establish a new origin.
+      }
+
+      if (
+        !sameScope() ||
+        epoch !== this.#snapshotFileViewEpoch ||
+        this.workspaceStatus.get()?.id !== session.id ||
+        readTarget()?.filePath !== currentDocument.filePath ||
+        readTarget()?.value !== currentDocument.value
+      ) {
+        return undefined;
+      }
+    }
+
+    return { filePath: currentDocument.filePath, persistence: receipt.persistence };
   }
 
   resetCurrentDocument() {
@@ -3164,6 +3375,10 @@ export class WorkbenchStore {
     try {
       await assertWorkspace();
       assertScope();
+
+      if (this.#unconfirmedEditorFiles.size > 0) {
+        throw new PublicationSaveError('PUBLICATION_FILES_NOT_SAVED');
+      }
 
       for (const filePath of [...this.unsavedFiles.get()]) {
         assertScope();
@@ -5025,6 +5240,8 @@ export class WorkbenchStore {
     artifactId: string,
     { enregistrer, interrupted }: { enregistrer: boolean; interrupted?: boolean },
   ) {
+    const current = this.captureRuntimeScope();
+
     await this.loadRuntimeFiles('.').catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.validation.previewRefreshSkipped'));
     });
@@ -5050,8 +5267,29 @@ export class WorkbenchStore {
      * LOST. Validation must only decide whether to (re)start the preview, never
      * whether the files are saved.
      */
-    if (enregistrer) {
-      await this.#persistRuntimeFilesToProjectStorage(artifactId, interrupted);
+    if (!current()) {
+      return;
+    }
+
+    if (enregistrer && this.#projectId) {
+      const saved = await this.#persistRuntimeFilesToProjectStorage(artifactId, interrupted);
+
+      if (!current()) {
+        return;
+      }
+
+      if (!saved) {
+        this.#deferredStartArtifacts.delete(artifactId);
+        this.#deferredRefreshArtifacts.delete(artifactId);
+        this.actionAlert.set({
+          type: 'error',
+          title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
+          description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
+          content: '',
+        });
+
+        return;
+      }
     }
 
     // Persist first, but never restart over unresolved or failed file changes.
@@ -5253,21 +5491,21 @@ export class WorkbenchStore {
     const runtime = this.#runtime;
 
     if (!projectId) {
-      return;
+      return false;
     }
 
     try {
       const writes = this.#getArtifact(artifactId)?.confirmedWrites;
 
       if (interrupted && !writes?.size) {
-        return;
+        return false;
       }
 
       const sourceVersion = interrupted ? await this.#getArtifact(artifactId)?.sourceVersion : undefined;
 
       if (interrupted && sourceVersion === undefined) {
         this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skipped', { artifact: artifactId }));
-        return;
+        return false;
       }
 
       const previousContents = interrupted
@@ -5282,7 +5520,8 @@ export class WorkbenchStore {
 
       const zip = new JSZip();
 
-      let fileCount = 0;
+      const expected = new Map<string, number>();
+
       let totalBytes = 0;
 
       for (const [filePath, content] of Object.entries(files)) {
@@ -5290,21 +5529,21 @@ export class WorkbenchStore {
 
         if (byteLength > PROJECT_STORAGE_SYNC_MAX_FILE_BYTES) {
           this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skippedLargeFile', { file: filePath }));
-          continue;
+          return false;
         }
 
         if (totalBytes + byteLength > PROJECT_STORAGE_SYNC_MAX_TOTAL_BYTES) {
           this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.sizeLimit'));
-          break;
+          return false;
         }
 
         zip.file(filePath, content);
-        fileCount++;
+        expected.set(filePath, byteLength);
         totalBytes += byteLength;
       }
 
-      if (!fileCount) {
-        return;
+      if (!expected.size) {
+        return false;
       }
 
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
@@ -5326,11 +5565,34 @@ export class WorkbenchStore {
         throw Object.assign(new Error(), { code: 'PROJECT_IMPORT_HTTP_ERROR', status: response.status });
       }
 
+      const receipt: unknown = await response.json();
+
+      if (!receipt || typeof receipt !== 'object' || !('files' in receipt) || !Array.isArray(receipt.files)) {
+        return false;
+      }
+
+      /*
+       * The API returns path and UTF-8 size for persisted files. A redirect or
+       * partial receipt cannot confirm the batch; never replay an unknown POST.
+       */
+      for (const entry of receipt.files) {
+        if (expected.has(entry?.path) && expected.get(entry.path) === entry.sizeBytes) {
+          expected.delete(entry.path);
+        }
+      }
+
+      if (expected.size) {
+        return false;
+      }
+
       this.appendWorkspaceLog(
-        workbenchText('workbenchRuntime.storage.synced', { count: fileCount, artifact: artifactId }),
+        workbenchText('workbenchRuntime.storage.synced', { count: Object.keys(files).length, artifact: artifactId }),
       );
+
+      return true;
     } catch {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skipped', { artifact: artifactId }));
+      return false;
     }
   }
 
