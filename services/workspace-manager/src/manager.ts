@@ -87,6 +87,7 @@ export interface WorkspaceRecord {
 }
 
 export interface WorkspaceStore {
+  checkBackupCreation?(cluster: string, expectedInstance?: string): Promise<void>;
   reserveAdmission(input: ReserveWorkspaceInput): Promise<WorkspaceRecord>;
   compareAdmission(
     workspaceId: string,
@@ -1820,9 +1821,8 @@ export class WorkspaceManager {
            * deploy with no open IDE tab does NOT refresh activity and would be
            * reaped mid-flight, corrupting node_modules or a half-written dist/.
            * Probe the agent's /busy first and skip this tick if it is running a
-           * transient build/install. On ANY probe failure isAgentBusy returns
-           * false and we proceed: an unreachable agent means the pod is dead/gone,
-           * and stopping keeps the PVC (exactly what the pod-gone branch does).
+           * transient build/install. An unavailable probe leaves work unconfirmed;
+           * only the separate Kubernetes NotFound branch establishes a missing pod.
            */
           if (await this.isAgentBusy(workspace.id, namespace)) {
             console.log(
@@ -2231,28 +2231,17 @@ export class WorkspaceManager {
    * deploy, so #garbageCollect can spare an idle-but-busy pod from the idle-stop
    * branch. Probes the SAME Service DNS the start-gate uses, bounded at 3s.
    *
-   * FAIL-SAFE: any error / timeout / non-2xx / malformed body → returns false
-   * (NOT busy). An unreachable agent means a dead or gone pod; stopping it keeps
-   * the PVC and is safe. A dedicated TS-private method (not a `#private`) so the
-   * unit tests can spy it, mirroring the manager's existing injected-collaborator
-   * style. Override the probe timeout — or disable the real fetch entirely with a
-   * value <= 0 (unit tests, no real agent Service) — via
-   * WORKSPACE_AGENT_BUSY_PROBE_TIMEOUT_MS.
+   * Only an explicit negative reply permits idle reclamation. A transport
+   * failure cannot distinguish a busy pod from an unavailable agent.
    */
   private async isAgentBusy(workspaceId: string, namespace: string): Promise<boolean> {
     const parsed = Number(process.env.WORKSPACE_AGENT_BUSY_PROBE_TIMEOUT_MS);
 
     if (Number.isFinite(parsed) && parsed <= 0) {
-      return false;
+      return !process.env.VITEST;
     }
 
-    /*
-     * Auto-disable under vitest unless explicitly configured (same reason as
-     * waitForAgentReachable): the repo-root `vitest --run` glob omits this
-     * package's vitest.config env, so this real `/busy` fetch would otherwise run
-     * against an unresolvable cluster DNS on every GC test. Fail-safe default is
-     * "not busy". VITEST is never set in production.
-     */
+    // The in-memory Kubernetes fixture has no agent service.
     if (process.env.WORKSPACE_AGENT_BUSY_PROBE_TIMEOUT_MS === undefined && process.env.VITEST) {
       return false;
     }
@@ -2265,14 +2254,14 @@ export class WorkspaceManager {
       });
 
       if (!res.ok) {
-        return false;
+        return true;
       }
 
-      const body = (await res.json().catch(() => null)) as { busy?: unknown } | null;
+      const body = (await res.json().catch(() => null)) as { busy?: unknown; buildCount?: unknown } | null;
 
-      return body?.busy === true;
+      return body?.busy !== false || body.buildCount !== 0;
     } catch {
-      return false;
+      return true;
     }
   }
 

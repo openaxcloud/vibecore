@@ -22,7 +22,14 @@ import {
   type PlanKey,
   type QuotaKey,
 } from '@vibecore/billing';
-import { createDatabaseClient, Prisma, type DatabaseClient } from '@vibecore/database';
+import {
+  backupPausePrefix,
+  createDatabaseClient,
+  Prisma,
+  requireBackupAdmission,
+  setBackupPause,
+  type DatabaseClient,
+} from '@vibecore/database';
 import { rolePermissions, type PermissionKey } from '@vibecore/rbac';
 import { appPublicEnglish } from './app-public-copy.js';
 import { guardDatabaseBindingMutation, guardProjectRestoreMutation } from './database-restore-binding.js';
@@ -899,17 +906,48 @@ export class PrismaApiStore implements ApiStore {
     return mapMembership(membership);
   }
 
-  async createProject(input: {
-    id?: string;
-    organizationId: string;
-    name: string;
-    slug: string;
-    description?: string;
-    sourceType?: ProjectRecord['sourceType'];
-    templateName?: string;
-    gitRepositoryUrl?: string;
-    gitDefaultBranch?: string;
-  }) {
+  async createProjectWithinQuota(
+    input: Parameters<ApiStore['createProject']>[0],
+    checkQuota: (
+      reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride' | 'countProjects'>,
+    ) => Promise<void>,
+  ) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.lockClient.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'projects:' + input.organizationId);
+          await checkQuota({
+            getSubscription: (org) => this.getSubscription(org, tx),
+            getBillingPlan: (plan) => this.getBillingPlan(plan, tx),
+            getQuotaOverride: (org, key) => this.getQuotaOverride(org, key, tx),
+            countProjects: (org) => this.countProjects(org, tx),
+          });
+
+          return this.createProject(input, tx);
+        });
+      } catch (error) {
+        // A competing slug insert aborts the transaction; retry with a fresh snapshot.
+        if (!isPrismaKnownRequestError(error) || error.code !== 'P2002' || attempt >= 5) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  async createProject(
+    input: {
+      id?: string;
+      organizationId: string;
+      name: string;
+      slug: string;
+      description?: string;
+      sourceType?: ProjectRecord['sourceType'];
+      templateName?: string;
+      gitRepositoryUrl?: string;
+      gitDefaultBranch?: string;
+    },
+    client: Pick<DatabaseClient, 'project'> = this.prisma,
+  ) {
     const base = projectSlugBase(input);
 
     /*
@@ -920,11 +958,11 @@ export class PrismaApiStore implements ApiStore {
      * time) instead of crashing the request.
      */
     for (let attempt = 0; ; attempt += 1) {
-      const slug = await this._nextProjectSlug(input.organizationId, base);
+      const slug = await this._nextProjectSlug(input.organizationId, base, client);
 
       try {
         return mapProject(
-          await this.prisma.project.create({
+          await client.project.create({
             data: {
               id: input.id,
               organizationId: input.organizationId,
@@ -940,7 +978,7 @@ export class PrismaApiStore implements ApiStore {
           }),
         );
       } catch (error) {
-        if (isPrismaKnownRequestError(error) && error.code === 'P2002' && attempt < 5) {
+        if (client === this.prisma && isPrismaKnownRequestError(error) && error.code === 'P2002' && attempt < 5) {
           continue;
         }
 
@@ -1115,8 +1153,8 @@ export class PrismaApiStore implements ApiStore {
     ).map(mapProject);
   }
 
-  async countProjects(organizationId: string) {
-    return this.prisma.project.count({ where: { organizationId, deletedAt: null } });
+  async countProjects(organizationId: string, client: Pick<DatabaseClient, 'project'> = this.prisma) {
+    return client.project.count({ where: { organizationId, deletedAt: null } });
   }
 
   async subscribeNewsletter(input: { email: string; source?: string }) {
@@ -3464,6 +3502,7 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
     label?: string;
@@ -3480,6 +3519,29 @@ export class PrismaApiStore implements ApiStore {
       if (instance.activeTargetRef) throw new DatabaseRestoreError('RESTORE_BACKUP_TARGET_UNAVAILABLE', 503);
       const active = await tx.databaseRestoreExecution.findUnique({ where: { activeLock: instance.id } });
       if (active) throw new DatabaseRestoreError('RESTORE_BINDING_LOCKED');
+
+      if (instance.status !== 'ACTIVE') {
+        throw new DatabaseRestoreError('BACKUP_ADMISSION_CHANGED');
+      }
+
+      await requireBackupAdmission(tx, {
+        projectId: instance.projectId,
+        instanceId: instance.id,
+        environment: instance.environment,
+      });
+
+      if (input.kind === 'auto' && input.expectedSnapshotIds) {
+        const observed = new Set(input.expectedSnapshotIds);
+
+        const current = await tx.databaseSnapshot.findMany({
+          where: { databaseInstanceId: instance.id },
+          select: { id: true },
+        });
+
+        if (observed.size !== current.length || current.some((row) => !observed.has(row.id))) {
+          throw new DatabaseRestoreError('BACKUP_ADMISSION_CHANGED');
+        }
+      }
       const row = await tx.databaseSnapshot.create({
         data: {
           databaseInstanceId: input.databaseInstanceId,
@@ -4232,6 +4294,10 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async setSystemSetting(input: { key: string; value?: unknown }) {
+    if (input.key.startsWith(backupPausePrefix)) {
+      return mapSystemSetting(await this.prisma.$transaction((tx) => setBackupPause(tx, input.key, input.value)));
+    }
+
     return mapSystemSetting(
       await this.prisma.systemSetting.upsert({
         where: { key: input.key },
@@ -6559,8 +6625,8 @@ export class PrismaApiStore implements ApiStore {
     return (await this.prisma.plan.findMany({ orderBy: { monthlyCents: 'asc' } })).map(mapBillingPlan);
   }
 
-  async getBillingPlan(key: PlanKey) {
-    const plan = await this.prisma.plan.findUnique({ where: { key } });
+  async getBillingPlan(key: PlanKey, client: Pick<DatabaseClient, 'plan'> = this.prisma) {
+    const plan = await client.plan.findUnique({ where: { key } });
     return plan ? mapBillingPlan(plan) : undefined;
   }
 
@@ -6674,8 +6740,8 @@ export class PrismaApiStore implements ApiStore {
     return mapSubscription(await this.prisma.subscription.create({ data, include: { plan: true } }));
   }
 
-  async getSubscription(organizationId: string) {
-    const subscription = await this.prisma.subscription.findFirst({
+  async getSubscription(organizationId: string, client: Pick<DatabaseClient, 'subscription'> = this.prisma) {
+    const subscription = await client.subscription.findFirst({
       where: { organizationId },
       include: { plan: true },
       orderBy: { createdAt: 'desc' },
@@ -6763,8 +6829,12 @@ export class PrismaApiStore implements ApiStore {
     ).map(mapQuotaOverride);
   }
 
-  async getQuotaOverride(organizationId: string, key: QuotaKey) {
-    const override = await this.prisma.quotaOverride.findFirst({
+  async getQuotaOverride(
+    organizationId: string,
+    key: QuotaKey,
+    client: Pick<DatabaseClient, 'quotaOverride'> = this.prisma,
+  ) {
+    const override = await client.quotaOverride.findFirst({
       where: { organizationId, key, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       orderBy: { createdAt: 'desc' },
     });

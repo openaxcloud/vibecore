@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, type DatabaseClient } from '@vibecore/database';
+import { Prisma, requireBackupAdmission, type DatabaseClient } from '@vibecore/database';
 
 export interface BackupContext {
   projectId: string;
@@ -17,6 +17,7 @@ export interface BackupProvenanceRecord extends BackupContext {
   sourceUid: string;
   backupName: string;
   backupUid?: string;
+  reconcileOnly?: boolean;
   createdAt: string;
 }
 
@@ -185,8 +186,11 @@ export class PrismaDatabaseBackupProvenanceRepository implements DatabaseBackupP
           throw new BackupProvenanceError('BACKUP_PROVENANCE_CONFLICT');
         }
 
-        return map(existing);
+        // An existing unbound intent may already have reached the provider.
+        return { ...map(existing), reconcileOnly: true };
       }
+
+      await requireBackupAdmission(tx, context);
 
       return map(
         await tx.databaseBackupProvenance.create({

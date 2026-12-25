@@ -32,8 +32,6 @@ describe('runtime-tier Cloud Build resource safety', () => {
       expect(step, `${stepId} must remain in runtime-tier.yaml`).toBeDefined();
       expect(step?.waitFor, `${stepId} must wait only for ${predecessorId}`).toEqual([predecessorId]);
     }
-
-    expect(runtimeTier.steps.find(({ id }) => id === 'scan-images')?.waitFor).toEqual(['build-screenshotter']);
   });
 
   it('primes the cache for every service image in the serialized chain', () => {

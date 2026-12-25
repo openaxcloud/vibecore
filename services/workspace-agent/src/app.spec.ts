@@ -82,6 +82,70 @@ describe('isTransientPackageCommand', () => {
 });
 
 describe('GET /busy', () => {
+  it('keeps a connected and reattachable terminal busy', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'busy-terminal-'));
+    const app = buildWorkspaceAgentApp({ tokenSecret, workspaceId, workspaceRoot: root });
+
+    let terminalApp: typeof app | undefined;
+    app.addHook('onRoute', function (route) {
+      if (route.url === '/terminal') {
+        terminalApp = this;
+      }
+    });
+
+    try {
+      await app.ready();
+
+      if (!terminalApp) {
+        throw Error('terminal route missing');
+      }
+
+      const token = signAgentToken({ workspaceId, secret: tokenSecret, expiresAt: Date.now() + 60000 });
+
+      const socket = await terminalApp.injectWS('/terminal?sessionId=synthetic', {
+        headers: { authorization: 'Bearer ' + token },
+      });
+
+      const second = await terminalApp.injectWS('/terminal?sessionId=second', {
+        headers: { authorization: 'Bearer ' + token },
+      });
+
+      try {
+        expect((await app.inject('/busy')).json()).toEqual({ busy: true, buildCount: 0 });
+
+        const closed = once(socket, 'close');
+        socket.close();
+        await closed;
+        expect(second.readyState).toBe(second.OPEN);
+        expect((await app.inject('/busy')).json()).toEqual({ busy: true, buildCount: 0 });
+      } finally {
+        socket.close();
+
+        const closed = once(second, 'close');
+        second.close();
+        await closed;
+      }
+      expect((await app.inject('/busy')).json()).toEqual({ busy: true, buildCount: 0 });
+    } finally {
+      await app.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps an unclassified foreground or background task busy', async () => {
+    const app = buildWorkspaceAgentApp({
+      tokenSecret,
+      workspaceId,
+      processes: new Map([['p1', fakeProcess('p1', 'node generate-report.js')]]),
+    });
+
+    try {
+      expect((await app.inject('/busy')).json()).toEqual({ busy: true, buildCount: 0 });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('reports busy when a transient install or a production build is running', async () => {
     const install = buildWorkspaceAgentApp({
       tokenSecret,

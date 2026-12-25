@@ -1,3 +1,4 @@
+import { BackupPaused } from '@vibecore/database';
 /**
  * P0-V3-11 — une migration au Publish ne doit JAMAIS corrompre les données.
  *
@@ -152,6 +153,26 @@ describe('P0-V3-11 — NÉGATIF : sans backup vérifié, refus', () => {
     expect(result).toMatchObject({ ok: false, code: 'MIGRATION_BACKUP_UNVERIFIED' });
     expect(input.applySql).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'retains backup identity and distinguishes admission from uncertainty (%s)',
+    async (paused) => {
+      const store = new FakeStore();
+      const provisioner = provisionerWith([undefined], false);
+
+      provisioner.takeSnapshot = async () => {
+        throw paused ? new BackupPaused() : new Error('lost confirmation');
+      };
+
+      const input = base(store, { provisioner });
+      expect(await runPublishMigration(input as any)).toMatchObject({ ok: false, code: 'MIGRATION_BACKUP_UNVERIFIED' });
+      expect([...store.rows.values()][0]).toMatchObject({
+        backupId: 'mig_mig-1',
+        error: paused ? 'BACKUP_CREATION_PAUSED' : 'BACKUP_REQUEST_UNCONFIRMED',
+      });
+      expect(input.applySql).not.toHaveBeenCalled();
+    },
+  );
 
   it('REFUSE quand le backup ne peut même pas être lancé', async () => {
     const store = new FakeStore();

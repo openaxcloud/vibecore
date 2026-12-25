@@ -2859,6 +2859,10 @@
     "en": "The current provider, plan or routing price does not permit this budget extension.",
     "fr": "Le fournisseur, le forfait ou le tarif actuel ne permet pas cette extension de budget."
   },
+  "BACKUP_CREATION_PAUSED": {
+    "en": "New backups are temporarily paused for this database.",
+    "fr": "Les nouvelles sauvegardes sont temporairement suspendues pour cette base."
+  },
   "DATABASE_BACKUP_UNCONFIRMED": {
     "en": "Database backup creation is unconfirmed.",
     "fr": "La création de la sauvegarde de la base n’est pas confirmée."

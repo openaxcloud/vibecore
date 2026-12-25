@@ -1,0 +1,38 @@
+# Targeted pause of application CNPG Backup creation
+
+Keep the setting absent until the complete deployment and recovery procedure has been reviewed. A missing row permits normal operation. No migration, timer or global switch is required.
+
+## Authority and scope
+
+Use the existing authenticated `POST /admin/system-settings` route with platform administrator permissions, recent reauthentication and the usual CSRF controls. Reconfirm the project, current instance and environment from the authorized control plane. Obtain approval for this exact scope and record the change ticket separately. Avoid secrets, connection strings and tenant data in the setting.
+
+* The key is the literal prefix `cnpg.backup.pause.v1/` followed by the exact instance ID.
+* The value is a JSON object containing only `projectId`, `instanceId`, `environment` and the boolean `paused`. The environment must be `development` or `production`. Wildcards and partial targets are invalid.
+* Use `true` to pause and `false` to resume the same target. Check the setting through the authorized read path and verify the existing admin audit and admin action records. After a timeout or lost reply, read back the value before taking any further action. The audit and the write are separate operations. Do not retry blindly.
+* The store validates the tuple with Project then DatabaseInstance locked, matching snapshot and intent admission. Concurrent changes serialize. Coordinate a single operator since the last committed setting wins. No direct database editing is part of this procedure.
+
+## Deployment and verification
+
+1. Confirm the authenticated inventory from the manager as described in [daily admission](cnpg-daily-admission.md). Deploy the shared database code and all Prisma workspace managers before every API replica and maintenance worker. Check versions and store mode. Only persistent Prisma stores implement this control.
+2. Keep the setting absent while versions are mixed. Old APIs can allocate rows and old managers can issue writes. The manager requires control-plane read and row-lock access for the actual database. Verify a disposable development target, production sibling and unrelated project in isolation. Never grant broad permissions to pass this check.
+3. Verify normal admission first. With the target paused, expect manual HTTP 409 with `BACKUP_CREATION_PAUSED` and no new snapshot when refusal precedes reservation. Daily maintenance withholds the target. A checkpoint can still record file coverage and an unverified database dependency. A migration without verified backup evidence stops before SQL. Check the unaffected siblings, existing work, backup status and restore reads independently.
+4. Both manager routes recheck the actual cluster before writing a Backup. A conflicting or ambiguous identity is unavailable. A submitted operation can cross the pause boundary after the last database read. SQL locks are released before external I/O. For a strict Kubernetes cutoff, separately verify the narrowly scoped CREATE policy and monitor already admitted requests. The CNPG scheduler is independent. This application control never changes ScheduledBackup, deletes resources, stops jobs or attests recovery.
+
+## Strict cutoff requires a CREATE-only ValidatingAdmissionPolicy
+
+Application admission alone cannot guarantee a strict cutoff. Require a separately approved, tested Kubernetes ValidatingAdmissionPolicy (VAP) and binding with Deny and fail-closed evaluation before treating the pilot as frozen. Match only CREATE of namespaced CNPG Backup objects for the approved namespace and exact spec.cluster.name. Confirm cluster UID and current database tuple separately. No wildcard target or exemption for another writer. Leave existing object updates, status, restore resources, WAL, reads and unrelated databases untouched. This change ships no policy and applies no configuration.
+
+1. Before a live window, an authorized operator records the approved scope and two controls outside the repository. Capture a complete consistent inventory of the 54 existing Backup objects, following all list continuation tokens. Record the list resourceVersion, namespace, cluster name and UID, and each object's name, UID, resourceVersion (RV), phase, owner UID and deletion timestamp. Keep the evidence private. Treat RV as opaque. If the set is incomplete, its size differs from 54, a UID changes or a deletion is observed, stop and reconcile before continuing.
+2. Validate denial for the approved target and normal behavior for both controls by authorized server-side dry runs. Confirm policy and binding identity, effective scope, enforcement on all API servers and failure behavior. Verify authenticated admission separately. A webhook outage, authorization failure or unrelated rejection is insufficient evidence of VAP denial. A policy can take time to propagate. Do not claim a boundary from the settings write or a single dry run.
+3. Keep the policy enforced while switching the application setting. Watch from the captured list RV, then relist and compare the full UID set with the baseline. Inspect every RV change and distinguish normal controller status progress from spec, ownership or deletion changes. Stop on a new UID, missing object, unknown change or watch discontinuity. Re-establish evidence from a fresh consistent list after a watch gap. Reconcile in-flight intent IDs with actual object UIDs and wait for independent evidence on running jobs before any further operational action. Existing pending objects can still start. This is a creation cutoff, never proof of drain.
+4. On rollback keep the independent cutoff in place while confirming current target identity and the original 54 objects. If the application or manager must roll back, assume the old replica ignores the setting. Coordinate resumption with the policy owner only after explicit approval. Restore the recorded prior enforcement state using the exact approved policy and binding UIDs and current RV preconditions. Stop on any mismatch. Verify both controls, the target and audit evidence again. No deletion of Backup objects, automated resubmission, blanket allow window or automatic expiry is authorized.
+
+## Failure and quota semantics
+
+Unreadable settings and malformed stored targets must stop new requests. A non-active instance cannot reserve a new snapshot. Failed or unknown delivery retains the existing identity for reconciliation. An unresolved CNPG phase blocks the daily scheduler. The existing file-snapshot quota counts ProjectSnapshot rows. DatabaseSnapshot and provenance records are separate. This gate neither increments that file counter nor changes entitlement, pricing, migration admission or restore permissions.
+
+## Uncertainty and rollback
+
+A late confirmed refusal keeps the original snapshot or intent identity. A timeout, a missing object or an unrecognized response is unconfirmed. A repeated unbound intent only reads and validates the original object. No automatic re-creation, cleanup or archive manipulation occurs. Inspect identity, binding version, source and provider UID using authorized tools before any remediation. The daily admission guard can remain blocked on an unresolved reservation after resume. Do not delete rows to force progress.
+
+Resume using the exact same tuple with `paused` set to `false`. Verify readback and a separately approved new request. If reverting binaries while a freeze is still needed, first establish independent enforcement and reconcile all outstanding work. Old binaries ignore the setting. Recheck it before any future upgrade. Deleting a database or rotating its instance identity does not transfer the pause to a replacement.

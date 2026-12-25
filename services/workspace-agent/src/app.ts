@@ -1120,7 +1120,21 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     return { path, content: buffer.toString('utf8'), encoding: 'utf8' as const, size: fileStat.size };
   });
 
-  app.post('/files/write', async (request) => {
+  let inFlightWorkspaceOperations = 0;
+
+  function registerWorkspaceOperation<T>(path: string, handler: (request: FastifyRequest) => Promise<T>) {
+    app.post(path, async (request) => {
+      inFlightWorkspaceOperations++;
+
+      try {
+        return await handler(request);
+      } finally {
+        inFlightWorkspaceOperations--;
+      }
+    });
+  }
+
+  registerWorkspaceOperation('/files/write', async (request) => {
     const body = writeSchema.parse(request.body);
     assertContentSize(body.content, maxFileBytes, body.encoding);
 
@@ -1142,7 +1156,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     return { path: body.path, bytes: writeBuffer.byteLength };
   });
 
-  app.post('/files/create', async (request) => {
+  registerWorkspaceOperation('/files/create', async (request) => {
     const body = createSchema.parse(request.body);
     const safePath = resolveWorkspacePath(root, body.path);
 
@@ -1167,7 +1181,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     return { path: body.path, type: 'file' };
   });
 
-  app.post('/files/delete', async (request) => {
+  registerWorkspaceOperation('/files/delete', async (request) => {
     const { path } = filePathSchema.parse(request.body);
     const safePath = resolveWorkspacePath(root, path);
     await assertRealPathContained(root, dirname(safePath));
@@ -1176,7 +1190,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     return { path };
   });
 
-  app.post('/files/rename', async (request) => {
+  registerWorkspaceOperation('/files/rename', async (request) => {
     const body = renameSchema.parse(request.body);
     const from = resolveWorkspacePath(root, body.from);
     const to = resolveWorkspacePath(root, body.to);
@@ -1194,7 +1208,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     return { from: body.from, to: body.to };
   });
 
-  app.post('/patch/apply', async (request) => {
+  registerWorkspaceOperation('/patch/apply', async (request) => {
     const body = z.object({ files: z.array(writeSchema) }).parse(request.body);
 
     for (const file of body.files) {
@@ -1250,7 +1264,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
 
   // Same token/workspace auth hook, process slots, abuse gate, resource boundary and stop lifecycle.
   app.get('/packages/v1/capabilities', async () => PACKAGE_INSTALL_CAPABILITY);
-  app.post('/packages/v1/install', async (request) => {
+  registerWorkspaceOperation('/packages/v1/install', async (request) => {
     const plan = packageInstallPlan(request.body);
     return runCommand(root, plan.command, plan.args, {
       rememberTerminal,
@@ -1263,11 +1277,11 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
       processes,
     });
   });
-  app.post('/commands/run', executeCommand);
+  registerWorkspaceOperation('/commands/run', executeCommand);
   // Authenticated by the same agent-token hook as commands; never inferred
   // from image tags or liveness. Versioned launch cannot execute on old agents.
   app.get('/sessions/capabilities', async () => ({ trackedSessions: 1, nodeDebugger: 1 }));
-  app.post('/sessions/v1/start', async (request) => {
+  registerWorkspaceOperation('/sessions/v1/start', async (request) => {
     commandSchema.extend({ background: z.literal(true), operationId: z.string().uuid() }).parse(request.body);
     return executeCommand(request);
   });
@@ -1285,11 +1299,9 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
    * Busy signal for the workspace garbage-collector. The manager probes this
    * before stopping an idle RUNNING pod so it never tears one down mid-build /
    * mid-install / mid-deploy (which would corrupt node_modules or a partial
-   * dist/). "Busy" is a running child whose command is a TRANSIENT production
-   * build or a package install/add/ci — NOT a long-lived dev server (a vite dev
-   * process lives in `processes` for the whole session and must never block a
-   * stop). Returns only counts + a boolean, never the command strings, so a
-   * cluster-internal probe can't leak tenant command lines.
+   * dist/). Account for attached or reattachable terminals, outstanding agent
+   * mutations and tracked jobs. Known preview processes can sleep once no
+   * other work remains. Expose no paths, identifiers or command lines.
    */
   app.get('/busy', async () => {
     let buildCount = 0;
@@ -1300,7 +1312,17 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
       }
     }
 
-    return { busy: buildCount > 0, buildCount };
+    const otherTask = [...processes.values()].some(
+      (record) => record.command !== 'vite' && !previewLeases.has(record.process),
+    );
+    const busy =
+      buildCount > 0 ||
+      otherTask ||
+      inFlightWorkspaceOperations > 0 ||
+      terminalSessions > 0 ||
+      terminalManager.hasLiveOrStartingSession;
+
+    return { busy, buildCount };
   });
 
   app.get('/processes/:id', async (request, reply) => {
@@ -1550,7 +1572,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     });
   });
 
-  app.post('/snapshots/restore', async (request) => {
+  registerWorkspaceOperation('/snapshots/restore', async (request) => {
     const body = snapshotSchema.parse(request.body);
 
     for (const file of body.files) {

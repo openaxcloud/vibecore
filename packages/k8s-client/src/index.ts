@@ -1526,6 +1526,7 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
    * server-deploy Deployments (`vibecore.ai/server-deploy`).
    */
   async listByLabel(kind: string, namespace: string, labelSelector: string): Promise<K8sObject[]> {
+    const inventory = kind === 'backups.postgresql.cnpg.io';
     const { stdout } = await execFile(
       this.kubectl,
       [
@@ -1540,15 +1541,22 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
         'json',
         `--request-timeout=${KUBECTL_REQUEST_TIMEOUT}`,
       ],
-      { timeout: KUBECTL_TIMEOUT_MS },
+      { timeout: KUBECTL_TIMEOUT_MS, ...(inventory ? { maxBuffer: 16 * 1024 * 1024 } : {}) },
     );
 
-    if (!stdout) {
+    if (!stdout && !inventory) {
       return [];
     }
 
     try {
-      const parsed = JSON.parse(stdout) as { items?: K8sObject[] };
+      const parsed = JSON.parse(stdout) as { items?: K8sObject[]; metadata?: { continue?: string } };
+
+      if (inventory && (!Array.isArray(parsed.items) || parsed.metadata?.continue)) {
+        const code = 'KUBECTL_INCOMPLETE_INVENTORY';
+
+        throw Object.assign(new Error(code), { code });
+      }
+
       return parsed.items ?? [];
     } catch (parseError) {
       throw Object.assign(new Error(`kubectl get ${kind} -l ${labelSelector} returned unparseable JSON`), {
@@ -1571,7 +1579,7 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
  * returns node/pod/request data with used metrics zeroed and autoscaling null.
  */
 export interface ClusterCapacityOptions {
-  nodePool: string;
+  nodePool?: string;
   workspacesNamespace: string;
   orgLabelKey?: string;
   kubectl?: string;
@@ -1602,17 +1610,19 @@ export async function getClusterCapacity(options: ClusterCapacityOptions): Promi
     ),
   ]);
 
-  const safeParse = (raw: string): { items?: unknown[] } => {
-    try {
-      return JSON.parse(raw || '{}');
-    } catch {
-      return {};
+  const inventory = (raw: string): { items: unknown[] } => {
+    const parsed = JSON.parse(raw);
+
+    if (!Array.isArray(parsed?.items)) {
+      throw Object.assign(new Error(), { code: 'CLUSTER_CAPACITY_INVENTORY_INCOMPLETE' });
     }
+
+    return parsed;
   };
 
   return parseClusterCapacity({
-    nodes: safeParse(nodesRaw) as Parameters<typeof parseClusterCapacity>[0]['nodes'],
-    pods: safeParse(podsRaw) as Parameters<typeof parseClusterCapacity>[0]['pods'],
+    nodes: inventory(nodesRaw) as Parameters<typeof parseClusterCapacity>[0]['nodes'],
+    pods: inventory(podsRaw) as Parameters<typeof parseClusterCapacity>[0]['pods'],
     topNodes,
     autoscalerStatus,
     nodePool: options.nodePool,

@@ -170,7 +170,7 @@ export type CheckChatQuotaResult =
 
 /**
  * Ask services/api whether the org has headroom for an incoming chat
- * BEFORE we start streaming the LLM. Returns ok:false on 429 with the
+ * BEFORE we start streaming the LLM. Returns ok:false on 402 or 429 with the
  * structured error code so the chat route can surface a friendly UX
  * message instead of letting the user burn tokens they'll be billed
  * for but can't afford.
@@ -233,9 +233,9 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
       }
     }
 
-    if (response.status === 429) {
+    if (response.status === 402 || response.status === 429) {
       let message = 'AI quota exceeded for this organization.';
-      let code = 'QUOTA_EXCEEDED';
+      let code = response.status === 402 ? 'CREDITS_RESERVATION_REFUSED' : 'QUOTA_EXCEEDED';
 
       try {
         const payload = (await response.json()) as { error?: string; code?: string };
@@ -251,7 +251,7 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
         // body wasn't JSON; keep defaults
       }
 
-      return { ok: false, statusCode: 429, code, message };
+      return { ok: false, statusCode: response.status, code, message };
     }
 
     /*

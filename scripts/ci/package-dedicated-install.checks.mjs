@@ -258,10 +258,20 @@ test('wire contracts preserve auth, generic cap, public access guards and no she
   assert.match(agent, /Math.min\(body.timeoutMs \?\? commandTimeoutMs, commandTimeoutMs\)/);
   assert.match(agent, /WORKSPACE_COMMAND_TIMEOUT_MS, 30_000/);
 
-  const route = agent.slice(
-    agent.indexOf("app.post('/packages/v1/install'"),
-    agent.indexOf("app.post('/commands/run'"),
+  const registration = agent.indexOf('function registerWorkspaceOperation<');
+  const nextRegistration = agent.indexOf("registerWorkspaceOperation('/files/write'", registration);
+  assert.ok(registration >= 0 && nextRegistration > registration);
+  const wrapper = agent.slice(registration, nextRegistration);
+  assert.match(wrapper, /app\.post\(path, async \(request\) =>/);
+  assert.match(
+    wrapper,
+    /inFlightWorkspaceOperations\+\+[\s\S]*return await handler\(request\)[\s\S]*finally[\s\S]*inFlightWorkspaceOperations--/,
   );
+
+  const start = agent.indexOf("registerWorkspaceOperation('/packages/v1/install'");
+  const end = agent.indexOf("registerWorkspaceOperation('/commands/run'", start);
+  assert.ok(start >= 0 && end > start);
+  const route = agent.slice(start, end);
   assert.match(route, /packageInstallPlan\(request.body\)/);
   assert.match(route, /runCommand\(root, plan.command, plan.args/);
   assert.match(route, /maxProcesses/);
