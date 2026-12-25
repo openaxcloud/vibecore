@@ -1,3 +1,5 @@
+import type { FileWriteReceipt } from '@vibecore/runtime-contract';
+
 import { resolveMarketingLanguage } from './marketing';
 
 export const workbenchSurfaceEn = {
@@ -15,6 +17,9 @@ export const workbenchSurfaceEn = {
   'workbenchSurface.files.copyFailed': 'Failed to copy file list to clipboard',
   'workbenchSurface.files.copy': 'Copy File List',
   'workbenchSurface.files.savedNamed': 'Saved {file}',
+  'workbenchSurface.files.savedManifest': 'Saved {file} to the project',
+  'workbenchSurface.files.savedWorkspace': 'Saved {file} in the workspace',
+  'workbenchSurface.files.saveUnconfirmed': 'Project save unconfirmed for {file}',
   'workbenchSurface.files.saved': 'File saved',
   'workbenchSurface.files.saveFailed': 'Failed to update file content',
   'workbenchSurface.preview.stopFailed': 'Failed to stop preview',
@@ -67,6 +72,9 @@ export const workbenchSurfaceFr: WorkbenchSurfaceCopy = {
   'workbenchSurface.files.copyFailed': 'Impossible de copier la liste des fichiers dans le presse-papiers',
   'workbenchSurface.files.copy': 'Copier la liste des fichiers',
   'workbenchSurface.files.savedNamed': '{file} enregistré',
+  'workbenchSurface.files.savedManifest': '{file} enregistré dans le projet',
+  'workbenchSurface.files.savedWorkspace': '{file} enregistré dans l’espace de travail',
+  'workbenchSurface.files.saveUnconfirmed': 'Sauvegarde de {file} dans le projet non confirmée',
   'workbenchSurface.files.saved': 'Fichier enregistré',
   'workbenchSurface.files.saveFailed': 'Impossible de mettre à jour le contenu du fichier',
   'workbenchSurface.preview.stopFailed': 'Impossible d’arrêter l’aperçu',
@@ -116,4 +124,14 @@ export function formatWorkbenchSurfaceCopy(
 
 export function formatWorkbenchSurfaceNumber(language: string | null | undefined, value: number): string {
   return new Intl.NumberFormat(resolveMarketingLanguage(language) === 'fr' ? 'fr-FR' : 'en-US').format(value);
+}
+
+export function fileSaveNotice(copy: WorkbenchSurfaceCopy, receipt: FileWriteReceipt & { filePath: string }) {
+  const key =
+    receipt.persistence === 'manifest'
+      ? 'workbenchSurface.files.savedManifest'
+      : receipt.persistence === 'runtime-only'
+        ? 'workbenchSurface.files.savedWorkspace'
+        : 'workbenchSurface.files.saveUnconfirmed';
+  return formatWorkbenchSurfaceCopy(copy[key], { file: receipt.filePath.split('/').pop() ?? receipt.filePath });
 }
