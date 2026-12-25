@@ -185,12 +185,15 @@ export function parseAutoscalerStatus(statusText: string, nodePool: string): Nod
     const readyMatch = block.match(/ready:\s*(\d+)/);
     const statusMatch = block.match(/status:\s*(\w+)/);
 
-    if (!minMatch || !maxMatch || !readyMatch || !statusMatch) return null;
+    if (!minMatch || !maxMatch || !readyMatch || !statusMatch) {
+      return null;
+    }
+
     min += Number(minMatch[1]);
     max += Number(maxMatch[1]);
     current += Number(readyMatch[1]);
 
-    if (statusMatch && statusMatch[1] !== 'Healthy') {
+    if (statusMatch[1] !== 'Healthy') {
       healthy = false;
     }
   }
@@ -202,18 +205,54 @@ export function parseAutoscalerStatus(statusText: string, nodePool: string): Nod
   return { nodePool, minNodes: min, maxNodes: max, currentNodes: current, healthy };
 }
 
+/** Ignore partial ceilings or an autoscaler sample inconsistent with the observed inventory. */
+function observedAutoscaling(
+  status: string,
+  nodes: NodeCapacity[],
+  pools: string[],
+  name: string,
+): NodePoolAutoscaling | null {
+  if (!pools.length) {
+    return null;
+  }
+
+  const total = { nodePool: name, minNodes: 0, maxNodes: 0, currentNodes: 0, healthy: true };
+
+  for (const pool of pools) {
+    const group = parseAutoscalerStatus(status, pool);
+
+    if (!group || group.currentNodes !== nodes.filter((n) => n.nodePool === pool).length) {
+      return null;
+    }
+
+    total.minNodes += group.minNodes;
+    total.maxNodes += group.maxNodes;
+    total.currentNodes += group.currentNodes;
+    total.healthy &&= group.healthy;
+  }
+
+  return total;
+}
+
 function sumRequests(pod: RawPod): { cpu: number; memory: number } {
   const effective = (key: 'cpu' | 'memory', parse: (value?: string) => number) => {
     const spec = pod.spec;
     const steady = (spec?.containers ?? []).reduce((sum, c) => sum + parse(c.resources?.requests?.[key]), 0);
+
     let sidecars = 0;
     let peak = 0;
+
     for (const init of spec?.initContainers ?? []) {
       const request = parse(init.resources?.requests?.[key]);
       peak = Math.max(peak, sidecars + request);
-      if (init.restartPolicy === 'Always') sidecars += request;
+
+      if (init.restartPolicy === 'Always') {
+        sidecars += request;
+      }
     }
+
     const podRequest = spec?.resources?.requests?.[key];
+
     return (
       (podRequest === undefined ? Math.max(peak, steady + sidecars) : parse(podRequest)) + parse(spec?.overhead?.[key])
     );
@@ -255,7 +294,11 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
   const poolNodes: NodeCapacity[] = (input.nodes.items ?? [])
     .filter((node) => {
       const labels = node.metadata?.labels;
-      if (input.nodePool) return labels?.[NODE_POOL_LABEL] === input.nodePool;
+
+      if (input.nodePool) {
+        return labels?.[NODE_POOL_LABEL] === input.nodePool;
+      }
+
       if (
         !node.metadata?.name ||
         !labels?.[NODE_POOL_LABEL] ||
@@ -263,8 +306,10 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
         labels['sandbox.gke.io/runtime'] !== 'gvisor' ||
         node.spec?.unschedulable ||
         !node.status?.conditions?.some((c) => c.type === 'Ready' && c.status === 'True')
-      )
+      ) {
         return false;
+      }
+
       return !(node.spec?.taints ?? []).some(
         (t) =>
           t.effect !== 'PreferNoSchedule' &&
@@ -339,23 +384,10 @@ export function parseClusterCapacity(input: ClusterCapacityInputs): ClusterCapac
 
   const names = [...new Set(poolNodes.map((node) => node.nodePool))].sort();
   const name = input.nodePool ?? (names.join(', ') || 'sandbox');
-  const groups = names.map((pool) => parseAutoscalerStatus(input.autoscalerStatus, pool));
-  // Only report a combined ceiling when all observed pools have matching telemetry.
+
   const autoscaling = input.nodePool
     ? parseAutoscalerStatus(input.autoscalerStatus, input.nodePool)
-    : groups.length &&
-        groups.every((g, i) => g && g.currentNodes === poolNodes.filter((n) => n.nodePool === names[i]).length)
-      ? groups.reduce<NodePoolAutoscaling>(
-          (a, g) => ({
-            nodePool: name,
-            minNodes: a.minNodes + g!.minNodes,
-            maxNodes: a.maxNodes + g!.maxNodes,
-            currentNodes: a.currentNodes + g!.currentNodes,
-            healthy: a.healthy && g!.healthy,
-          }),
-          { nodePool: name, minNodes: 0, maxNodes: 0, currentNodes: 0, healthy: true },
-        )
-      : null;
+    : observedAutoscaling(input.autoscalerStatus, poolNodes, names, name);
 
   return {
     runningWorkspaces,

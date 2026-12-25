@@ -1,4 +1,3 @@
-import { getClusterCapacity } from './index';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -11,6 +10,7 @@ import {
   DEFAULT_CAPACITY_ALERT_THRESHOLDS,
   type ClusterCapacityInputs,
 } from './cluster-capacity';
+import { getClusterCapacity } from './index';
 
 describe('quantity parsing', () => {
   it('parses CPU quantities to millicores', () => {
@@ -203,6 +203,7 @@ describe('evaluateCapacityAlerts', () => {
 
 describe('observed sandbox placement', () => {
   const pool = 'sandbox-gvisor-std';
+
   const candidate = (
     name: string,
     zone: string,
@@ -250,6 +251,7 @@ describe('observed sandbox placement', () => {
   });
   it('counts a resident init sidecar, init peak and runtime overhead only once', () => {
     const workload = wsPod('worker', 'a', 'Running', 'fixture', '1');
+
     const pod = {
       ...workload,
       spec: {
@@ -261,6 +263,7 @@ describe('observed sandbox placement', () => {
         overhead: { cpu: '50m' },
       },
     };
+
     const completed = wsPod('completed', 'a', 'Succeeded', 'fixture', '3');
     expect(parseClusterCapacity({ ...input, pods: { items: [pod, completed] } }).nodePool.requestedCpuMillicores).toBe(
       2150,
@@ -269,6 +272,7 @@ describe('observed sandbox placement', () => {
   it('aggregates two compatible pools and withholds a partial autoscaler ceiling', () => {
     const fixed = candidate('c', 'zone-c');
     fixed.metadata.labels['cloud.google.com/gke-nodepool'] = 'sandbox-gvisor';
+
     const result = parseClusterCapacity({ ...input, nodes: { items: [...nodes, fixed] } });
     expect(result.nodePool.nodeCount).toBe(3);
     expect(result.nodePool.requestedCpuMillicores).toBe(100);
@@ -276,17 +280,43 @@ describe('observed sandbox placement', () => {
   });
   it('reads both inventories once through the manager collector and refuses missing inventory', async () => {
     const calls: string[] = [];
+
     const run = async (args: string[]) => {
       calls.push(args.join(' '));
-      if (args[1] === 'nodes' && args[0] === 'get') return JSON.stringify(input.nodes);
-      if (args[1] === 'pods') return JSON.stringify(input.pods);
+
+      if (args[1] === 'nodes' && args[0] === 'get') {
+        return JSON.stringify(input.nodes);
+      }
+
+      if (args[1] === 'pods') {
+        return JSON.stringify(input.pods);
+      }
+
       return '';
     };
+
     const result = await getClusterCapacity({ workspacesNamespace: 'workspaces', run });
     expect(result.nodePool.nodeCount).toBe(2);
     expect(calls).toHaveLength(4);
     await expect(getClusterCapacity({ workspacesNamespace: 'workspaces', run: async () => '{}' })).rejects.toThrow(
       'Incomplete',
     );
+  });
+  it('keeps explicit pool selection independent of automatic discovery', () => {
+    expect(parseClusterCapacity({ ...input, nodePool: 'sandbox-gvisor' }).nodePool.nodeCount).toBe(0);
+
+    const named = parseClusterCapacity({ ...input, nodePool: pool });
+    expect(named.nodes.map((n) => n.name)).toEqual(['a', 'b', 'blocked']);
+  });
+  it('withholds a ceiling for incomplete or stale telemetry', () => {
+    for (const autoscalerStatus of [
+      '',
+      input.autoscalerStatus.replace('minSize: 2', 'missing: 2'),
+      input.autoscalerStatus.replace('ready: 1', 'ready: 0'),
+    ]) {
+      const result = parseClusterCapacity({ ...input, autoscalerStatus });
+      expect(result.autoscaling).toBeNull();
+      expect(result.nodePool.nodeCount).toBe(2);
+    }
   });
 });

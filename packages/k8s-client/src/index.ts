@@ -1604,7 +1604,11 @@ export async function getClusterCapacity(options: ClusterCapacityOptions): Promi
 
   const inventory = (raw: string): { items: unknown[] } => {
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed?.items)) throw new Error('Incomplete cluster capacity inventory');
+
+    if (!Array.isArray(parsed?.items)) {
+      throw new Error('Incomplete cluster capacity inventory');
+    }
+
     return parsed;
   };
 
