@@ -1,3 +1,4 @@
+import type { GenerationAdmission } from '~/lib/.server/generation-admission.server';
 /* eslint-disable import/order */
 import { type ActionFunctionArgs } from 'react-router';
 import type { ExplicitRunPermit } from '@vibecore/billing/src/explicit-run';
@@ -352,6 +353,43 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
    * `await` volontaire : « avant tout appel au modèle » n'a de sens que si on
    * l'attend. Le coût est d'un aller-retour, et l'échec ne bloque JAMAIS le tour.
    */
+  const admission = context.generationAdmission as GenerationAdmission | undefined;
+
+  let reachedNormalTerminal = false;
+  let admitted: { afterTerminal(): Promise<void> } | undefined;
+
+  if (admission !== undefined) {
+    const receipt = await admission
+      .begin(request, { projectId, conversationId, clientMessageId })
+      .catch(() => undefined);
+
+    if (!receipt?.afterTerminal) {
+      const code = receipt?.code ?? 'GENERATION_ADMISSION_UNAVAILABLE';
+      return Response.json(
+        { code, isRetryable: false },
+        { status: code === 'GENERATION_ALREADY_OR_UNCONFIRMED' ? 409 : 503, headers: responseHeaders() },
+      );
+    }
+
+    admitted = { afterTerminal: receipt.afterTerminal };
+  }
+
+  // Detached accounting can outlive the socket and the last provider frame.
+  const pendingTurnEffects: Promise<boolean>[] = [];
+
+  function observeTurnEffect(effect: Promise<unknown>) {
+    if (admitted) {
+      pendingTurnEffects.push(
+        effect.then(
+          () => true,
+          () => false,
+        ),
+      );
+    }
+
+    return effect;
+  }
+
   const demande = demandeAPersister({ conversationId, clientMessageId, messages });
 
   if (demande && projectId) {
@@ -2169,14 +2207,16 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                  * success unless the finishReason is itself an error. Fire-and-forget:
                  * recordProviderMetric never throws.
                  */
-                void recordProviderMetric({
-                  projectId,
-                  provider: completionProvider,
-                  model: completionModel,
-                  latencyMs: Date.now() - providerCallStartedAt,
-                  errored: terminalFinishReason === 'error',
-                  cookieHeader: request.headers.get('Cookie') ?? undefined,
-                });
+                void observeTurnEffect(
+                  recordProviderMetric({
+                    projectId,
+                    provider: completionProvider,
+                    model: completionModel,
+                    latencyMs: Date.now() - providerCallStartedAt,
+                    errored: terminalFinishReason === 'error',
+                    cookieHeader: request.headers.get('Cookie') ?? undefined,
+                  }),
+                );
               }
 
               try {
@@ -2351,6 +2391,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                 jalonOnFinish('apres-mcp');
 
                 await reportTerminal();
+                reachedNormalTerminal = terminal.status === 'complete';
 
                 return;
               }
@@ -2596,24 +2637,26 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
              * billed to the user. Fire-and-forget.
              */
             if (agentClassifierUsage && projectId) {
-              void recordChatUsage({
-                projectId,
-                provider: agentClassifierUsage.provider,
-                model: agentClassifierUsage.model,
-                inputTokens: agentClassifierUsage.inputTokens,
-                outputTokens: agentClassifierUsage.outputTokens,
-                finishReason: 'classifier',
-                cookieHeader: request.headers.get('Cookie') ?? undefined,
-                source: 'agent-classifier',
-                agentRouting: {
-                  mode: agentSelection.mode,
-                  highEffort: true,
-                  escalated: agentEscalated,
-                  turbo: agentSelection.turbo,
-                  lineKey: 'classifier',
-                  source: 'classifier',
-                },
-              }).catch(() => undefined);
+              void observeTurnEffect(
+                recordChatUsage({
+                  projectId,
+                  provider: agentClassifierUsage.provider,
+                  model: agentClassifierUsage.model,
+                  inputTokens: agentClassifierUsage.inputTokens,
+                  outputTokens: agentClassifierUsage.outputTokens,
+                  finishReason: 'classifier',
+                  cookieHeader: request.headers.get('Cookie') ?? undefined,
+                  source: 'agent-classifier',
+                  agentRouting: {
+                    mode: agentSelection.mode,
+                    highEffort: true,
+                    escalated: agentEscalated,
+                    turbo: agentSelection.turbo,
+                    lineKey: 'classifier',
+                    source: 'classifier',
+                  },
+                }),
+              ).catch(() => undefined);
             }
           }
 
@@ -2750,6 +2793,18 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
          */
         const enVolAvantAttente = suiviDeChaine.enVol();
         const delaiDepasse = await suiviDeChaine.attendre();
+
+        if (
+          admitted &&
+          reachedNormalTerminal &&
+          !delaiDepasse &&
+          !suiviDeChaine.signal.aborted &&
+          suiviDeChaine.enVol() === 0
+        ) {
+          if ((await Promise.all(pendingTurnEffects)).every(Boolean)) {
+            await admitted.afterTerminal();
+          }
+        }
 
         /*
          * LE VERDICT DU FLUX, JOURNALISÉ INCONDITIONNELLEMENT.
@@ -2952,14 +3007,16 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
          * so the metric is skipped.
          */
         if (projectId && !suiviDeChaine.delaiDepasse() && !clientDisconnected && routedTurnProvider) {
-          void recordProviderMetric({
-            projectId,
-            provider: routedTurnProvider,
-            model: routedTurnModel,
-            latencyMs: Date.now() - providerCallStartedAt,
-            errored: true,
-            cookieHeader: request.headers.get('Cookie') ?? undefined,
-          });
+          void observeTurnEffect(
+            recordProviderMetric({
+              projectId,
+              provider: routedTurnProvider,
+              model: routedTurnModel,
+              latencyMs: Date.now() - providerCallStartedAt,
+              errored: true,
+              cookieHeader: request.headers.get('Cookie') ?? undefined,
+            }),
+          );
         }
 
         /*

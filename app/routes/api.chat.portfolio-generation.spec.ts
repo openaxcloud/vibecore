@@ -9,6 +9,7 @@ const boundary = vi.hoisted(() => ({
   quota: vi.fn(),
   close: vi.fn(),
   usage: vi.fn(),
+  metric: vi.fn(),
   api: vi.fn(),
   fetch: vi.fn(),
 }));
@@ -27,7 +28,7 @@ vi.mock('~/lib/.server/llm/stream-text', () => ({ streamText: boundary.streamTex
 vi.mock('~/lib/.server/ai-usage', () => ({
   checkChatQuota: boundary.quota,
   recordChatUsage: boundary.usage,
-  recordProviderMetric: vi.fn(),
+  recordProviderMetric: boundary.metric,
 }));
 vi.mock('~/lib/enterprise-api.server', () => ({ apiRequest: boundary.api }));
 vi.mock('~/lib/.server/llm/agent-mode', async (importOriginal) => ({
@@ -85,6 +86,7 @@ beforeEach(() => {
   boundary.quota.mockResolvedValue({ ok: true });
   boundary.close.mockResolvedValue(undefined);
   boundary.usage.mockResolvedValue(undefined);
+  boundary.metric.mockResolvedValue(undefined);
   boundary.api.mockResolvedValue({ connections: [] });
   boundary.fetch.mockImplementation(() => {
     throw new Error('External network forbidden in this route test');
@@ -297,3 +299,100 @@ for (const language of ['en', 'fr']) {
     expect(boundary.fetch).not.toHaveBeenCalled();
   });
 }
+
+test('admission closes between turns without releasing the admitted turn at HTTP response', async () => {
+  const { promise: effect, resolve: settle } = Promise.withResolvers<void>();
+  const { promise: verifying, resolve: started } = Promise.withResolvers<void>();
+
+  let releaseSegment!: () => void;
+
+  const segmentBarrier = new Promise<void>((resolve) => {
+    releaseSegment = resolve;
+  });
+  boundary.streamText.mockImplementationOnce(async (input) => ({
+    mergeIntoDataStream(writer: { merge(source: ReadableStream<string>): void }) {
+      writer.merge(
+        new ReadableStream<string>({
+          async start(controller) {
+            await segmentBarrier;
+            await input.options.onFinish({
+              text: 'partial',
+              finishReason: 'length',
+              usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+            });
+            controller.close();
+          },
+        }),
+      );
+    },
+  }));
+
+  const metricEntered = Promise.withResolvers<void>();
+  const metricFinished = Promise.withResolvers<void>();
+  boundary.metric.mockImplementation(async () => {
+    metricEntered.resolve();
+    await metricFinished.promise;
+  });
+
+  let closed = false;
+  let finished = false;
+  let verificationStarted = false;
+
+  const generationAdmission = {
+    begin: async () =>
+      closed
+        ? { code: 'GENERATION_ADMISSION_CLOSED' }
+        : {
+            afterTerminal: async () => {
+              verificationStarted = true;
+              started();
+              await effect;
+              finished = true;
+            },
+          },
+  };
+  const call = () =>
+    action({
+      context: { generationAdmission },
+      params: {},
+      request: new Request('http://synthetic.local/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ id: 'local', role: 'user', content: englishPrompt }],
+          files: {},
+          projectId: 'synthetic-project',
+          chatMode: 'build',
+          contextOptimization: false,
+          maxLLMSteps: 1,
+          agentPower: { buildTier: 'lite' },
+        }),
+      }),
+    } as unknown as Parameters<typeof action>[0]);
+
+  const first = await call();
+  expect(first.status).toBe(200);
+
+  const drain = first.text();
+  closed = true;
+
+  try {
+    const second = await call();
+    expect(second.status).toBe(503);
+    expect((await second.json()).code).toBe('GENERATION_ADMISSION_CLOSED');
+    releaseSegment();
+    await metricEntered.promise;
+    expect(verificationStarted).toBe(false);
+    expect(finished).toBe(false);
+    metricFinished.resolve();
+    await verifying;
+    expect(finished).toBe(false);
+    expect(boundary.streamText).toHaveBeenCalledTimes(2);
+  } finally {
+    releaseSegment();
+    metricFinished.resolve();
+    settle();
+  }
+  await drain;
+  expect(finished).toBe(true);
+});
