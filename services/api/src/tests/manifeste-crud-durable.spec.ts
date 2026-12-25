@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
 import { TestApiStore } from './test-api-store.js';
 
@@ -103,9 +103,9 @@ async function demarrerRuntime() {
   };
 }
 
-async function contexte() {
+async function contexte(store = new TestApiStore()) {
   const runtime = await demarrerRuntime();
-  const app = await buildApiApp({ store: new TestApiStore() });
+  const app = await buildApiApp({ store });
 
   const inscription = await app.inject({
     method: 'POST',
@@ -391,3 +391,34 @@ describe('BUG-RUNTIME-DIVERGENCE — l’archive suit création, renommage et su
     }
   });
 });
+
+it.each(['move', 'delete'] as const)(
+  '%s reports a manifest write failure after one runtime mutation',
+  async (operation) => {
+    const store = new TestApiStore();
+    const c = await contexte(store);
+    try {
+      expect((await c.ecrire('before.txt', 'original')).statusCode).toBe(204);
+      vi.spyOn(store, 'upsertProjectIdeState').mockRejectedValueOnce(new Error('fixture'));
+      const calls = c.runtime.appels.length;
+      const response =
+        operation === 'move' ? await c.renommer('before.txt', 'after.txt') : await c.supprimer('before.txt');
+      expect(
+        c.runtime.appels
+          .slice(calls)
+          .filter((call) => call.includes(operation === 'move' ? '/files/rename' : '/files/delete')),
+      ).toHaveLength(1);
+      expect(c.runtime.fichiers.has('before.txt')).toBe(false);
+      if (operation === 'move') expect(c.runtime.fichiers.get('after.txt')).toBe('original');
+      expect(await c.cheminsDuManifeste()).toContain('before.txt');
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({
+        code: 'PROJECT_FILE_PERSISTENCE_FAILED',
+        retryable: false,
+        persistence: { runtime: 'applied', manifest: 'unconfirmed' },
+      });
+    } finally {
+      await c.fermer();
+    }
+  },
+);

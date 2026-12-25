@@ -2,6 +2,7 @@ import { formatDataStreamPart } from 'ai';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { action } from './api.chat';
 import { consignePremierProjet } from '~/lib/common/prompts/premier-projet';
+import { StreamingMessageParser } from '~/lib/runtime/message-parser';
 
 const boundary = vi.hoisted(() => ({
   streamText: vi.fn(),
@@ -79,7 +80,10 @@ const englishPrompt =
 const generatedFixture =
   '<boltArtifact id="synthetic-model-output" title="Synthetic model boundary"><boltAction type="file" filePath="src/RequestedPortfolio.tsx">export const source = "synthetic model fixture";</boltAction></boltArtifact>';
 
+let modelParts: string[];
+
 beforeEach(() => {
+  modelParts = [formatDataStreamPart('text', generatedFixture)];
   vi.clearAllMocks();
   boundary.streamStartup.mockReset();
   boundary.quota.mockResolvedValue({ ok: true });
@@ -95,7 +99,9 @@ beforeEach(() => {
       writer.merge(
         new ReadableStream<string>({
           async start(controller) {
-            controller.enqueue(formatDataStreamPart('text', generatedFixture));
+            for (const part of modelParts) {
+              controller.enqueue(part);
+            }
             await input.options.onFinish({
               text: generatedFixture,
               finishReason: 'stop',
@@ -297,3 +303,47 @@ for (const language of ['en', 'fr']) {
     expect(boundary.fetch).not.toHaveBeenCalled();
   });
 }
+
+test.each([false, true])('preserves file text across SDK channels (interleaved=%s)', async (interleaved) => {
+  const literal = '<div class="__boltThought__">placeholder</div>';
+  const source = `export const example = '${literal}';\nexport default <Card description="before after" />;`;
+  const middle = source.indexOf(' after');
+
+  const parts = [
+    formatDataStreamPart('text', '<boltArtifact id="a" title="Fixture"><boltAct'),
+    formatDataStreamPart('text', 'ion type="file" filePath="Home.tsx">' + source.slice(0, middle)),
+    ...(interleaved ? [formatDataStreamPart('reasoning', 'place'), formatDataStreamPart('reasoning', 'holder')] : []),
+    formatDataStreamPart('text', source.slice(middle) + '</boltAction></boltArtifact>'),
+    ...(interleaved ? [formatDataStreamPart('reasoning', 'placeholder')] : []),
+  ];
+  modelParts = parts;
+
+  const { stream } = await invoke('Create a synthetic example');
+  const writes: string[] = [];
+
+  const parser = new StreamingMessageParser({
+    callbacks: {
+      onActionStream: ({ action }) => expect(source.startsWith(action.content)).toBe(true),
+      onActionClose: ({ action }) => writes.push(action.content),
+    },
+  });
+
+  let content = '';
+
+  for (const line of stream.split('\n')) {
+    if (line.startsWith('0:')) {
+      content += JSON.parse(line.slice(2));
+      parser.parse('fixture', content);
+    }
+  }
+  expect(writes).toEqual([source + '\n']);
+  expect(stream.split('\n').filter((line) => line.startsWith('g:'))).toEqual(
+    parts.filter((part) => part.startsWith('g:')).map((part) => part.trimEnd()),
+  );
+  expect(content).toBe(
+    parts
+      .filter((part) => part.startsWith('0:'))
+      .map((part) => JSON.parse(part.slice(2)))
+      .join(''),
+  );
+});

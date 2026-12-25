@@ -241,6 +241,7 @@ import {
   PanelToolTabs,
 } from '~/components/project-ide/PanelPrimitives';
 import { Badge } from '~/components/ui/Badge';
+import { UnsavedDraftNotice } from '~/components/project-ide/UnsavedDraftNotice';
 import { ProjectEditorToolbar } from '~/components/project-ide/ProjectEditorToolbar';
 import { ProjectOverviewPanel } from '~/components/project-ide/ProjectOverviewPanel';
 import {
@@ -8111,6 +8112,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         {shouldShowMobileAgentStartState ? (
           <MobileAgentStartState
             fileCount={mobileAgentFileCount}
+            onOpenPanel={activateMobileTool}
             selectedFileLabel={mobileAgentSelectedFileLabel}
             isRunning={isAgentRunning}
             suggestions={projectAgentSuggestions.slice(0, 3)}
@@ -8922,6 +8924,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 onRefactor={() => runProjectEditorCommand('refactor')}
                 onSave={savePaneDocument}
               />
+              {paneDocument && !paneDocument.isBinary && unsavedFiles.has(paneDocument.filePath) ? (
+                <UnsavedDraftNotice
+                  key={JSON.stringify([projectId, paneId, paneDocument.filePath])}
+                  value={paneDocument.value}
+                />
+              ) : null}
               {paneDocument && !paneDocument.isBinary ? (
                 <EditorAdapter
                   className="bolt-project-editor-adapter"
@@ -24660,24 +24668,20 @@ function PanelRows({ rows, events, empty }: { rows: any[]; events?: any[]; empty
 
 function MobileAgentStartState({
   fileCount,
+  onOpenPanel,
   selectedFileLabel,
   isRunning,
   suggestions,
   onSuggestion,
 }: {
   fileCount: number;
+  onOpenPanel: (panel: 'files' | 'preview' | 'deployments') => void;
   selectedFileLabel?: string;
   isRunning: boolean;
   suggestions: ProjectAgentSuggestion[];
   onSuggestion: (prompt: string) => void;
 }) {
   const { t } = useTranslation();
-
-  const contextLabel = selectedFileLabel
-    ? t('baseChatAst.mobile.focusedOn', { file: selectedFileLabel })
-    : fileCount > 0
-      ? t('baseChatAst.mobile.filesIndexed', { count: fileCount })
-      : t('baseChatAst.mobile.contextReady');
 
   return (
     <section className="bolt-mobile-agent-start-state" aria-label={t('chat.copy.agentWorkspaceContext_c9e2d0ab')}>
@@ -24687,30 +24691,29 @@ function MobileAgentStartState({
             <MobileReplitAgentIcon />
           </span>
           <span>
-            <strong>{isRunning ? t('chat.copy.working_3b4dfc97') : t('chat.copy.agentReady_07195d6a')}</strong>
-            <small>{contextLabel}</small>
-          </span>
-          <span className="bolt-mobile-agent-start-status" data-running={isRunning ? 'true' : 'false'}>
-            {isRunning ? t('chat.copy.live_65c821a5') : t('chat.copy.idle_cc1ebdd0')}
+            <strong>{isRunning ? t('chat.copy.working_3b4dfc97') : t('baseChatAst.mobile.describeIdea')}</strong>
+            {selectedFileLabel || fileCount > 0 ? (
+              <small>
+                {selectedFileLabel ? t('baseChatAst.mobile.focusedOn', { file: selectedFileLabel }) : null}
+                {selectedFileLabel && fileCount > 0 ? ' · ' : null}
+                {fileCount > 0 ? t('baseChatAst.mobile.filesLoaded', { count: fileCount }) : null}
+              </small>
+            ) : null}
           </span>
         </header>
-        <div className="bolt-mobile-agent-start-steps" aria-label={t('chat.copy.workspaceReadiness_c8a908ef')}>
-          <div>
-            <span className="i-ph:check-circle" aria-hidden />
-            <span>{t('chat.copy.contextLoaded_fe9e1240')}</span>
-          </div>
-          <div>
-            <span className="i-ph:code" aria-hidden />
-            <span>
-              {fileCount > 0
-                ? t('chat.copy.value0Files_05f7ab26', { value0: fileCount })
-                : t('chat.copy.filesReady_cf37cc0b')}
-            </span>
-          </div>
-          <div>
+        <div className="bolt-mobile-agent-start-steps">
+          <button type="button" onClick={() => onOpenPanel('files')}>
+            <span className="i-ph:folder" aria-hidden />
+            <span>{t('baseChatAst.common.files')}</span>
+          </button>
+          <button type="button" onClick={() => onOpenPanel('preview')}>
             <span className="i-ph:monitor" aria-hidden />
-            <span>{t('chat.copy.previewAvailable_4a051188')}</span>
-          </div>
+            <span>{t('baseChatAst.common.webview')}</span>
+          </button>
+          <button type="button" onClick={() => onOpenPanel('deployments')}>
+            <span className="i-ph:rocket-launch" aria-hidden />
+            <span>{t('baseChatAst.common.publish')}</span>
+          </button>
         </div>
       </div>
 
