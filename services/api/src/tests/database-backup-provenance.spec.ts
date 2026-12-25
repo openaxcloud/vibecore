@@ -1,6 +1,6 @@
 /** Real metadata transactions only; no provider calls, backup bytes or credentials. */
 import { randomUUID } from 'node:crypto';
-import { createDatabaseClient, type DatabaseClient } from '@vibecore/database';
+import { checkBackupCreation, createDatabaseClient, setBackupPause, type DatabaseClient } from '@vibecore/database';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaDatabaseBackupProvenanceRepository } from '../database-backup-provenance.js';
 import { PrismaApiStore } from '../prisma-store.js';
@@ -111,6 +111,220 @@ run('durable backup provenance (dedicated local PostgreSQL)', () => {
     expect(record.id).not.toBe(input.id);
     expect(record.nonce).not.toBe(input.nonce);
     expect(record.backupUid).toBeUndefined();
+  });
+
+  it('targets only the exact database, guards all new reservations and keeps receipts readable', async () => {
+    const { context: c, reservation: r } = await seed();
+    const other = await seed();
+
+    const prod = await first.databaseInstance.create({
+      data: { projectId: c.projectId, organizationId: c.organizationId, environment: 'production', status: 'ACTIVE' },
+    });
+
+    const store = new PrismaApiStore(first);
+    const peerStore = new PrismaApiStore(second);
+    const key = 'cnpg.backup.pause.v1/' + c.instanceId;
+
+    const toggle = (paused: boolean) =>
+      store.setSystemSetting({
+        key,
+        value: { projectId: c.projectId, instanceId: c.instanceId, environment: c.environment, paused },
+      });
+
+    const old = await repository.reserve(r);
+    const manual = { databaseInstanceId: c.instanceId, kind: 'manual' as const };
+    await peerStore.createDatabaseSnapshot(manual);
+    await toggle(true);
+
+    try {
+      for (const kind of ['manual', 'auto'] as const) {
+        await expect(peerStore.createDatabaseSnapshot({ ...manual, kind })).rejects.toMatchObject({
+          code: 'BACKUP_CREATION_PAUSED',
+        });
+      }
+
+      for (const prefix of ['ckdb', 'mig']) {
+        await expect(peer.reserve({ ...r, snapshotId: prefix + '_' + randomUUID() })).rejects.toMatchObject({
+          code: 'BACKUP_CREATION_PAUSED',
+        });
+      }
+      expect(await peer.get(c.projectId, c.environment, r.snapshotId)).toEqual(old);
+      expect(await peer.reserve(r)).toMatchObject({ id: old.id, reconcileOnly: true });
+
+      await checkBackupCreation(second, 'db-' + c.projectId + '-prod', prod.id);
+      await checkBackupCreation(second, other.reservation.sourceName);
+      await expect(checkBackupCreation(second, r.sourceName)).rejects.toMatchObject({ code: 'BACKUP_CREATION_PAUSED' });
+      await expect(checkBackupCreation(second, r.sourceName, prod.id)).rejects.toThrow('BACKUP_SCOPE_UNKNOWN');
+      expect((await peer.bindUid(old.id, 'fixture-uid')).backupUid).toBe('fixture-uid');
+
+      for (const id of [prod.id, other.context.instanceId]) {
+        await peerStore.createDatabaseSnapshot({ ...manual, databaseInstanceId: id });
+      }
+      await expect(
+        store.setSystemSetting({ key, value: { ...c, environment: 'production', paused: false } }),
+      ).rejects.toThrow();
+      expect(await peerStore.listDatabaseSnapshots(c.instanceId)).toHaveLength(1);
+      await toggle(false);
+      await peerStore.createDatabaseSnapshot(manual);
+      expect(await peerStore.listDatabaseSnapshots(c.instanceId)).toHaveLength(2);
+    } finally {
+      await first.systemSetting.deleteMany({ where: { key } });
+    }
+  });
+
+  it.each(['manual', 'auto', 'intent', 'manager'] as const)(
+    'rechecks a committed pause after %s waits on the writer',
+    async (operation) => {
+      const { context: c, reservation } = await seed();
+      const competing = createDatabaseClient({ poolMax: 1 });
+      const key = 'cnpg.backup.pause.v1/' + c.instanceId;
+      const [{ pid }] = await competing.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const store = new PrismaApiStore(competing);
+
+      const send = () => {
+        if (operation === 'manager') {
+          return checkBackupCreation(competing, reservation.sourceName, c.instanceId);
+        }
+
+        if (operation === 'intent') {
+          return new PrismaDatabaseBackupProvenanceRepository(competing).reserve(reservation);
+        }
+
+        return store.createDatabaseSnapshot({ databaseInstanceId: c.instanceId, kind: operation });
+      };
+
+      let attempt: Promise<unknown> | undefined;
+
+      const target = { instanceId: c.instanceId, projectId: c.projectId, environment: c.environment };
+
+      try {
+        await first.$transaction(async (tx) => {
+          await setBackupPause(tx, key, { ...target, paused: true });
+          attempt = send().catch((error: unknown) => error);
+
+          let blocked = false;
+
+          for (let i = 0; i < 100; i++) {
+            const [{ waiting }] = await tx.$queryRaw<
+              Array<{ waiting: boolean }>
+            >`SELECT pg_backend_pid() = ANY(pg_blocking_pids(${pid}::int)) AS waiting`;
+
+            if (waiting) {
+              blocked = true;
+              break;
+            }
+
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          expect(blocked).toBe(true);
+        });
+        expect(await attempt).toMatchObject({ code: 'BACKUP_CREATION_PAUSED' });
+        expect(await store.listDatabaseSnapshots(c.instanceId)).toHaveLength(0);
+        expect(await repository.get(c.projectId, c.environment, reservation.snapshotId)).toBeUndefined();
+        await store.setSystemSetting({ key, value: { ...target, paused: false } });
+        await send();
+      } finally {
+        await attempt;
+        await first.systemSetting.deleteMany({ where: { key } });
+        await competing.$disconnect();
+      }
+    },
+  );
+
+  it('preserves an admitted reservation ahead of a competing pause, then refuses further work without consuming file quota', async () => {
+    const { context: c, reservation } = await seed();
+    const competing = createDatabaseClient({ poolMax: 1 });
+    const key = 'cnpg.backup.pause.v1/' + c.instanceId;
+    const [{ pid }] = await competing.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    const admin = new PrismaApiStore(competing);
+
+    let write: Promise<unknown> | undefined;
+
+    const client = first.$extends({
+      query: {
+        databaseSnapshot: {
+          async create({ args, query }) {
+            const created = await query(args);
+            write = admin.setSystemSetting({
+              key,
+              value: { instanceId: c.instanceId, projectId: c.projectId, environment: c.environment, paused: true },
+            });
+
+            for (let i = 0; i < 100; i++) {
+              const [{ waiting }] = await second.$queryRaw<
+                Array<{ waiting: boolean }>
+              >`SELECT cardinality(pg_blocking_pids(${pid}::int))>0 AS waiting`;
+
+              if (waiting) {
+                return created;
+              }
+
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            throw new Error('Pause did not wait behind the snapshot reservation');
+          },
+        },
+      },
+    });
+
+    const store = new PrismaApiStore(client as unknown as DatabaseClient);
+    const reader = new PrismaApiStore(second);
+    const input = { databaseInstanceId: c.instanceId, kind: 'manual' as const };
+
+    try {
+      const before = await reader.countSnapshots(c.organizationId);
+      const accepted = await store.createDatabaseSnapshot(input);
+      await write;
+      await expect(reader.createDatabaseSnapshot(input)).rejects.toMatchObject({ code: 'BACKUP_CREATION_PAUSED' });
+      await expect(peer.reserve({ ...reservation, snapshotId: accepted.id })).rejects.toMatchObject({
+        code: 'BACKUP_CREATION_PAUSED',
+      });
+      expect(await reader.listDatabaseSnapshots(c.instanceId)).toEqual([accepted]);
+      expect(await reader.countSnapshots(c.organizationId)).toBe(before);
+    } finally {
+      await write;
+      await first.systemSetting.deleteMany({ where: { key } });
+      await competing.$disconnect();
+    }
+  });
+
+  it('withholds all writes for a malformed stored decision, including a false value with unexpected fields', async () => {
+    const { context: c, reservation } = await seed();
+    const key = 'cnpg.backup.pause.v1/' + c.instanceId;
+    const store = new PrismaApiStore(second);
+    await first.systemSetting.create({
+      data: {
+        key,
+        value: {
+          instanceId: c.instanceId,
+          projectId: c.projectId,
+          environment: c.environment,
+          paused: false,
+          invalid: true,
+        },
+      },
+    });
+
+    try {
+      await expect(store.createDatabaseSnapshot({ databaseInstanceId: c.instanceId, kind: 'manual' })).rejects.toThrow(
+        'INVALID_BACKUP_PAUSE_SCOPE',
+      );
+      await expect(peer.reserve(reservation)).rejects.toThrow('INVALID_BACKUP_PAUSE_SCOPE');
+      await expect(checkBackupCreation(second, reservation.sourceName)).rejects.toThrow('INVALID_BACKUP_PAUSE_SCOPE');
+      expect(await store.listDatabaseSnapshots(c.instanceId)).toHaveLength(0);
+    } finally {
+      await first.systemSetting.deleteMany({ where: { key } });
+    }
+  });
+
+  it('withholds a new reservation and final dispatch after a database becomes inactive', async () => {
+    const { context: c, reservation } = await seed();
+    const store = new PrismaApiStore(second);
+    await first.databaseInstance.update({ where: { id: c.instanceId }, data: { status: 'SUSPENDED' } });
+    await expect(
+      store.createDatabaseSnapshot({ databaseInstanceId: c.instanceId, kind: 'manual' }),
+    ).rejects.toMatchObject({ code: 'BACKUP_ADMISSION_CHANGED' });
+    await expect(checkBackupCreation(second, reservation.sourceName)).rejects.toThrow('BACKUP_SCOPE_UNKNOWN');
   });
 
   it('serializes identical reservations from independent clients and preserves the original nonce', async () => {

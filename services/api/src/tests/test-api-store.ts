@@ -2238,12 +2238,25 @@ export class TestApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
     label?: string;
     createdByUserId?: string;
     expiresAt?: string;
   }) {
+    if (input.kind === 'auto' && input.expectedSnapshotIds) {
+      const current = [...this.databaseSnapshots.values()].filter(
+        (row) => row.databaseInstanceId === input.databaseInstanceId,
+      );
+
+      if (
+        current.length !== input.expectedSnapshotIds.length ||
+        current.some((row) => !input.expectedSnapshotIds?.includes(row.id))
+      ) {
+        throw new Error('BACKUP_ADMISSION_CHANGED');
+      }
+    }
     const snapshot: DatabaseSnapshotRecord = {
       id: id('database_snapshot'),
       databaseInstanceId: input.databaseInstanceId,

@@ -2,6 +2,7 @@ import { PrismaClient, Prisma } from '../generated/client/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 
 export { PrismaClient, Prisma };
+export * from './backup-admission.js';
 
 export type DatabaseClient = InstanceType<typeof import('../generated/client/index.js').PrismaClient>;
 

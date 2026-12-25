@@ -417,6 +417,9 @@ import {
 import { mapperErreurPasserelle } from './ai-gateway-error-mapping.js';
 import { estProvisionnementPerime } from './database-provisioning-staleness.js';
 import { statutConnexion } from './database-connection-status.js';
+import { BackupPaused } from '@vibecore/database';
+import { backupDelivery } from './backup-delivery.js';
+import { dailyAdmission, parseBackupInventory } from './database-daily-admission.js';
 import { databaseRowSchema, insertPostgresRow } from './database-row-insert.js';
 import { dedicatedPackageInstall } from './dedicated-package-install.js';
 import {
@@ -27772,13 +27775,17 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       if (databaseProvisioned && isDatabaseRollbackEnabled()) {
         const provisioner = resolveDefaultDatabaseProvisioner();
         const dbSnapId = `ckdb_${randomUUID().slice(0, 12)}`;
-        const applied = await provisioner.takeSnapshot({ projectId, snapshotId: dbSnapId });
+
+        const delivery = await backupDelivery(() =>
+          provisioner.takeSnapshot({ projectId, snapshotId: dbSnapId, environment: dbInstance?.environment }),
+        );
         const dbConsistency = declareDatabaseConsistency(barrierScope);
         bestEffortComponents.push({
           componentKind: 'DATABASE',
           snapshotId: dbSnapId,
           logicalBarrierId: barrierId,
-          backupRequestAccepted: applied.applied,
+          backupRequestAccepted: delivery === 'submitted',
+          backupDelivery: delivery,
           /*
            * Ni le CR terminé ni un restore rejoué : on ne sait pas si ce backup est
            * restaurable, donc on l'écrit au lieu de le taire.
@@ -27864,7 +27871,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         dependenciesDeclared: databaseDependencyDeclared
           ? [
               isDatabaseRollbackEnabled()
-                ? 'DATABASE : backup CNPG soumis mais NI attendu NI rejoué — couverture base non prouvée, checkpoint restaurable sur les FICHIERS seulement'
+                ? 'DATABASE : voir le statut de la demande CNPG, backup NI attendu NI rejoué — couverture base non prouvée, checkpoint restaurable sur les FICHIERS seulement'
                 : 'DATABASE : base provisionnée mais snapshot CNPG dormant (DB_ROLLBACK_ENABLED off) — checkpoint fichiers-seuls, dit tel quel',
             ]
           : [],
@@ -34247,7 +34254,19 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     await requireRecentAdminReauth(request);
 
     const body = parse(systemSettingSchema, request.body);
-    const setting = await store.setSystemSetting(body);
+
+    const setting = await store.setSystemSetting(body).catch((error) => {
+      if (error instanceof Error && error.message === 'INVALID_BACKUP_PAUSE_SCOPE') {
+        return undefined;
+      }
+
+      throw error;
+    });
+
+    if (!setting) {
+      return reply.code(400).send({ code: 'INVALID_BACKUP_PAUSE_SCOPE' });
+    }
+
     await audit(request, store, {
       action: 'admin.system_setting.upsert',
       resourceType: 'systemSetting',
@@ -35065,28 +35084,42 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const provisioner = resolveDefaultDatabaseProvisioner();
     const nowMs = Date.now();
     const pruned = await store.pruneExpiredDatabaseSnapshots(nowMs).catch(() => 0);
-    const instances = await store.listActiveDatabaseInstances().catch(() => []);
 
-    let snapshotted = 0;
+    const instances = await store.listActiveDatabaseInstances().catch(() => {
+      request.log.error({ event: 'database.daily_backup.instances_unavailable' }, 'Cannot enumerate active databases');
+
+      return [];
+    });
+
     let restoresAdvanced = (await options.databaseRestoreCoordinator?.advancePending()) ?? 0;
 
+    const activity = parseBackupInventory(
+      provisioner.active && instances.length ? await provisioner.backupActivity?.().catch(() => undefined) : undefined,
+    );
+
+    const unconfirmedReason = 'BACKUP_ADMISSION_OR_SUBMISSION_UNCONFIRMED';
+
+    let submitted = 0;
+    let blocked = 0;
+
     for (const instance of instances) {
-      // Daily automatic snapshot, retained for the plan window.
-      const expiresAt = new Date(nowMs + Math.max(1, instance.retentionDays) * 24 * 60 * 60 * 1000).toISOString();
+      if (!instance.activeTargetRef && provisioner.active) {
+        const result = await dailyAdmission(store, instance, provisioner, activity, nowMs).catch((error) => ({
+          submitted: false as const,
+          cluster: clusterName(instance.projectId, instance.environment),
+          reason: error instanceof BackupPaused ? error.code : unconfirmedReason,
+          blockedSeconds: null,
+        }));
 
-      // Until the backup driver addresses restored targets, skip them explicitly.
-      // Prisma rechecks the current binding under admission's lock as well.
-      const snapshot = instance.activeTargetRef
-        ? undefined
-        : await store
-            .createDatabaseSnapshot({ databaseInstanceId: instance.id, kind: 'auto', expiresAt })
-            .catch(() => undefined);
-
-      if (snapshot && provisioner.active) {
-        const submitted = await provisioner
-          .takeSnapshot({ projectId: instance.projectId, snapshotId: snapshot.id, environment: instance.environment })
-          .catch(() => ({ applied: false }));
-        if (submitted.applied) snapshotted += 1;
+        if (result.submitted) {
+          submitted++;
+        } else {
+          blocked++;
+          request.log.warn(
+            { event: 'database.daily_backup.blocked', ...result },
+            'Daily backup request withheld or unconfirmed',
+          );
+        }
       }
 
       // Advance this instance's in-flight restores.
@@ -35120,7 +35153,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
     }
 
-    return { skipped: false, pruned, snapshotted, restoresAdvanced, instances: instances.length };
+    return {
+      skipped: false,
+      pruned,
+      snapshotted: 0,
+      submitted,
+      blocked,
+      restoresAdvanced,
+      instances: instances.length,
+    };
   });
 
   /*
@@ -37030,22 +37071,45 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const expiresAt = new Date(Date.now() + Math.max(1, instance.retentionDays) * 24 * 60 * 60 * 1000).toISOString();
 
-    const snapshot = await store.createDatabaseSnapshot({
-      databaseInstanceId: instance.id,
-      kind: 'manual',
-      label: body.label,
-      createdByUserId: request.currentUser?.id,
-      expiresAt,
-    });
+    const snapshot = await store
+      .createDatabaseSnapshot({
+        databaseInstanceId: instance.id,
+        kind: 'manual',
+        label: body.label,
+        createdByUserId: request.currentUser?.id,
+        expiresAt,
+      })
+      .catch((error) => {
+        if (error instanceof BackupPaused) {
+          return undefined;
+        }
+
+        throw error;
+      });
 
     const provisioner = options.databaseProvisioner ?? resolveDefaultDatabaseProvisioner();
-    const submitted = provisioner.active
-      ? await provisioner
-          .takeSnapshot({ projectId: project.id, snapshotId: snapshot.id, environment: instance.environment })
-          .catch(() => ({ applied: false }))
-      : { applied: false };
 
-    if (!submitted.applied) {
+    const delivery = !snapshot
+      ? 'paused'
+      : provisioner.active
+        ? await backupDelivery(() =>
+            provisioner.takeSnapshot({
+              projectId: project.id,
+              snapshotId: snapshot.id,
+              environment: instance.environment,
+            }),
+          )
+        : 'unconfirmed';
+
+    if (!snapshot || delivery === 'paused') {
+      return reply.code(409).send({
+        code: 'BACKUP_CREATION_PAUSED',
+        error: appPublicEnglish('BACKUP_CREATION_PAUSED'),
+        snapshotId: snapshot?.id,
+      });
+    }
+
+    if (delivery !== 'submitted') {
       return reply.code(503).send({
         error: appPublicEnglish('DATABASE_BACKUP_UNCONFIRMED'),
         code: 'BACKUP_REQUEST_UNCONFIRMED',

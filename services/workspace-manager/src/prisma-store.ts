@@ -1,4 +1,4 @@
-import type { DatabaseClient } from '@vibecore/database';
+import { checkBackupCreation, type DatabaseClient } from '@vibecore/database';
 import type { WorkspacePlan } from '@vibecore/k8s-client';
 
 import {
@@ -167,6 +167,10 @@ function recordPatch(patch: Partial<WorkspaceRecord>): Record<string, unknown> {
  */
 export class PrismaWorkspaceStore implements WorkspaceStore {
   constructor(private readonly prisma: DatabaseClient) {}
+
+  checkBackupCreation(cluster: string, expectedInstance?: string) {
+    return checkBackupCreation(this.prisma, cluster, expectedInstance);
+  }
 
   reserveAdmission(input: ReserveWorkspaceInput) {
     return reserveInStore(this, input);

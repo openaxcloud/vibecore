@@ -105,6 +105,35 @@ run('database provisioning and project transfer — dedicated PostgreSQL', () =>
     return { source, target, project, instances, transfer };
   }
 
+  it('admits only one daily reservation on separate PostgreSQL connections, without restricting manual snapshots', async () => {
+    const { instances } = await fixture();
+    const databaseInstanceId = instances[0].id;
+    await store.updateDatabaseInstance(databaseInstanceId, { status: 'ACTIVE' });
+
+    const other = new PrismaApiStore(observer);
+
+    const submit = (client: PrismaApiStore) =>
+      client.createDatabaseSnapshot({
+        databaseInstanceId,
+        kind: 'auto',
+        expectedSnapshotIds: [],
+      });
+
+    const results = await Promise.allSettled([submit(store), submit(other)]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        status: 'rejected',
+        reason: expect.objectContaining({ code: 'BACKUP_ADMISSION_CHANGED' }),
+      }),
+    );
+    await other.createDatabaseSnapshot({ databaseInstanceId, kind: 'manual' });
+    expect((await store.listDatabaseSnapshots(databaseInstanceId)).map((row) => row.kind).sort()).toEqual([
+      'auto',
+      'manual',
+    ]);
+  });
+
   type HttpState = 'ACTIVE' | 'recent' | 'stale' | 'absent';
 
   async function httpFixture(
@@ -123,11 +152,15 @@ run('database provisioning and project transfer — dedicated PostgreSQL', () =>
           updatedAt: new Date(Date.now() - (state === 'stale' ? 31 * 60_000 : 1000)),
         },
       });
-      await store.createDatabaseSnapshot({
-        databaseInstanceId: selected.id,
-        kind: 'manual',
-        label: 'Synthetic destination-owned snapshot',
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+
+      // Pre-existing history must remain visible even during provisioning.
+      await prisma.databaseSnapshot.create({
+        data: {
+          databaseInstanceId: selected.id,
+          kind: 'manual',
+          label: 'Synthetic destination-owned snapshot',
+          expiresAt: new Date(Date.now() + 60_000),
+        },
       });
     }
     const key = environment === 'production' ? 'PROD_DATABASE_URL' : 'DATABASE_URL';

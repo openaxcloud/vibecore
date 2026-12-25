@@ -76,7 +76,7 @@ describe('BUG-QA-DB-ORPHAN-CR-001 — le démontage n’oublie plus la base part
     }
   });
 
-  it('un échec de suppression ne fait pas échouer le démontage', async () => {
+  it('signale un refus après avoir tenté toutes les suppressions', async () => {
     /*
      * Le démontage est best-effort : une CR déjà absente (suppression rejouée,
      * projet jamais provisionné) ne doit pas interrompre le reste. Sinon un
@@ -84,10 +84,10 @@ describe('BUG-QA-DB-ORPHAN-CR-001 — le démontage n’oublie plus la base part
      */
     const { k8s, supprimes } = harness();
     k8s.delete.mockImplementationOnce(async () => {
-      throw new Error('déjà supprimée');
+      throw new Error('refus du gestionnaire');
     });
 
-    await expect(new CnpgProvisioner(k8s as never, 'bkt').teardown({ projectId: PROJET })).resolves.toBeUndefined();
+    await expect(new CnpgProvisioner(k8s as never, 'bkt').teardown({ projectId: PROJET })).rejects.toThrow('Cluster');
     expect(supprimes.length, 'les suppressions suivantes ont bien eu lieu').toBeGreaterThan(3);
   });
 });
