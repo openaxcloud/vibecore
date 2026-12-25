@@ -2117,15 +2117,6 @@ export class WorkbenchStore {
             };
           }
 
-          if (devScript.includes('vite') && (!dependencies.vite || shouldRunViteWithoutInstall)) {
-            return {
-              command: 'npx',
-              args: ['--yes', 'vite', '--host', '0.0.0.0'],
-              label: workbenchText('workbenchRuntime.command.npxVite'),
-              cwd,
-            };
-          }
-
           return {
             command: 'npm',
             args: ['run', 'dev', ...hostArgs],

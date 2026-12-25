@@ -1258,6 +1258,20 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     });
   });
 
+  it.each(['node invite.js', 'node prepare.js && vite'])('preserves the imported dev script %s', async (dev) => {
+    runtimeFiles.set('package.json', JSON.stringify({ scripts: { dev } }));
+    runtimeFiles.set('invite.js', 'console.log("fixture")');
+
+    const store = new WorkbenchStore();
+    await store.loadRuntimeFiles('.');
+    await store.startPreviewServer();
+    await vi.waitFor(() =>
+      expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ command: 'npm', args: expect.arrayContaining(['run', 'dev']) }),
+      ),
+    );
+  });
+
   it('reprovisions a stopped workspace before starting the preview', async () => {
     runtimeFiles.set(
       'package.json',
