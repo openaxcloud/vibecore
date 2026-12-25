@@ -63,3 +63,16 @@ describe('presentation projection without execution', () => {
     expect(assistantPresentation(source)).toEqual([{ kind: 'prose', text: source, offset: 0 }]);
   });
 });
+
+it('preserves questions, failures and source offsets when folding a standalone English report', () => {
+  const report = 'Tested with `pnpm run test -- contact`.';
+  const question = 'Should I retry `npm run test`?';
+  const warning = 'Verified with `npm run build` but the preview failed.';
+  const source = [question, report, warning].join('\n\n');
+  const parts = assistantPresentation(source, { collapseCommandReports: true });
+  expect(parts.map((part) => part.text).join('')).toBe(source);
+  expect(parts.filter((part) => part.kind === 'activity')).toEqual([
+    { kind: 'activity', text: report, offset: source.indexOf(report), incomplete: false },
+  ]);
+  expect(prose(source)).toBe(source);
+});
