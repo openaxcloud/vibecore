@@ -424,7 +424,7 @@ describe('project storage hydration after returning to the IDE', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['confirmed', 'lost', 'revert', 'tab'] as const)(
+  it.each(['confirmed', 'lost', 'conflict', 'revert', 'tab'] as const)(
     'explicit WebContainer save with %s response',
     async (outcome) => {
       const { store, projectId } = setup();
@@ -449,6 +449,7 @@ describe('project storage hydration after returning to the IDE', () => {
       });
 
       const requests: Record<string, any>[] = [];
+      let dirtyDuringImport = false;
       vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
         if (url.endsWith('/export/zip')) {
           return Response.json({ archive: { base64: await archiveBytes('A') }, manifestVersion: 7 });
@@ -460,6 +461,11 @@ describe('project storage hydration after returning to the IDE', () => {
 
         const body = JSON.parse(String(init?.body));
         requests.push(body);
+        dirtyDuringImport = store.unsavedFiles.get().has(path);
+
+        if (outcome === 'conflict') {
+          return Response.json({ code: 'IDE_STATE_VERSION_CONFLICT' }, { status: 409 });
+        }
 
         if (outcome === 'lost') {
           throw new Error('fixture disconnected');
@@ -485,7 +491,11 @@ describe('project storage hydration after returning to the IDE', () => {
       const saved =
         outcome === 'tab' ? await store.saveExplicitTab(path) : await store.saveCurrentDocument('explicit-save');
       expect(runtimeFiles.get('audit.txt')).toBe('B');
-      expect(saved?.persistence).toBe(outcome === 'lost' ? 'runtime-only' : 'manifest');
+
+      const unconfirmed = outcome === 'lost' || outcome === 'conflict';
+      expect(dirtyDuringImport).toBe(true);
+      expect(saved?.persistence).toBe(unconfirmed ? 'runtime-only' : 'manifest');
+      expect(store.unsavedFiles.get().has(path)).toBe(unconfirmed);
       expect(requests).toHaveLength(1);
       expect(requests[0]).toMatchObject({
         sourceVersion: 7,
@@ -497,9 +507,19 @@ describe('project storage hydration after returning to the IDE', () => {
       expect(Object.keys(zip.files)).toEqual(['audit.txt']);
       expect(await zip.file('audit.txt')?.async('string')).toBe('B');
 
-      if (outcome === 'lost') {
+      if (unconfirmed) {
+        const publish = vi.fn(async () => 'published');
+        await expect(store.withSavedFilesForPublication(projectId, publish)).rejects.toMatchObject({
+          code: 'PUBLICATION_FILES_NOT_SAVED',
+        });
+        expect(publish).not.toHaveBeenCalled();
+        expect(store.unsavedFiles.get().has(path)).toBe(true);
         await store.saveCurrentDocument('explicit-save');
+        expect(store.unsavedFiles.get().has(path)).toBe(true);
         expect(requests).toHaveLength(1);
+        store.setCurrentDocumentContent('C');
+        await store.saveFile(path);
+        expect(store.unsavedFiles.get().has(path)).toBe(true);
       }
     },
   );

@@ -389,6 +389,9 @@ export class WorkbenchStore {
 
   // Scope pending receipts by project binding so a late save cannot affect another project.
   #pendingFileSaves = new Map<string, number>();
+
+  // A local autosave or a publication flush cannot acknowledge a pending or rejected editor import.
+  #unconfirmedEditorFiles = new Set<string>();
   artifactIdList: string[] = [];
   workspaceStatus: WritableAtom<WorkspaceSession | undefined> =
     hotData.workspaceStatus ?? atom<WorkspaceSession | undefined>(undefined);
@@ -807,6 +810,7 @@ export class WorkbenchStore {
     this.agentPatchSelfRepair.set({});
 
     if (clearUnsavedFiles) {
+      this.#unconfirmedEditorFiles.clear();
       this.unsavedFiles.set(new Set<string>());
     }
 
@@ -2843,7 +2847,9 @@ export class WorkbenchStore {
     const saveKey = `${this.#projectStorageBinding}:${filePath}`;
 
     const unsavedChanges =
-      this.#pendingFileSaves.has(saveKey) || (originalContent !== undefined && originalContent !== newContent);
+      this.#unconfirmedEditorFiles.has(filePath) ||
+      this.#pendingFileSaves.has(saveKey) ||
+      (originalContent !== undefined && originalContent !== newContent);
     this.#editorStore.updateFile(filePath, newContent);
 
     const previousUnsavedFiles = this.unsavedFiles.get();
@@ -3027,7 +3033,11 @@ export class WorkbenchStore {
     const currentDocument = this.#editorStore.documents.get()[filePath];
     const newUnsavedFiles = new Set(this.unsavedFiles.get());
 
-    if (currentDocument?.value === document.value && !this.#pendingFileSaves.has(saveKey)) {
+    if (
+      currentDocument?.value === document.value &&
+      !this.#pendingFileSaves.has(saveKey) &&
+      !this.#unconfirmedEditorFiles.has(filePath)
+    ) {
       newUnsavedFiles.delete(filePath);
     }
 
@@ -3144,7 +3154,10 @@ export class WorkbenchStore {
       session.id === (session.metadata.workspaceId ?? projectId) &&
       this.#editorOrigins.get(currentDocument.filePath) === origin
     ) {
-      this.#editorOrigins.delete(currentDocument.filePath);
+      const { filePath } = currentDocument;
+      this.#editorOrigins.delete(filePath);
+      this.#unconfirmedEditorFiles.add(filePath);
+      this.unsavedFiles.set(new Set(this.unsavedFiles.get()).add(filePath));
 
       try {
         const zip = new JSZip();
@@ -3195,6 +3208,16 @@ export class WorkbenchStore {
             localContent: content,
           });
           receipt.persistence = 'manifest';
+          this.#unconfirmedEditorFiles.delete(filePath);
+
+          if (
+            this.#editorStore.documents.get()[filePath]?.value === currentDocument.value &&
+            !this.#pendingFileSaves.has(`${binding}:${filePath}`)
+          ) {
+            const remaining = new Set(this.unsavedFiles.get());
+            remaining.delete(filePath);
+            this.unsavedFiles.set(remaining);
+          }
         }
       } catch {
         // Keep the completed local write. Only fresh hydration can establish a new origin.
@@ -3314,6 +3337,10 @@ export class WorkbenchStore {
     try {
       await assertWorkspace();
       assertScope();
+
+      if (this.#unconfirmedEditorFiles.size > 0) {
+        throw new PublicationSaveError('PUBLICATION_FILES_NOT_SAVED');
+      }
 
       for (const filePath of [...this.unsavedFiles.get()]) {
         assertScope();
