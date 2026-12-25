@@ -19,5 +19,7 @@ for name in '.env' '.env.*' '*.env' 'gha-creds-*.json' 'application_default_cred
   skip+=(":(exclude,icase,glob)**/$name")
 done
 dest=$(mktemp -d "${RUNNER_TEMP:?}/build-source.XXXXXXXX")
-git archive "$sha" -- . "${skip[@]}" | tar -x -C "$dest"
+# Keep the staging root private. Inside it preserve normal Git source modes:
+# Docker COPY as root must allow USER node to read Prisma config and migrations.
+git -c tar.umask=0022 archive "$sha" -- . "${skip[@]}" | (umask 022; tar -x -C "$dest")
 printf 'BUILD_SOURCE_DIR=%s\n' "$dest" >> "${GITHUB_ENV:?}"
