@@ -311,3 +311,76 @@ for (const action of ['Enter', 'click', 'disconnect'] as const) {
     expect(posts).toBe(1);
   });
 }
+
+for (const [width, language] of [
+  [390, 'fr'],
+  [820, 'en'],
+] as const) {
+  test(`Agent start card opens project panels without sending a prompt — ${width}px ${language}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+
+    const project = await createProject(page, baseURL!, language);
+
+    let requests = 0;
+    await page.route('**/api/chat', (route) => {
+      requests++;
+      return reply(route);
+    });
+    await openProject(page, project.id);
+
+    const dock = page.getByTestId('mobile-bottom-navigation');
+    await dock.getByTestId('tab-agent').click();
+
+    const card = page.locator('.bolt-mobile-agent-start-card');
+    await expect(card).toBeVisible();
+    expect
+      .soft(await card.innerText())
+      .not.toMatch(/Aperçu disponible|Preview available|Context loaded|Contexte chargé/);
+
+    const fr = language === 'fr';
+    const run = dock.getByTestId('button-play-stop');
+    const icon = run.locator('span').first();
+    expect.soft(await icon.evaluate((el) => getComputedStyle(el).maskImage)).not.toBe('none');
+    await expect.soft(icon).toHaveCSS('opacity', '1', { timeout: 2000 });
+
+    const suggestions = page.locator('.bolt-mobile-agent-start-actions button > span[aria-hidden]');
+    expect
+      .soft(
+        await suggestions.evaluateAll((icons) =>
+          icons.every((item) => {
+            const style = getComputedStyle(item);
+            return style.backgroundColor === style.color;
+          }),
+        ),
+      )
+      .toBe(true);
+    await expect
+      .soft(
+        page.getByRole('button', {
+          name: fr ? 'Demander à l’agent de lancer l’aperçu' : 'Ask the agent to start the preview',
+        }),
+      )
+      .toBeVisible({ timeout: 2000 });
+
+    for (const [name, panel] of [
+      [fr ? 'Aperçu' : 'Preview', 'preview'],
+      [fr ? 'Publier' : 'Publish', 'deployments'],
+      [fr ? 'Fichiers' : 'Files', 'files'],
+    ]) {
+      const action = card.getByRole('button', { name, exact: true });
+      await expect(action).toBeInViewport({ timeout: 3000 });
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await action.click();
+      await expect(page).toHaveURL(new RegExp('[?&]panel=' + panel + '(&|$)'));
+      await expect(page.locator('.bolt-responsive-ide-mobile')).toHaveAttribute(
+        'data-mobile-panel',
+        panel === 'deployments' ? 'deploy' : panel,
+      );
+      await dock.getByTestId('tab-agent').click();
+    }
+    expect(requests).toBe(0);
+  });
+}
