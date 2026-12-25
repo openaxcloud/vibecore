@@ -28,6 +28,7 @@ import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
 import { useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
 import { useMobileModalFocus } from './useMobileModalFocus';
 import { useHydrated } from 'remix-utils/use-hydrated';
+import { useProjectPreviewEntry } from './useProjectPreviewEntry';
 import { useSecurityScanSession } from './SecurityScanSession';
 import { IntegrationGithubVerification } from './IntegrationGithubVerification';
 import { AgentPatchReviewQueue } from './AgentPatchReviewQueue';
@@ -6216,6 +6217,51 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [setProjectPanelSearchParam],
     );
 
+    const [passivePreviewScope, setPassivePreviewScope] = useState<string>();
+    const passivePreview = passivePreviewScope === porteeDeLaDisposition && !activeProjectPanel;
+
+    const liveWebPreview = Boolean(
+      !previewStoppedByUser &&
+        (runtimePreviews[0]?.serving ?? runtimePreviews[0]?.ready) &&
+        runtimePreviews[0]?.baseUrl &&
+        projectFilePaths.some((path) => /(?:^|\/)index\.html$/i.test(path)),
+    );
+
+    // The default README is a fallback. Respect saved splits, code tabs and explicit URLs.
+    useProjectPreviewEntry(
+      {
+        scope: porteeDeLaDisposition,
+        ready: Boolean(
+          projectIdeMode &&
+            projectId &&
+            projectStateReady &&
+            projectLayoutReadyFor === projectId &&
+            mobileNavigationReady,
+        ),
+        explicit: Boolean(searchParams.has('panel') || isSecondaryProjectEditorWindow || previewStoppedByUser),
+        pristine:
+          !useMobileIde &&
+          !floatingPanes.length &&
+          !unsavedFiles.size &&
+          paneTree.type === 'leaf' &&
+          paneTree.tabs.length === 2 &&
+          paneTree.activeTabId === 'tab-editor-default' &&
+          paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
+          paneTree.tabs.some((tab) => tab.id === 'tab-editor-default' && tab.panel === 'editor' && !tab.filePath) &&
+          (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile)),
+        available: liveWebPreview,
+      },
+      () => {
+        // Adopting an existing server must not start a separate run.
+        setPassivePreviewScope(porteeDeLaDisposition);
+        openWorkspacePanel('preview', { replaceUrl: false });
+
+        if (rightPanelMode === 'files') {
+          setRightPanelOpen(false);
+        }
+      },
+    );
+
     const openProjectFile = useCallback(
       (filePath: string, options: { paneId?: string; preview?: boolean } = {}) => {
         onUserProjectFileSelect(filePath);
@@ -8293,6 +8339,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               })}
             >
               <div className="flex flex-col gap-2 bolt-project-agent-notice-stack">
+                {projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview ? (
+                  <button
+                    type="button"
+                    data-testid="agent-open-live-preview"
+                    className="min-h-[44px] flex items-center justify-center gap-2 rounded-lg border border-bolt-elements-borderColor text-sm text-bolt-elements-textPrimary"
+                    onClick={() => {
+                      setMobileIdePanel('preview');
+                      setProjectPanelSearchParam('preview');
+                    }}
+                  >
+                    <span className="i-ph:monitor" aria-hidden />
+                    {t('idePanels.preview.openLive')}
+                  </button>
+                ) : null}
                 {deployAlert && (
                   <DeployChatAlert
                     alert={deployAlert}
@@ -9032,6 +9092,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               <div className="bolt-project-webview-frame" data-preview-device={previewDevice}>
                 <div className="bolt-project-webview-viewport">
                   <Preview
+                    autoStart={!passivePreview}
                     setSelectedElement={setSelectedElement}
                     projectId={projectId}
                     previewDevice={previewDevice}
@@ -9090,6 +9151,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         saveProjectEditorFile,
         openIdeTool,
         openProjectFile,
+        passivePreview,
         previewDevice,
         projectFiles,
         projectId,
