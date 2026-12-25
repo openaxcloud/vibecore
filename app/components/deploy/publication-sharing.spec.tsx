@@ -108,3 +108,42 @@ it.each([
     }
   },
 );
+
+it.each([
+  ['en', 'preview', 'Preview', 'draft'],
+  ['fr', 'preview', 'Aperçu', 'brouillon'],
+  ['fr', 'production', 'Production', 'brouillon'],
+  ['en', 'production', 'Production', 'draft'],
+])(
+  'distinguishes %s %s from the working draft without assuming public access',
+  (language, environment, label, draft) => {
+    const { getByTestId } = render(
+      <PublicationReplit
+        deployments={[{ id: 'one', environment, status: 'READY', url: 'https://example.invalid/app' }]}
+        language={language}
+        ilYA={() => '2 min'}
+      />,
+    );
+    expect(getByTestId('publication-pastille').textContent).toBe(label);
+    expect(getByTestId('publication-version').textContent).toContain(draft);
+    expect(getByTestId('publication-version').textContent).not.toMatch(/public access|accès public/i);
+  },
+);
+
+it('identifies a draft, then labels the previous link after a failed attempt', () => {
+  const view = render(<PublicationReplit deployments={[]} language="en" ilYA={() => ''} />);
+  expect(view.getByTestId('publication-version').textContent).toContain('draft');
+  expect(view.getByTestId('publication-pastille').textContent).toBe('Not published');
+  view.rerender(
+    <PublicationReplit
+      deployments={[
+        { id: 'retry', status: 'FAILED', environment: 'production' },
+        { id: 'previous', status: 'READY', environment: 'preview', url: 'https://example.invalid/last' },
+      ]}
+      language="en"
+      ilYA={() => '2 min'}
+    />,
+  );
+  expect(view.getByTestId('publication-version').textContent).toContain('earlier publication');
+  expect(view.getByTestId('publication-pastille').textContent).toBe('Failed');
+});
