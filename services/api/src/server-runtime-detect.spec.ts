@@ -1,6 +1,12 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildServerBootScript,
+  detectPackageManagerInstall,
   detectDeployTarget,
   detectServerRuntime,
   isDetectionError,
@@ -122,6 +128,38 @@ describe('detectServerRuntime — package manager', () => {
 });
 
 describe('buildServerBootScript', () => {
+  it('boots a declared Python release without npm and preserves install failures for a Node release', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'declared-release-'));
+
+    try {
+      writeFileSync(join(cwd, 'main.py'), 'print("declared-ready")');
+      const script = buildServerBootScript({
+        install: detectPackageManagerInstall([]),
+        installOnlyWithManifest: true,
+        buildCommand: null,
+        startCommand: 'python3 main.py',
+      });
+      // Exercise the actual post-extraction shell in a private directory.
+      const marker = 'cd /tmp/app\n';
+      expect(script).toContain(marker);
+      const run = () =>
+        spawnSync('sh', ['-ec', script.split(marker)[1]], {
+          cwd,
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH, HOME: cwd, npm_config_offline: 'true' },
+        });
+      const python = run();
+      expect(python.status).toBe(0);
+      expect(python.stdout).toContain('declared-ready');
+      writeFileSync(join(cwd, 'package.json'), '{invalid');
+      const broken = run();
+      expect(broken.status).not.toBe(0);
+      expect(broken.stdout).not.toContain('declared-ready');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('fetches the artifact, installs (dev included), builds, and execs the start command', async () => {
     const { buildServerBootScript } = await import('./server-runtime-detect.js');
     const s = buildServerBootScript({

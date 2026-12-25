@@ -309,6 +309,7 @@ function resolveNodeStart(pkg: PackageJson, scripts: Record<string, string>, top
  */
 export function buildServerBootScript(plan: {
   install: { command: string; args: string[] };
+  installOnlyWithManifest?: boolean;
   buildCommand: string | null;
   startCommand: string;
 }): string {
@@ -323,7 +324,9 @@ export function buildServerBootScript(plan: {
     'else echo "[boot] no app artifact (APP_SRC_URL/APP_SRC_B64)"; exit 1; fi',
     'tar -xzf /tmp/app.tgz -C /tmp/app',
     'cd /tmp/app',
-    `echo "[boot] install"; ${installCmd}`,
+    plan.installOnlyWithManifest
+      ? `if [ -f package.json ]; then echo "[boot] install"; ${installCmd}; fi`
+      : `echo "[boot] install"; ${installCmd}`,
     plan.buildCommand ? `echo "[boot] build"; ${plan.buildCommand}` : 'echo "[boot] no build step"',
     `echo "[boot] start on PORT=$PORT"; exec sh -c ${JSON.stringify(plan.startCommand)}`,
   ];

@@ -38152,6 +38152,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
                   '-c',
                   buildServerBootScript({
                     install: runPlan.install,
+                    installOnlyWithManifest: deployConfig !== null && packageJson === null,
                     buildCommand: runPlan.buildCommand,
                     startCommand: runPlan.startCommand,
                   }),
