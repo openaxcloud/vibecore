@@ -5350,9 +5350,9 @@ export class WorkbenchStore {
         throw Object.assign(new Error(), { code: 'PROJECT_IMPORT_HTTP_ERROR', status: response.status });
       }
 
-      const receipt = await response.json();
+      const receipt: unknown = await response.json();
 
-      if (!Array.isArray(receipt?.files)) {
+      if (!receipt || typeof receipt !== 'object' || !('files' in receipt) || !Array.isArray(receipt.files)) {
         return false;
       }
 

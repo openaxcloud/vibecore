@@ -254,7 +254,7 @@ describe('réouverture — un artefact rejoué ne remplace pas la copie serveur 
     });
   }
 
-  it.each(['refused', 'unknown', 'missing-file', 'wrong-size', 'acknowledged'] as const)(
+  it.each(['refused', 'unknown', 'malformed', 'missing-file', 'wrong-size', 'acknowledged'] as const)(
     'only refreshes the closed project after a complete save receipt (%s)',
     async (outcome) => {
       const store = nouveauMagasin();
@@ -282,6 +282,10 @@ describe('réouverture — un artefact rejoué ne remplace pas la copie serveur 
 
         if (outcome === 'wrong-size') {
           files[0].sizeBytes++;
+        }
+
+        if (outcome === 'malformed') {
+          return Response.json('acknowledged');
         }
 
         return Response.json(
