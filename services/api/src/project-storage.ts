@@ -235,6 +235,22 @@ export interface GitProvider {
   }): Promise<{ url: string; number: number }>;
 }
 
+interface ImportOptions {
+  replaceExisting?: boolean;
+
+  // Commit the matching manifest before another process can restore the tree.
+  commitManifest?: (files: ProjectFile[]) => Promise<void>;
+}
+
+interface RestoreInput {
+  projectId: string;
+  workspaceId?: string;
+  files: ProjectFile[];
+
+  // Only read-through repairs supply this guard. Explicit checkpoint restores are unchanged.
+  supersededBy?: () => Promise<ProjectFile[] | undefined>;
+}
+
 export interface ProjectStorage {
   materializeEditorSave?(
     projectId: string,
@@ -250,10 +266,10 @@ export interface ProjectStorage {
   ): Promise<ProjectFile[]>;
   listFiles(projectId: string, workspaceId?: string): Promise<ProjectFile[]>;
   exportZip(projectId: string): Promise<StoredArchive & { base64: string }>;
-  importZip(projectId: string, base64: string, options?: { replaceExisting?: boolean }): Promise<ProjectFile[]>;
+  importZip(projectId: string, base64: string, options?: ImportOptions): Promise<ProjectFile[]>;
   createSnapshot(input: { projectId: string; label?: string; files: ProjectFile[] }): Promise<StoredArchive>;
   getSnapshotFiles(storageKey: string): Promise<ProjectFile[]>;
-  restoreSnapshot(input: { projectId: string; workspaceId?: string; files: ProjectFile[] }): Promise<ProjectFile[]>;
+  restoreSnapshot(input: RestoreInput): Promise<ProjectFile[]>;
 }
 
 export const SECONDARY_WORKSPACES_DIR = '.vibecore-workspaces';
@@ -947,7 +963,7 @@ export class LocalProjectStorage implements ProjectStorage {
     });
   }
 
-  async importZip(projectId: string, base64: string, options: { replaceExisting?: boolean } = {}) {
+  async importZip(projectId: string, base64: string, options: ImportOptions = {}) {
     return withProjectLock(projectId, async () => {
       const files = await filesFromZipBase64(base64);
 
@@ -969,7 +985,10 @@ export class LocalProjectStorage implements ProjectStorage {
         await writeFile(target, decodeFileContent(file.content, file.encoding));
       }
 
-      return walkFiles(safeProjectPath(projectId));
+      const imported = await walkFiles(safeProjectPath(projectId));
+      await options.commitManifest?.(imported);
+
+      return imported;
     });
   }
 
@@ -995,9 +1014,14 @@ export class LocalProjectStorage implements ProjectStorage {
     return files.map((file) => ({ ...file, updatedAt }));
   }
 
-  async restoreSnapshot(input: { projectId: string; workspaceId?: string; files: ProjectFile[] }) {
+  async restoreSnapshot(input: RestoreInput) {
     return withProjectLock(input.projectId, async () => {
       const target = safeWorkspacePath(input.projectId, input.workspaceId);
+      const newer = await input.supersededBy?.();
+
+      if (newer) {
+        return newer;
+      }
 
       /*
        * Clear the working tree but PRESERVE `.git` (and, for the primary tree,

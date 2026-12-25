@@ -182,6 +182,91 @@ function expectPersistenceFailure(response: { statusCode: number; body: string; 
 }
 
 describe('runtime save durability acknowledgements', () => {
+  it.each([false, true])('protects an imported tree from a delayed opening (untracked file %s)', async (untracked) => {
+    const { app, store, projectStorage: storage, projectId, headers, close } = await context();
+    const base = `/projects/${projectId}`;
+    const zip = await new JSZip().file('new.txt', 'imported').generateAsync({ type: 'base64' });
+
+    const signal = () => {
+      let notify!: () => void;
+
+      const promise = new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+
+      return { notify, promise };
+    };
+
+    const committing = signal();
+    const allowCommit = signal();
+    const restoring = signal();
+    const allowRestore = signal();
+    const commit = store.upsertProjectIdeState.bind(store);
+    const restore = storage.restoreSnapshot.bind(storage);
+    vi.spyOn(store, 'upsertProjectIdeState').mockImplementationOnce(async (input) => {
+      committing.notify();
+      await allowCommit.promise;
+
+      return commit(input);
+    });
+    vi.spyOn(storage, 'restoreSnapshot').mockImplementationOnce(async (input) => {
+      restoring.notify();
+      await allowRestore.promise;
+
+      return restore(input);
+    });
+
+    try {
+      const importing = app
+        .inject({
+          method: 'POST',
+          url: base + '/files/import/zip',
+          headers,
+          payload: { zipBase64: zip, replaceExisting: true },
+        })
+        .then((response) => response);
+      await committing.promise;
+
+      const opening = app
+        .inject({ method: 'GET', url: base + (untracked ? '/files' : '/files/revision'), headers })
+        .then((response) => response);
+      await restoring.promise;
+      allowCommit.notify();
+      expect((await importing).statusCode).toBe(200);
+
+      if (untracked) {
+        await storage.writeFiles(projectId, [{ path: 'other.txt', content: 'not-in-manifest' }]);
+      }
+
+      allowRestore.notify();
+
+      const opened = await opening;
+
+      if (untracked) {
+        expect(opened.statusCode).toBe(409);
+        expect(opened.body).not.toContain('not-in-manifest');
+        expect(await storage.listFiles(projectId)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ path: 'new.txt', content: 'imported' }),
+            expect.objectContaining({ path: 'other.txt', content: 'not-in-manifest' }),
+          ]),
+        );
+
+        return;
+      }
+
+      expect(opened.statusCode).toBe(200);
+      expect(await storage.listFiles(projectId)).toMatchObject([{ path: 'new.txt', content: 'imported' }]);
+
+      const again = await app.inject({ method: 'GET', url: base + '/files/revision', headers });
+      expect(again.json().revision).toBe(opened.json().revision);
+    } finally {
+      allowCommit.notify();
+      allowRestore.notify();
+      await close();
+    }
+  });
+
   it.each(['PUT', 'POST'] as const)('%s fails before changing runtime when the manifest is absent', async (method) => {
     const c = await context();
 

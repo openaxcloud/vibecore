@@ -5091,21 +5091,28 @@ function projectFilesWithUpdatedAt(files: Array<{ path: string; content: string 
   return files.map((file) => ({ ...file, updatedAt }));
 }
 
-function projectFilesMatch(left: ProjectFile[], right: Array<{ path: string; content: string }>) {
+type ManifestFile = Pick<ProjectFile, 'path' | 'content' | 'encoding'>;
+
+function projectFilesMatch(left: ManifestFile[], right: ManifestFile[]) {
   if (left.length !== right.length) {
     return false;
   }
 
-  const leftByPath = new Map(left.map((file) => [file.path, file.content]));
+  const entries = new Map(left.map((file) => [file.path, file]));
 
-  return right.every((file) => leftByPath.get(file.path) === file.content);
+  return right.every((file) => {
+    const entry = entries.get(file.path);
+
+    return entry?.content === file.content && (entry.encoding ?? 'utf8') === (file.encoding ?? 'utf8');
+  });
 }
 
 async function syncProjectStorageWithFileManifest(
+  store: ApiStore,
   projectStorage: ProjectStorage,
   projectId: string,
   existingFiles: ProjectFile[],
-  files: Array<{ path: string; content: string }>,
+  files: ManifestFile[],
   workspaceId?: string,
 ) {
   if (projectFilesMatch(existingFiles, files)) {
@@ -5116,6 +5123,33 @@ async function syncProjectStorageWithFileManifest(
     projectId,
     workspaceId,
     files: projectFilesWithUpdatedAt(files),
+    async supersededBy() {
+      /*
+       * An opening may have observed the new disk tree and the previous manifest.
+       * Recheck the same workspace scope under the writer's project lock.
+       */
+      const state =
+        (workspaceId ? await store.getWorkspaceIdeState(workspaceId) : undefined) ??
+        (await store.getProjectIdeState(projectId));
+
+      const current = projectFileManifestFromPersistedIdeState(state);
+
+      if (current.exists && projectFilesMatch(files, current.files)) {
+        return undefined;
+      }
+
+      // Never export untracked disk bytes when a newer revision wins this race.
+      const disk = await projectStorage.listFiles(projectId, workspaceId);
+
+      if (current.exists && projectFilesMatch(disk, current.files)) {
+        return disk;
+      }
+
+      throw Object.assign(new Error(appPublicEnglish('IDE_STATE_CONTENDED')), {
+        code: 'IDE_STATE_CONTENDED',
+        statusCode: 409,
+      });
+    },
   });
 }
 
@@ -5532,7 +5566,7 @@ async function ensureProjectStorageFromIdeState(
 
   if (persistedManifest.exists) {
     const files = await measure('materialize', () =>
-      syncProjectStorageWithFileManifest(projectStorage, projectId, existingFiles, persistedManifest.files),
+      syncProjectStorageWithFileManifest(store, projectStorage, projectId, existingFiles, persistedManifest.files),
     );
 
     /*
@@ -5609,6 +5643,7 @@ async function listProjectFilesIncludingIdeState(
 
   if (persistedManifest.exists) {
     return syncProjectStorageWithFileManifest(
+      store,
       projectStorage,
       projectId,
       existingFiles,
@@ -25684,14 +25719,26 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             .filter((entry) => !entry.dir)
             .map((entry) => normalizeProjectPath(entry.name))
             .filter((path): path is string => Boolean(path));
+
+      let committed = false;
+
+      const commitManifest = async (imported: ProjectFile[]) => {
+        await persistProjectFileManifest(store, project.id, imported, request.currentUser!.id, {
+          clearRecoveredChatFiles: body.replaceExisting === true,
+          ecrit: true,
+          writtenPaths,
+        });
+        committed = true;
+      };
       files = await projectStorage.importZip(project.id, body.zipBase64, {
         replaceExisting: body.replaceExisting === true,
+        commitManifest,
       });
-      await persistProjectFileManifest(store, project.id, files, request.currentUser!.id, {
-        clearRecoveredChatFiles: body.replaceExisting === true,
-        ecrit: true,
-        writtenPaths,
-      });
+
+      // Adapters without a filesystem lock retain their existing persistence path.
+      if (!committed) {
+        await commitManifest(files);
+      }
     }
 
     await store.recordProjectActivity({
