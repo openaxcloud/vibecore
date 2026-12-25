@@ -5045,7 +5045,7 @@ function collaborationDocuments(state?: ProjectIdeStateRecord) {
  * conflict, so each writer composes onto the latest committed state.
  */
 async function mutateProjectIdeState(
-  store: ApiStore,
+  store: Pick<ApiStore, 'getProjectIdeState' | 'upsertProjectIdeState'>,
   projectId: string,
   updatedByUserId: string | undefined,
   build: (ctx: ReturnType<typeof collaborationDocuments>, existing?: ProjectIdeStateRecord) => unknown,
@@ -5206,7 +5206,7 @@ function advanceFileWriteClock(existing: ProjectIdeStateRecord | undefined, path
 }
 
 async function persistProjectFileManifest(
-  store: ApiStore,
+  store: Pick<ApiStore, 'getProjectIdeState' | 'upsertProjectIdeState'>,
   projectId: string,
   files: Array<{ path: string; content: string }>,
   updatedByUserId?: string,
@@ -17858,13 +17858,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
   };
 
-  const billingState = async (organizationId: string) => {
-    const subscription = await store.getSubscription(organizationId);
+  const billingState = async (
+    organizationId: string,
+    reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan'> = store,
+  ) => {
+    const subscription = await reader.getSubscription(organizationId);
 
     const entitledPlanKey =
       subscription && ['ACTIVE', 'TRIALING', 'PAST_DUE'].includes(subscription.status) ? subscription.planKey : 'free';
-    const plan = (await store.getBillingPlan(entitledPlanKey)) ??
-      (await store.getBillingPlan('free')) ?? {
+    const plan = (await reader.getBillingPlan(entitledPlanKey)) ??
+      (await reader.getBillingPlan('free')) ?? {
         key: 'free' as PlanKey,
         limits: planByKey('free').limits,
       };
@@ -18098,11 +18101,20 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     return new Date(override.expiresAt).getTime() > Date.now();
   };
 
-  const ensureQuota = async (request: any, organizationId: string, key: QuotaKey, increment = 1) => {
-    const { limits } = await billingState(organizationId);
-    const override = await store.getQuotaOverride(organizationId, key);
+  const quotaLimit = async (
+    organizationId: string,
+    key: QuotaKey,
+    reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride'> = store,
+  ) => {
+    const { limits } = await billingState(organizationId, reader);
+    const override = await reader.getQuotaOverride(organizationId, key);
     const activeOverride = isQuotaOverrideActive(override) ? override : undefined;
-    const limit = activeOverride?.limit ?? limits[key] ?? 0;
+
+    return activeOverride?.limit ?? limits[key] ?? 0;
+  };
+
+  const ensureQuota = async (request: any, organizationId: string, key: QuotaKey, increment = 1) => {
+    const limit = await quotaLimit(organizationId, key);
     const used = await usageForQuota(organizationId, key, request);
 
     try {
@@ -23937,17 +23949,49 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     try {
       const files = await projectStorage.writeFiles(id, importedFiles);
 
-      const project = await store.withSerializedMutation(`projects:${input.organizationId}`, async () => {
-        await ensureQuota(request, input.organizationId, 'projects.count');
+      const checkQuota = async (
+        reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride' | 'countProjects'>,
+      ) => {
+        const limit = await quotaLimit(input.organizationId, 'projects.count', reader);
+        assertQuota({ key: 'projects.count', used: await reader.countProjects(input.organizationId), limit });
+      };
+      const project =
+        store instanceof PrismaApiStore
+          ? await store.createImportedProject({ ...input, id }, checkQuota, (writer) =>
+              persistProjectFileManifest(writer, id, files, request.currentUser!.id),
+            )
+          : await store.withSerializedMutation('projects:' + input.organizationId, async () => {
+              await checkQuota(store);
 
-        return store.createProject({ ...input, id });
-      });
+              const created = await store.createProject({ ...input, id });
+              await persistProjectFileManifest(store, id, files, request.currentUser!.id);
+
+              return created;
+            });
 
       return { project, files };
     } catch (error) {
       // A database acknowledgement may be lost after creation. Keep any published project's storage.
       if (!(await store.getProject(id))) {
         await supprimerFichiersDuProjet(id);
+      }
+
+      // Record a rejected quota after rollback, outside the advisory lock.
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'QUOTA_EXCEEDED' &&
+        'used' in error &&
+        'limit' in error
+      ) {
+        await audit(request, store, {
+          organizationId: input.organizationId,
+          action: 'quota.exceeded',
+          resourceType: 'quota',
+          resourceId: 'projects.count',
+          metadata: { used: error.used, limit: error.limit, increment: 1 },
+        });
       }
 
       throw error;
@@ -24071,6 +24115,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     await requireOrg(request, store, orgId, 'projects:write');
     await requireOrganizationNotSuspended(store, orgId);
 
+    if (body.reservationId && !privateGithub) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    }
+
     /*
      * Cheap pre-check to reject an over-quota org before the (slow) clone; the
      * authoritative atomic check is inside the serialized block below.
@@ -24080,13 +24130,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let projectId: string;
     let imported: Awaited<ReturnType<GitProvider['importRepository']>>;
 
-    if (body.reservationId) {
-      if (!privateGithub) {
-        return reply
-          .code(503)
-          .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
-      }
-
+    if (body.reservationId && privateGithub) {
       const reserved = await privateGithub.importReserved({
         reservationId: body.reservationId,
         actorId: request.currentUser!.id,
@@ -24130,7 +24174,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       gitRepositoryUrl: imported.remoteUrl,
       gitDefaultBranch: imported.defaultBranch,
     });
-    await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
 
     if (body.reservationId && privateGithub) {
       await privateGithub.activate({
@@ -24204,7 +24247,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       gitRepositoryUrl: imported.remoteUrl,
       gitDefaultBranch: imported.defaultBranch,
     });
-    await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
       projectId: project.id,

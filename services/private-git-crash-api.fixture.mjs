@@ -5,8 +5,11 @@ import { buildApiApp } from './api/src/app.ts';
 
 if (
   !process.send ||
-  new URL(process.env.DATABASE_URL).hostname !== 'localhost' ||
-  new URL(process.env.DATABASE_URL).searchParams.get('host') !== dirname(process.env.PROJECT_STORAGE_DIR) ||
+  !(
+    (new URL(process.env.DATABASE_URL).hostname === '127.0.0.1' && !new URL(process.env.DATABASE_URL).search) ||
+    (new URL(process.env.DATABASE_URL).hostname === 'localhost' &&
+      new URL(process.env.DATABASE_URL).searchParams.get('host') === dirname(process.env.PROJECT_STORAGE_DIR))
+  ) ||
   process.env.NODE_ENV !== 'test'
 ) {
   throw Error('fixture required');
@@ -33,8 +36,34 @@ const broker = {
     throw Error();
   },
 };
+
+// Synchronize two benign public-import fixtures after their preliminary quota checks.
+const race = Promise.withResolvers();
+
+let competitors = 0;
+
+const gitProvider = {
+  async importRepository({ repositoryUrl }) {
+    if (repositoryUrl === 'https://github.com/fixture/parallel.git') {
+      if (++competitors === 2) {
+        race.resolve();
+      }
+
+      await race.promise;
+    } else if (repositoryUrl !== 'https://github.com/fixture/rollback.git') {
+      throw Error('unexpected fixture');
+    }
+
+    return {
+      defaultBranch: 'main',
+      remoteUrl: repositoryUrl,
+      files: [{ path: 'proof.txt', content: 'local', updatedAt: new Date().toISOString() }],
+    };
+  },
+};
 const app = await buildApiApp({
   privateGithub: broker,
+  gitProvider,
   emailProvider: { async send() {} },
   loggerStream: {
     write(line) {
