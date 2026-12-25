@@ -23028,6 +23028,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
                   metadata: { used: error.used, limit: error.limit, increment: 1 },
                 });
               }
+
               throw error;
             })
         : await store.withSerializedMutation(`projects:${orgId}`, async () => {

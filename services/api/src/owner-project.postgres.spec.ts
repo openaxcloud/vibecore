@@ -98,13 +98,17 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
   it('rolls back the inserted project when the lock transaction aborts before commit', async () => {
     const owner = await register();
     const original = store.createProject.bind(store);
+
     let faultReached = false;
+
     const fault = vi.spyOn(store, 'createProject').mockImplementation(async (...args) => {
       const project = await original(...args);
+
       if (args[0].organizationId === owner.org) {
         faultReached = true;
         throw new Error('Synthetic abort after insert');
       }
+
       return project;
     });
 
