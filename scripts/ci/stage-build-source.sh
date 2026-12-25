@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 sha=$(git rev-parse --verify HEAD)
-[[ "$sha" == "${1:?expected gated SHA}" ]]
+[[ "$sha" == "${1:?expected gated SHA}" ]] || exit 1
 git cat-file -e "$sha:.gcloudignore"
 # Require review before relying on git archive with links, submodules or archive attributes.
 git ls-tree -rz "$sha" | python3 -c '

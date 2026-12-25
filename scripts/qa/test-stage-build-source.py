@@ -30,6 +30,10 @@ class SourceModes(unittest.TestCase):
                 "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
             (repo / config).write_text("unstaged")
             env_file = root / "env"
+            bad = subprocess.run(["bash", str(STAGE), "0" * 40], cwd=repo,
+                                 env={**os.environ, "RUNNER_TEMP": tmp, "GITHUB_ENV": str(env_file)})
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertFalse(env_file.exists())
             subprocess.run(["bash", str(STAGE), git("rev-parse", "HEAD")], cwd=repo, check=True,
                            env={**os.environ, "RUNNER_TEMP": tmp, "GITHUB_ENV": str(env_file)}, umask=0o077)
             dest = Path(env_file.read_text().strip().split("=", 1)[1])
