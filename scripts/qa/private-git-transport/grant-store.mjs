@@ -6,12 +6,8 @@ export function grantStoreFor(request, store, requireProject, getBinding) {
       throw Object.assign(new Error('REPOSITORY_ACCESS_DENIED'), { status: 403 });
     };
     if (!request.currentUser || request.currentUser.id !== scope.actorId) deny();
-    const project = await requireProject(
-      request,
-      store,
-      scope.projectId,
-      permission === 'write' ? 'projects:write' : 'projects:read',
-    );
+    // Both import and push are project mutations, even when GitHub only grants read access for clone.
+    const project = await requireProject(request, store, scope.projectId, 'projects:write');
     if (!project || project.deletedAt || project.organizationId !== scope.organizationId) deny();
     const [workspace, connection, links, catalog] = await Promise.all([
       store.getWorkspace(scope.workspaceId),

@@ -36,7 +36,8 @@ test('authorization uses current actor, project permission, workspace, live link
     async () => grant,
   );
   assert.equal((await get(scope, 'write')).workspaceRemote, project.gitRepositoryUrl);
-  assert.deepEqual(perms, ['projects:write']);
+  await get(scope, 'read');
+  assert.deepEqual(perms, ['projects:write', 'projects:write']);
   for (const [object, field, value] of [
     [scope, 'actorId', 'other'],
     [project, 'organizationId', 'other'],
