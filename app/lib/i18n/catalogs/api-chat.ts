@@ -92,6 +92,7 @@ export const apiChatCatalog = {
     roleQaResponsibility:
       'Write critical-path tests, verify build/typecheck, inspect preview behavior, and fix failures.',
     roleQaTitle: 'QA',
+    creditReservationRefused: 'Credits could not be reserved for this request. Generation did not start.',
     spendLimitReached: 'You have reached your personal AI spending limit for this billing period.',
     streamProviderCredits:
       'The AI provider has no available credits. Contact the platform administrator to restore provider service before retrying. Your project plan allowance is separate.',
@@ -191,6 +192,8 @@ export const apiChatCatalog = {
     roleQaResponsibility:
       'Écrire les tests des parcours critiques, vérifier le build et le typage, contrôler la preview et corriger les échecs.',
     roleQaTitle: 'QA',
+    creditReservationRefused:
+      'Les crédits nécessaires à cette demande n’ont pas pu être réservés. La génération n’a pas démarré.',
     spendLimitReached: 'Vous avez atteint votre plafond personnel de dépenses IA pour cette période de facturation.',
     streamProviderCredits:
       'Le fournisseur d’IA n’a plus de crédits disponibles. Contactez l’administrateur de la plateforme pour rétablir le service avant de réessayer. Le quota de votre forfait est distinct.',
@@ -330,6 +333,10 @@ export function localizeApiChatQuotaError(
   code: string,
   englishMessage: string,
 ): string {
+  if (code === 'CREDITS_RESERVATION_REFUSED') {
+    return getApiChatCopy(language).creditReservationRefused;
+  }
+
   if (normalizeApiChatLanguage(language) !== 'fr') {
     return englishMessage || apiChatCatalog.en.quotaExceeded;
   }

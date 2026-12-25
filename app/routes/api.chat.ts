@@ -387,7 +387,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
    * Tool-loop step cap actually applied to streamText. Overridden below by the
    * user's server-persisted setting when available (the client value is unvalidated).
    */
-  let resolvedMaxSteps = maxLLMSteps;
+  let resolvedMaxSteps = Number.isFinite(maxLLMSteps) ? Math.max(1, Math.min(50, Math.floor(maxLLMSteps))) : 1;
 
   const cookieHeader = request.headers.get('Cookie');
 
