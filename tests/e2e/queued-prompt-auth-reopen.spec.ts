@@ -218,7 +218,10 @@ for (const storageRefused of [false, true]) {
     await expect(page.getByText('Your prompt was saved to this project.', { exact: true })).toBeVisible();
     expect(requests).toBe(2);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(followUp, { exact: true }).filter({ visible: true })).toHaveCount(1, {
+
+    // The clipboard test pasted the same text into a separate, restorable composer draft.
+    const history = page.getByRole('log').filter({ visible: true });
+    await expect(history.getByText(followUp, { exact: true })).toHaveCount(1, {
       timeout: 30_000,
     });
     expect(requests).toBe(2);

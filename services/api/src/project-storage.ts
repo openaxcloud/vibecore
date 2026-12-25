@@ -1,4 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { access, link, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join, normalize, relative, sep } from 'node:path';
@@ -235,6 +236,13 @@ export interface GitProvider {
 }
 
 export interface ProjectStorage {
+  materializeEditorSave?(
+    projectId: string,
+    path: string,
+    previous: string,
+    content: string,
+    isCurrent: () => Promise<boolean>,
+  ): Promise<'updated' | 'superseded' | 'conflict'>;
   writeFiles(
     projectId: string,
     files: Array<{ path: string; content: string; encoding?: FileEncoding }>,
@@ -864,6 +872,45 @@ export async function filesFromZip(
 }
 
 export class LocalProjectStorage implements ProjectStorage {
+  // The manifest is authoritative. Never replace the whole tree for one editor save.
+  async materializeEditorSave(
+    projectId: string,
+    path: string,
+    previous: string,
+    content: string,
+    isCurrent: () => Promise<boolean>,
+  ): Promise<'updated' | 'superseded' | 'conflict'> {
+    return withProjectLock<'updated' | 'superseded' | 'conflict'>(projectId, async () => {
+      if (!(await isCurrent())) return 'superseded';
+
+      const target = await containedWorkspacePath(projectId, undefined, path);
+      const info = await lstat(target).catch((error) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (!info?.isFile() || info.nlink !== 1) return 'conflict';
+
+      const current = await readFile(target);
+      if (current.equals(Buffer.from(content))) return 'updated';
+      if (!current.equals(Buffer.from(previous))) return 'conflict';
+
+      // Keep staged bytes outside the checkout so a concurrent export cannot archive them.
+      await mkdir(locksRoot(), { recursive: true });
+      const temp = join(locksRoot(), '.editor-' + randomUUID());
+      await writeFile(temp, content, { flag: 'wx', mode: info.mode & 0o777 });
+
+      try {
+        if (!(await isCurrent())) return 'superseded';
+        await assertContainedRealPath(safeWorkspacePath(projectId), target);
+        if (!(await readFile(target)).equals(current)) return 'conflict';
+        await rename(temp, target);
+        return 'updated';
+      } finally {
+        await unlink(temp).catch(() => undefined);
+      }
+    });
+  }
+
   async writeFiles(
     projectId: string,
     files: Array<Pick<ProjectFile, 'path' | 'content' | 'encoding' | typeof trackedExecutable>>,

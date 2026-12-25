@@ -44,6 +44,7 @@ function LocalizedThoughtBox({ children }: { children: ReactNode }) {
 }
 
 interface MarkdownProps {
+  projectBuild?: boolean;
   children: string;
   html?: boolean;
   limitedMarkdown?: boolean;
@@ -55,7 +56,16 @@ interface MarkdownProps {
 }
 
 export const Markdown = memo(
-  ({ children, html = false, limitedMarkdown = false, append, setChatMode, model, provider }: MarkdownProps) => {
+  ({
+    children,
+    projectBuild,
+    html = false,
+    limitedMarkdown = false,
+    append,
+    setChatMode,
+    model,
+    provider,
+  }: MarkdownProps) => {
     logger.trace('Render');
 
     /*
@@ -101,7 +111,7 @@ export const Markdown = memo(
               logger.error(`Invalid artifact id ${artifactId}`);
             }
 
-            return <Artifact messageId={messageId} artifactId={artifactId} />;
+            return <Artifact projectBuild={projectBuild} messageId={messageId} artifactId={artifactId} />;
           }
 
           if (className?.includes('__boltSelectedElement__')) {
@@ -258,7 +268,7 @@ export const Markdown = memo(
           return <button {...props}>{children}</button>;
         },
       } satisfies Components;
-    }, [model, provider]);
+    }, [model, provider, projectBuild]);
 
     /*
      * Memoize the plugin arrays + stripped content so a streaming re-render that

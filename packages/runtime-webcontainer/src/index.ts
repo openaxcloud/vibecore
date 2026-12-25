@@ -5,6 +5,7 @@ import {
   type CommandRequest,
   type CommandResult,
   type FileChange,
+  type FileWriteReceipt,
   type FileNode,
   type FileSearchMatch,
   type FileSearchOptions,
@@ -299,7 +300,16 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
    * cet adaptateur écrit dans un système de fichiers local, il n'y a pas
    * d'archive distante à rendre durable.
    */
-  async writeFile(path: string, content: string, options?: 'utf8' | 'base64' | { streaming?: boolean }): Promise<void> {
+  async writeFile(
+    path: string,
+    content: string,
+    options?: 'utf8' | 'base64' | { streaming?: boolean },
+    receipt?: FileWriteReceipt,
+  ): Promise<void> {
+    if (receipt) {
+      delete receipt.persistence;
+    }
+
     const encoding = typeof options === 'string' ? options : undefined;
     const webcontainer = await this.#getWebContainer();
     const runtimePath = this.#toRuntimePath(path);
@@ -314,10 +324,13 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
      */
     if (encoding === 'base64') {
       await webcontainer.fs.writeFile(runtimePath, fromBase64(content));
-      return;
+    } else {
+      await webcontainer.fs.writeFile(runtimePath, content);
     }
 
-    await webcontainer.fs.writeFile(runtimePath, content);
+    if (receipt) {
+      receipt.persistence = 'runtime-only';
+    }
   }
 
   async createFile(path: string, content = '', encoding?: 'utf8' | 'base64'): Promise<void> {

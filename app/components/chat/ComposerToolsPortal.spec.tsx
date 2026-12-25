@@ -58,7 +58,15 @@ function Draft() {
   return <input aria-label="Draft" value={value} onChange={(e) => setValue(e.target.value)} />;
 }
 
-function Harness({ mobile = false, focusOnMount = false }: { mobile?: boolean; focusOnMount?: boolean }) {
+function Harness({
+  mobile = false,
+  focusOnMount = false,
+  onDismiss,
+}: {
+  mobile?: boolean;
+  focusOnMount?: boolean;
+  onDismiss?: () => void;
+}) {
   const anchor = useRef<HTMLDivElement>(null),
     menu = useRef<HTMLDivElement>(null);
   return (
@@ -67,7 +75,7 @@ function Harness({ mobile = false, focusOnMount = false }: { mobile?: boolean; f
         <section className="bolt-project-agent-panel" data-panel="true">
           <div ref={anchor}>
             <button>Tools</button>
-            <ComposerToolsPortal anchorRef={anchor} menuRef={menu} focusOnMount={focusOnMount}>
+            <ComposerToolsPortal anchorRef={anchor} menuRef={menu} focusOnMount={focusOnMount} onDismiss={onDismiss}>
               <div ref={menu} role="menu">
                 <button>Action</button>
                 <Draft />
@@ -116,4 +124,21 @@ it('focuses only an explicit keyboard opening and preserves the same child draft
     expect((input as HTMLInputElement).value).toBe('unsent draft');
     expect(document.activeElement).toBe(input);
   }
+});
+
+it('keeps the mobile dismissal surface until click and removes it when returning to desktop', () => {
+  const dismiss = vi.fn();
+  const view = render(<Harness mobile onDismiss={dismiss} />);
+  const menu = screen.getByRole('menu');
+  const backdrop = screen.getByTestId('composer-tools-backdrop');
+  expect(backdrop.parentElement).toBe(menu.parentElement);
+  fireEvent.pointerDown(backdrop);
+  expect(dismiss).not.toHaveBeenCalled();
+  fireEvent.click(backdrop);
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  view.rerender(<Harness onDismiss={dismiss} />);
+  act(() => window.dispatchEvent(new Event('resize')));
+  flush();
+  expect(screen.queryByTestId('composer-tools-backdrop')).toBeNull();
+  expect(screen.getByRole('menu')).toBe(menu);
 });

@@ -194,6 +194,7 @@ export const Messages = forwardRef<HTMLDivElement, MessagesProps>(
                         provider={props.provider}
                         parts={parts}
                         addToolResult={props.addToolResult}
+                        projectIdeMode={props.projectIdeMode}
                         masquerLesPuces={Boolean(props.projectIdeMode)}
                         isStreaming={isStreaming && isLast}
                       />

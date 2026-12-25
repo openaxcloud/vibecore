@@ -464,11 +464,13 @@ function memoryForServerSave(
 
   // Le serveur fusionne les domaines : déplacer un onglet ne renvoie pas le fil.
   if (patch.ui || pending?.ui) {
-    dirty.ui = memory.ui;
+    // Never promote unrelated cached fields to local edits on a 412 retry.
+    dirty.ui = { ...pending?.ui, ...patch.ui };
   }
 
   if (patch.chat || pending?.chat) {
-    dirty.chat = memory.chat;
+    // Coalesce local messages by id without replaying replies from the read cache.
+    dirty.chat = patch.chat ? mergeProjectIdeMemory(pending ?? {}, patch).chat : pending?.chat;
   }
 
   const clearMessages = patch.chat?.clearMessages || pending?.chat?.clearMessages;
@@ -480,7 +482,7 @@ function memoryForServerSave(
   return {
     ...dirty,
     chat: {
-      ...memory.chat,
+      ...dirty.chat,
       clearMessages: true,
     },
   };

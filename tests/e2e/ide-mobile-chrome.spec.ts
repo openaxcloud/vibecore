@@ -582,9 +582,16 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     test.setTimeout(150_000);
     await ouvrirIde(page, request, { fil: true });
 
-    const ouvrirActions = page.getByRole('button', { name: /Afficher les actions|Show actions/ }).first();
-    await expect(ouvrirActions).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
-    await ouvrirActions.click();
+    const details = page
+      .locator('details')
+      .filter({ has: page.locator('summary').filter({ hasText: /^(Détails du projet|Project details)$/ }) });
+
+    const ouvrir = details.locator(':scope > summary');
+    await expect(ouvrir).toBeVisible({ timeout: 60_000 });
+    await expect(details).toHaveJSProperty('open', false);
+    await expect(details.locator('.bolt-action-row').first()).toBeHidden();
+    await ouvrir.tap();
+    await expect(details).toHaveJSProperty('open', true);
 
     const chemin = page.locator('.bolt-action-file-path');
 
@@ -1426,6 +1433,23 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
         await expect(menu, 'le menu « ••• »').toBeVisible({ timeout: 10_000 });
       };
 
+      await ouvrirLeMenu();
+
+      // Dismissing the sheet over Preview must not activate the control below it.
+      const previewButton = page
+        .locator('.bolt-mobile-agent-start-steps button')
+        .filter({ hasText: /Preview|Aperçu|Webview/ });
+
+      const previewBounds = await previewButton.boundingBox();
+      expect(previewBounds).not.toBeNull();
+
+      const x = previewBounds!.x + previewBounds!.width / 2;
+      const y = previewBounds!.y + previewBounds!.height / 2;
+      await expect(page.getByTestId('composer-tools-backdrop')).toBeVisible();
+      expect(y).toBeLessThan((await menu.boundingBox())!.y);
+      await page.touchscreen.tap(x, y);
+      await expect(menu).toHaveCount(0);
+      await expect(previewButton).toBeVisible();
       await ouvrirLeMenu();
 
       const feuille = await menu.evaluate((el) => {

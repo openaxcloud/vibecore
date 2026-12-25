@@ -22,3 +22,58 @@ describe('terminal response progress', () => {
     expect(screen.getByRole('status').getAttribute('data-progress-state')).toBe('interrupted');
   });
 });
+
+describe.each(['en', 'fr'] as const)('progress presentation (%s)', (language) => {
+  afterEach(cleanup);
+
+  it.each([
+    { state: 'working', streaming: true, status: 'in-progress', progress: '0' },
+    { state: 'done', status: 'complete', progress: '100' },
+    { state: 'done-with-issues', status: 'complete', degraded: true },
+    { state: 'interrupted', status: 'complete', failed: true },
+    { state: 'not-started', status: 'complete', label: 'quota-exceeded' },
+  ] as const)('renders the visible and accessible progress for $state', (example) => {
+    render(
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <ProgressCompilation
+          streaming={'streaming' in example}
+          degraded={'degraded' in example}
+          failed={'failed' in example}
+          data={[
+            {
+              type: 'progress',
+              label: 'label' in example ? example.label : 'response',
+              status: example.status,
+              order: 1,
+              message: 'Synthetic',
+            },
+          ]}
+        />
+      </I18nextProvider>,
+    );
+
+    const region = screen.getByRole('status');
+    expect(region.getAttribute('data-progress-state')).toBe(example.state);
+
+    const bar = region.querySelector('span[style*="width"]');
+    const label = region.getAttribute('aria-label');
+
+    if ('progress' in example) {
+      const expected = new RegExp(example.progress + '\\s*%');
+      expect(region.textContent).toMatch(expected);
+      expect(label).toMatch(expected);
+      expect(bar?.getAttribute('style')).toContain(example.progress + '%');
+    } else {
+      expect(region.textContent).not.toContain('%');
+
+      const terminalLabels = {
+        interrupted: language === 'fr' ? 'interrompu' : 'interrupted',
+        'done-with-issues': language === 'fr' ? 'panneau Problèmes' : 'Problems panel',
+        'not-started': language === 'fr' ? 'non démarré' : 'not started',
+      };
+      expect(label).toContain(terminalLabels[example.state]);
+      expect(label).not.toContain('%');
+      expect(bar).toBeNull();
+    }
+  });
+});

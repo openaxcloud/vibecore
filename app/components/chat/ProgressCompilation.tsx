@@ -181,6 +181,7 @@ export default function ProgressCompilation({
             ? copy['chatResiduals.progress.notStarted']
             : copy['chatResiduals.progress.interrupted'];
 
+  const showProgress = state === 'working' || state === 'done';
   const formattedPercent = formatChatResidualsNumber(progressPercent, language);
 
   return (
@@ -192,11 +193,9 @@ export default function ProgressCompilation({
         state === 'not-started'
           ? copy['chatResiduals.progress.ariaNotStarted']
           : state === 'interrupted'
-            ? formatChatResidualsCopy(copy['chatResiduals.progress.ariaInterrupted'], { percent: formattedPercent })
+            ? copy['chatResiduals.progress.ariaInterrupted']
             : state === 'done-with-issues'
-              ? formatChatResidualsCopy(copy['chatResiduals.progress.ariaDoneWithIssues'], {
-                  percent: formattedPercent,
-                })
+              ? copy['chatResiduals.progress.ariaDoneWithIssues']
               : formatChatResidualsCopy(copy['chatResiduals.progress.aria'], { phase, percent: formattedPercent })
       }
       data-active-work={state === 'working' ? 'true' : 'false'}
@@ -217,24 +216,22 @@ export default function ProgressCompilation({
         {copy['chatResiduals.progress.agent']}
       </span>
       <span className="text-bolt-elements-textSecondary truncate">· {phase}</span>
-      {state !== 'not-started' && (
-        <span className="[margin-inline-start:auto] shrink-0 tabular-nums text-bolt-elements-textSecondary">
-          {formatChatResidualsCopy(copy['chatResiduals.progress.percent'], { percent: formattedPercent })}
-        </span>
+      {showProgress && (
+        <>
+          <span className="[margin-inline-start:auto] shrink-0 tabular-nums text-bolt-elements-textSecondary">
+            {formatChatResidualsCopy(copy['chatResiduals.progress.percent'], { percent: formattedPercent })}
+          </span>
+          <span
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-bolt-elements-background-depth-3"
+            aria-hidden
+          >
+            <span
+              className="block h-full transition-[width] duration-300 bg-bolt-elements-item-contentAccent"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </span>
+        </>
       )}
-      <span
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-bolt-elements-background-depth-3"
-        aria-hidden
-      >
-        <span
-          className={`block h-full transition-[width] duration-300 ${
-            state === 'interrupted' || state === 'done-with-issues' || state === 'not-started'
-              ? 'bg-amber-500'
-              : 'bg-bolt-elements-item-contentAccent'
-          }`}
-          style={{ width: `${progressPercent}%` }}
-        />
-      </span>
     </div>
   );
 }
