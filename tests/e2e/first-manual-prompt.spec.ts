@@ -385,8 +385,8 @@ for (const [width, language] of [
   });
 }
 
-for (const associated of [false, true]) {
-  test(`chat rollback requires an associated snapshot (associated=${associated})`, async ({ page, baseURL }) => {
+for (const turnIndex of [null, 0, 1] as const) {
+  test(`chat rollback requires an associated snapshot (turnIndex=${turnIndex})`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width: 1512, height: 771 });
 
     const project = await createProject(page, baseURL!, 'en');
@@ -401,6 +401,8 @@ for (const associated of [false, true]) {
     const messages = [
       { clientId: 'one', role: 'user', content: 'Build a workshop page' },
       { clientId: 'two', role: 'assistant', content: 'What are your hours?' },
+      { clientId: 'three', role: 'user', content: 'Show Saturday hours' },
+      { clientId: 'four', role: 'assistant', content: 'Saturday morning' },
     ];
 
     expect(
@@ -423,9 +425,9 @@ for (const associated of [false, true]) {
     const snapshots = [
       {
         id: 'test-snapshot',
-        kind: associated ? 'before-ai-change' : 'manual',
+        kind: turnIndex !== null ? 'before-ai-change' : 'manual',
         createdAt: new Date().toISOString(),
-        ...(associated ? { conversationId: conversation.id, turnIndex: 0 } : {}),
+        ...(turnIndex !== null ? { conversationId: conversation.id, turnIndex } : {}),
       },
     ];
 
@@ -440,6 +442,10 @@ for (const associated of [false, true]) {
 
     const rollback = page.getByRole('button', { name: /Rollback to checkpoint Build a workshop page/i }).first();
     await expect(rollback).toBeVisible();
-    await expect(rollback).toBeEnabled({ enabled: associated });
+    await expect(rollback).toBeEnabled({ enabled: turnIndex === 0 });
+
+    const later = page.getByRole('button', { name: /Rollback to checkpoint Show Saturday hours/i }).first();
+    await expect(later).toBeVisible();
+    await expect(later).toBeEnabled({ enabled: turnIndex === 1 });
   });
 }
