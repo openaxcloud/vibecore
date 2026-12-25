@@ -529,6 +529,7 @@ import { packageAgentHop } from './package-agent-hop.js';
 import { packageInstallResult } from './package-install-result.js';
 import { ReconciliationUneFois } from './reconciliation-une-fois.js';
 import { doitEcrireDansWorkspace, espaceStabilise } from './portee-reconciliation.js';
+import { privateGitBoundary } from './private-git-boundary.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
 import { monthlyUsagePeriodStart } from './usage-period.js';
 import { WorkspaceAdmissionClient, type WorkspaceAdmission } from './workspace-admission.js';
@@ -687,6 +688,7 @@ export interface ApiAppOptions {
 
   /** Injectable for tests; defaults to an env-configured (inert-unless-set) capturer. */
   thumbnailCapturer?: ThumbnailCapturer;
+
   /** Private imports use a server-issued reservation. The broker never returns credentials. */
   privateGithub?: {
     reserve(input: {
@@ -702,7 +704,12 @@ export interface ApiAppOptions {
       repositoryUrl: string;
       branch?: string;
     }): Promise<{ projectId: string; imported: Awaited<ReturnType<GitProvider['importRepository']>> }>;
-    activate(input: { reservationId: string; actorId: string; organizationId: string; projectId: string }): Promise<void>;
+    activate(input: {
+      reservationId: string;
+      actorId: string;
+      organizationId: string;
+      projectId: string;
+    }): Promise<void>;
     push(input: {
       actorId: string;
       organizationId: string;
@@ -9637,6 +9644,7 @@ export function publishedDeploymentExpired(input: {
 
 export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyInstance> {
   const store = options.store ?? createDefaultStore();
+  const privateGithub = privateGitBoundary(options.privateGithub);
   const resolveDefaultDatabaseProvisioner = () => createDefaultDatabaseProvisioner(store.backupProvenance);
   const agentMemory = options.agentMemory ?? createDefaultAgentMemory(store);
 
@@ -23932,25 +23940,38 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
   app.post('/orgs/:orgId/projects/import/github/reservations', async (request, reply) => {
     const { orgId } = parse(orgParams, request.params);
+
     const selection = parse(
-      z.object({ connectionId: z.string().min(1), repositoryId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict(),
+      z
+        .object({
+          connectionId: z.string().min(1),
+          repositoryId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        })
+        .strict(),
       request.body,
     );
     await requireOrg(request, store, orgId, 'projects:write');
     await requireOrganizationNotSuspended(store, orgId);
 
-    if (!options.privateGithub) {
-      return reply.code(503).send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+    if (!privateGithub) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
     }
 
     const actorId = request.currentUser!.id;
     const connection = await store.getUserConnectionById(selection.connectionId);
 
-    if (connection?.userId !== actorId || connection.provider !== 'github' || connection.status !== 'active' || connection.revokedAt) {
+    if (
+      connection?.userId !== actorId ||
+      connection.provider !== 'github' ||
+      connection.status !== 'active' ||
+      connection.revokedAt
+    ) {
       return reply.code(401).send({ error: appPublicEnglish('GITHUB_NOT_CONNECTED'), code: 'CONNECTOR_NOT_LINKED' });
     }
 
-    const { reservationId } = await options.privateGithub.reserve({
+    const { reservationId } = await privateGithub.reserve({
       actorId,
       organizationId: orgId,
       connectionId: selection.connectionId,
@@ -23976,11 +23997,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let imported: Awaited<ReturnType<GitProvider['importRepository']>>;
 
     if (body.reservationId) {
-      if (!options.privateGithub) {
-        return reply.code(503).send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+      if (!privateGithub) {
+        return reply
+          .code(503)
+          .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
       }
 
-      const reserved = await options.privateGithub.importReserved({
+      const reserved = await privateGithub.importReserved({
         reservationId: body.reservationId,
         actorId: request.currentUser!.id,
         organizationId: orgId,
@@ -23991,10 +24014,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       imported = reserved.imported;
     } else {
       projectId = randomUUID();
+
       const clone = await clonerLeDepotPourImport(request, body, projectId);
+
       if (clone.echec) {
-        return reply.code(clone.echec.statusCode).send({ error: appPublicEnglish(clone.echec.code), code: clone.echec.code });
+        return reply
+          .code(clone.echec.statusCode)
+          .send({ error: appPublicEnglish(clone.echec.code), code: clone.echec.code });
       }
+
       imported = clone.imported;
     }
 
@@ -24019,9 +24047,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       gitDefaultBranch: imported.defaultBranch,
     });
     await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
-    if (body.reservationId && options.privateGithub) {
-      await options.privateGithub.activate({ reservationId: body.reservationId, actorId: request.currentUser!.id, organizationId: orgId, projectId });
+
+    if (body.reservationId && privateGithub) {
+      await privateGithub.activate({
+        reservationId: body.reservationId,
+        actorId: request.currentUser!.id,
+        organizationId: orgId,
+        projectId,
+      });
     }
+
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
       projectId: project.id,
@@ -36075,12 +36110,23 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const body = parse(gitBranchSchema, request.body ?? {});
     const branch = body.branch ?? 'main';
     const workspaceId = await resolveGitWorkspaceId(store, project.id, body.workspaceId);
-    if (project.sourceType === 'github-private' && !options.privateGithub) {
-      return reply.code(503).send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
+
+    if (project.sourceType === 'github-private' && !privateGithub) {
+      return reply
+        .code(503)
+        .send({ code: 'PRIVATE_GIT_UNAVAILABLE', error: appPublicEnglish('PRIVATE_GIT_UNAVAILABLE') });
     }
-    const result = project.sourceType === 'github-private'
-      ? await options.privateGithub!.push({ actorId: request.currentUser!.id, organizationId: project.organizationId, projectId: project.id, workspaceId: body.workspaceId, branch })
-      : await gitProvider.push({ projectId: project.id, workspaceId, branch });
+
+    const result =
+      project.sourceType === 'github-private'
+        ? await privateGithub!.push({
+            actorId: request.currentUser!.id,
+            organizationId: project.organizationId,
+            projectId: project.id,
+            workspaceId: body.workspaceId,
+            branch,
+          })
+        : await gitProvider.push({ projectId: project.id, workspaceId, branch });
     await store.recordProjectActivity({
       projectId: project.id,
       actorUserId: request.currentUser!.id,
