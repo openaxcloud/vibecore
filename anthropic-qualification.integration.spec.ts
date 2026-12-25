@@ -90,7 +90,10 @@ async function turn(id: string, extra = {}) {
   return { status: response.status, raw, headers: response.headers };
 }
 beforeAll(async () => {
-  if (process.env.VIBECORE_QUALIFICATION_LOCAL_PG16 === '1') {
+  if (process.env.VIBECORE_QUALIFICATION_CI_PG16 === '1') {
+    const { openQualificationCiPostgres } = await import('./scripts/qa/anthropic-qualification/ci-pg16');
+    ({ db, gatewayDb } = await openQualificationCiPostgres());
+  } else if (process.env.VIBECORE_QUALIFICATION_LOCAL_PG16 === '1') {
     const { openLocalQualificationPostgres } = await import('./scripts/qa/anthropic-qualification/local-pg16.mjs');
     ({ db, gatewayDb } = await openLocalQualificationPostgres());
   } else {
@@ -760,4 +763,48 @@ test('a server-issued session reaches the real API audience lookup before the si
     await issuer?.close();
     await seed.close();
   }
+});
+
+test('one-call envelope serializes two competing admissions and retains a lost response', async () => {
+  await db.exec('UPDATE qualification_envelope SET max_calls=1');
+  let arrivals = 0;
+  let release!: () => void;
+  const both = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const used = new Set<string>();
+  q.db = {
+    query: async (sql, args) => {
+      if (!sql.includes('SET pending=$4')) return db.query(sql, args);
+      const contender = String(args[4]);
+      if (!used.has(contender) && (contender === 'left' || contender === 'right')) {
+        used.add(contender);
+        if (++arrivals === 2) release();
+        await both;
+      }
+      return (contender === 'right' ? gatewayDb : db).query(sql, args);
+    },
+  };
+  let first: Parameters<typeof q.dispatch>[0] | undefined;
+  let sends = 0;
+  q.dispatch = async (proof) => {
+    expect(await consumeQualificationTicket(gatewayDb, proof)).toBe(true);
+    first = proof;
+    sends++;
+    throw Error('synthetic response lost');
+  };
+  await Promise.all([turn('left'), turn('right')]);
+  expect(arrivals).toBe(2);
+  expect(sends).toBe(1);
+  expect(first).toBeDefined();
+  expect(await consumeQualificationTicket(db, first!)).toBe(false);
+  await turn('again');
+  expect(sends).toBe(1);
+  const {
+    rows: [receipt],
+  } = await gatewayDb.query(
+    'SELECT committed::int AS amount, pending, cardinality(calls) AS calls, ticket_digest IS NULL AS consumed FROM qualification_envelope',
+    [],
+  );
+  expect(receipt).toEqual({ amount, pending: first!.slot, calls: 1, consumed: true });
 });
