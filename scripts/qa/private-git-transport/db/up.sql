@@ -8,6 +8,7 @@ CREATE TABLE "GitHubPrivateImport" (
   "repositoryId" bigint NOT NULL CHECK ("repositoryId" BETWEEN 1 AND 9007199254740991),
   "fullName" text NOT NULL,
   "permission" text NOT NULL CHECK ("permission" IN ('read','write')),
+  "expectedEntriesHash" bytea,
   "claimedAt" timestamptz,
   "expiresAt" timestamptz NOT NULL DEFAULT (CURRENT_TIMESTAMP + interval '10 minutes'),
   "projectId" text REFERENCES "Project"(id) ON DELETE CASCADE,

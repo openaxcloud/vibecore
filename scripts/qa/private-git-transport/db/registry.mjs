@@ -50,13 +50,29 @@ export function privateRepositoryRegistry(db) {
         ),
       );
     },
+    // Record the server's imported manifest before publication. The digest is write-once.
+    async expectEntries(id, actorId, orgId, entries) {
+      if (!Array.isArray(entries)) return undefined;
+      return row(
+        await db.query(
+          `UPDATE "GitHubPrivateImport" g SET "expectedEntriesHash"=sha256(convert_to($4::jsonb::text,'UTF8'))
+        WHERE g."reservationId"=$1 AND g."actorId"=$2 AND g."organizationId"=$3 AND g."claimedAt" IS NOT NULL
+        AND g."projectId" IS NULL AND g."expectedEntriesHash" IS NULL AND g."revokedAt" IS NULL
+        AND g."expiresAt">CURRENT_TIMESTAMP AND ${liveConnection} RETURNING g.*`,
+          [id, actorId, orgId, JSON.stringify(entries)],
+        ),
+      );
+    },
     async activate(id, actorId, orgId, projectId) {
       return row(
         await db.query(
           `UPDATE "GitHubPrivateImport" g SET "projectId"=p.id FROM "Project" p
         WHERE g."reservationId"=$1 AND g."actorId"=$2 AND g."organizationId"=$3 AND g."reservedProjectId"=$4
+        AND EXISTS (SELECT 1 FROM "ProjectIdeState" s WHERE s."projectId"=p.id
+          AND s."updatedByUserId"=$2 AND jsonb_typeof(s.state->'files'->'entries')='array'
+          AND sha256(convert_to((s.state->'files'->'entries')::text,'UTF8'))=g."expectedEntriesHash")
         AND g."claimedAt" IS NOT NULL AND p.id=$4 AND p."organizationId"=$3 AND p."deletedAt" IS NULL AND p."gitRepositoryUrl"='https://github.com/'||g."fullName"||'.git'
-        AND g."projectId" IS NULL AND g."revokedAt" IS NULL AND g."expiresAt">CURRENT_TIMESTAMP AND ${liveConnection}
+        AND (g."projectId" IS NULL OR g."projectId"=p.id) AND g."revokedAt" IS NULL AND g."expiresAt">CURRENT_TIMESTAMP AND ${liveConnection}
         AND EXISTS (SELECT 1 FROM "ProjectConnectionLink" l WHERE l."projectId"=p.id AND l."userConnectionId"=g."connectionId" AND l."unlinkedAt" IS NULL)
         RETURNING g.*`,
           [id, actorId, orgId, projectId],

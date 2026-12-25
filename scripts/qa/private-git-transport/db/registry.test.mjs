@@ -20,6 +20,7 @@ test('persistent reservation and published grant survive reopening, isolate two 
     await db.exec(`CREATE TABLE "OrganizationMember" ("userId" text,"organizationId" text);
     CREATE TABLE "UserConnection" (id text,"userId" text,provider text,status text,"revokedAt" timestamptz);
     CREATE TABLE "Project" (id text PRIMARY KEY,"organizationId" text,"gitRepositoryUrl" text,"deletedAt" timestamptz);
+    CREATE TABLE "ProjectIdeState" ("projectId" text PRIMARY KEY,state jsonb,"updatedByUserId" text);
     CREATE TABLE "Workspace" (id text PRIMARY KEY,"projectId" text,"createdAt" timestamptz DEFAULT now());
     CREATE TABLE "ProjectConnectionLink" ("projectId" text,"userConnectionId" text,"unlinkedAt" timestamptz);`);
     await db.exec(await readFile(new URL('./up.sql', import.meta.url), 'utf8'));
@@ -53,7 +54,15 @@ test('persistent reservation and published grant survive reopening, isolate two 
         org,
         'https://github.com/' + name + '/repo.git',
       ]);
-      // The project row has committed; activation has not. A fresh process must refuse replay.
+      const entries = [{ path: 'proof.txt', content: 'été B\r\n' }];
+      assert.ok(await registry.expectEntries(g.reservationId, name, org, entries));
+      assert.equal(await registry.expectEntries(g.reservationId, name, org, []), undefined);
+      await db.query('INSERT INTO "ProjectIdeState" VALUES ($1,$2,$3)', [
+        p,
+        JSON.stringify({ files: { entries } }),
+        name,
+      ]);
+      // Reopen after committing the manifest, before activating its binding.
       await db.close();
       db = new PGlite(dir);
       registry = privateRepositoryRegistry(db);
@@ -62,8 +71,23 @@ test('persistent reservation and published grant survive reopening, isolate two 
       assert.equal(await registry.binding(p, workspace, connection), undefined);
       await db.query('INSERT INTO "Workspace" (id,"projectId") VALUES ($1,$2)', [workspace, p]);
       await db.query('INSERT INTO "ProjectConnectionLink" VALUES ($1,$2,NULL)', [p, connection]);
-      assert.ok(await registry.activate(g.reservationId, name, org, p));
+      await db.query('UPDATE "ProjectIdeState" SET state=$2 WHERE "projectId"=$1', [
+        p,
+        JSON.stringify({ files: { entries: [] } }),
+      ]);
       assert.equal(await registry.activate(g.reservationId, name, org, p), undefined);
+      await db.query('UPDATE "ProjectIdeState" SET state=$2 WHERE "projectId"=$1', [
+        p,
+        JSON.stringify({ files: { entries } }),
+      ]);
+      const previous = (await db.query('SELECT state FROM "ProjectIdeState" WHERE "projectId"=$1', [p])).rows[0].state;
+      assert.ok(await registry.activate(g.reservationId, name, org, p));
+      assert.equal((await registry.activate(g.reservationId, name, org, p)).projectId, p);
+      assert.deepEqual(
+        (await db.query('SELECT state FROM "ProjectIdeState" WHERE "projectId"=$1', [p])).rows[0].state,
+        previous,
+      );
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM "Project" WHERE id=$1', [p])).rows[0].n, 1);
       assert.ok(await registry.attachPrimary(p, workspace, name));
       grants.push(g);
     }
