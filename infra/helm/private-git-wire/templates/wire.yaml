@@ -1,0 +1,87 @@
+{{- if .Values.enabled }}
+{{- $image := required "a reviewed digest-pinned wire image is required" .Values.image }}
+{{- if not (regexMatch "^.+@sha256:[0-9a-f]{64}$" $image) }}{{ fail "pin the wire image" }}{{ end }}
+{{- $secret := required "a dedicated, pre-existing wire Secret is required" .Values.credentialsSecret }}
+{{- $api := required "API namespace required" .Values.apiNamespace }}
+{{- $apiLabel := required "verified API app label required" .Values.apiPodLabel }}
+{{- $authority := required "authority namespace required" .Values.authorityNamespace }}
+{{- $signer := required "signer namespace required" .Values.signerNamespace }}
+{{- if ne (len (uniq (list $api $authority $signer .Release.Namespace))) 4 }}{{ fail "require four distinct namespaces" }}{{ end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: private-git-transport}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: private-git-transport}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: private-git-transport}}
+  template:
+    metadata: {labels: {app: private-git-transport}}
+    spec:
+      serviceAccountName: private-git-transport
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: wire
+          image: {{ $image | quote }}
+          command: ["node", "/wire/start.mjs"]
+          env:
+            - {name: PRIVATE_GIT_WIRE_ENABLED, value: "1"}
+            - name: PRIVATE_GIT_AUTHORITY_ORIGIN
+              value: {{ printf "https://private-git-authority.%s.svc:8443" $authority | quote }}
+            - name: PRIVATE_GIT_SIGNER_ORIGIN
+              value: {{ printf "https://private-git-signer.%s.svc:8443" $signer | quote }}
+          ports: [{name: mtls, containerPort: 8443}]
+          readinessProbe: {exec: {command: ["node", "/wire/start.mjs", "--check-peers"]}, timeoutSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 96Mi}, limits: {cpu: "1", memory: 384Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          volumeMounts: [{name: wire-credentials, mountPath: /var/run/private-git-wire, readOnly: true}]
+      volumes:
+        - name: wire-credentials
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 0440
+            items:
+            {{- range list "tls.key" "tls.crt" "ca.crt" "api.fingerprint" "signer.fingerprint" "authority.fingerprint" }}
+              - {key: {{ . | quote }}, path: {{ . | quote }}}
+            {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: private-git-transport}
+spec: {selector: {app: private-git-transport}, ports: [{port: 8443, targetPort: mtls}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: private-git-transport}
+spec:
+  podSelector: {matchLabels: {app: private-git-transport}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $api | quote }}}}
+          podSelector: {matchLabels: {app: {{ $apiLabel | quote }}}}
+      ports: [{protocol: TCP, port: 8443}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $authority | quote }}}}
+          podSelector: {matchLabels: {app: private-git-authority}}
+      ports: [{protocol: TCP, port: 8443}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $signer | quote }}}}
+          podSelector: {matchLabels: {app: private-git-signer}}
+      ports: [{protocol: TCP, port: 8443}]
+{{- end }}

@@ -9,6 +9,16 @@ export function createAuthorityServer({ tls, signerFingerprint, transportFingerp
     { ...tls, minVersion: 'TLSv1.3', requestCert: true, rejectUnauthorized: true },
     async (req, res) => {
       try {
+        if (
+          req.method === 'GET' &&
+          req.url === '/ready' &&
+          req.socket.authorized &&
+          req.socket.getPeerCertificate().fingerprint256 === transportFingerprint
+        ) {
+          res.writeHead(204, { 'cache-control': 'no-store' }).end();
+          return;
+        }
+
         const peer = req.socket.getPeerCertificate().fingerprint256;
         const issue = req.url === '/v1/private-git/issue';
 

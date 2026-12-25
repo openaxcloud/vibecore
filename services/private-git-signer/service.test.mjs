@@ -44,7 +44,7 @@ test('isolated signer relays authenticated Git messages for two repository grant
     'ca.crt',
   ]);
 
-  for (const name of ['client', 'workspace', 'signer', 'authority']) {
+  for (const name of ['client', 'api', 'workspace', 'signer', 'authority']) {
     exec('openssl', [
       'req',
       '-new',
@@ -61,7 +61,11 @@ test('isolated signer relays authenticated Git messages for two repository grant
     write(
       join(dir, 'extensions'),
       'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=' +
-        (name === 'authority' ? 'serverAuth' : name === 'signer' ? 'serverAuth,clientAuth' : 'clientAuth'),
+        (name === 'authority'
+          ? 'serverAuth'
+          : ['client', 'signer'].includes(name)
+            ? 'serverAuth,clientAuth'
+            : 'clientAuth'),
     );
     exec('openssl', [
       'x509',
@@ -153,7 +157,22 @@ test('isolated signer relays authenticated Git messages for two repository grant
     remote.close();
   });
 
-  let child, port;
+  const mount = join(dir, 'wire-mount');
+  fs.mkdirSync(mount);
+
+  for (const [src, dst] of [
+    ['ca.crt', 'ca.crt'],
+    ['client.key', 'tls.key'],
+    ['client.crt', 'tls.crt'],
+  ]) {
+    fs.copyFileSync(join(dir, src), join(mount, dst));
+  }
+
+  for (const role of ['api', 'authority', 'signer']) {
+    write(join(mount, role + '.fingerprint'), new X509Certificate(read(join(dir, role + '.crt'))).fingerprint256);
+  }
+
+  let child, port, wire, wirePort;
 
   async function restart() {
     if (child) {
@@ -173,26 +192,79 @@ test('isolated signer relays authenticated Git messages for two repository grant
       },
     );
     [port] = await once(child, 'message');
+
+    if (wire) {
+      const ended = once(wire, 'exit');
+      wire.disconnect();
+      await ended;
+    }
+
+    wire = fork(
+      new URL('../private-git-supervisor/wire.fixture.mjs', import.meta.url),
+      [mount, 'https://127.0.0.1:' + acl.port, 'https://127.0.0.1:' + port],
+      { env: { PATH: process.env.PATH }, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+    );
+    [wirePort] = await Promise.race([
+      once(wire, 'message'),
+      once(wire, 'exit').then(() => {
+        throw Error('wire exited');
+      }),
+    ]);
   }
   await restart();
-  t.after(() => child.kill());
+  t.after(() => {
+    child.kill();
+    wire.kill();
+  });
 
-  const send = (token, body, authenticated = true) =>
+  async function readiness(role) {
+    return new Promise((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port: wirePort,
+          path: '/ready',
+          ca,
+          cert: read(join(dir, role + '.crt')),
+          key: read(join(dir, role + '.key')),
+          agent: false,
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.once('error', reject);
+      req.end();
+    });
+  }
+  assert.equal(await readiness('api'), 204);
+  assert.equal(await readiness('workspace'), 403);
+
+  const { verifyPeers } = await import('../private-git-supervisor/wire.mjs');
+  await assert.rejects(verifyPeers({ directory: mount, authority: 'https://127.0.0.1:' + acl.port }));
+  await assert.rejects(
+    verifyPeers({ directory: mount, authority: 'https://127.0.0.1:' + port, signer: 'https://127.0.0.1:' + acl.port }),
+  );
+
+  const send = (token, body, authenticated = true, viaWire = false) =>
     new Promise((resolve, reject) => {
       const r = request(
         {
           host: '127.0.0.1',
-          port,
+          port: viaWire ? wirePort : port,
           ca,
           ...(authenticated === 'workspace'
             ? { cert: read(join(dir, 'workspace.crt')), key: read(join(dir, 'workspace.key')) }
             : authenticated
-              ? { cert, key }
+              ? viaWire
+                ? { cert: read(join(dir, 'api.crt')), key: read(join(dir, 'api.key')) }
+                : { cert, key }
               : {}),
           agent: false,
           method: 'POST',
           path: '/v1/git',
-          headers: { 'x-git-grant': token },
+          headers: { [viaWire ? 'x-command-id' : 'x-git-grant']: token },
         },
         async (res) => {
           const data = [];
@@ -359,7 +431,7 @@ test('isolated signer relays authenticated Git messages for two repository grant
       },
     });
 
-    const signed = async (body, op, phase, extra = {}) => {
+    const command = async (body, op, phase, extra = {}) => {
       const id = await acl.admit({
         actorId: binding.actorId,
         organizationId: binding.organizationId,
@@ -375,8 +447,11 @@ test('isolated signer relays authenticated Git messages for two repository grant
         ...extra,
       });
 
-      return (await issue('/v1/private-git/issue', { commandId: id })).grant;
+      return id;
     };
+
+    const signed = async (...args) =>
+      (await issue('/v1/private-git/issue', { commandId: await command(...args) })).grant;
 
     const empty = Buffer.alloc(0);
 
@@ -408,7 +483,10 @@ test('isolated signer relays authenticated Git messages for two repository grant
         const op = r.url.includes('git-receive-pack') ? 'push' : 'clone',
           phase = r.method === 'GET' ? 'discovery' : 'rpc';
 
-        const response = await send(await signed(body, op, phase), body);
+        const id = await command(body, op, phase);
+        assert.equal((await send(id, body, 'workspace', true)).statusCode, 403);
+
+        const response = await send(id, body, true, true);
         assert.equal(response.statusCode, 200);
 
         return {
@@ -489,4 +567,9 @@ test('isolated signer relays authenticated Git messages for two repository grant
     assert.deepEqual(read(join(check, 'proof')), Buffer.from(owner + ' été B\r\n'));
     assert.doesNotMatch(read(join(checkout, '.git/config'), 'utf8'), /fixture-lease|PRIVATE KEY/);
   }
+
+  const signerExit = once(child, 'exit');
+  child.disconnect();
+  await signerExit;
+  assert.equal(await readiness('api'), 503);
 });

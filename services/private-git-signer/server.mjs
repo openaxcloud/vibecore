@@ -100,6 +100,16 @@ export function createSigner({
     async (req, res) => {
       try {
         if (
+          req.method === 'GET' &&
+          req.url === '/ready' &&
+          req.socket.authorized &&
+          req.socket.getPeerCertificate().fingerprint256 === transportFingerprint
+        ) {
+          res.writeHead(204, { 'cache-control': 'no-store' }).end();
+          return;
+        }
+
+        if (
           req.method !== 'POST' ||
           req.url !== '/v1/git' ||
           !req.socket.authorized ||
