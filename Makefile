@@ -41,7 +41,7 @@ TIMEOUT_SINGLE  ?= 1800s
 # shell out to gcloud on every invocation (including `make help`).
 DEPS_TAG ?=
 
-GCLOUD := gcloud builds submit \
+GCLOUD = gcloud builds submit \
 	--project=$(PROJECT) \
 	--region=$(REGION) \
 	--machine-type=$(MACHINE)
@@ -138,6 +138,7 @@ deploy-workspace-agent: ## Rebuild the workspace-agent RUNTIME image (own Docker
 deploy-preview-proxy: ## Rebuild preview-proxy only (against pinned deps).
 	@$(call _deploy_node_service,preview-proxy,@vibecore/preview-proxy,tsx dist/server.js)
 
+deploy-web: MACHINE = e2-highcpu-32
 deploy-web: ## Rebuild web only (uses root Dockerfile, target=bolt-ai-production).
 	@$(resolve_deps_tag); \
 	echo "::: single-service web → SHORT_SHA=$(SHORT_SHA) DEPS_TAG=$$deps_tag"; \
