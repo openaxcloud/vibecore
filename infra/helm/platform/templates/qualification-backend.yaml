@@ -16,5 +16,5 @@ spec:
   ports:
     - name: http
       port: 80
-      targetPort: http
+      targetPort: 3187
 {{- end }}

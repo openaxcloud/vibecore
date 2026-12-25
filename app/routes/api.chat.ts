@@ -98,6 +98,8 @@ import {
 } from '~/lib/i18n/catalogs/api-chat';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 
+export const handle = { signedQualification: 1 };
+
 export async function action(args: ActionFunctionArgs) {
   const dedicatedBearer = args.request.headers.get('authorization')?.startsWith('Bearer vcq1.');
   if (
