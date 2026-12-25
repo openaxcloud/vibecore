@@ -1,7 +1,7 @@
 // A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
 import { createHash, randomBytes } from 'node:crypto';
-import { jwtVerify, type KeyLike } from 'jose';
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { jwtVerify, type KeyLike } from 'jose';
 
 const model = 'claude-haiku-4-5-20251001';
 const contextTokens = 200_000;
@@ -43,6 +43,7 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
   const authorization = request.headers.get('authorization') ?? '';
   const match = /^Bearer vcq1\.([A-Za-z0-9_.-]+)$/.exec(authorization);
   check(match && q.dedicatedSession?.verificationKey && !request.headers.has('cookie'));
+
   const { payload } = await jwtVerify(match[1], q.dedicatedSession.verificationKey, {
     issuer: 'vibecore-qualification',
     audience: 'vibecore-qualification-chat',
@@ -57,6 +58,7 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
       payload.project === q.project &&
       payload.run === q.run,
   );
+
   return { account: q.account, organization: q.organization, project: q.project, audience: 'qualification' };
 }
 
