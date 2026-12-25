@@ -136,7 +136,7 @@ export async function action(args: ActionFunctionArgs) {
         async () => qualificationDenied(),
         async () => {
           try {
-            const request = args.request.clone();
+            const request = new Request(args.request);
             request.headers.delete('authorization');
             return await chatAction({ ...args, request }, await qualificationExecution(request, qualification));
           } catch {
