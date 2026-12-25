@@ -1,0 +1,286 @@
+// A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
+import { createHash, randomBytes } from 'node:crypto';
+import { createAnthropic } from '@ai-sdk/anthropic';
+
+import { apiRequest } from '~/lib/enterprise-api.server';
+
+const model = 'claude-haiku-4-5-20251001';
+const contextTokens = 200_000;
+const outputTokens = 8192;
+
+// Micro-USD per token, standard direct API, US/default routing. December 25, 2026 review.
+const reserve = contextTokens + 5 * outputTokens;
+
+interface Sql {
+  query(sql: string, args: unknown[]): Promise<{ rows: unknown[] }>;
+}
+export interface Qualification {
+  account: string;
+  organization: string;
+  project: string;
+  run: string;
+  db: Sql;
+
+  dispatch(proof: {
+    account: string;
+    organization: string;
+    project: string;
+    run: string;
+    slot: string;
+    ticket: string;
+    wire: string;
+  }): Promise<Response>;
+}
+
+function check(value: unknown): asserts value {
+  if (!value) {
+    throw Error('Qualification stopped');
+  }
+}
+
+function fields(object: unknown, allowed: string[]): asserts object is Record<string, unknown> {
+  check(
+    object &&
+      typeof object === 'object' &&
+      !Array.isArray(object) &&
+      Object.keys(object).every((key) => allowed.includes(key)),
+  );
+}
+
+export async function qualificationExecution(request: Request, q: Qualification) {
+  const body = (await request.clone().json()) as Record<string, unknown>;
+  check(
+    body.projectId === q.project &&
+      typeof body.clientMessageId === 'string' &&
+      /^[a-zA-Z0-9_-]{1,96}$/.test(body.clientMessageId),
+  );
+
+  const turn = body.clientMessageId;
+  check(Array.isArray(body.messages) && body.messages.length > 0);
+
+  for (const message of body.messages) {
+    check(['assistant', 'user'].includes(message.role) && typeof message.content === 'string');
+    check(!message.experimental_attachments?.length && !message.toolInvocations?.length);
+
+    if (message.parts !== undefined) {
+      check(Array.isArray(message.parts) && message.parts.every((p: { type?: string }) => p?.type === 'text'));
+    }
+
+    if (message.role === 'user') {
+      const declaredModel = /^\[Model: ([^\]]+)\]/m.exec(message.content)?.[1];
+      const declaredProvider = /^\[Provider: ([^\]]+)\]/m.exec(message.content)?.[1];
+      check(!declaredModel || ['auto', model, 'claude-haiku-4-5'].includes(declaredModel));
+      check(!declaredProvider || declaredProvider === 'Anthropic');
+    }
+  }
+
+  for (const name of ['tools', 'explicitModelChoice', 'planFirstEnabled', 'planApproved']) {
+    check(!body[name]);
+  }
+  check(!body.enabledMcpServers || (Array.isArray(body.enabledMcpServers) && !body.enabledMcpServers.length));
+
+  const power = body.agentPower as
+    | { buildTier?: string; extendedThinking?: boolean; highPowerModel?: boolean; turboMode?: boolean }
+    | undefined;
+  check(power?.buildTier === 'lite' && !power.extendedThinking && !power.highPowerModel && !power.turboMode);
+
+  const me = await apiRequest<{ user: { id: string } }>(request, '/auth/me', { redirectOn401: false });
+  check(me.user.id === q.account);
+
+  const membership = await apiRequest<{ viewerId: string; project: { id: string; organizationId: string } }>(
+    request,
+    '/projects/' + encodeURIComponent(q.project),
+    { redirectOn401: false },
+  );
+  check(
+    q.organization &&
+      membership.viewerId === q.account &&
+      membership.project.id === q.project &&
+      membership.project.organizationId === q.organization,
+  );
+
+  let nextSegment = 0;
+
+  const client = createAnthropic({
+    apiKey: 'synthetic-captive-only',
+    fetch: async (url, init) => {
+      const segment = nextSegment++;
+      check(segment <= 8);
+
+      const key = turn + ':' + segment;
+      check(
+        url === 'https://api.anthropic.com/v1/messages' && init?.method === 'POST' && typeof init.body === 'string',
+      );
+
+      const headers = new Headers(init.headers);
+      check(!headers.has('anthropic-beta'));
+
+      const wire = JSON.parse(init.body);
+      fields(wire, ['model', 'max_tokens', 'messages', 'temperature', 'stream', 'system']);
+      check(
+        new TextEncoder().encode(init.body).length <= 180000 &&
+          wire.stream === true &&
+          wire.model === model &&
+          wire.max_tokens === outputTokens &&
+          Array.isArray(wire.messages),
+      );
+
+      if (wire.system !== undefined) {
+        check(Array.isArray(wire.system));
+
+        for (const block of wire.system) {
+          fields(block, ['type', 'text']);
+          check(block.type === 'text' && typeof block.text === 'string');
+        }
+      }
+
+      for (const msg of wire.messages) {
+        fields(msg, ['role', 'content']);
+        check((msg.role === 'user' || msg.role === 'assistant') && Array.isArray(msg.content));
+
+        for (const block of msg.content) {
+          fields(block, ['type', 'text']);
+          check(block.type === 'text' && typeof block.text === 'string');
+        }
+      }
+
+      const ticket = randomBytes(32).toString('hex');
+      const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+      const args = [
+        q.account,
+        q.project,
+        q.run,
+        key,
+        turn,
+        reserve,
+        segment,
+        q.organization,
+        digest(ticket),
+        digest(init.body),
+      ];
+      const claim = await q.db.query(
+        `UPDATE qualification_envelope SET pending=$4, ticket_digest=$9, body_digest=$10, ticket_until=now()+interval '30 seconds',
+          committed=committed+$6::bigint, calls=array_append(calls,$4),
+          turns=CASE WHEN $5=ANY(turns) THEN turns ELSE array_append(turns,$5) END
+          WHERE account=$1 AND project=$2 AND run=$3 AND organization=$8 AND cardinality(calls)<max_calls AND expires>now() AND tariff='haiku45-standard-usd-v1'
+          AND EXISTS (SELECT 1 FROM qualification_member WHERE account=$1 AND organization=$8 AND project=$2)
+          AND pending IS NULL AND NOT ($4=ANY(calls)) AND cap-committed >= $6::bigint
+          AND (($7::int=0 AND NOT ($5=ANY(turns)) AND cardinality(turns)<2)
+            OR ($7::int BETWEEN 1 AND 8 AND ($5 || ':' || ($7::int-1)::text)=ANY(calls)))
+          RETURNING 1`,
+        args,
+      );
+      check(claim.rows.length === 1);
+
+      const response = await q.dispatch({
+        account: q.account,
+        organization: q.organization,
+        project: q.project,
+        run: q.run,
+        slot: key,
+        ticket,
+        wire: init.body,
+      });
+      check(response.ok && !response.redirected);
+      check(response.body && response.headers.get('content-type')?.startsWith('text/event-stream'));
+
+      return new Response(
+        validateStream(response.body, async () => {
+          const r = await q.db.query(
+            'UPDATE qualification_envelope SET pending=NULL WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL RETURNING 1',
+            [q.account, q.project, q.run, key, q.organization],
+          );
+          check(r.rows.length === 1);
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    },
+  });
+
+  return {
+    qualificationModel: client(model),
+    permit: { model, maxInputTokens: contextTokens, maxOutputTokens: outputTokens },
+  };
+}
+
+// Forward complete SSE frames progressively. Hold the final frame until clean EOF and durable settlement.
+function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promise<void>) {
+  let buffer = '',
+    started = false,
+    finalUsage = false,
+    stop = '';
+
+  const decoder = new TextDecoder('utf-8', { fatal: true }),
+    encoder = new TextEncoder();
+
+  function tokens(value: unknown, max: number) {
+    check(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max);
+  }
+
+  return source.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        buffer += decoder.decode(chunk, { stream: true });
+
+        let boundary;
+
+        while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+          const frame = buffer.slice(0, boundary.index);
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+          check(frame.length < 524288 && !stop);
+
+          const lines = frame.split(/\r?\n/);
+          const data = lines.filter((l) => l.startsWith('data:'));
+          check(data.length === 1);
+
+          const event = JSON.parse(data[0].slice(5));
+          check(lines.every((l) => l.startsWith('data:') || l === 'event: ' + event.type));
+
+          if (event.type === 'message_start') {
+            check(!started && event.message.model === model);
+
+            const usage = event.message.usage;
+            fields(usage, ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']);
+            tokens(usage.input_tokens, contextTokens);
+            tokens(usage.output_tokens, outputTokens);
+            check((usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0);
+            started = true;
+          } else if (event.type === 'message_delta') {
+            check(started && !finalUsage && ['end_turn', 'max_tokens'].includes(event.delta.stop_reason));
+            fields(event.usage, ['output_tokens']);
+            tokens(event.usage.output_tokens, outputTokens);
+            finalUsage = true;
+          } else if (event.type === 'message_stop') {
+            check(finalUsage);
+            stop = frame;
+            continue;
+          } else if (event.type !== 'ping') {
+            check(
+              started &&
+                !finalUsage &&
+                ['content_block_start', 'content_block_delta', 'content_block_stop'].includes(event.type),
+            );
+
+            if (event.type === 'content_block_start') {
+              check(event.content_block.type === 'text');
+            }
+
+            if (event.type === 'content_block_delta') {
+              check(event.delta.type === 'text_delta');
+            }
+          }
+
+          controller.enqueue(encoder.encode(frame + '\n\n'));
+        }
+        check(buffer.length < 524288);
+      },
+      async flush(controller) {
+        check(!decoder.decode() && !buffer.trim() && stop);
+        await settle();
+        controller.enqueue(encoder.encode(stop + '\n\n'));
+      },
+    }),
+  );
+}
+export type QualificationExecution = Awaited<ReturnType<typeof qualificationExecution>>;

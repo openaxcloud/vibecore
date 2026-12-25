@@ -99,6 +99,19 @@ import {
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 
 export async function action(args: ActionFunctionArgs) {
+  if (args.context && Object.hasOwn(args.context, 'isolatedAnthropicQualification')) {
+    const { qualificationExecution } = await import('~/lib/.server/llm/anthropic-qualification');
+
+    const qualification = args.context
+      .isolatedAnthropicQualification as import('~/lib/.server/llm/anthropic-qualification').Qualification;
+
+    try {
+      return chatAction(args, await qualificationExecution(args.request, qualification));
+    } catch {
+      return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+    }
+  }
+
   return chatAction(args);
 }
 
@@ -143,7 +156,10 @@ function parseCookies(cookieHeader: string): Record<string, string> {
   return cookies;
 }
 
-async function chatAction({ context, request }: ActionFunctionArgs) {
+async function chatAction(
+  { context, request }: ActionFunctionArgs,
+  qualification?: import('~/lib/.server/llm/anthropic-qualification').QualificationExecution,
+) {
   let clientDisconnected = false;
 
   const localeResolution = resolveRequestLocale(request);
@@ -425,7 +441,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
   let agentRoute: AgentRouteResolution | undefined;
 
-  let explicitRun: ExplicitRunExecution | undefined;
+  let explicitRun: ExplicitRunExecution | typeof qualification = qualification;
   let explicitPermit: ExplicitRunPermit | undefined;
 
   if (explicitModelChoice !== undefined) {

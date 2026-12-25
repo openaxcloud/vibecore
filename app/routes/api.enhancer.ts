@@ -1,5 +1,6 @@
 import { type ActionFunctionArgs } from 'react-router';
 import { streamText } from '~/lib/.server/llm/stream-text';
+import { isQualificationContext, qualificationDenied } from '~/lib/.server/qualification-ingress';
 import { requireWebSession } from '~/lib/.server/require-session';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { getApiRuntimeRoutesCopy } from '~/lib/i18n/catalogs/api-runtime-routes';
@@ -9,6 +10,10 @@ import { createScopedLogger } from '~/utils/logger';
 import { stripIndents } from '~/utils/stripIndent';
 
 export async function action(args: ActionFunctionArgs) {
+  if (isQualificationContext(args.context)) {
+    return qualificationDenied();
+  }
+
   return enhancerAction(args);
 }
 

@@ -1,0 +1,630 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { RuntimeAdapter } from '@vibecore/runtime-contract';
+import { JSDOM } from 'jsdom';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { buildAiGatewayApp } from './services/ai-gateway/src/app';
+import { consumeQualificationTicket } from './services/ai-gateway/src/qualification-messages';
+import type { Qualification } from '~/lib/.server/llm/anthropic-qualification';
+import { routeQualificationSpend } from '~/lib/.server/qualification-ingress';
+import { ActionRunner } from '~/lib/runtime/action-runner';
+import { StreamingMessageParser, type ActionCallbackData } from '~/lib/runtime/message-parser';
+import { action } from '~/routes/api.chat';
+
+const api = vi.hoisted(() => vi.fn());
+vi.mock('~/lib/enterprise-api.server', async (original) => ({
+  ...(await original<typeof import('~/lib/enterprise-api.server')>()),
+  apiRequest: api,
+}));
+
+const req = createRequire(import.meta.url);
+const prismaReq = createRequire(req.resolve('prisma/package.json'));
+const devReq = createRequire(prismaReq.resolve('@prisma/dev'));
+const { PGlite: PGLITE } = devReq('@electric-sql/pglite');
+
+let db: InstanceType<typeof PGLITE>;
+let gatewayDb: Qualification['db'];
+
+const amount = 240960;
+
+let q: Qualification;
+let fakeProvider: typeof fetch;
+
+const calls: string[] = [];
+
+const artifact =
+  '<boltArtifact id="app" title="App"><boltAction type="file" filePath="index.html"><button>First</button></boltAction></boltArtifact>';
+
+function reply(
+  reason = 'end_turn',
+  usage: Record<string, number> = { input_tokens: 5, output_tokens: 1 },
+  text = artifact,
+) {
+  const events = [
+    { type: 'message_start', message: { id: 'fixture', model: 'claude-haiku-4-5-20251001', usage } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: reason }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ];
+  return new Response(events.map((e) => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join(''), {
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+vi.mock('~/lib/.server/ai-usage', async (original) => ({
+  ...(await original<typeof import('~/lib/.server/ai-usage')>()),
+  checkChatQuota: async () => ({ ok: true }),
+  recordChatUsage: async () => undefined,
+  recordProviderMetric: async () => undefined,
+}));
+vi.mock('~/lib/.server/llm/project-skills', () => ({ retrieveSkillsForAgentContext: async () => null }));
+
+async function openTurn(id: string, extra = {}) {
+  return routeQualificationSpend(
+    { account: 'qa', organization: 'org', project: 'p', audience: 'qualification' },
+    db,
+    async () => {
+      throw Error('unexpected ordinary dispatch');
+    },
+    async () =>
+      action({
+        request: new Request('http://fixture.invalid/api/chat', {
+          method: 'POST',
+          body: JSON.stringify({
+            projectId: 'p',
+            clientMessageId: id,
+            agentPower: { buildTier: 'lite' },
+            chatMode: 'build',
+            files: {},
+            messages: [{ id, role: 'user', content: 'Create a tiny interactive counter' }],
+            ...extra,
+          }),
+        }),
+        context: { isolatedAnthropicQualification: q },
+        params: {},
+      } as Parameters<typeof action>[0]),
+  );
+}
+
+async function turn(id: string, extra = {}) {
+  const response = await openTurn(id, extra);
+  const raw = await response.text();
+
+  return { status: response.status, raw, headers: response.headers };
+}
+beforeAll(async () => {
+  if (process.env.VIBECORE_QUALIFICATION_LOCAL_PG16 === '1') {
+    const { openLocalQualificationPostgres } = await import('./scripts/qa/anthropic-qualification/local-pg16.mjs');
+    ({ db, gatewayDb } = await openLocalQualificationPostgres());
+  } else {
+    db = new PGLITE();
+    gatewayDb = db;
+  }
+
+  await db.exec(await readFile('scripts/qa/anthropic-qualification/001-enrollment.sql', 'utf8'));
+  expect((await db.query('SELECT count(*)::int AS n FROM qualification_member')).rows[0].n).toBe(0);
+  await db.exec("INSERT INTO qualification_member VALUES ('qa','org','p')");
+});
+beforeEach(async () => {
+  vi.stubGlobal('fetch', () => {
+    throw Error('Network prohibited');
+  });
+  calls.length = 0;
+  api.mockReset();
+  api.mockImplementation(async (_request, path) =>
+    path === '/projects/p'
+      ? { viewerId: 'qa', project: { id: 'p', organizationId: 'org' } }
+      : { user: { id: 'qa' }, connections: [] },
+  );
+  await db.exec('TRUNCATE qualification_envelope');
+  await db.query(
+    "INSERT INTO qualification_envelope(account,organization,project,run,expires,tariff,cap,max_calls) VALUES('qa','org','p','r',now()+interval '1 hour','haiku45-standard-usd-v1',$1,17)",
+    [17 * amount],
+  );
+  q = {
+    account: 'qa',
+    organization: 'org',
+    project: 'p',
+    run: 'r',
+    db,
+    dispatch: async (proof) => {
+      if (!(await consumeQualificationTicket(gatewayDb, proof))) {
+        return new Response(null, { status: 403 });
+      }
+
+      return fakeProvider('https://fixture.invalid', { body: proof.wire });
+    },
+  };
+
+  fakeProvider = async (_url, init) => {
+    calls.push(init!.body as string);
+    expect((await db.query('SELECT pending FROM qualification_envelope')).rows[0].pending).toBeTruthy();
+
+    return reply();
+  };
+});
+afterEach(() => vi.unstubAllGlobals());
+afterAll(async () => {
+  await db?.close();
+});
+test('checkout stream reaches the normal IDE protocol', async () => {
+  const res = await turn('first');
+  expect(res.headers.get('content-type')).toContain('text/event-stream');
+  expect(calls.length, res.raw).toBeGreaterThan(0);
+  expect(res.raw).toContain('First');
+});
+test('two IDE turns apply file actions, continue a split file and reopen an interactive app', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qualifier-app-'));
+
+  const runtime = {
+    workdir: dir,
+    writeFile: async (p: string, s: string) => {
+      expect(p).toBe('index.html');
+      await writeFile(join(dir, p), s);
+    },
+    readFile: async (p: string) => ({ content: await readFile(join(dir, p), 'utf8') }),
+  } as unknown as RuntimeAdapter;
+
+  const start = '<boltArtifact id="app" title="App"><boltAction type="file" filePath="index.html">';
+  const end = '</boltAction></boltArtifact>';
+  const markup = (label: string) => '<details><summary>Open</summary><p>' + label + '</p></details>';
+
+  const first = start + markup('First'),
+    second = start + markup('Edited') + end;
+
+  const fragments = [first, end, second];
+  const peer = randomBytes(32).toString('hex');
+  const forwarded: unknown[] = [];
+
+  const gateway = await buildAiGatewayApp({
+    logger: false,
+    env: { AI_GATEWAY_SHARED_SECRET: peer },
+    agentRunPersistence: null,
+    qualification: {
+      db: gatewayDb,
+      send: async (wire: string) => {
+        calls.push(wire);
+        return reply(calls.length === 1 ? 'max_tokens' : 'end_turn', undefined, fragments[calls.length - 1]);
+      },
+    },
+  });
+
+  q.dispatch = async (proof) => {
+    forwarded.push(proof);
+
+    if (forwarded.length === 1) {
+      for (const patch of [
+        { account: 'other' },
+        { project: 'other' },
+        { organization: 'other' },
+        { run: 'other' },
+        { wire: 'changed' },
+      ]) {
+        const rejected = await gateway.inject({
+          method: 'POST',
+          url: '/internal/qualification/messages',
+          headers: { authorization: 'Bearer ' + peer },
+          payload: { ...proof, ...patch },
+        });
+        expect(rejected.statusCode).toBe(403);
+      }
+
+      const direct = await gateway.inject({
+        method: 'POST',
+        url: '/chat/completions',
+        headers: { authorization: 'Bearer ' + peer },
+        payload: { organizationId: 'org', messages: [] },
+      });
+      expect(direct.statusCode).toBe(403);
+
+      const legacy = await buildAiGatewayApp({ env: {}, logger: false, agentRunPersistence: null });
+
+      try {
+        expect(
+          (await legacy.inject({ method: 'POST', url: '/internal/qualification/messages', payload: proof })).statusCode,
+        ).toBe(404);
+      } finally {
+        await legacy.close();
+      }
+
+      const missing = await buildAiGatewayApp({
+        env: {},
+        logger: false,
+        agentRunPersistence: null,
+        qualification: {
+          db,
+          send: async () => {
+            throw Error('unexpected dispatch');
+          },
+        },
+      });
+
+      try {
+        expect(
+          (await missing.inject({ method: 'POST', url: '/internal/qualification/messages', payload: proof }))
+            .statusCode,
+        ).toBe(403);
+      } finally {
+        await missing.close();
+      }
+      expect(calls).toHaveLength(0);
+    }
+
+    const res = await gateway.inject({
+      method: 'POST',
+      url: '/internal/qualification/messages',
+      headers: { authorization: 'Bearer ' + peer },
+      payload: proof,
+    });
+
+    return new Response(res.body, {
+      status: res.statusCode,
+      headers: { 'content-type': String(res.headers['content-type']) },
+    });
+  };
+
+  try {
+    for (const [turnId, label] of [
+      ['build', 'First'],
+      ['edit', 'Edited'],
+    ]) {
+      const history =
+        turnId === 'build'
+          ? {}
+          : {
+              files: { 'index.html': { type: 'file', content: await readFile(join(dir, 'index.html'), 'utf8') } },
+              messages: [{ role: 'user', id: turnId, content: 'Edit the existing disclosure to say Edited' }],
+            };
+
+      const res = await turn(turnId, history);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+
+      const actions: ActionCallbackData[] = [];
+      const parser = new StreamingMessageParser({ callbacks: { onActionClose: (a) => actions.push(a) } });
+
+      let text = '';
+
+      for (const line of res.raw.split('\n')) {
+        if (line.startsWith('0:')) {
+          text += JSON.parse(line.slice(2));
+          parser.parse(turnId, text);
+        }
+      }
+      expect(actions, res.raw.slice(-1500)).toHaveLength(1);
+
+      const runner = new ActionRunner(runtime, () => {
+        throw Error('shell disabled in fixture');
+      });
+
+      try {
+        expect(actions[0].action.type).toBe('file');
+        runner.addAction(actions[0]);
+        await runner.runAction(actions[0], false);
+        expect(runner.consumeConfirmedFileWrite(actions[0].actionId)?.filePath).toBe('index.html');
+      } finally {
+        runner.abortAll();
+      }
+
+      const ui = new JSDOM(await readFile(join(dir, 'index.html'), 'utf8'));
+
+      try {
+        const panel = ui.window.document.querySelector('details')!;
+        expect(panel.open).toBe(false);
+        panel.querySelector('summary')!.click();
+        expect(panel.open).toBe(true);
+        expect(panel.querySelector('p')?.textContent).toBe(label);
+      } finally {
+        ui.window.close();
+      }
+    }
+    expect(forwarded).toHaveLength(3);
+
+    const replay = await gateway.inject({
+      method: 'POST',
+      url: '/internal/qualification/messages',
+      headers: { authorization: 'Bearer ' + peer },
+      payload: forwarded[0] as object,
+    });
+    expect(replay.statusCode).toBe(403);
+    expect(calls.length).toBe(3);
+    expect(calls[1]).toContain('First');
+    expect(calls[2]).toContain('Edited');
+    expect(
+      (await db.query('SELECT committed::integer AS committed FROM qualification_envelope')).rows[0].committed,
+    ).toEqual(amount * 3);
+  } finally {
+    await gateway.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+test('concurrent admission, unknown result and replay retain the original commitment', async () => {
+  let enter!: () => void, release!: () => void;
+
+  const ready = new Promise<void>((r) => (enter = r));
+
+  let sends = 0;
+
+  fakeProvider = async () => {
+    sends++;
+    enter();
+    await new Promise<void>((r) => (release = r));
+    throw Error('fixture timeout');
+  };
+
+  const a = turn('concurrent');
+  await ready;
+  await turn('other');
+  release();
+  await a;
+  await turn('again');
+  expect(sends).toBe(1);
+  expect((await db.query('SELECT pending FROM qualification_envelope')).rows[0].pending).toBe('concurrent:0');
+});
+test('unknown usage and exhausted shared balance block further physical sends', async () => {
+  await db.query('UPDATE qualification_envelope SET cap=$1', [amount]);
+
+  const original = fakeProvider;
+
+  fakeProvider = async (...args) => {
+    await original(...args);
+    return reply('end_turn', { input_tokens: 1, output_tokens: 1, server_tool_calls: 1 });
+  };
+  await turn('unknown');
+  await turn('blocked');
+  expect(calls).toHaveLength(1);
+  expect((await db.query('SELECT pending FROM qualification_envelope')).rows[0].pending).toBe('unknown:0');
+});
+test('verified scope, tier, admission and tariff precede transport', async () => {
+  expect((await turn('power', { agentPower: { buildTier: 'power' } })).status).toBe(409);
+  expect((await turn('mcp', { enabledMcpServers: ['external'] })).status).toBe(409);
+  api.mockResolvedValueOnce({ user: { id: 'other' } });
+  expect((await turn('who')).status).toBe(409);
+  await db.exec("UPDATE qualification_envelope SET tariff='unpriced'");
+  await turn('price');
+  q.db = {
+    query: async () => {
+      throw Error('unavailable');
+    },
+  };
+  await turn('offline');
+  expect(calls).toHaveLength(0);
+});
+test('the next SDK request cannot leave after a completed turn consumes the budget', async () => {
+  await db.query('UPDATE qualification_envelope SET cap=$1', [amount]);
+  await turn('paid-once');
+  await turn('no-funds');
+  expect(calls).toHaveLength(1);
+  expect(calls.join('')).not.toMatch(/"cache_control":|"tools":|"tool_choice":/);
+  expect(JSON.parse(calls[0]).max_tokens).toBe(8192);
+});
+test('an explicit different model and an image fail before transport', async () => {
+  for (const [id, message] of [
+    ['model', { role: 'user', content: '[Model: claude-sonnet-4-6]\n\nCreate an app' }],
+    ['image', { role: 'user', content: 'look', parts: [{ type: 'image' }] }],
+  ] as const) {
+    expect((await turn(id, { messages: [message] })).status).toBe(409);
+  }
+  expect(calls).toHaveLength(0);
+});
+test('IDE receives a text frame while vendor stream is open and reservation still pending', async () => {
+  let finish!: () => void;
+  let closed = false;
+
+  fakeProvider = async () => {
+    const raw = await reply('end_turn', undefined, 'Building the project now. ' + artifact).text(),
+      cut = raw.indexOf('event: content_block_stop'),
+      enc = new TextEncoder();
+    return new Response(
+      new ReadableStream({
+        start(ctrl) {
+          ctrl.enqueue(enc.encode(raw.slice(0, cut)));
+
+          finish = () => {
+            if (closed) {
+              return;
+            }
+
+            closed = true;
+            ctrl.enqueue(enc.encode(raw.slice(cut)));
+            ctrl.close();
+          };
+          setTimeout(finish, 4000).unref();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  };
+
+  const res = await openTurn('live');
+  const reader = res.body!.getReader();
+
+  let raw = '';
+
+  try {
+    while (!raw.includes('0:"Building')) {
+      const { value, done } = await reader.read();
+      expect(done).toBe(false);
+      raw += new TextDecoder().decode(value);
+    }
+    expect(closed).toBe(false);
+    expect((await db.query('SELECT pending FROM qualification_envelope')).rows[0].pending).toBe('live:0');
+  } finally {
+    finish?.();
+  }
+
+  while (!(await reader.read()).done) {
+    /* consume the same response to its terminal frame */
+  }
+  expect((await db.query('SELECT pending FROM qualification_envelope')).rows[0].pending).toBeNull();
+});
+test('budget shared across eight continuations and a second turn rejects physical send eighteen', async () => {
+  await db.query('UPDATE qualification_envelope SET cap=$1', [18 * amount]);
+
+  const original = fakeProvider;
+
+  fakeProvider = async (...args) => {
+    await original(...args);
+    return reply(calls.length === 9 ? 'end_turn' : 'max_tokens', undefined, artifact);
+  };
+  await turn('long-one');
+  await turn('long-two');
+  expect(calls).toHaveLength(17);
+  expect(
+    (await db.query('SELECT committed::integer AS committed FROM qualification_envelope')).rows[0].committed,
+  ).toEqual(amount * 17);
+});
+
+test.each([
+  { viewerId: 'different', project: { id: 'p', organizationId: 'org' } },
+  { viewerId: 'qa', project: { id: 'other', organizationId: 'org' } },
+  { viewerId: 'qa', project: { id: 'p', organizationId: 'other' } },
+])('authenticated project membership must agree before transport', async (receipt) => {
+  api.mockResolvedValueOnce({ user: { id: 'qa' } }).mockResolvedValueOnce(receipt);
+  expect((await turn('scope')).status).toBe(409);
+  expect(calls).toHaveLength(0);
+});
+test('the database refuses a mismatched organization before a ticket is issued', async () => {
+  await expect(db.exec("UPDATE qualification_envelope SET organization='other'")).rejects.toMatchObject({
+    code: '23503',
+  });
+  expect(calls).toHaveLength(0);
+});
+test('enrollment survives permit removal and an unavailable or old qualified replica never falls back', async () => {
+  const scope = { account: 'qa', organization: 'org', project: 'p', audience: 'qualification' };
+  const ordinary = vi.fn(async () => new Response(null, { status: 204 }));
+
+  const decide = (s: typeof scope, qualified: () => Promise<Response>) =>
+    routeQualificationSpend(s, db, ordinary, qualified);
+  await db.exec('DELETE FROM qualification_envelope');
+
+  for (const status of [403, 404, 503]) {
+    expect((await decide(scope, async () => new Response(null, { status }))).status).toBe(status);
+  }
+  expect(
+    (
+      await decide(scope, async () => {
+        throw Error('replica unavailable');
+      })
+    ).status,
+  ).toBe(503);
+
+  const permit = vi.fn(async () => new Response(null, { status: 200 }));
+
+  for (const key of ['account', 'organization', 'project']) {
+    expect((await decide({ ...scope, [key]: 'other' }, permit)).status).toBe(403);
+  }
+  expect(
+    (
+      await routeQualificationSpend(
+        scope,
+        {
+          query: async () => {
+            throw Error();
+          },
+        },
+        ordinary,
+        permit,
+      )
+    ).status,
+  ).toBe(503);
+  expect(permit).not.toHaveBeenCalled();
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(
+    (await decide({ account: 'a2', organization: 'o2', project: 'p2', audience: 'ordinary' }, permit)).status,
+  ).toBe(204);
+  expect(ordinary).toHaveBeenCalledTimes(1);
+});
+test('a restored empty registry cannot downgrade a dedicated authenticated session', async () => {
+  const ordinary = vi.fn(async () => new Response(null, { status: 204 }));
+  const qualified = vi.fn(async () => new Response(null, { status: 200 }));
+  const registry = { query: async () => ({ rows: [] }) };
+
+  for (const audience of ['qualification', undefined]) {
+    const scope = { account: 'qa', organization: 'org', project: 'p', audience };
+    expect((await routeQualificationSpend(scope, registry, ordinary, qualified)).status).toBe(403);
+  }
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(qualified).not.toHaveBeenCalled();
+});
+test.each(['max_tokens', 'lost-response'])(
+  'one authorized send holds across %s, subagent, replay and a fresh turn',
+  async (outcome) => {
+    // Deliberately leave ample money for a second call. The call limit is independent.
+    await db.exec('UPDATE qualification_envelope SET max_calls=1');
+
+    const peer = randomBytes(32).toString('hex');
+
+    let sends = 0;
+
+    const gateway = await buildAiGatewayApp({
+      logger: false,
+      env: { AI_GATEWAY_SHARED_SECRET: peer },
+      agentRunPersistence: null,
+      qualification: {
+        db: gatewayDb,
+        send: async () => {
+          sends++;
+
+          if (outcome === 'lost-response') {
+            throw Error();
+          }
+
+          return reply('max_tokens');
+        },
+      },
+    });
+
+    const headers = { authorization: 'Bearer ' + peer };
+
+    let first: Parameters<typeof q.dispatch>[0] | undefined;
+
+    q.dispatch = async (proof) => {
+      first ??= proof;
+
+      const res = await gateway.inject({
+        method: 'POST',
+        url: '/internal/qualification/messages',
+        headers,
+        payload: proof,
+      });
+
+      return new Response(res.body, {
+        status: res.statusCode,
+        headers: { 'content-type': String(res.headers['content-type']) },
+      });
+    };
+
+    try {
+      await turn('single');
+      expect(sends).toBe(1);
+      expect(first).toBeDefined();
+      expect(
+        (await gateway.inject({ method: 'POST', url: '/internal/qualification/messages', headers, payload: first! }))
+          .statusCode,
+      ).toBe(403);
+
+      for (const url of ['/v1/agent-runs', '/v1/agent-runs/stream']) {
+        expect(
+          (await gateway.inject({ method: 'POST', url, headers, payload: { organizationId: 'org', projectId: 'p' } }))
+            .statusCode,
+        ).toBe(403);
+      }
+      await turn('single');
+      await turn('next');
+      expect(sends).toBe(1);
+
+      const {
+        rows: [ledger],
+      } = await db.query(
+        'SELECT cardinality(calls) AS n, committed::integer AS cost,pending FROM qualification_envelope',
+      );
+      expect(ledger).toEqual({ n: 1, cost: amount, pending: outcome === 'lost-response' ? 'single:0' : null });
+    } finally {
+      await gateway.close();
+    }
+  },
+);

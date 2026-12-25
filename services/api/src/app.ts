@@ -642,6 +642,7 @@ export type WorkspacePodStaticBuild = (
 >;
 
 export interface ApiAppOptions {
+  qualificationGatewayExclusion?: Readonly<{ account: string; project: string; organization: string }>;
   store?: ApiStore;
   agentMemory?: AgentMemoryService;
   mcpMarketplace?: McpMarketplaceService;
@@ -9618,6 +9619,14 @@ export function publishedDeploymentExpired(input: {
 }
 
 export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyInstance> {
+  const excluded = options.qualificationGatewayExclusion;
+  if (Object.hasOwn(options, 'qualificationGatewayExclusion') && (!excluded?.account?.trim() || !excluded.project?.trim() || !excluded.organization?.trim())) {
+    throw Object.assign(new Error(), { code: 'QUALIFICATION_SCOPE_UNAVAILABLE' });
+  }
+  const excludedAccount = excluded?.account;
+  const excludedProject = excluded?.project;
+  const excludedOrganization = excluded?.organization;
+
   const store = options.store ?? createDefaultStore();
   const resolveDefaultDatabaseProvisioner = () => createDefaultDatabaseProvisioner(store.backupProvenance);
   const agentMemory = options.agentMemory ?? createDefaultAgentMemory(store);
@@ -29668,6 +29677,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       parse(projectParams, request.params).projectId,
       'projects:write',
     );
+
+    if (project.id === excludedProject || project.organizationId === excludedOrganization || request.currentUser!.id === excludedAccount) {
+      return reply.code(403).send({ code: 'QUALIFICATION_ROUTE_REFUSED' });
+    }
 
     // A suspended org must not keep consuming paid LLM completions.
     await requireOrganizationNotSuspended(store, project.organizationId);
