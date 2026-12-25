@@ -14,13 +14,15 @@ Base de revue : 56995f6edc8b4d96f855199c456404ad46300529. Le serveur déployé n
 
 ## Rejouer sans fournisseur
 
+Le modèle `docs/qualification.env.example` documente les sept paramètres réservés au banc isolé. Sur les services ordinaires, laisser le rôle absent. Une valeur vide ou un rôle incohérent entraîne un refus.
+
 Depuis la racine avec les dépendances du lockfile :
 
     pnpm exec vitest run anthropic-qualification.integration.spec.ts app/routes/qualification-egress.spec.ts packages/k8s-client/src/index.spec.ts
     (cd services/api && pnpm exec vitest run src/tests/ai-gateway-routes.spec.ts)
     (cd services/ai-gateway && pnpm exec vitest run src/app.spec.ts src/qualification-gateway.spec.ts)
     (cd services/workspace-agent && pnpm exec vitest run src/qualification-child-env.spec.ts)
-    node --test scripts/qa/anthropic-qualification/*.test.mjs
+    pnpm exec vitest run scripts/qa/anthropic-qualification/{ceiling,gateway-ticket}.test.mjs
     pnpm typecheck
     pnpm run i18n:check
 

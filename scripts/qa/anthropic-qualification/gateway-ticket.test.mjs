@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import test from 'node:test';
+import { test } from 'vitest';
 const require = createRequire(import.meta.url);
 const prisma = createRequire(require.resolve('prisma/package.json'));
 const { PGlite } = createRequire(prisma.resolve('@prisma/dev'))('@electric-sql/pglite');

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { issueFixture, dispatch } from './ceiling.mjs';
 
 const dbDir = (t) => {
   const d = mkdtempSync(join(tmpdir(), 'qualification-'));
-  t.after(() => rmSync(d, { recursive: true, force: true }));
+  t.onTestFinished(() => rmSync(d, { recursive: true, force: true }));
   return join(d, 'gate.db');
 };
 const permit = {
@@ -30,7 +30,7 @@ test('reserve before dispatch across two connections; duplicate and over-budget 
   const file = dbDir(t),
     a = new DatabaseSync(file),
     b = new DatabaseSync(file);
-  t.after(() => {
+  t.onTestFinished(() => {
     a.close();
     b.close();
   });
@@ -117,7 +117,7 @@ test('unsupported price, account, wire dimensions, excess continuations or unava
 });
 test('budget spans both turns and all nine segments per turn; no reset after success', async (t) => {
   const db = new DatabaseSync(dbDir(t));
-  t.after(() => db.close());
+  t.onTestFinished(() => db.close());
   issueFixture(db, { ...permit, limit: 230 * 17 });
   let sends = 0;
   for (let turn = 1; turn <= 2; turn++)
