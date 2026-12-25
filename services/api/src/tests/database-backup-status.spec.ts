@@ -132,6 +132,14 @@ describe('durably identified CNPG backup adapter (controlled ports)', () => {
       error: undefined,
     });
   });
+  it('never replays an unbound reservation with unknown delivery', async () => {
+    const f = fixture();
+    const reserve = f.repo.reserve.bind(f.repo);
+    f.repo.reserve = async (input) => ({ ...(await reserve(input)), reconcileOnly: true });
+    await expect(f.provisioner.takeSnapshot(f.input)).rejects.toThrow();
+    expect(f.creates).toBe(0);
+  });
+
   it('reconciles lost acknowledgment and concurrent duplicate creates only with the same durable nonce', async () => {
     const f = fixture();
     f.lostAck = true;

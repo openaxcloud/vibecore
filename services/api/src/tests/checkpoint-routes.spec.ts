@@ -1,5 +1,6 @@
+import { BackupPaused } from '@vibecore/database';
 import { hashPassword } from '@vibecore/auth';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildApiApp } from '../app.js';
 import type { EmailProvider } from '../email.js';
@@ -108,6 +109,55 @@ async function setup() {
 }
 
 describe('Checkpoint PROJET coordonné — câblage réel (plan §15, CTR-CHECKPOINT)', () => {
+  it.each(['paused', 'unconfirmed'])(
+    'preserves files and an unverified database reference when delivery is %s',
+    async (status) => {
+      const driver = await import('../database-provisioner.js');
+      vi.stubEnv('DB_ROLLBACK_ENABLED', 'true');
+      vi.stubEnv('WORKSPACE_MANAGER_URL', 'https://manager.invalid');
+      vi.stubEnv('DB_BACKUP_BUCKET', 'fixture');
+
+      const take = vi
+        .spyOn(driver.CnpgProvisioner.prototype, 'takeSnapshot')
+        .mockRejectedValueOnce(status === 'paused' ? new BackupPaused() : new Error('lost reply'));
+
+      const { app, store, org, project } = await setup();
+
+      try {
+        await store.createDatabaseInstance({
+          organizationId: org.id,
+          projectId: project.id,
+          environment: 'development',
+          retentionDays: 7,
+        });
+
+        const response = await app.inject({
+          method: 'POST',
+          url: `/projects/${project.id}/checkpoints`,
+          headers: auth('ckpt-token'),
+        });
+        expect(response.statusCode).toBe(201);
+
+        const manifest = response.json().checkpoint.manifest;
+        expect(take).toHaveBeenCalledTimes(1);
+        expect(manifest.bestEffortComponents).toContainEqual(
+          expect.objectContaining({
+            componentKind: 'DATABASE',
+            snapshotId: take.mock.calls[0][0].snapshotId,
+            backupDelivery: status,
+            backupRequestAccepted: false,
+            restoreProven: false,
+          }),
+        );
+        expect(manifest.dependenciesDeclared.join(' ')).not.toContain('CNPG soumis');
+      } finally {
+        take.mockRestore();
+        vi.unstubAllEnvs();
+        await app.close();
+      }
+    },
+  );
+
   it('exécute la machine complète et produit un manifeste COMPLET et vérifié', async () => {
     const { app, store, project } = await setup();
 

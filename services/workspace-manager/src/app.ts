@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { BackupPaused } from '@vibecore/database';
 import { getClusterCapacity } from '@vibecore/k8s-client';
 import Fastify from 'fastify';
 import { z } from 'zod';
@@ -739,7 +740,81 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
     return true;
   };
 
+  // Project only lifecycle fields. Do not send provider details, annotations or error text.
+  app.get('/databases/backup-activity', async (_request, reply) => {
+    try {
+      const resources = await manager.k8s.listByLabel('backups.postgresql.cnpg.io', DB_ROLLBACK_NAMESPACE, '');
+
+      const backups = resources.map((item) => {
+        const cluster = (item.spec?.cluster as { name?: unknown } | undefined)?.name;
+
+        const metadata = item.metadata as typeof item.metadata & {
+          creationTimestamp?: string;
+          deletionTimestamp?: string;
+        };
+
+        if (
+          item.kind !== 'Backup' ||
+          item.apiVersion !== 'postgresql.cnpg.io/v1' ||
+          metadata.namespace !== DB_ROLLBACK_NAMESPACE ||
+          typeof cluster !== 'string' ||
+          !cluster ||
+          !metadata.name
+        ) {
+          throw new Error('Invalid backup identity');
+        }
+
+        const phase = item.status?.phase;
+
+        return {
+          cluster,
+          name: metadata.name,
+          createdAt: metadata.creationTimestamp ?? null,
+          stoppedAt: item.status?.stoppedAt ?? null,
+          phase:
+            !metadata.deletionTimestamp && (phase === 'failed' || (phase === 'completed' && !item.status?.error))
+              ? phase
+              : null,
+        };
+      });
+
+      return { backups };
+    } catch {
+      return reply.code(503).send({ code: 'BACKUP_INVENTORY_UNAVAILABLE' });
+    }
+  });
+
   // Same existing authenticated database bridge, narrowed to immutable Backup creation.
+  async function admitBackupWrite(value: unknown, reply: import('fastify').FastifyReply) {
+    const parsed = z
+      .object({
+        spec: z.object({ cluster: z.object({ name: z.string().min(1) }) }),
+        metadata: z.object({ annotations: z.record(z.string()).optional() }),
+      })
+      .safeParse(value);
+
+    try {
+      if (!parsed.success || (!manager.store.checkBackupCreation && process.env.NODE_ENV === 'production')) {
+        throw new Error('BACKUP_SCOPE_UNKNOWN');
+      }
+
+      await manager.store.checkBackupCreation?.(
+        parsed.data.spec.cluster.name,
+        parsed.data.metadata.annotations?.['vibecore.ai/database-instance-id'],
+      );
+
+      return true;
+    } catch (error) {
+      if (error instanceof BackupPaused) {
+        reply.code(409).send({ code: error.code });
+      } else {
+        reply.code(503).send({ code: 'BACKUP_ADMISSION_UNAVAILABLE' });
+      }
+
+      return false;
+    }
+  }
+
   app.post('/databases/backups', async (request, reply) => {
     const { manifest } = z
       .object({
@@ -769,6 +844,9 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
       return reply.code(503).send({ code: 'DB_BACKUP_CREATE_UNAVAILABLE' });
     }
     try {
+      if (!(await admitBackupWrite(manifest, reply))) {
+        return;
+      }
       const resource = await manager.k8s.createResource(manifest);
       if (
         resource.kind !== manifest.kind ||
@@ -813,6 +891,9 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
       });
     }
 
+    if (manifest.kind === 'Backup' && !(await admitBackupWrite(manifest, reply))) {
+      return;
+    }
     await manager.k8s.apply(manifest as any);
 
     return { applied: true };

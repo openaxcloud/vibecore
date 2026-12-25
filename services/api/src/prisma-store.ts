@@ -22,7 +22,14 @@ import {
   type PlanKey,
   type QuotaKey,
 } from '@vibecore/billing';
-import { createDatabaseClient, Prisma, type DatabaseClient } from '@vibecore/database';
+import {
+  backupPausePrefix,
+  createDatabaseClient,
+  Prisma,
+  requireBackupAdmission,
+  setBackupPause,
+  type DatabaseClient,
+} from '@vibecore/database';
 import { rolePermissions, type PermissionKey } from '@vibecore/rbac';
 import { appPublicEnglish } from './app-public-copy.js';
 import { guardDatabaseBindingMutation, guardProjectRestoreMutation } from './database-restore-binding.js';
@@ -3464,6 +3471,7 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
     label?: string;
@@ -3480,6 +3488,29 @@ export class PrismaApiStore implements ApiStore {
       if (instance.activeTargetRef) throw new DatabaseRestoreError('RESTORE_BACKUP_TARGET_UNAVAILABLE', 503);
       const active = await tx.databaseRestoreExecution.findUnique({ where: { activeLock: instance.id } });
       if (active) throw new DatabaseRestoreError('RESTORE_BINDING_LOCKED');
+
+      if (instance.status !== 'ACTIVE') {
+        throw new DatabaseRestoreError('BACKUP_ADMISSION_CHANGED');
+      }
+
+      await requireBackupAdmission(tx, {
+        projectId: instance.projectId,
+        instanceId: instance.id,
+        environment: instance.environment,
+      });
+
+      if (input.kind === 'auto' && input.expectedSnapshotIds) {
+        const observed = new Set(input.expectedSnapshotIds);
+
+        const current = await tx.databaseSnapshot.findMany({
+          where: { databaseInstanceId: instance.id },
+          select: { id: true },
+        });
+
+        if (observed.size !== current.length || current.some((row) => !observed.has(row.id))) {
+          throw new DatabaseRestoreError('BACKUP_ADMISSION_CHANGED');
+        }
+      }
       const row = await tx.databaseSnapshot.create({
         data: {
           databaseInstanceId: input.databaseInstanceId,
@@ -4232,6 +4263,10 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async setSystemSetting(input: { key: string; value?: unknown }) {
+    if (input.key.startsWith(backupPausePrefix)) {
+      return mapSystemSetting(await this.prisma.$transaction((tx) => setBackupPause(tx, input.key, input.value)));
+    }
+
     return mapSystemSetting(
       await this.prisma.systemSetting.upsert({
         where: { key: input.key },

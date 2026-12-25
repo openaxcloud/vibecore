@@ -1,3 +1,4 @@
+import { BackupPaused } from '@vibecore/database';
 /**
  * Real API/provisioner/HTTP transport, explicit loopback CNPG status fixtures.
  * The store is in memory. This does not exercise PostgreSQL, GCS, Kubernetes,
@@ -200,6 +201,22 @@ describe('database restore integrity', () => {
       }
     });
   }
+
+  it('returns a certain pre-reservation refusal without a false snapshot identity', async () => {
+    const { project, instanceId } = await seed('production');
+    vi.spyOn(store, 'createDatabaseSnapshot').mockRejectedValueOnce(new BackupPaused());
+
+    const response = await app!.inject({
+      method: 'POST',
+      url: `/projects/${project.id}/database/snapshots`,
+      headers: auth,
+      payload: { environment: 'production' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('BACKUP_CREATION_PAUSED');
+    expect(response.json().snapshotId).toBeUndefined();
+    expect(await store.listDatabaseSnapshots(instanceId)).toHaveLength(0);
+  });
 
   it('labels historical completed rows as unverified without rewriting them', async () => {
     const { project, instanceId } = await seed('development');

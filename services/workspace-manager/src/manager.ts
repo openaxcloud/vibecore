@@ -87,6 +87,7 @@ export interface WorkspaceRecord {
 }
 
 export interface WorkspaceStore {
+  checkBackupCreation?(cluster: string, expectedInstance?: string): Promise<void>;
   reserveAdmission(input: ReserveWorkspaceInput): Promise<WorkspaceRecord>;
   compareAdmission(
     workspaceId: string,

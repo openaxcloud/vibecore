@@ -25,6 +25,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 
+import { backupDelivery } from './backup-delivery.js';
 import { appPublicEnglish } from './app-public-copy.js';
 import type { DatabaseEnvironment, DatabaseProvisioner } from './database-provisioner.js';
 import { assertMigrationTransition, type MigrationState } from './lifecycle-state-machines.js';
@@ -380,18 +381,20 @@ export async function runPublishMigration(input: RunPublishMigrationInput): Prom
     // ---- BACKUP_VERIFIED : observé abouti, pas seulement demandé (I-MIG-1). ----
     const snapshotId = `mig_${execution.id}`;
 
-    const submitted = await input.provisioner
-      .takeSnapshot({ projectId: input.projectId, snapshotId, environment })
-      .catch(() => ({ applied: false }));
+    const delivery = await backupDelivery(() =>
+      input.provisioner.takeSnapshot({ projectId: input.projectId, snapshotId, environment }),
+    );
 
-    if (!submitted.applied) {
+    if (delivery !== 'submitted') {
       assertMigrationTransition(state, 'FAILED_SAFE');
-      await release('FAILED_SAFE', { error: 'backup refusé par le provisionneur — aucune instruction exécutée' });
+
+      const error = delivery === 'paused' ? 'BACKUP_CREATION_PAUSED' : 'BACKUP_REQUEST_UNCONFIRMED';
+      await release('FAILED_SAFE', { backupId: snapshotId, error });
 
       return {
         ok: false,
         code: 'MIGRATION_BACKUP_UNVERIFIED',
-        error: "le backup n'a pas pu être lancé — migration refusée, la base est intacte",
+        error: appPublicEnglish(delivery === 'paused' ? 'BACKUP_CREATION_PAUSED' : 'DATABASE_BACKUP_UNCONFIRMED'),
         executionId: execution.id,
         state: 'FAILED_SAFE',
       };
