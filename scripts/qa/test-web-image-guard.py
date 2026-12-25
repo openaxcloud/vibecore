@@ -20,8 +20,10 @@ case "$1" in
       cp "$LAB/verifier-mode-runtime-bundle.mjs" "$3"
       if [[ "$MODE" == corrupt ]]; then echo '#' >> "$3"; fi
     else
-      [[ "$2" == scripts/verifier-mode-runtime-bundle.mjs && "$3" == "owned:$guard" ]]
-      cp "$2" "$LAB/verifier-mode-runtime-bundle.mjs"
+      [[ "$2" == */guard.mjs && "$3" == "owned:$guard" ]]
+      # docker cp creates a root-owned file. USER node needs other-read permission.
+      python3 -c 'import os, sys; sys.exit(0 if os.stat(sys.argv[1]).st_mode & 0o004 else "EACCES: guard unreadable by USER node")' "$2"
+      cp -p "$2" "$LAB/verifier-mode-runtime-bundle.mjs"
     fi ;;
   start)
     [[ "$*" == 'start -a owned' ]]; touch "$LAB/started"
@@ -51,6 +53,7 @@ class WebImageGuard(unittest.TestCase):
                 (lab / SOURCE).parent.mkdir()
                 if mode != "missing-source":
                     (lab / SOURCE).write_bytes((ROOT / SOURCE).read_bytes())
+                    (lab / SOURCE).chmod(0o600)  # staging umask 077
                 client = lab / "build/client"
                 if mode != "missing":
                     client.mkdir(parents=True)
@@ -68,6 +71,8 @@ class WebImageGuard(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual((lab / "cleaned").exists(), mode != "missing-source")
                 self.assertEqual((lab / "started").exists(), mode not in ("missing-source", "corrupt"))
+                if mode != "missing-source":
+                    self.assertEqual((lab / SOURCE).stat().st_mode & 0o777, 0o600)
                 if mode == "good":
                     self.assertIn("✅ bundle en mode remote-kubernetes", result.stdout)
                 if mode in ("wrong", "empty"):
