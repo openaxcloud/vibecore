@@ -33,26 +33,23 @@ test('deployment enqueue, ambiguous delivery, duplicate workers and durable resu
     assert.equal(effects,1);
     assert.deepEqual(await replica().drive(job,job,{status:'READY'},()=>assert.fail()),{status:'READY'});
     assert.equal((await db.query('select quiet from admission_v1.deploy_quiet')).rows[0].quiet,true);
-    await db.exec('UPDATE admission_v1.gate SET accepting=true');
-    const next={...job,deploymentId:'d3'};
-    await create(next);
-    await assert.rejects(replica().drive(next,next,{status:'QUEUED'},async()=>{throw Error('interrupted');}),/interrupted/);
-    await assert.rejects(replica().drive(next,next,{status:'FAILED'},()=>assert.fail()),/UNCONFIRMED/);
+    await assert.rejects(db.exec('UPDATE admission_v1.gate SET accepting=true'), /UNCONFIRMED/);
     const rollback=await readFile(new URL('../../../services/api/sql/deploy-admission.rollback.local.sql',import.meta.url),'utf8');
     await db.exec('UPDATE admission_v1.gate SET accepting=false');
     await assert.rejects(db.exec(rollback), /ROLLBACK_REQUIRES/);
     await db.exec('ROLLBACK');
-    assert.equal((await db.query('select quiet from admission_v1.deploy_quiet')).rows[0].quiet,false);
+    assert.equal((await db.query('select quiet from admission_v1.deploy_quiet')).rows[0].quiet,true);
   } finally {await db.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('qualified rollback removes only a closed and quiet local registry', async()=>{
+test('an uncertain deployment cannot retry side effects',async()=>{
   const db=new PGlite();
   try {
-    for (const filename of ['deploy-admission.local.sql','deploy-admission.rollback.local.sql']) {
-      if(filename.includes('rollback')) await db.exec('UPDATE admission_v1.gate SET accepting=false');
-      await db.exec(await readFile(new URL('../../../services/api/sql/'+filename,import.meta.url),'utf8'));
-    }
-    assert.equal((await db.query("select to_regnamespace('admission_v1') as present")).rows[0].present,null);
+    await db.exec(await readFile('services/api/sql/deploy-admission.local.sql','utf8'));
+    const replica=new DeployAdmission((s,a)=>db.query(s,a));
+    const next={projectId:'p',deploymentId:'d3',buildInput:{provider:'static'}};
+    await replica.prepare((s,a)=>db.query(s,a),next,JSON.stringify(next));
+    await assert.rejects(replica.drive(next,next,{status:'QUEUED'},async()=>{throw Error('interrupted');}),/interrupted/);
+    await assert.rejects(replica.drive(next,next,{status:'FAILED'},()=>assert.fail()),/UNCONFIRMED/);
   } finally {await db.close();}
 });

@@ -22,7 +22,7 @@ test('closed epoch needs a fenced writer inventory, descendant fence and exact d
     await db.exec('update admission_v1.gate set accepting=false,epoch=epoch+1');
     await db.close();
     db = new PGlite(dir);
-    const quiet = () => value('select qualified from admission_v1.freeze_verdict');
+    const quiet = () => value('select qualified from admission_v1.writer_verdict');
     assert.equal(await quiet(), false);
     await db.query("insert into admission_v1.writer_inventory values ($1,'legacy',now()-interval '20 days')", [older]);
     await db.query(

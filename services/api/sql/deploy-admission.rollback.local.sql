@@ -5,13 +5,15 @@ LOCK TABLE admission_v1.gate, admission_v1.operation, admission_v1.deployment IN
 DO $$
 BEGIN
   IF (SELECT quiet FROM admission_v1.deploy_quiet) IS DISTINCT FROM true OR
-    (EXISTS (SELECT FROM admission_v1.writer_inventory) AND NOT (SELECT qualified FROM admission_v1.freeze_verdict)) THEN
+    (SELECT qualified FROM admission_v1.freeze_verdict) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'ROLLBACK_REQUIRES_CLOSED_QUIET_GATE';
   END IF;
 END $$;
 DROP TRIGGER guard_writer_reopening ON admission_v1.gate;
 DROP FUNCTION admission_v1.guard_writer_reopening();
 DROP VIEW admission_v1.freeze_verdict;
+DROP VIEW admission_v1.writer_verdict, admission_v1.queue_verdict;
+DROP TABLE admission_v1.queue_observation;
 DROP TRIGGER invalidate_census ON admission_v1.writer_inventory;
 DROP FUNCTION admission_v1.invalidate_census();
 DROP TABLE admission_v1.broken_fence;

@@ -223,7 +223,7 @@ CREATE TABLE admission_v1.broken_fence (
 );
 CREATE TRIGGER invalidate_census AFTER INSERT OR UPDATE ON admission_v1.writer_inventory
 FOR EACH ROW EXECUTE FUNCTION admission_v1.invalidate_census();
-CREATE VIEW admission_v1.freeze_verdict AS
+CREATE VIEW admission_v1.writer_verdict AS
 SELECT (SELECT quiet FROM admission_v1.deploy_quiet)
   AND NOT EXISTS (SELECT FROM admission_v1.broken_fence WHERE epoch=g.epoch)
   AND NOT EXISTS (SELECT FROM admission_v1.operation o WHERE NOT EXISTS
@@ -274,11 +274,34 @@ BEGIN
   RETURN decision;
 END $$;
 
+-- The three names are the queues opened by services/worker/src/index.ts.
+-- This local registry records observations, never a capability to reopen.
+CREATE TABLE admission_v1.queue_observation (
+  epoch bigint NOT NULL,
+  queue text NOT NULL CHECK(queue IN ('deploy-jobs','workspace-jobs','enterprise-jobs')),
+  waiting bigint NOT NULL CHECK(waiting>=0), active bigint NOT NULL CHECK(active>=0),
+  delayed bigint NOT NULL CHECK(delayed>=0), paused bigint NOT NULL CHECK(paused>=0),
+  prioritized bigint NOT NULL CHECK(prioritized>=0), waiting_children bigint NOT NULL CHECK(waiting_children>=0),
+  repeatable bigint NOT NULL CHECK(repeatable>=0), observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(epoch,queue)
+);
+CREATE VIEW admission_v1.queue_verdict AS
+SELECT (SELECT count(*)=3 AND bool_and(greatest(waiting,active,delayed,paused,prioritized,waiting_children,repeatable)=0)
+  FROM admission_v1.queue_observation q WHERE q.epoch=g.epoch) IS TRUE AS observed_empty,
+  -- Even three zero samples do not fence a legacy Redis writer. No collector
+  -- in this qualification can establish a fence that survives until reopen.
+  FALSE AS producer_fence_proven
+FROM admission_v1.gate g WHERE singleton;
+CREATE VIEW admission_v1.freeze_verdict AS
+SELECT w.qualified AND EXISTS (SELECT FROM admission_v1.writer_inventory)
+  AND q.observed_empty AND q.producer_fence_proven AS qualified
+FROM admission_v1.writer_verdict w CROSS JOIN admission_v1.queue_verdict q;
+
 -- Once a writer is enrolled the old queue-only predicate cannot reopen the gate.
 CREATE FUNCTION admission_v1.guard_writer_reopening() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.accepting AND NOT OLD.accepting AND EXISTS (SELECT FROM admission_v1.writer_inventory)
-    AND NOT (SELECT qualified FROM admission_v1.freeze_verdict) THEN
+  IF NEW.accepting AND NOT OLD.accepting
+    AND (SELECT qualified FROM admission_v1.freeze_verdict) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'WRITER_FENCE_UNCONFIRMED';
   END IF;
   RETURN NEW;

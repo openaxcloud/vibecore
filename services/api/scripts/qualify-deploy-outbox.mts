@@ -12,6 +12,7 @@ import { AgentMemoryService,PostgresAgentMemoryRepository } from '../src/agent-m
 import { buildWorkspaceAgentApp } from '../../workspace-agent/src/app.ts';
 import { signAgentToken } from '@vibecore/workspace-sdk';
 import { acknowledgeWorkspaceFile, registerWorkspaceFile } from '../src/workspace-file-ack.ts';
+import { recordQueueObservation } from '../src/queue-freeze-observation.ts';
 import { DeployAdmission } from '../src/deploy-admission.ts';
 
 const {PGlite}=await import(process.env.LOCAL_PGLITE_MODULE!);
@@ -226,6 +227,18 @@ try {
   const first=await save();
   await prisma.$executeRawUnsafe('UPDATE admission_v1.gate SET accepting=false,epoch=epoch+1');
   await assert.rejects(save(),e=>(e as {code:string}).code==='DEPLOY_ADMISSION_CLOSED');
+  const queues=['deploy-jobs','workspace-jobs','enterprise-jobs'].map(name=>({name,
+    async getJobCounts(){return {waiting:0,active:0,delayed:Number(name==='workspace-jobs'),paused:Number(name==='deploy-jobs'),prioritized:0,'waiting-children':0};},
+    async getJobSchedulersCount(){return 0;}
+  }));
+  await assert.rejects(recordQueueObservation(prisma,1n,queues.slice(1)),/INVENTORY/);
+  await assert.rejects(recordQueueObservation(prisma,1n,[...queues.slice(0,2),{...queues[2],getJobSchedulersCount:async()=>NaN}]),/COUNTS/);
+  assert.equal((await db.query('select count(*)::int as n from admission_v1.queue_observation')).rows[0].n,0);
+  await recordQueueObservation(prisma,1n,queues);
+  await assert.rejects(recordQueueObservation(prisma,1n,queues));
+  assert.equal((await db.query('select count(*)::int as n from admission_v1.queue_observation')).rows[0].n,3);
+  assert.deepEqual((await db.query('select * from admission_v1.queue_verdict')).rows,[{observed_empty:false,producer_fence_proven:false}]);
+  console.log('PASS synthetic BullMQ counts persisted atomically, unknown and duplicate inventory refused');
   assert.equal(await prisma.deployment.count(),1);
   const ids=[];
   await admission.reconcile(s=>decryptJson(s,'local-qualification'),async job=>{ids.push(job.deploymentId);});
