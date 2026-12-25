@@ -277,11 +277,11 @@ export const PublicationReplit = memo(
       if (deploiement.status === 'READY' || deploiement.status === 'FAILED') {
         const label =
           deploiement.status === 'FAILED'
-            ? 'publication.failedAgo'
+            ? copy['publication.failedAgo']
             : deploiement.environment === 'preview'
-              ? 'publication.previewAgo'
-              : 'publication.publishedAgo';
-        return texte(copy[label], {
+              ? copy['publication.previewAgo']
+              : copy['publication.publishedAgo'];
+        return texte(label, {
           ago: ilYA(deploiement.completedAt ?? deploiement.updatedAt ?? deploiement.createdAt),
         });
       }
