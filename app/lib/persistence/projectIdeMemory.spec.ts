@@ -696,6 +696,7 @@ describe('project IDE memory save debouncing', () => {
     const body = JSON.parse(call[1].body) as { state: { chat?: { clearMessages?: boolean; pendingPrompt?: unknown } } };
     expect(body.state.chat?.clearMessages).toBe(true);
     expect(body.state.chat?.pendingPrompt).toBeNull();
+    expect(body.state.chat).toMatchObject({ messages: [{ id: 'u1', content: 'kept after rewind' }] });
   });
 });
 
@@ -820,6 +821,56 @@ describe('project IDE memory ETag / If-Match', () => {
     expect(restored.ui?.terminalBottomHeight).toBe(222);
   });
 
+  it('keeps remote UI and a longer reply across two 412s when only width and pendingPrompt change', async () => {
+    const projectId = 'project-etag-independent-fields';
+    const versions: Array<string | undefined> = [];
+    const writes: unknown[] = [];
+    const snapshot = (version: number) => ({
+      ideState: {
+        version,
+        state: {
+          ui: { terminalBottomHeight: 200 + version },
+          chat: { messages: [{ id: 'reply', role: 'assistant', content: 'a'.repeat(version) }] },
+        },
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (init?.method !== 'PUT') {
+          return Response.json(snapshot(1), { headers: { etag: '"1"' } });
+        }
+
+        versions.push(new Headers(init.headers).get('if-match') ?? undefined);
+        writes.push(JSON.parse(String(init.body)).state);
+
+        const version = versions.length + 1;
+
+        return Response.json(snapshot(version), {
+          status: version < 4 ? 412 : 200,
+          headers: { etag: `"${version}"` },
+        });
+      }),
+    );
+
+    await getProjectIdeMemory(projectId);
+    await saveProjectIdeMemory(projectId, { ui: { agentWidth: 800 }, chat: { pendingPrompt: null } });
+
+    expect(versions).toEqual(['"1"', '"2"', '"3"']);
+
+    const restored = await getProjectIdeMemory(projectId);
+
+    expect(restored.ui).toMatchObject({ agentWidth: 800, terminalBottomHeight: 203 });
+    expect(restored.chat?.messages?.[0].content).toBe('aaa');
+
+    for (const write of writes) {
+      expect(write).toMatchObject({ ui: { agentWidth: 800 }, chat: { pendingPrompt: null } });
+      expect(write).not.toHaveProperty('ui.terminalBottomHeight');
+      expect(write).not.toHaveProperty('chat.messages');
+    }
+  });
+
   it('does not throw on a persistent 412 conflict — the re-merged state stays pending for the next flush', async () => {
     let putCount = 0;
     let serverVersion = 3;
@@ -866,7 +917,7 @@ describe('project IDE memory ETag / If-Match', () => {
     await expect(saveProjectIdeMemory(projectId, { ui: { agentWidth: 800 } })).resolves.toBeUndefined();
 
     // It really did exhaust its retry budget on 412s (not a single lucky success).
-    expect(putCount).toBeGreaterThan(1);
+    expect(putCount).toBe(4);
 
     // The local patch survives in the cache for the next flush to re-send.
     const restored = await getProjectIdeMemory(projectId);
