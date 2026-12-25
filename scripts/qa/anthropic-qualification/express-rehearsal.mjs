@@ -1,3 +1,4 @@
+import { fixtureAnchor, fixtureApproval } from './fixture-approval.mjs';
 // Run on a local build. Only synthetic credentials, private temporary files and loopback HTTP.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -17,6 +18,7 @@ async function start(role, old) {
     {
       env: {
         NODE_ENV: 'production',
+        QUALIFICATION_ATTESTOR_PUBLIC_KEY: fixtureAnchor,
         PORT: '3188',
         QUALIFICATION_MOUNT: dir,
         QUALIFICATION_IMAGE_DIGEST: digest,
@@ -79,7 +81,8 @@ try {
   await file('registry-dsn', 'fixture');
   await file('sends', '');
   const gate = { digest, account: 'qa', organization: 'org', project: 'p', run: 'r', expires: Date.now() + 120000 };
-  await file('release.json', JSON.stringify(gate));
+  const approval = fixtureApproval('web', gate);
+  await file('release.json', approval.snapshot);
   const post = (port, path, id) =>
     fetch('http://127.0.0.1:' + port + path, {
       method: 'POST',
@@ -101,7 +104,9 @@ try {
   assert.equal((await post(dedicated, '/api/chat', 'wrong-path')).status, 403);
   await file('release.json', JSON.stringify({ ...gate, digest: 'sha256:' + 'b'.repeat(64) }));
   assert.equal((await post(dedicated, endpoint, 'wrong-release')).status, 503);
-  await file('release.json', JSON.stringify(gate));
+  await file('release.json', approval.snapshot);
+  assert.equal((await post(dedicated, endpoint, 'missing-attestation')).status, 503);
+  await file('approval.sig', approval.signature);
   assert.equal(await readFile(join(dir, 'sends'), 'utf8'), '');
   for (const id of ['first', 'again']) {
     const response = await post(dedicated, endpoint, id);

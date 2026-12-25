@@ -1,3 +1,4 @@
+import { fixtureAnchor, fixtureApproval } from './fixture-approval.mjs';
 // The only network targets are the three local, synthetic service entry points.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -26,6 +27,7 @@ function start(path, env) {
     {
       env: {
         NODE_ENV: 'test',
+        QUALIFICATION_ATTESTOR_PUBLIC_KEY: fixtureAnchor,
         LOG_LEVEL: 'silent',
         QUALIFICATION_MOUNT: mount(env.VIBECORE_QUALIFICATION_ROLE || 'web'),
         QUALIFICATION_IMAGE_DIGEST: digests[env.VIBECORE_QUALIFICATION_ROLE || 'web'],
@@ -93,12 +95,18 @@ try {
   });
   await wait(() => !!fixture, api);
   const { token, account, organization, project } = fixture;
-  for (const [role, image] of Object.entries(digests))
-    await file(
-      role,
-      'release.json',
-      JSON.stringify({ digest: image, account, organization, project, run: 'r', expires: Date.now() + 120000 }),
-    );
+  for (const [role, image] of Object.entries(digests)) {
+    const approval = fixtureApproval(role, {
+      digest: image,
+      account,
+      organization,
+      project,
+      run: 'r',
+      expires: Date.now() + 120000,
+    });
+    await file(role, 'release.json', approval.snapshot);
+    await file(role, 'approval.sig', approval.signature);
+  }
   await db.query('INSERT INTO qualification_member VALUES($1,$2,$3)', [account, organization, project]);
   await db.query(
     "INSERT INTO qualification_envelope(account,organization,project,run,expires,tariff,cap,max_calls) VALUES($1,$2,$3,'r',now()+interval '1 hour','haiku45-standard-usd-v1',240960,1)",

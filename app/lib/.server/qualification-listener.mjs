@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { importSPKI } from 'jose';
 import pg from 'pg';
+import { verifyQualificationAttestation } from '../../../packages/security/src/qualification-attestation.mjs';
 
 const mount = process.env.QUALIFICATION_MOUNT ?? '/run/vibecore/qualification';
 const read = async (name) => (await readFile(mount + '/' + name, 'utf8')).trim();
@@ -21,7 +22,14 @@ export function createDedicatedHandler(build, reactHandler) {
     try {
       if (build.routes?.['routes/api.chat']?.module?.handle?.signedQualification !== 1) return res.sendStatus(503);
       const checkGate = async () => {
-        const gate = JSON.parse(await read('release.json'));
+        const snapshot = await read('release.json');
+        verifyQualificationAttestation(
+          'web',
+          snapshot,
+          await read('approval.sig'),
+          process.env.QUALIFICATION_ATTESTOR_PUBLIC_KEY,
+        );
+        const gate = JSON.parse(snapshot);
         if (
           !/^sha256:[0-9a-f]{64}$/.test(gate.digest) ||
           gate.digest !== process.env.QUALIFICATION_IMAGE_DIGEST ||

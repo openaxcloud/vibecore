@@ -1,3 +1,4 @@
+import { verifyQualificationAttestation } from './qualification-attestation.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -17,6 +18,12 @@ export async function qualificationConfig(expectedRole: 'issuer' | 'gateway') {
     const snapshot = await read('release.json');
     const gate = JSON.parse(snapshot);
     const verify = async () => {
+      verifyQualificationAttestation(
+        expectedRole,
+        snapshot,
+        await read('approval.sig'),
+        process.env.QUALIFICATION_ATTESTOR_PUBLIC_KEY,
+      );
       if (Date.now() >= gate.expires || (await read('release.json')) !== snapshot) throw unavailable();
     };
     if (

@@ -294,7 +294,8 @@ jobs:
         env:
           VIBECORE_QUALIFICATION_CI_PG16: '1'
         run: |
-          node --test scripts/qa/anthropic-qualification/private-service.checks.mjs
+          pnpm exec vitest run infra/qualification-edge/filter.test.mjs
+          node --test scripts/qa/anthropic-qualification/private-service.checks.mjs scripts/qa/anthropic-qualification/attestation.checks.mjs
           report=$(mktemp)
           trap 'rm -f "$report"' EXIT
           pnpm exec vitest run anthropic-qualification.integration.spec.ts -t 'one-call envelope serializes two competing admissions' --reporter=json --outputFile="$report"
