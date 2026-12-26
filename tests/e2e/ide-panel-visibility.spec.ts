@@ -349,6 +349,10 @@ test.describe('desktop IDE tab close button', () => {
       await expect(publish).toHaveCount(0);
       await expect.poll(ids).toEqual(remaining);
       await expect(pane.getByRole('tab', { selected: true })).toBeFocused();
+
+      // The panel URL can settle after the first focus assertion.
+      await expect(page).toHaveURL(/[?&]panel=editor(?:&|$)/);
+      await expect(pane.getByRole('tab', { selected: true, name: /README\.md/ })).toBeFocused();
     });
   }
 });
