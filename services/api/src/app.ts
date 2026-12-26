@@ -37805,6 +37805,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const snapshot = await store
       .createDatabaseSnapshot({
+        authorizedProject: { projectId: project.id, organizationId: project.organizationId },
         databaseInstanceId: instance.id,
         kind: 'manual',
         label: body.label,

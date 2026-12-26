@@ -2185,6 +2185,7 @@ export interface ApiStore {
   ): Promise<DatabaseInstanceRecord | undefined>;
   reconcileDatabaseProvisioning(input: DatabaseProvisioningReconciliation): Promise<DatabaseInstanceRecord | undefined>;
   createDatabaseSnapshot(input: {
+    authorizedProject?: { projectId: string; organizationId: string };
     expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
