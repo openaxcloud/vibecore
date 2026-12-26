@@ -48,6 +48,21 @@ describe('ai usage API authentication', () => {
     });
   });
 
+  it.each([402, 403, 503, 200])('requires an affirmative qualification quota response for %i', async (status) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status })),
+    );
+
+    const result = await checkChatQuota({
+      projectId: 'fixture',
+      estimatedInputTokens: 10,
+      bearerToken: 'fixture',
+      qualification: true,
+    });
+    expect(result.ok).toBe(false);
+  });
+
   it('preserves the 429 quota refusal', async () => {
     vi.stubGlobal(
       'fetch',

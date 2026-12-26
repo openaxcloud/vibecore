@@ -959,6 +959,7 @@ async function chatAction(
 
         if (projectId) {
           const quota = await checkChatQuota({
+            ...(qualification ? { qualification: true } : {}),
             projectId,
             estimatedInputTokens,
             cookieHeader: cookieHeader ?? undefined,

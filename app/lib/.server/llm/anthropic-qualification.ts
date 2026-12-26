@@ -1,6 +1,7 @@
 // A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
 import { createHash, randomBytes } from 'node:crypto';
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { CATALOGUE_INTEGRE } from '@vibecore/billing/src/catalogue-integre';
 import { jwtVerify, type KeyLike } from 'jose';
 
 const model = 'claude-haiku-4-5-20251001';
@@ -72,6 +73,11 @@ function fields(object: unknown, allowed: string[]): asserts object is Record<st
 }
 
 export async function qualificationExecution(request: Request, q: Qualification) {
+  const price = CATALOGUE_INTEGRE.find((entry) => entry.mode === 'lite')?.modeles.find(
+    (entry) => entry.provider === 'anthropic' && entry.model === 'claude-haiku-4-5' && !entry.serviceTier,
+  );
+  check(price?.costInCentsPerM === 100 && price.costOutCentsPerM === 500);
+
   const body = (await request.clone().json()) as Record<string, unknown>;
   check(
     body.projectId === q.project &&
@@ -220,13 +226,14 @@ export async function qualificationExecution(request: Request, q: Qualification)
 function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promise<void>) {
   let buffer = '',
     started = false,
+    initialOutput = 0,
     finalUsage = false,
     stop = '';
 
   const decoder = new TextDecoder('utf-8', { fatal: true }),
     encoder = new TextEncoder();
 
-  function tokens(value: unknown, max: number) {
+  function tokens(value: unknown, max: number): asserts value is number {
     check(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max);
   }
 
@@ -257,11 +264,13 @@ function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promis
             tokens(usage.input_tokens, contextTokens);
             tokens(usage.output_tokens, outputTokens);
             check((usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0);
+            initialOutput = usage.output_tokens;
             started = true;
           } else if (event.type === 'message_delta') {
             check(started && !finalUsage && ['end_turn', 'max_tokens'].includes(event.delta.stop_reason));
             fields(event.usage, ['output_tokens']);
             tokens(event.usage.output_tokens, outputTokens);
+            check(event.usage.output_tokens >= initialOutput);
             finalUsage = true;
           } else if (event.type === 'message_stop') {
             check(finalUsage);

@@ -15,6 +15,7 @@ import { StreamingMessageParser, type ActionCallbackData } from '~/lib/runtime/m
 import { action } from '~/routes/api.chat';
 
 const api = vi.hoisted(() => vi.fn());
+const quotaGate = vi.hoisted(() => vi.fn());
 vi.mock('~/lib/enterprise-api.server', async (original) => ({
   ...(await original<typeof import('~/lib/enterprise-api.server')>()),
   apiRequest: api,
@@ -57,7 +58,7 @@ function reply(
 }
 vi.mock('~/lib/.server/ai-usage', async (original) => ({
   ...(await original<typeof import('~/lib/.server/ai-usage')>()),
-  checkChatQuota: async () => ({ ok: true }),
+  checkChatQuota: quotaGate,
   recordChatUsage: async () => undefined,
   recordProviderMetric: async () => undefined,
 }));
@@ -109,6 +110,7 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', () => {
     throw Error('Network prohibited');
   });
+  quotaGate.mockReset().mockResolvedValue({ ok: true });
   calls.length = 0;
   api.mockReset();
   api.mockImplementation(async (_request, path) =>
@@ -829,4 +831,59 @@ test('a provider response with a different media subtype keeps the original comm
   expect(Number(rows[0].committed)).toBe(amount);
   await turn('next');
   expect(calls).toHaveLength(1);
+});
+
+test('regressing cumulative usage freezes the envelope before a second physical send', async () => {
+  fakeProvider = async () => {
+    calls.push('fixture');
+    return reply('end_turn', { input_tokens: 5, output_tokens: 2 });
+  };
+  await turn('regressing');
+  await turn('second');
+  expect(calls).toHaveLength(1);
+
+  const { rows } = await db.query('SELECT committed, pending FROM qualification_envelope');
+  expect(rows[0].pending).toBe('regressing:0');
+  expect(Number(rows[0].committed)).toBe(amount);
+});
+
+test.each([402, 403, 503, 200])('quota preflight %i without approval sends nothing', async (status) => {
+  const { checkChatQuota } = await vi.importActual<typeof import('~/lib/.server/ai-usage')>('~/lib/.server/ai-usage');
+  quotaGate.mockImplementation(checkChatQuota);
+
+  const quotaFetch = vi.fn(async (url: string) => {
+    expect(new URL(url).pathname).toMatch(/\/projects\/p\/ai\/check-quota$/);
+    return new Response('{}', { status });
+  });
+  vi.stubGlobal('fetch', quotaFetch);
+  await (await openTurn('quota', {}, 'vc_session=synthetic')).text();
+  expect(quotaFetch).toHaveBeenCalledTimes(1);
+  expect(calls).toHaveLength(0);
+
+  const { rows } = await db.query('SELECT committed, pending FROM qualification_envelope');
+  expect(Number(rows[0].committed)).toBe(0);
+  expect(rows[0].pending).toBeNull();
+});
+
+test('one-call tariff admits one physical send after an affirmative project quota response', async () => {
+  await db.query('UPDATE qualification_envelope SET cap=$1, max_calls=1', [amount]);
+
+  const { checkChatQuota } = await vi.importActual<typeof import('~/lib/.server/ai-usage')>('~/lib/.server/ai-usage');
+  quotaGate.mockImplementation(checkChatQuota);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      expect(new URL(url).pathname).toMatch(/\/projects\/p\/ai\/check-quota$/);
+      return Response.json({ ok: true });
+    }),
+  );
+
+  for (const turnId of ['first', 'first', 'other']) {
+    await (await openTurn(turnId, {}, 'vc_session=synthetic')).text();
+  }
+  expect(calls).toHaveLength(1);
+
+  const { rows } = await db.query('SELECT committed, pending FROM qualification_envelope');
+  expect(Number(rows[0].committed)).toBe(amount);
+  expect(rows[0].pending).toBeNull();
 });

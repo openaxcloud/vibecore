@@ -135,6 +135,7 @@ export interface RecordChatUsageInput {
  * model (see audit C1).
  */
 export interface CheckChatQuotaInput {
+  qualification?: boolean;
   projectId: string;
   estimatedInputTokens: number;
   model?: string;
@@ -180,8 +181,12 @@ export type CheckChatQuotaResult =
  * Auditing in `recordChatUsage` would still catch a runaway loop.
  */
 export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckChatQuotaResult> {
+  const unconfirmed: CheckChatQuotaResult = input.qualification
+    ? { ok: false, statusCode: 503, code: 'QUALIFICATION_UNAVAILABLE', message: 'QUALIFICATION_UNAVAILABLE' }
+    : { ok: true };
+
   if (!input.projectId) {
-    return { ok: true };
+    return unconfirmed;
   }
 
   const url = `${apiBaseUrl().replace(/\/+$/, '')}/projects/${encodeURIComponent(input.projectId)}/ai/check-quota`;
@@ -193,12 +198,13 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
 
   if (!applyApiAuthHeaders(headers, input)) {
     // No credentials forwarded — fail-open, the api would reject anyway.
-    return { ok: true };
+    return unconfirmed;
   }
 
   try {
     const response = await fetch(url, {
       method: 'POST',
+      ...(input.qualification ? { redirect: 'error' as const } : {}),
       headers,
       body: JSON.stringify({
         estimatedInputTokens: input.estimatedInputTokens,
@@ -216,12 +222,18 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
     if (response.status === 200) {
       try {
         const payload = (await response.json()) as {
+          ok?: boolean;
           ai?: {
             inputTokens?: { remaining?: number };
             messages?: { remaining?: number };
           };
           byok?: ByokPolicy;
         };
+
+        if (input.qualification && payload?.ok !== true) {
+          return unconfirmed;
+        }
+
         return {
           ok: true,
           inputTokensRemaining: payload.ai?.inputTokens?.remaining,
@@ -229,7 +241,7 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
           byok: payload.byok,
         };
       } catch {
-        return { ok: true };
+        return unconfirmed;
       }
     }
 
@@ -259,6 +271,10 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
      * is transiently degraded. The post-stream recorder still tries to
      * bill, and the api's own audit logs will flag the discrepancy.
      */
+    if (input.qualification) {
+      return unconfirmed;
+    }
+
     logger.warn(
       JSON.stringify({
         event: 'ai-usage.check-quota.unexpected-status',
@@ -267,8 +283,12 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
       }),
     );
 
-    return { ok: true };
+    return unconfirmed;
   } catch (error) {
+    if (input.qualification) {
+      return unconfirmed;
+    }
+
     logger.warn(
       JSON.stringify({
         event: 'ai-usage.check-quota.fetch-failed',
@@ -276,7 +296,8 @@ export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckC
         projectId: input.projectId,
       }),
     );
-    return { ok: true };
+
+    return unconfirmed;
   }
 }
 
