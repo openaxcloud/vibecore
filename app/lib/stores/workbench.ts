@@ -362,6 +362,9 @@ export class WorkbenchStore {
   #stoppedPreviewProjects = new Set<string>();
   #previewStopPromise: Promise<number> | undefined;
   previewStoppedByUser = atom(false);
+  stoppedWorkspace = atom<{ projectId: string; id: string } | undefined>(undefined);
+  #workspaceStopKey = '';
+  #workspaceResume?: () => Promise<void>;
   #previewStarting = false;
   #previewCommandRunning = false;
   #projectId: string | undefined;
@@ -626,11 +629,33 @@ export class WorkbenchStore {
     return () => binding === this.#projectStorageBinding && runtime === this.#runtime && projectId === this.#projectId;
   }
 
-  configureRuntime(runtime: RuntimeAdapter, projectId?: string) {
+  configureRuntime(runtime: RuntimeAdapter, projectId?: string, workspaceId?: string) {
     // Restore before binding: a reload must not open a watcher for a stopped preview.
     if (projectId && projectId !== this.#previewIntentProject) {
       this.#previewsStore.setObservationEnabled(false);
       this.#restorePreviewStopIntent(projectId);
+    }
+
+    const key = JSON.stringify([projectId, workspaceId]);
+
+    if (projectId && key !== this.#workspaceStopKey) {
+      this.#workspaceResume = undefined;
+      this.#workspaceStopKey = key;
+
+      let stoppedId: string | null = null;
+
+      try {
+        stoppedId = sessionStorage.getItem('vibecore.workspace-stop:' + key);
+      } catch {
+        // Session storage can be disabled.
+      }
+
+      const previouslyStopped = this.stoppedWorkspace.get();
+      this.stoppedWorkspace.set(stoppedId ? { projectId, id: stoppedId } : undefined);
+
+      if (stoppedId || previouslyStopped?.projectId === projectId) {
+        this.previewStoppedByUser.set(Boolean(stoppedId) || this.#stoppedPreviewProjects.has(projectId));
+      }
     }
 
     if (runtime !== this.#runtime) {
@@ -1286,6 +1311,122 @@ export class WorkbenchStore {
     this.#previewsStore.refreshAllPreviews();
   }
 
+  /*
+   * The terminal endpoint has already stopped the pod. A second process
+   * listing or kill would contact the missing agent and could provision it.
+   */
+  recordWorkspaceStop(projectId: string, id: string) {
+    if (this.#projectId !== projectId) {
+      return;
+    }
+
+    const session = this.workspaceStatus.get();
+
+    if (session && session.id !== id) {
+      return;
+    }
+
+    this.#previewRunEpoch++;
+    this.#previewStarting = false;
+    this.#previewCommandRunning = false;
+    this.#previewStartPromise = undefined;
+    this.previewStoppedByUser.set(true);
+    this.#previewsStore.setObservationEnabled(false);
+    this.previewServerState.set({ status: 'idle' });
+
+    if (session) {
+      this.workspaceStatus.set({ ...session, status: 'stopped' });
+    }
+
+    this.stoppedWorkspace.set({ projectId, id });
+
+    try {
+      sessionStorage.setItem('vibecore.workspace-stop:' + this.#workspaceStopKey, id);
+    } catch {
+      // Keep the in-memory stop.
+    }
+  }
+
+  deferWorkspaceStart(resume: () => Promise<void>) {
+    this.#workspaceResume = resume;
+
+    return () => {
+      if (this.#workspaceResume === resume) {
+        this.#workspaceResume = undefined;
+      }
+    };
+  }
+
+  #pendingResume?: { stop: object; promise: Promise<void> };
+
+  async resumeStoppedWorkspace(projectId: string, restarted = false) {
+    const stop = this.stoppedWorkspace.get();
+
+    if (!stop || stop.projectId !== projectId || this.#projectId !== projectId) {
+      return;
+    }
+
+    if (this.#pendingResume?.stop === stop) {
+      await this.#pendingResume.promise;
+      return;
+    }
+
+    const promise = this.#resumeWorkspace(restarted);
+    this.#pendingResume = { stop, promise };
+
+    try {
+      await promise;
+    } finally {
+      if (this.#pendingResume?.promise === promise) {
+        this.#pendingResume = undefined;
+      }
+    }
+  }
+
+  async #resumeWorkspace(restarted: boolean) {
+    const stop = this.stoppedWorkspace.get()!;
+
+    const current = this.captureRuntimeScope();
+
+    if (this.#workspaceResume) {
+      await this.#workspaceResume();
+    } else if (!restarted) {
+      const session = await this.#runtime.startWorkspace({ id: stop.id });
+
+      if (session.id !== stop.id || session.status === 'stopped' || session.status === 'error') {
+        throw new Error(workbenchText('workbenchRuntime.preview.workspaceReprovisionFailed'));
+      }
+
+      if (current() && this.stoppedWorkspace.get() === stop) {
+        this.workspaceStatus.set(session);
+      }
+    }
+
+    if (!current() || this.stoppedWorkspace.get() !== stop) {
+      return;
+    }
+
+    if (this.workspaceError.get() && this.#workspaceResume) {
+      throw new Error(this.workspaceError.get());
+    }
+
+    const previous = this.workspaceStatus.get();
+
+    if (restarted && previous?.id === stop.id && previous.status === 'stopped') {
+      this.workspaceStatus.set({ ...previous, status: 'starting' });
+    }
+
+    this.#workspaceResume = undefined;
+    this.stoppedWorkspace.set(undefined);
+
+    try {
+      sessionStorage.removeItem('vibecore.workspace-stop:' + this.#workspaceStopKey);
+    } catch {
+      // Session storage can be disabled.
+    }
+    this.#setPreviewStoppedByUser(false);
+  }
+
   async refreshRuntimePorts() {
     if (this.previewStoppedByUser.get()) {
       return;
@@ -1347,6 +1488,15 @@ export class WorkbenchStore {
 
   async startPreviewServer(options: PreviewStartOptions = {}) {
     if (options.intent === 'user') {
+      if (this.#projectId && this.stoppedWorkspace.get()?.projectId === this.#projectId) {
+        const current = this.captureRuntimeScope();
+        await this.resumeStoppedWorkspace(this.#projectId);
+
+        if (!current() || this.stoppedWorkspace.get()) {
+          return workbenchText('workbenchRuntime.preview.stoppedByUser');
+        }
+      }
+
       this.#setPreviewStoppedByUser(false);
     }
 

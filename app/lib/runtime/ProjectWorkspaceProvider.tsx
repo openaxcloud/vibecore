@@ -134,8 +134,12 @@ export function ProjectWorkspaceProvider({
     let activeWorkspaceId: string | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
 
+    let cancelDeferredStart: (() => void) | undefined;
+
+    let persistedFilesHydration: ReturnType<typeof workbenchStore.loadProjectStorageFiles>;
+
     async function startWorkspace() {
-      workbenchStore.configureRuntime(runtime, projectId);
+      workbenchStore.configureRuntime(runtime, projectId, workspaceId);
       workbenchStore.configureProject(projectId);
 
       const ownsRuntime = workbenchStore.captureRuntimeScope();
@@ -166,7 +170,7 @@ export function ProjectWorkspaceProvider({
         return;
       }
 
-      const persistedFilesHydration = workbenchStore.loadProjectStorageFiles().catch((error) => {
+      persistedFilesHydration = workbenchStore.loadProjectStorageFiles().catch((error) => {
         console.error('Persisted project file hydration failed:', error);
         workbenchStore.appendWorkspaceLog(
           clientStoresServicesText('clientRuntime.workspace.persistedHydrationSkipped'),
@@ -174,6 +178,24 @@ export function ProjectWorkspaceProvider({
 
         return false;
       });
+
+      /*
+       * On reload keep the durable editor available, but do not open a
+       * billable runtime until Run or Restart explicitly resumes this scope.
+       */
+      if (runtime.mode === 'remote-kubernetes' && workbenchStore.stoppedWorkspace?.get()?.projectId === projectId) {
+        cancelDeferredStart = workbenchStore.deferWorkspaceStart(bootWorkspace);
+        workbenchStore.workspaceLoading.set(false);
+
+        return;
+      }
+
+      await bootWorkspace();
+    }
+
+    async function bootWorkspace() {
+      workbenchStore.workspaceLoading.set(true);
+      workbenchStore.workspaceError.set(undefined);
 
       try {
         await runtime.boot();
@@ -495,6 +517,10 @@ export function ProjectWorkspaceProvider({
           const heartbeatWorkspaceId = activeWorkspaceId;
           const touchRuntime = runtime as { touch: (workspaceId: string) => Promise<void> };
           heartbeat = setInterval(() => {
+            if (workbenchStore.stoppedWorkspace?.get()?.projectId === projectId) {
+              return;
+            }
+
             void touchRuntime.touch(heartbeatWorkspaceId).catch(() => undefined);
           }, 60_000);
         }
@@ -539,6 +565,7 @@ export function ProjectWorkspaceProvider({
 
     return () => {
       cancelled = true;
+      cancelDeferredStart?.();
       stopLogs?.();
 
       if (heartbeat) {
