@@ -5532,10 +5532,24 @@ export class TestApiStore implements ApiStore {
     return [...this.aiCostLedger.values()];
   }
 
+  async compareWorkspaceWakeFence(id: string, expected: string | null, next: string | null): Promise<boolean> {
+    const workspace = this.workspaces.get(id);
+    if (
+      !workspace ||
+      (workspace.passiveWakeFence ?? null) !== expected ||
+      (next?.startsWith('stopping:') && workspace.runtimeAdmissionRequests?.length)
+    ) {
+      return false;
+    }
+    workspace.passiveWakeFence = next ?? undefined;
+    return true;
+  }
+
   async beginWorkspaceAdmissionRequest(
     workspaceId: string,
     requestId: string,
     expectedOrganizationId: string,
+    expectedFence?: string | null,
   ): Promise<void> {
     const workspace = this.workspaces.get(workspaceId);
 
@@ -5557,6 +5571,12 @@ export class TestApiStore implements ApiStore {
         throw Object.assign(new Error(appPublicEnglish('PROJECT_DELETION_PENDING')), {
           statusCode: 409,
           code: 'PROJECT_DELETION_PENDING',
+        });
+      }
+
+      if (expectedFence !== undefined && (workspace.passiveWakeFence ?? null) !== expectedFence) {
+        throw Object.assign(new Error(appPublicEnglish('WORKSPACE_TRANSITION_IN_PROGRESS')), {
+          statusCode: 409, code: 'WORKSPACE_TRANSITION_IN_PROGRESS',
         });
       }
 

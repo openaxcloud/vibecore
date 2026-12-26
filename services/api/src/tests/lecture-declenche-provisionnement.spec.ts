@@ -19,11 +19,25 @@ import { TestApiStore } from './test-api-store.js';
  * couvrirait toutes passerait au vert en n'en tenant qu'une.
  */
 
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 async function demarrerFauxRuntime(
   panne: 'connexion-refusee' | 'nom-introuvable' | 'agent-injoignable-reserve' = 'connexion-refusee',
 ) {
   /* Le mode réservé coupe la connexion tout en gardant la propriété du port. */
+  let agentReady = false;
   const agent = createServer((request, response) => {
+    if (agentReady) {
+      response.setHeader('content-type', 'application/json');
+      response.end(request.url?.startsWith('/files/') ? '[]' : '{}');
+      return;
+    }
     if (panne === 'agent-injoignable-reserve') {
       request.socket.destroy();
       return;
@@ -51,10 +65,18 @@ async function demarrerFauxRuntime(
 
   const echecsEnAttente: Array<() => void> = [];
 
+  let onStart: (() => Promise<void>) | undefined;
+  let onStop: (() => Promise<void>) | undefined;
+
   const manager = createServer((request, response) => {
     const chemin = new URL(request.url ?? '/', 'http://manager.local').pathname;
 
     response.setHeader('content-type', 'application/json');
+
+    if (onStop && chemin.endsWith('/stop')) {
+      void onStop().then(() => response.end('{}'));
+      return;
+    }
 
     if (chemin === '/workspaces/start') {
       startAt = performance.now();
@@ -69,6 +91,11 @@ async function demarrerFauxRuntime(
           repondre();
         }
 
+        return;
+      }
+
+      if (onStart) {
+        void onStart().then(() => response.end(JSON.stringify({ status: 'RUNNING' })));
         return;
       }
 
@@ -124,6 +151,15 @@ async function demarrerFauxRuntime(
   return {
     demarragesRecus,
     observations,
+    agentStarted() {
+      agentReady = true;
+    },
+    holdStart(handler: () => Promise<void>) {
+      onStart = handler;
+    },
+    holdStop(handler: () => Promise<void>) {
+      onStop = handler;
+    },
     silenceObservation(phase: 'headers' | 'body') {
       silentObservation = phase;
     },
@@ -224,7 +260,17 @@ async function preparer(initialStatus: 'STARTING' | 'STOPPED' = 'STOPPED') {
       headers: { authorization: `Bearer ${token}` },
       payload: { projectId: workspace.projectId, workspaceId: workspace.id },
     });
-  return { app, lireArbre, listerRacine, demarrer, projectId: workspace.projectId, organizationId };
+  return {
+    app,
+    store,
+    token,
+    workspace,
+    lireArbre,
+    listerRacine,
+    demarrer,
+    projectId: workspace.projectId,
+    organizationId,
+  };
 }
 
 /** Laisse partir le déclenchement en arrière-plan avant d'observer le manager. */
@@ -238,6 +284,118 @@ afterEach(async () => {
 });
 
 describe('une lecture sur un espace de travail éteint demande son démarrage', () => {
+  it('ne réveille pas un workspace explicitement arrêté depuis un autre serveur API', async () => {
+    const runtime = await demarrerFauxRuntime('agent-injoignable-reserve');
+    const { app, store, token, workspace, demarrer } = await preparer();
+    const second = await buildApiApp({ store });
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+      () => second.close(),
+    );
+    const headers = { authorization: `Bearer ${token}` };
+    const url = `/api/runtime/workspaces/${workspace.id}`;
+    expect((await app.inject({ method: 'POST', url: url + '/stop', headers })).statusCode).toBe(204);
+    const replies = await Promise.all(
+      ['files?path=.', 'processes', 'ports'].map((path) =>
+        second.inject({ method: 'GET', url: url + '/' + path, headers }),
+      ),
+    );
+    expect(replies.map((reply) => reply.statusCode)).toEqual([502, 200, 200]);
+    await laisserRespirer();
+    expect(runtime.demarragesRecus).toHaveLength(0);
+    expect((await demarrer()).statusCode).toBe(200);
+    expect(runtime.demarragesRecus).toHaveLength(1);
+  });
+
+  it('refuse Run et ignore la lecture pendant un Stop en cours sur une autre API', async () => {
+    const runtime = await demarrerFauxRuntime('agent-injoignable-reserve');
+    const { app, store, workspace, token, demarrer } = await preparer();
+    const other = await buildApiApp({ store });
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+      () => other.close(),
+    );
+    const entered = signal();
+    const release = signal();
+    runtime.holdStop(() => {
+      entered.resolve();
+      return release.promise;
+    });
+    const headers = { authorization: `Bearer ${token}` };
+    const url = `/api/runtime/workspaces/${workspace.id}`;
+    const stopping = other.inject({ method: 'POST', url: url + '/stop', headers }).then((res) => res.statusCode);
+    try {
+      await entered.promise;
+      expect((await demarrer()).statusCode).toBe(409);
+      expect((await app.inject({ method: 'GET', url: url + '/files?path=.', headers })).statusCode).toBe(502);
+      expect(runtime.demarragesRecus).toHaveLength(0);
+    } finally {
+      release.resolve();
+      await stopping;
+    }
+    expect(await stopping).toBe(204);
+    expect((await demarrer()).statusCode).toBe(200);
+    expect(runtime.demarragesRecus).toHaveLength(1);
+  });
+
+  it('ne confirme pas Stop pendant un Run déjà reçu par le manager', async () => {
+    const runtime = await demarrerFauxRuntime('agent-injoignable-reserve');
+    const { app, store, workspace, token, demarrer } = await preparer();
+    const other = await buildApiApp({ store });
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+      () => other.close(),
+    );
+    const entered = signal();
+    const release = signal();
+    runtime.holdStart(() => {
+      entered.resolve();
+      return release.promise;
+    });
+    const stop = () =>
+      other.inject({
+        method: 'POST',
+        url: `/api/runtime/workspaces/${workspace.id}/stop`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const run = demarrer().then((response) => response.statusCode);
+    try {
+      await entered.promise;
+      expect((await stop()).statusCode).toBe(409);
+    } finally {
+      runtime.agentStarted();
+      release.resolve();
+      await run;
+    }
+    expect(await run).toBe(200);
+    expect((await stop()).statusCode).toBe(204);
+    expect(runtime.demarragesRecus).toHaveLength(1);
+  });
+
+  it('ne confirme pas un Stop lorsque le manager a reçu Run mais rendu 500', async () => {
+    const runtime = await demarrerFauxRuntime();
+    const { app, store, workspace, token, demarrer } = await preparer();
+    fermetures.push(
+      () => runtime.close(),
+      () => app.close(),
+    );
+    runtime.tomberEnPanne();
+    expect((await demarrer()).statusCode).toBe(200);
+    expect(runtime.demarragesRecus).toHaveLength(1);
+    const state = await store.getWorkspace(workspace.id);
+    expect(state?.runtimeAdmissionRequests).toHaveLength(1);
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/runtime/workspaces/${workspace.id}/stop`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('WORKSPACE_TRANSITION_IN_PROGRESS');
+  });
+
   it('CONDITION 0 — la lecture déclenche un démarrage au lieu de ne rien faire', async () => {
     const runtime = await demarrerFauxRuntime();
     const { app, lireArbre } = await preparer();

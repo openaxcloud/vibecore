@@ -84,6 +84,27 @@ async function transactionState(observer: DatabaseClient, pid: number) {
 }
 
 runDatabaseTests('workspace admission and project transfer — real PostgreSQL', () => {
+  it('serializes a start dispatch with a Stop from another API connection', async () => {
+    const { storeA, storeB, workspace, source } = await fixture();
+    const requestId = randomUUID();
+    const stopFence = `stopping:${randomUUID()}`;
+    const [start, stop] = await Promise.all([
+      storeA.beginWorkspaceAdmissionRequest(workspace.id, requestId, source.id, null).then(() => true, (error) => {
+        expect(error.code).toBe('WORKSPACE_TRANSITION_IN_PROGRESS');
+        return false;
+      }),
+      storeB.compareWorkspaceWakeFence(workspace.id, null, stopFence),
+    ]);
+    expect(Number(start) + Number(stop)).toBe(1);
+    if (start) {
+      await storeA.completeWorkspaceAdmissionRequest(workspace.id, requestId);
+      expect(await storeB.compareWorkspaceWakeFence(workspace.id, null, stopFence)).toBe(true);
+    }
+    expect((await storeA.getWorkspace(workspace.id))?.passiveWakeFence).toBe(stopFence);
+    await expect(storeA.beginWorkspaceAdmissionRequest(workspace.id, randomUUID(), source.id, null))
+      .rejects.toMatchObject({ code: 'WORKSPACE_TRANSITION_IN_PROGRESS' });
+  });
+
   it('refuses a transfer while a committed reserve request is pending, even if UI status changes', async () => {
     const context = await fixture();
     const requestId = randomUUID();
