@@ -762,6 +762,49 @@ test('a server-issued session reaches the real API audience lookup before the si
     Object.assign(q, { dedicatedSession: { verificationKey: pair.publicKey } });
     expect((await openTurn('wrong', { projectId: project }, cookie)).status).toBe(503);
     expect(calls).toHaveLength(0);
+    // The live issuer role only exposes its two qualification routes. Exercise
+    // the real quota reader before the separately mocked SDK transport test.
+    const privateIssuer = await buildApiApp({
+      ...options,
+      qualificationIssuerOnly: true,
+      qualificationSessionLimit: { run: q.run, expires: Date.now() + 60_000 },
+      qualificationSessionSigningKey: pair.privateKey,
+      qualificationGatewayExclusion: scope,
+      qualificationAudienceRegistry: gatewayDb,
+    });
+    try {
+      const quotaPath = '/projects/' + project + '/ai/check-quota';
+      const businessQuota = await seed.inject({ method: 'POST', url: quotaPath, headers, payload: {} });
+      expect(businessQuota.statusCode).toBe(200);
+      expect(businessQuota.json().ok).toBe(true);
+      const unavailable = await privateIssuer.inject({ method: 'POST', url: quotaPath, headers, payload: {} });
+      expect(unavailable.statusCode).toBe(404);
+      const issued = await privateIssuer.inject({
+        method: 'POST',
+        url: '/projects/' + project + '/qualification-session',
+        headers,
+      });
+      expect(issued.statusCode).toBe(200);
+      const signedSession = issued.json().session;
+      const { checkChatQuota } =
+        await vi.importActual<typeof import('~/lib/.server/ai-usage')>('~/lib/.server/ai-usage');
+      quotaGate.mockImplementation(checkChatQuota);
+      await Promise.all(
+        ['with-real-quota', 'with-real-quota', 'other-turn'].map(async (id) => {
+          const response = await openTurn(id, { projectId: project }, undefined, signedSession);
+          expect(await response.text()).toContain('QUALIFICATION_UNAVAILABLE');
+        }),
+      );
+      expect(calls).toHaveLength(0);
+      const { rows } = await db.query(
+        'SELECT committed::int AS amount, cardinality(calls) AS calls, pending FROM qualification_envelope WHERE account=$1',
+        [account],
+      );
+      expect(rows).toEqual([{ amount: 0, calls: 0, pending: null }]);
+    } finally {
+      await privateIssuer.close();
+      quotaGate.mockResolvedValue({ ok: true });
+    }
     await (await openTurn('attempt', { projectId: project }, undefined, dedicated)).text();
     await (await openTurn('again', { projectId: project }, undefined, dedicated)).text();
     expect(calls).toHaveLength(1);
