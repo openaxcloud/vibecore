@@ -979,6 +979,84 @@ describe('project IDE memory ETag / If-Match', () => {
     },
   );
 
+  it('retains both concurrent turns on the 412 retry and the following assistant save', async () => {
+    const id = 'project:two-tabs';
+    const base = [{ id: 'initial', role: 'user' as const, content: 'initial' }];
+    const remote = [...base, { id: 'B', role: 'user' as const, content: 'other tab' }];
+    const local = [...base, { id: 'A', role: 'user' as const, content: 'this tab' }];
+    const answer = { id: 'reply', role: 'assistant' as const, content: 'answer' };
+    const versions: Array<string | null> = [];
+
+    let messages: Array<(typeof base)[number] | typeof answer> = base;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          versions.push(new Headers(init.headers).get('if-match'));
+
+          const patch = JSON.parse(String(init.body)).state.chat;
+
+          if (versions.length === 1) {
+            messages = remote;
+          } else if (patch?.clearMessages) {
+            messages = patch.messages;
+          }
+        }
+
+        const version = 8 + versions.length;
+
+        return Response.json(
+          { ideState: { version, state: { chat: { id, messages } } } },
+          {
+            status: versions.length === 1 ? 412 : 200,
+            headers: { etag: '"' + version + '"' },
+          },
+        );
+      }),
+    );
+    await getProjectIdeMemory(id);
+    await saveProjectIdeMemory(id, { chat: { id, messages: local, clearMessages: true } });
+    expect(messages).toEqual([...remote, local[1]]);
+    await saveProjectIdeMemory(id, { chat: { id, messages: [...local, answer], clearMessages: true } });
+    expect(versions).toEqual(['"8"', '"9"', '"10"']);
+    expect(messages).toEqual([...remote, local[1], answer]);
+    expect((await getProjectIdeMemory(id)).chat?.messages).toEqual(messages);
+  });
+
+  it('never drops If-Match on a 412 without a usable revision and state', async () => {
+    const versions: Array<string | null> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          versions.push(new Headers(init.headers).get('if-match'));
+
+          if (versions.length === 1) {
+            return Response.json({}, { status: 412 });
+          }
+
+          if (versions.length === 2) {
+            return Response.json({}, { status: 412, headers: { etag: '"4"' } });
+          }
+        }
+
+        return Response.json({ ideState: { version: 3, state: { ui: {} } } });
+      }),
+    );
+    await getProjectIdeMemory('bad-receipt');
+    vi.useFakeTimers();
+
+    try {
+      const saved = saveProjectIdeMemory('bad-receipt', { ui: { agentWidth: 500 } });
+      await vi.runAllTimersAsync();
+      await saved;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(versions).toEqual(['"3"', '"3"', '"3"']);
+  });
+
   it('carries the chat REPLACE flag onto the re-PUT after a 412 conflict', async () => {
     /*
      * Bug 2 regression — when an authoritative chat replace (clearMessages:

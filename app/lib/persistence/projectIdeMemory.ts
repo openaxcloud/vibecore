@@ -681,6 +681,7 @@ export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceI
     crossTabListeners.delete(id);
     versionByProject.delete(id);
     knownMessageCounts.delete(id);
+    concurrentTurns.delete(id);
     scopeEndpoints.delete(id);
 
     const debounced = pendingDebouncedSaves.get(id);
@@ -699,6 +700,7 @@ export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceI
   crossTabListeners.clear();
   versionByProject.clear();
   knownMessageCounts.clear();
+  concurrentTurns.clear();
   scopeEndpoints.clear();
 
   for (const entry of pendingDebouncedSaves.values()) {
@@ -1001,6 +1003,7 @@ async function lireUneFois(
       memoryCache.set(id, memory);
       versionByProject.delete(id);
       knownMessageCounts.delete(id);
+      concurrentTurns.delete(id);
 
       return memory;
     }
@@ -1071,6 +1074,8 @@ export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory,
   scopeEndpoints.set(id, scopeEndpoint(projectId, workspaceId));
 
   const existing = memoryCache.get(id) ?? {};
+  patch = includeConcurrentTurns(id, patch);
+
   const next = mergeProjectIdeMemory(existing, patch);
 
   if (
@@ -1191,6 +1196,38 @@ function byteLength(value: string): number {
   return value.length * 3;
 }
 
+/*
+ * The renderer can send a second full snapshot when its assistant finishes.
+ * Remember which local turn followed the unseen remote turns, scoped to this
+ * document. Never inject them into a different chat or an intentional rewind.
+ */
+const concurrentTurns = new Map<string, Map<string, Message[]>>();
+
+function includeConcurrentTurns(scope: string, patch: ProjectIdeMemory): ProjectIdeMemory {
+  const chat = patch.chat;
+  const turns = concurrentTurns.get(scope);
+
+  if (!turns || !chat?.clearMessages || !chat.messages) {
+    return patch;
+  }
+
+  const messages = chat.messages.flatMap((message) => {
+    const preceding = turns.get(JSON.stringify([chat.id, chat.metadata?.aiConversationId, message.id]));
+
+    if (!preceding || preceding.every((other) => chat.messages?.some((entry) => entry.id === other.id))) {
+      return [message];
+    }
+
+    return [...preceding, message];
+  });
+
+  return { ...patch, chat: { ...chat, messages } };
+}
+
+function sameMessage(message: Message, other?: Message) {
+  return message.id && message.id === other?.id && message.role === other.role && message.content === other.content;
+}
+
 /**
  * Hydration and rewind both send clearMessages. A delayed hydration may be an
  * exact prefix of another tab's newer conversation. It has nothing to replace.
@@ -1207,15 +1244,32 @@ function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: Proj
     chat.id !== remote.chat?.id ||
     chat.metadata?.aiConversationId !== remote.chat.metadata?.aiConversationId ||
     !local?.length ||
-    !Array.isArray(current) ||
-    local.length >= current.length ||
-    local.length < (knownMessageCounts.get(scope) ?? 0) ||
-    !local.every((message, index) => {
-      const other = current[index];
-
-      return message.id && message.id === other?.id && message.role === other.role && message.content === other.content;
-    })
+    !Array.isArray(current)
   ) {
+    return dirty;
+  }
+
+  const base = knownMessageCounts.get(scope) ?? 0;
+
+  if (local.length < base) {
+    return dirty;
+  }
+
+  if (
+    base > 0 &&
+    local.length > base &&
+    current.length > base &&
+    local.slice(0, base).every((message, index) => sameMessage(message, current[index])) &&
+    local.slice(base).every((message) => message.id && !current.some((other) => other.id === message.id))
+  ) {
+    const turns = concurrentTurns.get(scope) ?? new Map<string, Message[]>();
+    turns.set(JSON.stringify([chat.id, chat.metadata?.aiConversationId, local[base].id]), current.slice(base));
+    concurrentTurns.set(scope, turns);
+
+    return includeConcurrentTurns(scope, dirty);
+  }
+
+  if (local.length >= current.length || !local.every((message, index) => sameMessage(message, current[index]))) {
     return dirty;
   }
 
@@ -1316,15 +1370,21 @@ async function persistWithRetry(scope: string): Promise<void> {
 
         const serverVersion = parseEtagHeader(readResponseHeader(response, 'etag')) ?? serverEnvelope.ideState?.version;
 
-        if (typeof serverVersion === 'number' && Number.isFinite(serverVersion)) {
-          versionByProject.set(scope, serverVersion);
-        } else {
-          versionByProject.delete(scope);
-        }
-
         const serverMemory = serverEnvelope.ideState?.state;
 
-        if (serverMemory && typeof serverMemory === 'object') {
+        if (
+          typeof serverVersion !== 'number' ||
+          !Number.isFinite(serverVersion) ||
+          !serverMemory ||
+          typeof serverMemory !== 'object'
+        ) {
+          // A missing receipt must not turn a guarded retry into a blind PUT.
+          throw new Error(getPersistenceRuntimeCopy()['persistence.ide.concurrentChange']);
+        }
+
+        versionByProject.set(scope, serverVersion);
+
+        if (serverMemory.chat || serverMemory.ui) {
           /*
            * Re-merge: take the server's current state as the base and
            * layer our pending local patch back on top. This preserves
