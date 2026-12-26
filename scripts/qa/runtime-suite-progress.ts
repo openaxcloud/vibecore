@@ -53,6 +53,15 @@ function persistReceipt(file: string, value: object) {
   }
 }
 
+// Playwright messages can include user content. Persist only a fixed category.
+export function criticalStepErrorClass(error: TestStep['error']) {
+  if (!error) {
+    return undefined;
+  }
+
+  return error.message?.includes('strict mode violation:') ? 'strict-mode-violation' : 'step-error';
+}
+
 const criticalSteps = new Set([
   'authenticate', 'create-project', 'import-zip', 'open-ide',
   'workspace-running', 'click-preview', 'iframe-visible', 'iframe-content',
@@ -71,12 +80,16 @@ export default class RuntimeSuiteProgress implements Reporter {
 
   // One small atomic snapshot per attempt. A later retry or reporter process
   // gets a different path even when the previous process died during a step.
-  private critical = new Map<TestResult, {
-    attempt: string;
-    stage: string | null;
-    stageState: 'started' | 'passed' | 'failed' | null;
-    durationMs: number | null;
-  }>();
+  private critical = new Map<
+    TestResult,
+    {
+      attempt: string;
+      stage: string | null;
+      stageState: 'started' | 'passed' | 'failed' | null;
+      durationMs: number | null;
+      errorClass?: ReturnType<typeof criticalStepErrorClass>;
+    }
+  >();
 
   private persistCritical(result: TestResult, status: 'started' | TestResult['status']) {
     const snapshot = this.critical.get(result);
@@ -146,6 +159,7 @@ export default class RuntimeSuiteProgress implements Reporter {
     if (critical && critical.stageState !== 'failed' && step.category === 'test.step' && criticalSteps.has(step.title)) {
       critical.stage = step.title;
       critical.stageState = step.error ? 'failed' : 'passed';
+      critical.errorClass = criticalStepErrorClass(step.error);
       critical.durationMs = step.duration;
       this.persistCritical(result, 'started');
     }
