@@ -39,6 +39,12 @@ global:
     workspaceManager: ''
     previewProxy: ''
 
+# API-only repository OAuth. Names of existing Secrets, never credential values.
+githubRepositories:
+  enabled: false
+  clientIdSecretName: ''
+  clientSecretSecretName: ''
+
 secrets:
   existingSecret: vibecore-platform-secrets
 
