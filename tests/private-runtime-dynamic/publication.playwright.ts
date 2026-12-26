@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 import { promisify } from 'node:util';
-import { expect, test, type Page, type Browser } from '@playwright/test';
+import { ownRegistration, test } from '../e2e/helpers/private-runtime-lease';
+import { expect, type Page, type Browser } from '@playwright/test';
 import JSZip from 'jszip';
 import { assertRecipeClusterName, assertRecipeKubeconfig } from '../../scripts/private-runtime-recipe/checks.js';
 import { checkLocalPublication } from './anonymous';
@@ -97,6 +98,7 @@ async function runRecipe(page: Page, reopenBrowser?: Browser, publishAfterReopen
   expect(authResponse.ok()).toBe(true);
   const auth = await authResponse.json(),
     headers = { authorization: 'Bearer ' + auth.token };
+  ownRegistration(authResponse, auth);
   const created = await page.request.post(api + '/orgs/' + auth.organization.id + '/projects', {
     headers,
     data: { name: 'Dynamic ' + version },

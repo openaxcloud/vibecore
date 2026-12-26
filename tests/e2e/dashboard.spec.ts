@@ -1,5 +1,6 @@
+import { ownRegistration, test } from './helpers/private-runtime-lease';
 import type { Page } from '@playwright/test';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import JSZip from 'jszip';
 import { readIdeUiDetailStyles } from './helpers/ide-ui-detail-styles';
 
@@ -119,6 +120,7 @@ async function authenticate(page: import('@playwright/test').Page) {
   expect(response.ok(), await response.text()).toBeTruthy();
 
   const payload = (await response.json()) as { token: string; organization: { id: string } };
+  ownRegistration(response, payload);
 
   await page.context().addCookies([
     {

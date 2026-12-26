@@ -7,7 +7,7 @@ function check(value: unknown): asserts value {
   }
 }
 
-function cpu(value: string | undefined) {
+export function cpu(value: string | undefined) {
   if (value == null) {
     return 0;
   }
@@ -99,7 +99,7 @@ export function isFreshFailure(value: unknown, now: number) {
   );
 }
 
-function effectiveCpu(pod: Pod) {
+export function effectiveCpu(pod: Pod) {
   try {
     const spec = pod?.spec;
 

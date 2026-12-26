@@ -14,6 +14,7 @@ trap 'kill "$web" "$admin" 2>/dev/null || true' EXIT
 for port in 5173 5174; do
   timeout 180 bash -c 'until curl --fail --silent --max-time 3 "http://127.0.0.1:$1/" >/dev/null; do sleep 1; done' _ "$port"
 done
+if "$scheduled_publication"; then export VC_PRIVATE_SCENARIO_LEASE=1; fi
 # The template test creates the project through the UI and reads its rendered iframe.
 spec='template-created project boots and renders'
 orbit_status=0
