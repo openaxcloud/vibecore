@@ -16152,11 +16152,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     if (!organizationId || expectedFence?.startsWith('stopping:') || expectedFence?.startsWith('retry-stop:')) {
       throw workspaceTransitionBusy();
     }
-    await store.beginWorkspaceAdmissionRequest(workspaceId, requestId, organizationId, expectedFence);
+    const pin = `start:${requestId}`;
+    await store.beginWorkspaceAdmissionRequest(workspaceId, pin, organizationId, expectedFence);
 
     let result: T;
     try {
-      result = await managerRequest<T>(path, init);
+      result = await managerRequest<T>(path, {
+        ...init,
+        headers: { ...init.headers, 'x-workspace-start-id': requestId },
+      });
     } catch (error) {
       const status = (error as { managerStatus?: number })?.managerStatus;
       // A transport loss or 5xx can leave the manager provisioning after the API returns.
@@ -16165,12 +16169,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         (status !== undefined && status >= 400 && status < 500) ||
         agentConnectionWasNotSent((error as { cause?: unknown }).cause)
       ) {
-        await store.completeWorkspaceAdmissionRequest(workspaceId, requestId);
+        await store.completeWorkspaceAdmissionRequest(workspaceId, pin);
       }
       throw error;
     }
 
-    await store.completeWorkspaceAdmissionRequest(workspaceId, requestId);
+    await store.completeWorkspaceAdmissionRequest(workspaceId, pin);
     return result;
   };
 
@@ -19168,19 +19172,54 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const { workspaceId } = parse(workspaceParams, request.params);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
 
+    const observed = await store.getWorkspace(authorized.workspaceId);
+    const observedFence = observed?.passiveWakeFence ?? null;
+    const pins = observed?.runtimeAdmissionRequests ?? [];
+    const pendingStart = observedFence?.startsWith('retry-stop:') && pins.length === 1 && pins[0].startsWith('start:')
+      ? pins[0] : undefined;
+    const pendingStop = observedFence?.startsWith('stopping:') && !pins.length ? observedFence : undefined;
+    let completedPin: string | undefined;
+    let stopConfirmed = false;
+
+    if (pendingStart || pendingStop) {
+      const current = await managerRequest<{
+        id: string; projectId: string; orgId: string; status: string; completedLifecycleRequestId?: string;
+      }>(`/v2/workspaces/${encodeURIComponent(authorized.workspaceId)}`, { signal: AbortSignal.timeout(2500) })
+        .catch(() => undefined);
+      if (current?.id === authorized.workspaceId && current.projectId === authorized.projectId &&
+          authorized.organizationId && current.orgId === authorized.organizationId && current.completedLifecycleRequestId) {
+        if (current.status === 'RUNNING' && pendingStart === `start:${current.completedLifecycleRequestId}`) {
+          completedPin = pendingStart;
+        }
+        stopConfirmed = current.status === 'STOPPED' && pendingStop === `stopping:${current.completedLifecycleRequestId}`;
+      }
+    }
+
     const stopFence = `stopping:${randomUUID()}`;
     await store.withSerializedMutation(`workspaces:${authorized.organizationId}`, async () => {
       const previousFence = (await store.getWorkspace(authorized.workspaceId))?.passiveWakeFence ?? null;
-      if (previousFence?.startsWith('stopping:')) {
+      if (previousFence !== observedFence || (previousFence?.startsWith('stopping:') && !stopConfirmed)) {
         throw workspaceTransitionBusy();
       }
 
+      if (stopConfirmed) {
+        await store.updateWorkspaceStatus({ workspaceId: authorized.workspaceId, status: 'STOPPED' });
+        if (!(await store.compareWorkspaceWakeFence(authorized.workspaceId, previousFence, `paused:${randomUUID()}`))) {
+          throw workspaceTransitionBusy();
+        }
+        return;
+      }
+      if (completedPin) {
+        await store.completeWorkspaceAdmissionRequest(authorized.workspaceId, completedPin);
+      }
       if (!(await store.compareWorkspaceWakeFence(authorized.workspaceId, previousFence, stopFence))) {
         // Remember Stop even when a previous dispatch has not yet completed.
         await store.compareWorkspaceWakeFence(authorized.workspaceId, previousFence, `retry-stop:${randomUUID()}`);
         throw workspaceTransitionBusy();
       }
     });
+
+    if (stopConfirmed) return reply.code(204).send();
 
     /*
      * BLOCKER #6: freeze the post-mortem BEFORE we ask the manager to tear the
@@ -19194,7 +19233,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     try {
-      await workspaceAdmissions.stop(authorized.workspaceId, authorized.organizationId);
+      await workspaceAdmissions.stop(authorized.workspaceId, authorized.organizationId, stopFence.slice(9));
     } catch (error) {
       /*
        * A workspace the manager has already reclaimed (or never started — e.g.
@@ -19203,8 +19242,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * quota with no way for the user to free it. Treat "gone" as a no-op and
        * still reconcile our own record below; rethrow genuine faults.
        */
-      if (!workspaceStopConfirmedGone(error)) {
-        await store.compareWorkspaceWakeFence(authorized.workspaceId, stopFence, `retry-stop:${randomUUID()}`);
+      if ((error as { managerStatus?: number })?.managerStatus !== 404) {
+        if (agentConnectionWasNotSent((error as { cause?: unknown }).cause)) {
+          await store.compareWorkspaceWakeFence(authorized.workspaceId, stopFence, `retry-stop:${randomUUID()}`);
+        }
         throw error;
       }
     }
@@ -19215,10 +19256,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * stopped so the quota is actually released — the admin stop route already
      * does this, the user-facing stop route previously did not.
      */
-    await store.updateWorkspaceStatus({ workspaceId: authorized.workspaceId, status: 'STOPPED' });
-    if (!(await store.compareWorkspaceWakeFence(authorized.workspaceId, stopFence, `paused:${randomUUID()}`))) {
-      throw workspaceTransitionBusy();
-    }
+    await store.withSerializedMutation(`workspaces:${authorized.organizationId}`, async () => {
+      if ((await store.getWorkspace(authorized.workspaceId))?.passiveWakeFence !== stopFence) {
+        throw workspaceTransitionBusy();
+      }
+      await store.updateWorkspaceStatus({ workspaceId: authorized.workspaceId, status: 'STOPPED' });
+      if (!(await store.compareWorkspaceWakeFence(authorized.workspaceId, stopFence, `paused:${randomUUID()}`))) {
+        throw workspaceTransitionBusy();
+      }
+    });
 
     await audit(request, store, {
       organizationId: authorized.organizationId,

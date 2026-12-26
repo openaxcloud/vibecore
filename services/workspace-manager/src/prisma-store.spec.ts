@@ -74,6 +74,16 @@ integrationDescribe('PrismaWorkspaceStore', () => {
     expect(fetched?.error).toBeUndefined();
   });
 
+  it('persists the lifecycle receipt on the same runtime row as its state', async () => {
+    const first = await createRecord();
+    const second = await createRecord();
+    const receipt = uniqueId('receipt');
+    await store.update(first.id, { status: 'STOPPED', completedLifecycleRequestId: receipt });
+    const reopened = new PrismaWorkspaceStore(prisma!);
+    expect(await reopened.get(first.id)).toMatchObject({ status: 'STOPPED', completedLifecycleRequestId: receipt });
+    expect((await reopened.get(second.id))?.completedLifecycleRequestId).toBeUndefined();
+  });
+
   it('returns undefined for a missing id', async () => {
     const missing = await store.get('ws-does-not-exist');
     expect(missing).toBeUndefined();

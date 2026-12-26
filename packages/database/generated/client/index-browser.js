@@ -1094,6 +1094,7 @@ exports.Prisma.ConsensusRecordScalarFieldEnum = {
 };
 
 exports.Prisma.WorkspaceRuntimeScalarFieldEnum = {
+  completedLifecycleRequestId: 'completedLifecycleRequestId',
   id: 'id',
   orgId: 'orgId',
   projectId: 'projectId',

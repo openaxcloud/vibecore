@@ -113,7 +113,8 @@ export class WorkspaceAdmissionClient {
     return result.released === true;
   }
 
-  async stop(workspaceId: string, expectedOrganizationId?: string) {
+  async stop(workspaceId: string, expectedOrganizationId?: string, stopId?: string) {
+    const headers = stopId ? { 'x-workspace-stop-id': stopId } : undefined;
     const record = await this.get(workspaceId);
 
     if (record?.admission && expectedOrganizationId && record.orgId !== expectedOrganizationId) {
@@ -124,11 +125,12 @@ export class WorkspaceAdmissionClient {
     }
 
     if (!record?.admission) {
-      return this._request(`/workspaces/${encodeURIComponent(workspaceId)}/stop`, { method: 'POST' });
+      return this._request(`/workspaces/${encodeURIComponent(workspaceId)}/stop`, { method: 'POST', ...(headers ? { headers } : {}) });
     }
 
     return this._request(`/v2/workspaces/${encodeURIComponent(workspaceId)}/stop`, {
       method: 'POST',
+      ...(headers ? { headers } : {}),
       body: JSON.stringify({ generation: record.admission.generation }),
     });
   }

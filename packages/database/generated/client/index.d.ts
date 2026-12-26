@@ -112133,6 +112133,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMinAggregateOutputType = {
+    completedLifecycleRequestId: string | null
     id: string | null
     orgId: string | null
     projectId: string | null
@@ -112154,6 +112155,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMaxAggregateOutputType = {
+    completedLifecycleRequestId: string | null
     id: string | null
     orgId: string | null
     projectId: string | null
@@ -112175,6 +112177,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCountAggregateOutputType = {
+    completedLifecycleRequestId: number
     id: number
     orgId: number
     projectId: number
@@ -112199,6 +112202,7 @@ export namespace Prisma {
 
 
   export type WorkspaceRuntimeMinAggregateInputType = {
+    completedLifecycleRequestId?: true
     id?: true
     orgId?: true
     projectId?: true
@@ -112220,6 +112224,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMaxAggregateInputType = {
+    completedLifecycleRequestId?: true
     id?: true
     orgId?: true
     projectId?: true
@@ -112241,6 +112246,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCountAggregateInputType = {
+    completedLifecycleRequestId?: true
     id?: true
     orgId?: true
     projectId?: true
@@ -112336,6 +112342,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeGroupByOutputType = {
+    completedLifecycleRequestId: string | null
     id: string
     orgId: string
     projectId: string
@@ -112375,6 +112382,7 @@ export namespace Prisma {
 
 
   export type WorkspaceRuntimeSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112397,6 +112405,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["workspaceRuntime"]>
 
   export type WorkspaceRuntimeSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112419,6 +112428,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["workspaceRuntime"]>
 
   export type WorkspaceRuntimeSelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112441,6 +112451,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["workspaceRuntime"]>
 
   export type WorkspaceRuntimeSelectScalar = {
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112462,12 +112473,13 @@ export namespace Prisma {
     admissionReservedAt?: boolean
   }
 
-  export type WorkspaceRuntimeOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "orgId" | "projectId" | "plan" | "status" | "pvcName" | "podName" | "serviceName" | "agentTokenSecretName" | "agentTokenScheme" | "error" | "createdAt" | "lastActiveAt" | "lastMeteredAt" | "updatedAt" | "admissionAttemptId" | "admissionGeneration" | "admissionState" | "admissionReservedAt", ExtArgs["result"]["workspaceRuntime"]>
+  export type WorkspaceRuntimeOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"completedLifecycleRequestId" | "id" | "orgId" | "projectId" | "plan" | "status" | "pvcName" | "podName" | "serviceName" | "agentTokenSecretName" | "agentTokenScheme" | "error" | "createdAt" | "lastActiveAt" | "lastMeteredAt" | "updatedAt" | "admissionAttemptId" | "admissionGeneration" | "admissionState" | "admissionReservedAt", ExtArgs["result"]["workspaceRuntime"]>
 
   export type $WorkspaceRuntimePayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     name: "WorkspaceRuntime"
     objects: {}
     scalars: $Extensions.GetPayloadResult<{
+      completedLifecycleRequestId: string | null
       id: string
       orgId: string
       projectId: string
@@ -112570,8 +112582,8 @@ export namespace Prisma {
      * // Get first 10 WorkspaceRuntimes
      * const workspaceRuntimes = await prisma.workspaceRuntime.findMany({ take: 10 })
      * 
-     * // Only select the `id`
-     * const workspaceRuntimeWithIdOnly = await prisma.workspaceRuntime.findMany({ select: { id: true } })
+     * // Only select the `completedLifecycleRequestId`
+     * const workspaceRuntimeWithCompletedLifecycleRequestIdOnly = await prisma.workspaceRuntime.findMany({ select: { completedLifecycleRequestId: true } })
      * 
      */
     findMany<T extends WorkspaceRuntimeFindManyArgs>(args?: SelectSubset<T, WorkspaceRuntimeFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$WorkspaceRuntimePayload<ExtArgs>, T, "findMany", GlobalOmitOptions>>
@@ -112615,9 +112627,9 @@ export namespace Prisma {
      *   ]
      * })
      * 
-     * // Create many WorkspaceRuntimes and only return the `id`
-     * const workspaceRuntimeWithIdOnly = await prisma.workspaceRuntime.createManyAndReturn({
-     *   select: { id: true },
+     * // Create many WorkspaceRuntimes and only return the `completedLifecycleRequestId`
+     * const workspaceRuntimeWithCompletedLifecycleRequestIdOnly = await prisma.workspaceRuntime.createManyAndReturn({
+     *   select: { completedLifecycleRequestId: true },
      *   data: [
      *     // ... provide data here
      *   ]
@@ -112706,9 +112718,9 @@ export namespace Prisma {
      *   ]
      * })
      * 
-     * // Update zero or more WorkspaceRuntimes and only return the `id`
-     * const workspaceRuntimeWithIdOnly = await prisma.workspaceRuntime.updateManyAndReturn({
-     *   select: { id: true },
+     * // Update zero or more WorkspaceRuntimes and only return the `completedLifecycleRequestId`
+     * const workspaceRuntimeWithCompletedLifecycleRequestIdOnly = await prisma.workspaceRuntime.updateManyAndReturn({
+     *   select: { completedLifecycleRequestId: true },
      *   where: {
      *     // ... provide filter here
      *   },
@@ -112910,6 +112922,7 @@ export namespace Prisma {
    * Fields of the WorkspaceRuntime model
    */
   interface WorkspaceRuntimeFieldRefs {
+    readonly completedLifecycleRequestId: FieldRef<"WorkspaceRuntime", 'String'>
     readonly id: FieldRef<"WorkspaceRuntime", 'String'>
     readonly orgId: FieldRef<"WorkspaceRuntime", 'String'>
     readonly projectId: FieldRef<"WorkspaceRuntime", 'String'>
@@ -166453,6 +166466,7 @@ export namespace Prisma {
 
 
   export const WorkspaceRuntimeScalarFieldEnum: {
+    completedLifecycleRequestId: 'completedLifecycleRequestId',
     id: 'id',
     orgId: 'orgId',
     projectId: 'projectId',
@@ -174294,6 +174308,7 @@ export namespace Prisma {
     AND?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
     OR?: WorkspaceRuntimeWhereInput[]
     NOT?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
+    completedLifecycleRequestId?: StringNullableFilter<"WorkspaceRuntime"> | string | null
     id?: StringFilter<"WorkspaceRuntime"> | string
     orgId?: StringFilter<"WorkspaceRuntime"> | string
     projectId?: StringFilter<"WorkspaceRuntime"> | string
@@ -174316,6 +174331,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeOrderByWithRelationInput = {
+    completedLifecycleRequestId?: SortOrderInput | SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -174342,6 +174358,7 @@ export namespace Prisma {
     AND?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
     OR?: WorkspaceRuntimeWhereInput[]
     NOT?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
+    completedLifecycleRequestId?: StringNullableFilter<"WorkspaceRuntime"> | string | null
     orgId?: StringFilter<"WorkspaceRuntime"> | string
     projectId?: StringFilter<"WorkspaceRuntime"> | string
     plan?: JsonFilter<"WorkspaceRuntime">
@@ -174363,6 +174380,7 @@ export namespace Prisma {
   }, "id">
 
   export type WorkspaceRuntimeOrderByWithAggregationInput = {
+    completedLifecycleRequestId?: SortOrderInput | SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -174391,6 +174409,7 @@ export namespace Prisma {
     AND?: WorkspaceRuntimeScalarWhereWithAggregatesInput | WorkspaceRuntimeScalarWhereWithAggregatesInput[]
     OR?: WorkspaceRuntimeScalarWhereWithAggregatesInput[]
     NOT?: WorkspaceRuntimeScalarWhereWithAggregatesInput | WorkspaceRuntimeScalarWhereWithAggregatesInput[]
+    completedLifecycleRequestId?: StringNullableWithAggregatesFilter<"WorkspaceRuntime"> | string | null
     id?: StringWithAggregatesFilter<"WorkspaceRuntime"> | string
     orgId?: StringWithAggregatesFilter<"WorkspaceRuntime"> | string
     projectId?: StringWithAggregatesFilter<"WorkspaceRuntime"> | string
@@ -185618,6 +185637,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCreateInput = {
+    completedLifecycleRequestId?: string | null
     id: string
     orgId: string
     projectId: string
@@ -185640,6 +185660,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUncheckedCreateInput = {
+    completedLifecycleRequestId?: string | null
     id: string
     orgId: string
     projectId: string
@@ -185662,6 +185683,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUpdateInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -185684,6 +185706,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUncheckedUpdateInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -185706,6 +185729,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCreateManyInput = {
+    completedLifecycleRequestId?: string | null
     id: string
     orgId: string
     projectId: string
@@ -185728,6 +185752,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUpdateManyMutationInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -185750,6 +185775,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUncheckedUpdateManyInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -195030,6 +195056,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCountOrderByAggregateInput = {
+    completedLifecycleRequestId?: SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -195052,6 +195079,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMaxOrderByAggregateInput = {
+    completedLifecycleRequestId?: SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -195073,6 +195101,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMinOrderByAggregateInput = {
+    completedLifecycleRequestId?: SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder

@@ -1731,6 +1731,7 @@ model ConsensusRecord {
 /// is effectively the canonical state shared between workspace-manager
 /// replicas — replacing the file-backed JsonWorkspaceStore.
 model WorkspaceRuntime {
+  completedLifecycleRequestId String?
   id                   String    @id
   orgId                String
   projectId            String
