@@ -2730,6 +2730,7 @@ export interface ApiStore {
   listAiCosts(organizationId: string, range?: { from?: string; to?: string }): Promise<AiCostLedgerRecord[]>;
 
   // --- Replit-parity: credit wallet (dormant until BILLING_CREDITS_ENABLED) ---
+  getSpendableCreditBalance(organizationId: string): Promise<number>;
   getCreditWallet(organizationId: string): Promise<CreditWalletRecord | undefined>;
   ensureCreditWallet(organizationId: string): Promise<CreditWalletRecord>;
 
@@ -2765,6 +2766,7 @@ export interface ApiStore {
     organizationId: string;
     deltaCents: number;
     kind: CreditEntryKind;
+    allowPartialConsumption?: true;
     reason: string;
     checkpointId?: string;
     expiresAt?: Date;

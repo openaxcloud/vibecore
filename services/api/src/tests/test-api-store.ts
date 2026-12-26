@@ -4271,6 +4271,11 @@ export class TestApiStore implements ApiStore {
 
   // --- Replit-parity: credit wallet ------------------------------------------
 
+  async getSpendableCreditBalance(organizationId: string) {
+    const wallet = await this.ensureCreditWallet(organizationId);
+    return Math.max(0, wallet.balanceCents - (this.heldCents.get(organizationId) ?? 0));
+  }
+
   async getCreditWallet(organizationId: string) {
     return this.creditWallets.get(organizationId);
   }
@@ -4593,6 +4598,7 @@ export class TestApiStore implements ApiStore {
     organizationId: string;
     deltaCents: number;
     kind: CreditEntryKind;
+    allowPartialConsumption?: true;
     reason: string;
     checkpointId?: string;
     expiresAt?: Date;
@@ -4600,11 +4606,19 @@ export class TestApiStore implements ApiStore {
   }) {
     const wallet = await this.ensureCreditWallet(input.organizationId);
 
+    const held = this.heldCents.get(input.organizationId) ?? 0;
+    const available = Math.max(0, wallet.balanceCents - held);
+    let deltaCents = input.deltaCents;
+    if (deltaCents < 0 && input.kind === 'CONSUMPTION' && input.allowPartialConsumption) {
+      deltaCents = -Math.min(-deltaCents, available);
+    } else if (held > 0 && -deltaCents > available) {
+      throw Object.assign(new Error(), { code: 'CREDIT_FUNDS_RESERVED', statusCode: 409 });
+    }
     const entry: CreditLedgerRecord = {
       id: id('credit'),
       walletId: wallet.id,
       organizationId: input.organizationId,
-      deltaCents: input.deltaCents,
+      deltaCents,
       kind: input.kind,
       reason: input.reason,
       checkpointId: input.checkpointId,
@@ -4613,7 +4627,7 @@ export class TestApiStore implements ApiStore {
       createdAt: now(),
     };
     this.creditLedger.set(entry.id, entry);
-    wallet.balanceCents += input.deltaCents;
+    wallet.balanceCents += deltaCents;
     wallet.updatedAt = now();
 
     return { entry, balanceCents: wallet.balanceCents };

@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
+import {
+  reconcileQualificationWallet,
+  armQualificationWallet,
+  expireUnarmedWallet,
+  reserveQualificationWallet,
+  settleQualificationWallet,
+  type WalletDatabase,
+  type WalletScope,
+} from '../../../services/api/src/qualification-wallet';
+import { openQualificationCiPostgres } from './ci-pg16';
+
+async function main() {
+  const native = process.argv[2] === '--ci-pg16';
+  assert.ok(native || process.argv[2] === '--pglite');
+  const req = createRequire(import.meta.url);
+  const load = createRequire(createRequire(req.resolve('prisma/package.json')).resolve('@prisma/dev'));
+  const local = native ? undefined : new (load('@electric-sql/pglite').PGlite)();
+  const service = native ? await openQualificationCiPostgres() : undefined;
+  const first = service?.db ?? local;
+  const second = service?.gatewayDb ?? local;
+  function adapter(client: typeof first): WalletDatabase {
+    if (local)
+      return (work) =>
+        local.transaction((tx: typeof local) => work({ query: async (sql, args) => (await tx.query(sql, args)).rows }));
+    return async (work) => {
+      await client.query('BEGIN');
+      try {
+        const value = await work({ query: async (sql, args) => (await client.query(sql, args)).rows });
+        await client.query('COMMIT');
+        return value;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    };
+  }
+  const a = adapter(first),
+    b = adapter(second);
+  try {
+    // Fresh private schema (or database for PGlite); prerequisites for the real wallet migrations.
+    await first.exec('CREATE TABLE "Plan"(id text PRIMARY KEY); CREATE TABLE "Organization"(id text PRIMARY KEY)');
+    for (const name of ['0036_credits_wallet_and_model_registry', '0086_credit_reservations']) {
+      await first.exec(await readFile('packages/database/prisma/migrations/' + name + '/migration.sql', 'utf8'));
+    }
+    await first.exec(
+      `INSERT INTO "Organization" VALUES ('o'); INSERT INTO "CreditWallet"(id,"organizationId","balanceCents","updatedAt") VALUES ('w','o',100,now())`,
+    );
+    const scope: WalletScope = {
+      actor: 'a',
+      organization: 'o',
+      project: 'p',
+      run: 'r',
+      route: '/internal/qualification/chat',
+      sessionHash: '1'.repeat(64),
+      permitHash: '2'.repeat(64),
+    };
+    const expires = new Date(Date.now() + 60000);
+    const balance = async () => (await first.query('SELECT "balanceCents","heldCents" FROM "CreditWallet"')).rows[0];
+    await Promise.all([
+      reserveQualificationWallet(a, scope, 100, expires),
+      reserveQualificationWallet(b, scope, 100, expires),
+    ]);
+    assert.deepEqual(await balance(), { balanceCents: 100, heldCents: 100 });
+    await assert.rejects(reserveQualificationWallet(a, { ...scope, permitHash: '3'.repeat(64) }, 1, expires));
+    assert.deepEqual((await Promise.all([armQualificationWallet(a, scope), armQualificationWallet(b, scope)])).sort(), [
+      false,
+      true,
+    ]);
+    await first.exec(`UPDATE "CreditReservation" SET "expiresAt"=now()-interval '1 second'`);
+    assert.equal(await expireUnarmedWallet(b, scope), false);
+    assert.equal(await armQualificationWallet(b, scope), false);
+    const receipt = '4'.repeat(64);
+    await assert.rejects(settleQualificationWallet(b, { ...scope, actor: 'other' }, receipt, 60));
+    await assert.rejects(settleQualificationWallet(b, scope, receipt, 101));
+    assert.deepEqual(await balance(), { balanceCents: 100, heldCents: 100 });
+    await Promise.all([
+      settleQualificationWallet(a, scope, receipt, 60),
+      settleQualificationWallet(b, scope, receipt, 60),
+    ]);
+    assert.deepEqual(await balance(), { balanceCents: 40, heldCents: 0 });
+    await assert.rejects(settleQualificationWallet(a, scope, '5'.repeat(64), 60));
+    await assert.rejects(settleQualificationWallet(a, scope, receipt, 59));
+    const next = { ...scope, permitHash: '6'.repeat(64) };
+    await reserveQualificationWallet(a, next, 40, expires);
+    await first.exec(
+      `UPDATE "CreditReservation" SET "expiresAt"=now()-interval '1 second' WHERE status='QUALIFICATION_READY'`,
+    );
+    assert.equal(await expireUnarmedWallet(a, next), true);
+    assert.equal(await expireUnarmedWallet(b, next), false);
+    assert.deepEqual(await balance(), { balanceCents: 40, heldCents: 0 });
+    const last = { ...scope, permitHash: '7'.repeat(64) };
+    await reserveQualificationWallet(b, last, 40, expires);
+    assert.equal(await armQualificationWallet(a, last), true);
+    await assert.rejects(settleQualificationWallet(a, last, receipt, 40));
+    assert.deepEqual(await balance(), { balanceCents: 40, heldCents: 40 });
+    await settleQualificationWallet(a, last, '8'.repeat(64), 40);
+    assert.deepEqual(await balance(), { balanceCents: 0, heldCents: 0 });
+    assert.deepEqual((await first.query('SELECT "deltaCents" FROM "CreditLedger" ORDER BY "deltaCents"')).rows, [
+      { deltaCents: -60 },
+      { deltaCents: -40 },
+    ]);
+    for (const migration of ['001-enrollment', '002-bound-send', '003-bound-usage']) {
+      await first.exec(await readFile('scripts/qa/anthropic-qualification/' + migration + '.sql', 'utf8'));
+    }
+    const observed = { ...scope, permitHash: 'a'.repeat(64) };
+    await first.exec(`UPDATE "CreditWallet" SET "balanceCents"=10;
+      INSERT INTO qualification_member VALUES ('a','o','p');`);
+    await first.query(
+      `INSERT INTO qualification_envelope(account,organization,project,run,cap,expires,tariff,permit_hash,permit_expires)
+      VALUES ('a','o','p','r',240960,now()+interval '1 hour','haiku45-standard-usd-v1',$1,now()+interval '1 minute')`,
+      [observed.permitHash],
+    );
+    await reserveQualificationWallet(a, observed, 10, expires);
+    assert.equal(await armQualificationWallet(a, observed), true);
+    const registry = {
+      query: async <T>(sql: string, args: unknown[]): Promise<T[]> => (await second.query(sql, args)).rows,
+    };
+    await assert.rejects(reconcileQualificationWallet(a, registry, observed, 0.3));
+    // Materialize the same terminal row that the captive handler's integration suite verifies.
+    await first.exec(`UPDATE qualification_envelope SET calls=ARRAY['turn:0'], committed=240960,
+      body_digest=repeat('a',64),usage_input=5,usage_output=1,measured_microusd=10`);
+    await assert.rejects(reconcileQualificationWallet(a, registry, { ...observed, sessionHash: 'b'.repeat(64) }, 0.3));
+    const loseCommittedReply: WalletDatabase = async work => {
+      await a(work);
+      throw new Error('synthetic lost commit response');
+    };
+    await assert.rejects(reconcileQualificationWallet(loseCommittedReply, registry, observed, 0.3), /lost commit response/);
+    await reconcileQualificationWallet(a, registry, observed, 0.3);
+    assert.deepEqual(await balance(), { balanceCents: 8, heldCents: 0 });
+  } finally {
+    await first.close();
+  }
+}
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
