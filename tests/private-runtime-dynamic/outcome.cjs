@@ -36,12 +36,14 @@ if (process.argv[2] === 'init') {
   let code = result.status ?? 1;
   let state = [124, 137].includes(code) ? 'timeout_or_killed' : 'failed';
   if (code === 0) {
-    let proof;
+    let proof, preview;
     try {
       proof = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+      preview = JSON.parse(fs.readFileSync(path.join(dir, 'saved-preview.json'), 'utf8'));
     } catch {}
     if (
       proof?.commit === commit &&
+      preview?.volume === 'match' &&
       proof.savedVersion === true &&
       proof.podEndpointReady === true &&
       proof.anonymousResponses === 2 &&

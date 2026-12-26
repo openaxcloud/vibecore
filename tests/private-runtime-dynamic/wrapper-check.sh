@@ -22,6 +22,7 @@ echo "$lane" >>calls
 if [[ "$lane" == remaining && "$SECOND_FAILURE" == yes ]]; then exit 46; fi
 if [[ "$lane" == "$FAIL_LANE" ]]; then [[ "$RC" != timer ]] || exec sleep 5; exit "$RC"; fi
 if [[ "$lane" == publication && "$RECEIPT" != none ]]; then
+  echo '{"volume":"match"}' >private-runtime-evidence/saved-preview.json
   echo "{\"commit\":\"${RECEIPT:-$GITHUB_SHA}\",\"savedVersion\":true,\"podEndpointReady\":true,\"anonymousResponses\":2,\"httpStatus\":200,\"exactCalculation\":true,\"network\":\"local\"}" >private-runtime-evidence/dynamic-publication.json
 fi
 SH
@@ -46,7 +47,12 @@ run() {
  local result=0
  bash "$repo/scripts/qa/runtime-e2e-browser.sh" >/dev/null || result=$?
  if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-   [[ ! -e private-runtime-evidence/saved-preview.json ]] || return 1
+   # The stale preview must be removed even when the publication lane never ran.
+   if [[ "$FAIL_LANE" != prereq && "$FAIL_LANE" != publication && "$RECEIPT" != none ]]; then
+     [[ $(cat private-runtime-evidence/saved-preview.json) == '{"volume":"match"}' ]] || return 1
+   else
+     [[ ! -e private-runtime-evidence/saved-preview.json ]] || return 1
+   fi
  fi
  local state=absent
  if test -f private-runtime-evidence/dynamic-publication-status.json; then state=$(node -p "require('./private-runtime-evidence/dynamic-publication-status.json').state"); fi
