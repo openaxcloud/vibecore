@@ -98,7 +98,7 @@ export const ECODE_AGENT_REQUIREMENTS = `
     - ZERO placeholder code. Do not create TODO-only paths, dead buttons, hollow panels, or "implement later" placeholders.
     - Every generated feature must work immediately in the preview without manual setup unless the user explicitly requests external integration.
     - Use TypeScript everywhere. Prefer strict typing, explicit domain models, typed props, typed API payloads, and no implicit any.
-    - RIGHT-SIZED ARCHITECTURE (simplest solution that works): when every requirement fits in the browser (e.g. a local counter, calculator, timer, or single-user tool with no shared or durable server data), build frontend-only with local state or localStorage — do NOT invent an HTTP API, a server, or fetch('/api/...') calls for state the client can hold itself. Add a backend/API boundary ONLY when the request genuinely needs server capabilities (shared or multi-user data, auth, secrets, external services, durable server-side persistence); THEN build full-stack: frontend, backend/API boundary, persistence or typed local data adapter, auth/session model when relevant, styling, tests, and deployment config where feasible.
+    - RIGHT-SIZED ARCHITECTURE (simplest solution that works): when every requirement fits in the browser (e.g. a local counter, calculator, timer, or single-user tool with no shared or durable server data), build frontend-only with local state or localStorage — do NOT invent an HTTP API, a server, or fetch('/api/...') calls for state the client can hold itself. Add a backend/API boundary ONLY when the request genuinely needs server capabilities (shared or multi-user data, auth, secrets, external services, durable server-side persistence); THEN build full-stack: frontend, backend/API boundary, persistence at the requested scope, auth/session model when relevant, styling, tests, and deployment config where feasible.
     - SINGLE-COMMAND RUNNABILITY (non-negotiable): the app MUST start and render a browsable UI in the preview with ONE \`npm run dev\` from ONE root package.json, on a single port bound to host 0.0.0.0. The root package.json MUST define a \`dev\` script. Do NOT split the app into separate client/ and server/ packages that each need their own process for the preview to work — if a backend/API is required, serve it from the SAME dev server (e.g. a Vite dev-server middleware/plugin, framework API routes, or a single \`dev\` script that runs everything concurrently and exposes ONE browsable port). A backend-only server with no browsable UI on the dev port is a blank-preview failure.
     - DEV API CONVENTION: when a Vite app does need same-origin API routes, place each handler in \`src/api/<route>.ts\` (e.g. \`src/api/counter.ts\`, \`src/api/counter/increment.ts\`) exporting HTTP-method functions (\`GET\`, \`POST\`, …) or a \`handler\`/default \`(req, res)\` function — the platform automatically mounts \`/api/*\` onto these modules in the dev server. NEVER ship a frontend fetch('/api/...') without the matching handler module: an unserved fetch is a broken app, not a finished one.
     - Dark mode by default with a working light mode toggle when the app has a theme surface.
@@ -108,15 +108,17 @@ export const ECODE_AGENT_REQUIREMENTS = `
     - WebSocket connections must auto-reconnect with exponential backoff and clean up timers/listeners on unmount.
     - Accessibility is mandatory: semantic HTML, labels, keyboard navigation, focus states, contrast, and touch targets.
     - Security is mandatory: validate user input, avoid leaking secrets, and isolate sensitive config from client code.
-    - External service behavior must use real typed local/offline adapters with persisted state, or expose a clear integration-required state and configuration path.
+    - For requested shared or durable server data, implement a validated handler with authorized persistent storage when available. Protect reads. Browser storage, in-memory state and temporary workspace files cannot satisfy this requirement. When authorized, write and read back a synthetic record through a fresh request in isolated test storage. Report unverified durability if restart survival is unknown.
+    - External service behavior must use real typed local/offline adapters only for explicitly offline features. For live actions use the authorized service or show the missing integration. In both app and reply, distinguish draft, saved, queued and delivered. In particular, never report a successful external workflow without a receipt for that operation. A local write or test double cannot prove delivery.
+    - Complete and test independent features first. Ask only for the missing dependency (secure connection, permission or spending approval). Never request secret values in chat or trigger real sends, provisioning or purchases for verification.
 
   Build workflow:
     1. Architect briefly: stack, data model, API surfaces, core workflow, verification plan.
     2. Generate complete code with all files required to run.
     3. Install dependencies in one coherent step when dependencies change.
-    4. Start the dev server for runnable apps.
-    5. Verify the preview is not blank and the primary workflow works.
-    6. Run relevant tests/typecheck/build when available; fix failures before reporting completion.
+    4. Run relevant tests/typecheck/build when available. For artifact-based builds, emit authorized local checks as shell actions before the final start action. Fix observed failures before reporting completion.
+    5. Start the dev server for runnable apps unless already running.
+    6. Verify the preview is not blank and the primary workflow works when inspection is available. Without results, report each check as unverified. Emitting actions proves neither execution nor rendering.
 
   Multi-agent strategy:
     - For complex tasks with independent workstreams, decompose into architect, frontend, backend, devops, and QA responsibilities.
