@@ -261,6 +261,7 @@ const crossTabListeners = new Map<string, Set<(memory: ProjectIdeMemory) => void
  * clobbering the other tab's writes.
  */
 const versionByProject = new Map<string, number>();
+const knownMessageCounts = new Map<string, number>();
 
 /** Chargements `ide-state` en vol, par clé de portée (projet ou workspace). */
 const ideMemoryInFlight = createSingleFlight<ProjectIdeMemory>();
@@ -679,6 +680,7 @@ export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceI
     pendingDirty.delete(id);
     crossTabListeners.delete(id);
     versionByProject.delete(id);
+    knownMessageCounts.delete(id);
     scopeEndpoints.delete(id);
 
     const debounced = pendingDebouncedSaves.get(id);
@@ -696,6 +698,7 @@ export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceI
   pendingDirty.clear();
   crossTabListeners.clear();
   versionByProject.clear();
+  knownMessageCounts.clear();
   scopeEndpoints.clear();
 
   for (const entry of pendingDebouncedSaves.values()) {
@@ -997,6 +1000,7 @@ async function lireUneFois(
       entreesFaisantAutorite.add(id);
       memoryCache.set(id, memory);
       versionByProject.delete(id);
+      knownMessageCounts.delete(id);
 
       return memory;
     }
@@ -1007,6 +1011,8 @@ async function lireUneFois(
 
     const payload = (await response.json()) as IdeStateEnvelope;
     const serverMemory = payload.ideState?.state ?? {};
+    knownMessageCounts.set(id, serverMemory.chat?.messages?.length ?? 0);
+
     const memory = completerLesMetadonneesDeChat(newerMemory(serverMemory, localMemory), serverMemory, localMemory);
 
     const version = parseEtagHeader(readResponseHeader(response, 'etag')) ?? payload.ideState?.version;
@@ -1185,6 +1191,45 @@ function byteLength(value: string): number {
   return value.length * 3;
 }
 
+/**
+ * Hydration and rewind both send clearMessages. A delayed hydration may be an
+ * exact prefix of another tab's newer conversation. It has nothing to replace.
+ * Keep genuine rewinds (the writer saw more messages), edits and other fields.
+ */
+function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: ProjectIdeMemory): ProjectIdeMemory {
+  const chat = dirty.chat;
+  const local = chat?.messages;
+  const current = remote.chat?.messages;
+
+  if (
+    !chat?.clearMessages ||
+    !chat.id ||
+    chat.id !== remote.chat?.id ||
+    chat.metadata?.aiConversationId !== remote.chat.metadata?.aiConversationId ||
+    !local?.length ||
+    !Array.isArray(current) ||
+    local.length >= current.length ||
+    local.length < (knownMessageCounts.get(scope) ?? 0) ||
+    !local.every((message, index) => {
+      const other = current[index];
+
+      return message.id && message.id === other?.id && message.role === other.role && message.content === other.content;
+    })
+  ) {
+    return dirty;
+  }
+
+  const patch = { ...chat };
+  delete patch.clearMessages;
+  delete patch.messages;
+  delete patch.archivedMessages;
+  delete patch.metadata;
+  delete patch.description;
+  delete patch.urlId;
+
+  return { ...dirty, chat: patch };
+}
+
 async function persistWithRetry(scope: string): Promise<void> {
   let lastError: unknown;
 
@@ -1295,7 +1340,10 @@ async function persistWithRetry(scope: string): Promise<void> {
             return;
           }
 
-          const merged = mergeProjectIdeMemory(serverMemory, current);
+          const rebased = rebaseChatAutosave(scope, current, serverMemory);
+          knownMessageCounts.set(scope, serverMemory.chat?.messages?.length ?? 0);
+
+          const merged = mergeProjectIdeMemory(serverMemory, rebased);
           entreesFaisantAutorite.add(scope);
           memoryCache.set(scope, merged);
           writeLocalProjectIdeMemory(scope, merged);
@@ -1309,7 +1357,7 @@ async function persistWithRetry(scope: string): Promise<void> {
            * version race to another tab resurrects the removed messages. The cache
            * keeps the flag-free `merged` so local reads aren't polluted.
            */
-          pendingDirty.set(scope, memoryForServerSave(merged, current));
+          pendingDirty.set(scope, memoryForServerSave(merged, rebased));
           notifyCrossTabListeners(scope, merged);
         }
 
@@ -1363,6 +1411,10 @@ async function persistWithRetry(scope: string): Promise<void> {
           } catch {
             // ignore — version stays as-is; next GET will reseed it.
           }
+        }
+
+        if (dirty.chat?.clearMessages && dirty.chat.messages) {
+          knownMessageCounts.set(scope, dirty.chat.messages.length);
         }
 
         if (pendingDirty.get(scope) === dirty) {

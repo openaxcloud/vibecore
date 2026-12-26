@@ -925,6 +925,60 @@ describe('project IDE memory ETag / If-Match', () => {
     expect(restored.ui?.agentWidth).toBe(800);
   });
 
+  it.each([false, true])(
+    'keeps a concurrent follow-up on an old autosave but honors a real rewind (rewind=%s)',
+    async (rewind) => {
+      const id = 'project:concurrent-follow-up';
+      const prefix = [{ id: 'u1', role: 'user' as const, content: 'original idea' }];
+      const longer = [...prefix, { id: 'u2', role: 'user' as const, content: 'second tab' }];
+      const writes: Array<{ chat?: { messages?: unknown[]; clearMessages?: boolean }; ui?: unknown }> = [];
+      const versions: Array<string | null> = [];
+
+      let messages = rewind ? longer : prefix;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+          if (init?.method === 'PUT') {
+            versions.push(new Headers(init.headers).get('if-match'));
+
+            const patch = JSON.parse(String(init.body)).state;
+            writes.push(patch);
+
+            if (writes.length === 1) {
+              messages = longer;
+            } else if (patch.chat?.clearMessages) {
+              messages = patch.chat.messages;
+            }
+          }
+
+          const version = 7 + writes.length;
+
+          return Response.json(
+            { ideState: { version, state: { chat: { id, messages } } } },
+            {
+              status: writes.length === 1 ? 412 : 200,
+              headers: { etag: '"' + version + '"' },
+            },
+          );
+        }),
+      );
+
+      await getProjectIdeMemory(id);
+      await saveProjectIdeMemory(id, { ui: { agentWidth: 640 }, chat: { id, messages: prefix, clearMessages: true } });
+
+      expect(versions).toEqual(['"7"', '"8"']);
+      expect(writes[1].ui).toEqual({ agentWidth: 640 });
+      expect(messages).toEqual(rewind ? prefix : longer);
+      expect((await getProjectIdeMemory(id)).chat?.messages).toEqual(messages);
+
+      if (!rewind) {
+        expect(writes[1].chat?.clearMessages).toBeUndefined();
+        expect(writes[1].chat?.messages).toBeUndefined();
+      }
+    },
+  );
+
   it('carries the chat REPLACE flag onto the re-PUT after a 412 conflict', async () => {
     /*
      * Bug 2 regression — when an authoritative chat replace (clearMessages:
