@@ -28,6 +28,7 @@ import {
   type EtapePersistance,
 } from '~/lib/persistence/journal-persistance';
 import { projectAiTranscriptMessages } from './project-ai-transcript-messages';
+import { ChatConflictRecovery } from './ChatConflictRecovery';
 import { BaseChat } from './BaseChat';
 import { corpsDuMessage } from './corps-du-message';
 import { lireChoix } from './choix-de-modele';
@@ -2702,7 +2703,7 @@ export const ChatImpl = memo(
       return () => window.removeEventListener('vibecore:edit-message', onEdit as EventListener);
     }, [isLoading, setMessages, persistMessageHistory, setInput]);
 
-    return (
+    const chatView = (
       <BaseChat
         ref={animationScope}
         textareaRef={textareaRef}
@@ -2900,6 +2901,20 @@ export const ChatImpl = memo(
         addToolResult={addToolResult}
         onWebSearchResult={handleWebSearchResult}
       />
+    );
+
+    return (
+      <>
+        {chatView}
+        {projectIdeMode && projectId && (
+          <ChatConflictRecovery
+            key={JSON.stringify([projectId, viewerId])}
+            projectId={projectId}
+            viewerId={viewerId}
+            input={input}
+          />
+        )}
+      </>
     );
   },
 );
