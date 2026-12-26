@@ -117,9 +117,22 @@ success receipt. Only fixture setup connects as the CI owner. Separate random
 LOGINs run the business operations. The fixture roles last until the disposable
 CI database service is destroyed. Never run this recipe against a shared server.
 
-The current web adapter both writes ticket_digest to mint a ticket and confirms
-usage via q.db. The gateway consumes by updating that same column. Column grants
-alone therefore cannot enforce a gateway-only consume transition. The last
-gate requires rejection through the web connection and acceptance by the gateway
-for the same live fixture ticket. QUALIFICATION_WEB_CAN_CONSUME_GATEWAY_TICKET
-blocks release. Passing the two financial recipes alone cannot lift this hold.
+Keep admissions closed. Apply 004-gateway-receipt.sql after 001–003 to a fresh
+dedicated registry. It aborts if any bound permit already exists. Preserve the
+old registry and holds for reconciliation. No receipt is backfilled.
+Install the exact column grants exercised by wallet-role-boundary.ts using five
+distinct non-owner identities without inherited/table-wide grants. Keep enrollment
+and schema ownership outside all five. The web freezes the dispatch digest at
+issuance. The gateway alone can set consumed_digest; its separate confirmation
+connection writes the checked terminal counters. The settlement reader can only
+read the registry. Refuse any dropped, replaced or old permit; a lost provider
+reply leaves consumption recorded and the commercial hold in place.
+
+The normal gateway bootstrap supplies no confirmation connection. A bound request
+therefore stops before ticket consumption or provider dispatch. Do not enable it.
+Require native PG16 LOGIN/PID and privilege checks, identity/TLS qualification
+and removal of every old writer before any separate activation decision.
+For rollback close admissions, drain and reconcile; preserve uncertain holds
+and all rows, constraints, triggers and grants. Never return a live bound registry
+to a gateway that clears ticket_digest. The PGlite role test uses SET ROLE on one
+backend and cannot emit the native CI receipt.

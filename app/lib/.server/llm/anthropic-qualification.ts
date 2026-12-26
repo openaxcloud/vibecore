@@ -1,3 +1,4 @@
+import { validateStream } from '../../../../services/ai-gateway/src/qualification-stream';
 import type { CaptiveQualificationWallet, WalletScope } from '../../../../services/api/src/qualification-wallet';
 // A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
 import { createHash, randomBytes } from 'node:crypto';
@@ -31,6 +32,7 @@ export interface Qualification {
     project: string;
     run: string;
     slot: string;
+    permitHash?: string;
     ticket: string;
     wire: string;
   }): Promise<Response>;
@@ -262,6 +264,7 @@ export async function qualificationExecution(
         project: q.project,
         run: q.run,
         slot: key,
+        ...(bound ? { permitHash } : {}),
         ticket,
         wire: init.body,
       });
@@ -274,8 +277,17 @@ export async function qualificationExecution(
       return new Response(
         validateStream(response.body, async (input, output) => {
           const r = await q.db.query(
-            `UPDATE qualification_envelope SET pending=NULL ${bound ? ', usage_input=$7, usage_output=$8, measured_microusd=$7::int + 5*$8::int' : ''} WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL ${bound ? 'AND permit_hash=$6 AND measured_microusd IS NULL' : ''} RETURNING 1`,
-            [q.account, q.project, q.run, key, q.organization, ...(bound ? [permitHash, input, output] : [])],
+            bound
+              ? `SELECT 1 FROM qualification_envelope WHERE account=$1 AND project=$2 AND run=$3 AND pending IS NULL AND calls[1]=$4 AND organization=$5 AND permit_hash=$6 AND consumed_digest=ticket_digest AND ticket_digest=$9 AND usage_input=$7 AND usage_output=$8`
+              : `UPDATE qualification_envelope SET pending=NULL WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL AND (to_jsonb(qualification_envelope)->>'permit_hash') IS NULL RETURNING 1`,
+            [
+              q.account,
+              q.project,
+              q.run,
+              key,
+              q.organization,
+              ...(bound ? [permitHash, input, output, digest(ticket)] : []),
+            ],
           );
           check(r.rows.length === 1);
           if (q.captiveWallet) {
@@ -306,89 +318,4 @@ export async function qualificationExecution(
 }
 
 // Forward complete SSE frames progressively. Hold the final frame until clean EOF and durable settlement.
-function validateStream(source: ReadableStream<Uint8Array>, settle: (input: number, output: number) => Promise<void>) {
-  let buffer = '',
-    started = false,
-    input = 0,
-    output = 0,
-    initialOutput = 0,
-    finalUsage = false,
-    stop = '';
-
-  const decoder = new TextDecoder('utf-8', { fatal: true }),
-    encoder = new TextEncoder();
-
-  function tokens(value: unknown, max: number): asserts value is number {
-    check(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max);
-  }
-
-  return source.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        buffer += decoder.decode(chunk, { stream: true });
-
-        let boundary;
-
-        while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
-          const frame = buffer.slice(0, boundary.index);
-          buffer = buffer.slice(boundary.index + boundary[0].length);
-          check(frame.length < 524288 && !stop);
-
-          const lines = frame.split(/\r?\n/);
-          const data = lines.filter((l) => l.startsWith('data:'));
-          check(data.length === 1);
-
-          const event = JSON.parse(data[0].slice(5));
-          check(lines.every((l) => l.startsWith('data:') || l === 'event: ' + event.type));
-
-          if (event.type === 'message_start') {
-            check(!started && event.message.model === model);
-
-            const usage = event.message.usage;
-            fields(usage, ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']);
-            tokens(usage.input_tokens, contextTokens);
-            tokens(usage.output_tokens, outputTokens);
-            check((usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0);
-            input = usage.input_tokens;
-            initialOutput = usage.output_tokens;
-            started = true;
-          } else if (event.type === 'message_delta') {
-            check(started && !finalUsage && ['end_turn', 'max_tokens'].includes(event.delta.stop_reason));
-            fields(event.usage, ['output_tokens']);
-            tokens(event.usage.output_tokens, outputTokens);
-            check(event.usage.output_tokens >= initialOutput);
-            output = event.usage.output_tokens;
-            finalUsage = true;
-          } else if (event.type === 'message_stop') {
-            check(finalUsage);
-            stop = frame;
-            continue;
-          } else if (event.type !== 'ping') {
-            check(
-              started &&
-                !finalUsage &&
-                ['content_block_start', 'content_block_delta', 'content_block_stop'].includes(event.type),
-            );
-
-            if (event.type === 'content_block_start') {
-              check(event.content_block.type === 'text');
-            }
-
-            if (event.type === 'content_block_delta') {
-              check(event.delta.type === 'text_delta');
-            }
-          }
-
-          controller.enqueue(encoder.encode(frame + '\n\n'));
-        }
-        check(buffer.length < 524288);
-      },
-      async flush(controller) {
-        check(!decoder.decode() && !buffer.trim() && stop);
-        await settle(input, output);
-        controller.enqueue(encoder.encode(stop + '\n\n'));
-      },
-    }),
-  );
-}
 export type QualificationExecution = Awaited<ReturnType<typeof qualificationExecution>>;

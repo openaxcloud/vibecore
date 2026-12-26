@@ -106,6 +106,7 @@ beforeAll(async () => {
   await db.exec(await readFile('scripts/qa/anthropic-qualification/001-enrollment.sql', 'utf8'));
   await db.exec(await readFile('scripts/qa/anthropic-qualification/002-bound-send.sql', 'utf8'));
   await db.exec(await readFile('scripts/qa/anthropic-qualification/003-bound-usage.sql', 'utf8'));
+  await db.exec(await readFile('scripts/qa/anthropic-qualification/004-gateway-receipt.sql','utf8'));
   expect((await db.query('SELECT count(*)::int AS n FROM qualification_member')).rows[0].n).toBe(0);
   await db.exec("INSERT INTO qualification_member VALUES ('qa','org','p')");
 });
@@ -133,11 +134,22 @@ beforeEach(async () => {
     run: 'r',
     db,
     dispatch: async (proof) => {
-      if (!(await consumeQualificationTicket(gatewayDb, proof))) {
-        return new Response(null, { status: 403 });
+      if (proof.permitHash) {
+        const peer = 'vqgw1.' + randomBytes(32).toString('hex');
+        const gateway = await buildAiGatewayApp({
+          logger: false, agentRunPersistence: null,
+          env: { AI_GATEWAY_SHARED_SECRET: randomBytes(32).toString('hex') },
+          qualification: { dedicatedPeer:peer, scope:q, db:gatewayDb, confirmationDb:gatewayDb,
+            send:wire=>fakeProvider('https://fixture.invalid',{body:wire}) },
+        });
+        try {
+          const response = await gateway.inject({method:'POST',url:'/internal/qualification/messages',
+            headers:{authorization:'Bearer '+peer},payload:proof});
+          return new Response(response.body,{status:response.statusCode,headers:{'content-type':String(response.headers['content-type'])}});
+        } finally {await gateway.close();}
       }
-
-      return fakeProvider('https://fixture.invalid', { body: proof.wire });
+      if (!(await consumeQualificationTicket(gatewayDb,proof))) return new Response(null,{status:403});
+      return fakeProvider('https://fixture.invalid',{body:proof.wire});
     },
   };
 
@@ -1034,4 +1046,27 @@ test('one-call tariff admits one physical send after an affirmative project quot
   const { rows } = await db.query('SELECT committed, pending FROM qualification_envelope');
   expect(Number(rows[0].committed)).toBe(amount);
   expect(rows[0].pending).toBeNull();
+});
+
+test('bound gateway refuses absent confirmation identity before consuming or dispatching', async () => {
+  const peer = 'vqgw1.' + randomBytes(32).toString('hex');
+  const query = vi.fn(gatewayDb.query.bind(gatewayDb));
+  const send = vi.fn(async () => reply());
+  const gateway = await buildAiGatewayApp({
+    logger: false, agentRunPersistence: null,
+    env: { AI_GATEWAY_SHARED_SECRET: randomBytes(32).toString('hex') },
+    qualification: { dedicatedPeer: peer, scope: q, db: {query}, send },
+  });
+  try {
+    const response = await gateway.inject({
+      method: 'POST', url: '/internal/qualification/messages', headers: {authorization: 'Bearer '+peer},
+      payload: {account:q.account,organization:q.organization,project:q.project,run:q.run,slot:'s',
+        wire:'{}',ticket:'1'.repeat(64),permitHash:'2'.repeat(64)},
+    });
+    expect(response.statusCode).toBe(403);
+    expect(query).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await gateway.close();
+  }
 });

@@ -119,7 +119,7 @@ async function main() {
       { deltaCents: -60 },
       { deltaCents: -40 },
     ]);
-    for (const migration of ['001-enrollment', '002-bound-send', '003-bound-usage']) {
+    for (const migration of ['001-enrollment', '002-bound-send', '003-bound-usage', '004-gateway-receipt']) {
       await first.exec(await readFile('scripts/qa/anthropic-qualification/' + migration + '.sql', 'utf8'));
     }
     const observed = { ...scope, permitHash: 'a'.repeat(64) };
@@ -147,7 +147,7 @@ async function main() {
     };
     await assert.rejects(reconcileQualificationWallet(a, registry, observed, 0.3));
     // Materialize the same terminal row that the captive handler's integration suite verifies.
-    await first.exec(`UPDATE qualification_envelope SET calls=ARRAY['turn:0'], committed=240960,
+    await first.exec(`UPDATE qualification_envelope SET ticket_until=permit_expires,ticket_digest=repeat('d',64),consumed_digest=repeat('d',64), calls=ARRAY['turn:0'], committed=240960,
       body_digest=repeat('a',64),usage_input=50000,usage_output=1,measured_microusd=50005`);
     await assert.rejects(reconcileQualificationWallet(a, registry, { ...observed, sessionHash: 'b'.repeat(64) }, 0.3));
     await first.exec(`INSERT INTO "CreditPack"(id,"organizationId","purchasedCents","remainingCents","expiresAt")

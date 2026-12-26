@@ -268,7 +268,7 @@ export async function reconcileQualificationWallet(
     `SELECT usage_input,usage_output,body_digest,calls[1] AS slot FROM qualification_envelope
        WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4 AND permit_hash=$5
        AND tariff='haiku45-standard-usd-v1' AND max_calls=1 AND cardinality(calls)=1 AND pending IS NULL
-       AND NOT canceled_unsent AND ticket_digest IS NULL AND measured_microusd=usage_input+5*usage_output`,
+       AND NOT canceled_unsent AND consumed_digest=ticket_digest AND measured_microusd=usage_input+5*usage_output`,
     [scope.actor, scope.organization, scope.project, scope.run, scope.permitHash],
   );
   requireState(
