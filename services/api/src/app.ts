@@ -5079,7 +5079,7 @@ async function mutateProjectIdeState(
         projectId,
         updatedByUserId,
         state: nextState,
-        expectedVersion: existingState?.version,
+        expectedVersion: existingState?.version ?? null,
       });
     } catch (error) {
       if ((error as { code?: string } | undefined)?.code === 'IDE_STATE_VERSION_CONFLICT') {
@@ -25021,7 +25021,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * atomically — the pre-check above is not atomic, so two concurrent writers
      * could both pass it and clobber each other without this.
      */
-    const expectedVersion = ifMatch && existingState ? existingState.version : undefined;
+    const expectedVersion = existingState?.version ?? null;
 
     let ideState;
 
@@ -27190,7 +27190,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
               documents: { ...documents, [filePath]: document },
             },
           },
-          expectedVersion: existingState?.version,
+          expectedVersion: existingState?.version ?? null,
         });
         break;
       } catch (error) {
