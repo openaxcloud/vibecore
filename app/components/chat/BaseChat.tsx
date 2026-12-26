@@ -39,7 +39,7 @@ import {
   pointsDeRestaurationParMessage,
   type PointDeRestauration,
 } from '~/components/chat/fin-de-tour';
-import { PreviewLanding, PreviewRecoveryProvider } from '~/components/workbench/PreviewRecovery';
+import { PreviewLanding, PreviewRecoveryProvider, PreviewStatusButton } from '~/components/workbench/PreviewRecovery';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { getFinDeTourCopy } from '~/lib/i18n/catalogs/fin-de-tour';
 import {
@@ -11677,7 +11677,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   <span className="bolt-project-statusbar-count">{workspaceLogs.length}</span>
                 </button>
               ) : null}
-              <button
+              <PreviewStatusButton
+                language={language}
                 type="button"
                 className="bolt-project-statusbar-pill bolt-project-statusbar-runtime"
                 aria-label={
@@ -11710,7 +11711,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 <span className="bolt-project-statusbar-muted bolt-project-statusbar-optional">
                   {runtimeDevServerSummary}
                 </span>
-              </button>
+              </PreviewStatusButton>
             </div>
             <div className="bolt-project-statusbar-secondary" aria-label={t('chat.copy.editorStatus_93f582c4')}>
               {(() => {

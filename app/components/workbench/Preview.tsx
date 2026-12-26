@@ -33,7 +33,7 @@ import { toast } from 'react-toastify';
 import { Inspector, type ElementInfo } from './Inspector';
 import { PortDropdown } from './PortDropdown';
 import styles from './Preview.module.scss';
-import { PreviousPreviewFailure } from './PreviewRecovery';
+import { LocalPreviewFrame, PreviousPreviewFailure } from './PreviewRecovery';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { decisionDeRepointage } from './cadre-apercu-repointage';
 import { evaluatePreviewReadyEdge, resolvePreviewAddress, type PreviewReadyEdgeState } from './preview-address';
@@ -3220,6 +3220,7 @@ export const Preview = memo(
                  * same-origin APIs (stored XSS / session theft). Without it the iframe
                  * runs at an opaque (null) origin — scripts still work, fully isolated.
                  */}
+                {staticPreviewHtml && !activePreview ? <LocalPreviewFrame /> : null}
                 {staticPreviewHtml && !activePreview ? (
                   <iframe
                     key={staticDocumentKey}
