@@ -1,5 +1,5 @@
 import { hashPassword } from '@vibecore/auth';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApiApp } from '../app.js';
 import type { EmailProvider } from '../email.js';
@@ -176,12 +176,16 @@ describe('database point-in-time rollback routes (Phase-1 scaffold)', () => {
     const instance = await store.getDatabaseInstanceByProject(project.id);
     expect(instance?.status).toBe('PROVISIONING');
 
+    const reserve = vi.spyOn(store, 'createDatabaseSnapshot');
     const snap = await app.inject({
       method: 'POST',
       url: `/projects/${project.id}/database/snapshots`,
       headers: auth,
       payload: { label: 'before migration' },
     });
+    expect(reserve).toHaveBeenCalledWith(expect.objectContaining({
+      authorizedProject: { projectId: project.id, organizationId: project.organizationId },
+    }));
     expect(snap.statusCode).toBe(503);
     expect(snap.json().code).toBe('BACKUP_REQUEST_UNCONFIRMED');
 

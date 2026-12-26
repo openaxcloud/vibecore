@@ -3,9 +3,11 @@
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { RuntimeError } from '@vibecore/runtime-contract';
 import { atom } from 'nanostores';
 import type { ReactNode } from 'react';
 import { I18nextProvider } from 'react-i18next';
+import { toast } from 'react-toastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FileTree } from './FileTree';
@@ -13,6 +15,7 @@ import { resolveEmptyExplorerState } from './file-tree-empty-state';
 import { useKeybindings } from '~/lib/hooks/useKeybindings';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 import type { FileMap } from '~/lib/stores/files';
+import { workbenchStore } from '~/lib/stores/workbench';
 
 const { loadRuntimeFiles } = vi.hoisted(() => ({ loadRuntimeFiles: vi.fn(() => Promise.resolve()) }));
 
@@ -33,7 +36,7 @@ vi.mock('~/lib/stores/workbench', () => ({
     createFolder: vi.fn(),
     deleteFile: vi.fn(),
     deleteFolder: vi.fn(),
-    files: { get: () => ({}) },
+    files: { get: () => files },
     isFileLocked: () => ({ locked: false }),
     isFolderLocked: () => ({ isLocked: false }),
     lockFile: vi.fn(),
@@ -350,4 +353,55 @@ it.each([
   } finally {
     view.unmount();
   }
+});
+
+describe('unconfirmed explorer change', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+  describe.each(['delete', 'rename'] as const)('%s', (operation) => {
+    it.each([
+      [
+        'en',
+        'Delete',
+        'The workspace changed, but saving is unconfirmed. Check the files before making another change.',
+      ],
+      [
+        'fr',
+        'Supprimer',
+        'L’espace de travail a été modifié, mais la sauvegarde reste à confirmer. Vérifiez les fichiers avant toute autre modification.',
+      ],
+    ] as const)('explains the applied step once in %s', async (language, label, message) => {
+      const notify = vi.spyOn(toast, 'error').mockReturnValue('notice');
+      const remove = vi.mocked(workbenchStore.deleteFolder);
+      remove.mockClear().mockRejectedValueOnce(
+        new RuntimeError('fixture', {
+          code: 'PROJECT_FILE_PERSISTENCE_FAILED',
+          status: 409,
+          details: JSON.stringify({ persistence: { runtime: 'applied', manifest: 'unconfirmed' }, retryable: false }),
+        }),
+      );
+      render(
+        <I18nextProvider i18n={createI18nInstance(language)}>
+          <FileTree files={files} rootFolder="/home/project" hideRoot />
+        </I18nextProvider>,
+      );
+      fireEvent.contextMenu(screen.getByText('src'));
+
+      if (operation === 'delete') {
+        fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(label) }));
+        fireEvent.click(await screen.findByRole('button', { name: label }));
+      } else {
+        fireEvent.click(screen.getByRole('menuitem', { name: language === 'en' ? 'Rename' : 'Renommer' }));
+
+        const input = await screen.findByRole('textbox');
+        fireEvent.change(input, { target: { value: 'renamed-src' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      }
+
+      await waitFor(() => expect(notify).toHaveBeenCalledWith(message));
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+  });
 });

@@ -47,9 +47,12 @@ const BASE_COLORS = {
     900: '#171717',
     950: '#0A0A0A',
   },
-  // Action accent = blue (brand rule: orange = brand, blue = action, ZERO purple in the connected app/IDE/admin).
-  // Centered on the IDE action blue (#0099FF dark / #006FD6 light) so every `accent-*` utility and the
-  // bolt-elements primary-button tint resolve to blue instead of the legacy bolt purple.
+
+  /*
+   * Action accent = blue (brand rule: orange = brand, blue = action, ZERO purple in the connected app/IDE/admin).
+   * Centered on the IDE action blue (#0099FF dark / #006FD6 light) so every `accent-*` utility and the
+   * bolt-elements primary-button tint resolve to blue instead of the legacy bolt purple.
+   */
   accent: {
     50: '#EFF8FF',
     100: '#DCEEFF',
@@ -119,7 +122,14 @@ export default defineConfig({
       exclude: LOCAL_ARTIFACT_EXCLUDES,
     },
   },
-  safelist: [...Object.keys(customIconCollection[collectionName] || {}).map((x) => `i-bolt:${x}`)],
+  safelist: [
+    ...Object.keys(customIconCollection[collectionName] || {}).map((x) => `i-bolt:${x}`),
+
+    // compactPreviewRunIcon selects these in a .ts module outside the JSX scan.
+    'i-ph:play-fill',
+    'i-ph:square-fill',
+    'i-ph:warning-fill',
+  ],
   shortcuts: {
     'bolt-ease-cubic-bezier': 'ease-[cubic-bezier(0.4,0,0.2,1)]',
     'transition-theme': 'transition-[background-color,border-color,color] duration-150 bolt-ease-cubic-bezier',

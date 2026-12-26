@@ -80,6 +80,8 @@ async function openFloatingFile({ page, request, context }: Pick<PlaywrightTestA
 
   const floating = page.getByTestId(`floating-pane-${targetPaneId}`);
   await expect(floating).toBeVisible();
+  await expect(floating.getByTestId('tab-options')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('tab-options-menu')).toHaveCount(0);
   await expect(floating.locator('.bolt-project-floating-pane-header')).toHaveCSS('touch-action', 'none');
 
   return { projectId, targetPaneId, target, panes, floating, file };

@@ -162,6 +162,8 @@ for (const language of ['en', 'fr'] as const) {
       expect(config.textContent).not.toContain('2020');
       expect(config.textContent).not.toMatch(/stops all syncs|arrête immédiatement toutes les synchronisations/i);
       expect(config.querySelector('input[value="disconnect"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="integration-card-slack"] [data-status="active"]')).toBeNull();
+      expect(config.textContent).not.toMatch(/currently has access|a actuellement accès/i);
       expect(data.integrationsState.integrations.slack.lastSync).toBe('2020-01-01T00:00:00.000Z');
     });
   });

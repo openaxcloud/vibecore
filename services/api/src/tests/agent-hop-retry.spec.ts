@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { agentConnectionWasNotSent } from '../agent-hop-delivery.js';
 import { shouldRetryAgentHop } from '../app.js';
 
 /**
@@ -11,9 +12,27 @@ import { shouldRetryAgentHop } from '../app.js';
 describe('shouldRetryAgentHop', () => {
   const max = 3;
 
-  it('retries a connection-level failure for ANY method (request never reached the agent)', () => {
-    for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
-      expect(shouldRetryAgentHop({ kind: 'connection', method, attempt: 1, maxAttempts: max })).toBe(true);
+  it('requires pre-send evidence for a mutation, while reads retain connection retries', () => {
+    for (const method of ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+      const request = { kind: 'connection' as const, method, attempt: 1, maxAttempts: max };
+      expect(shouldRetryAgentHop(request)).toBe(['GET', 'HEAD', 'OPTIONS'].includes(method));
+      expect(shouldRetryAgentHop({ ...request, notSent: true })).toBe(true);
+      expect(shouldRetryAgentHop({ ...request, notSent: true, attempt: max })).toBe(false);
+    }
+  });
+
+  it('requires every connection attempt to have failed before delivery', () => {
+    const dns = { syscall: 'getaddrinfo', code: 'ENOTFOUND' };
+    const refused = { syscall: 'connect', code: 'ECONNREFUSED' };
+    expect(agentConnectionWasNotSent({ cause: { errors: [dns, refused] } })).toBe(true);
+    for (const error of [
+      new Error('timeout'),
+      { code: 'ECONNRESET' },
+      { code: 'ENOTFOUND' },
+      { errors: [] },
+      { cause: { errors: [dns, { code: 'ECONNRESET' }] } },
+    ]) {
+      expect(agentConnectionWasNotSent(error)).toBe(false);
     }
   });
 

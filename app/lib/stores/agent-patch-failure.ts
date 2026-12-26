@@ -1,5 +1,5 @@
 import type { WorkbenchRuntimeKey } from '~/lib/i18n/catalogs/workbench-runtime';
-import { GeneratedFileJsonError, MissingImportError } from '~/services/agent/post-validate';
+import { GeneratedFileJsonError, GeneratedFileSyntaxError, MissingImportError } from '~/services/agent/post-validate';
 import { JsonValidationError } from '~/utils/sanitize-file-content';
 
 export type AgentPatchApplyStage = 'diff' | 'validation' | 'save' | 'runtime' | 'confirmation';
@@ -22,6 +22,8 @@ export function describeAgentPatchFailure(
     reasonKey = 'workbenchRuntime.patch.reason.confirmation';
   } else if (error instanceof GeneratedFileJsonError || error instanceof JsonValidationError) {
     reasonKey = 'workbenchRuntime.patch.reason.json';
+  } else if (error instanceof GeneratedFileSyntaxError) {
+    reasonKey = 'workbenchRuntime.patch.reason.syntax';
   } else if (error instanceof MissingImportError) {
     reasonKey = 'workbenchRuntime.patch.reason.import';
   } else if (code === 'REMOTE_FILE_CHANGED' || code === 'EEXIST' || status === 409) {

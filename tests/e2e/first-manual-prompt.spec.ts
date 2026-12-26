@@ -311,3 +311,141 @@ for (const action of ['Enter', 'click', 'disconnect'] as const) {
     expect(posts).toBe(1);
   });
 }
+
+for (const [width, language] of [
+  [390, 'fr'],
+  [820, 'en'],
+] as const) {
+  test(`Agent start card opens project panels without sending a prompt — ${width}px ${language}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+
+    const project = await createProject(page, baseURL!, language);
+
+    let requests = 0;
+    await page.route('**/api/chat', (route) => {
+      requests++;
+      return reply(route);
+    });
+    await openProject(page, project.id);
+
+    const dock = page.getByTestId('mobile-bottom-navigation');
+    await dock.getByTestId('tab-agent').click();
+
+    const card = page.locator('.bolt-mobile-agent-start-card');
+    await expect(card).toBeVisible();
+    expect
+      .soft(await card.innerText())
+      .not.toMatch(/Aperçu disponible|Preview available|Context loaded|Contexte chargé/);
+
+    const fr = language === 'fr';
+    const run = dock.getByTestId('button-play-stop');
+    const icon = run.locator('span').first();
+    expect.soft(await icon.evaluate((el) => getComputedStyle(el).maskImage)).not.toBe('none');
+    await expect.soft(icon).toHaveCSS('opacity', '1', { timeout: 2000 });
+
+    const suggestions = page.locator('.bolt-mobile-agent-start-actions button > span[aria-hidden]');
+    expect
+      .soft(
+        await suggestions.evaluateAll((icons) =>
+          icons.every((item) => {
+            const style = getComputedStyle(item);
+            return style.backgroundColor === style.color;
+          }),
+        ),
+      )
+      .toBe(true);
+    await expect
+      .soft(
+        page.getByRole('button', {
+          name: fr ? 'Demander à l’agent de lancer l’aperçu' : 'Ask the agent to start the preview',
+        }),
+      )
+      .toBeVisible({ timeout: 2000 });
+
+    for (const [name, panel] of [
+      [fr ? 'Aperçu' : 'Preview', 'preview'],
+      [fr ? 'Publier' : 'Publish', 'deployments'],
+      [fr ? 'Fichiers' : 'Files', 'files'],
+    ]) {
+      const action = card.getByRole('button', { name, exact: true });
+      await expect(action).toBeInViewport({ timeout: 3000 });
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await action.click();
+      await expect(page).toHaveURL(new RegExp('[?&]panel=' + panel + '(&|$)'));
+      await expect(page.locator('.bolt-responsive-ide-mobile')).toHaveAttribute(
+        'data-mobile-panel',
+        panel === 'deployments' ? 'deploy' : panel,
+      );
+      await dock.getByTestId('tab-agent').click();
+    }
+    expect(requests).toBe(0);
+  });
+}
+
+for (const turnIndex of [null, 0, 1] as const) {
+  test(`chat rollback requires an associated snapshot (turnIndex=${turnIndex})`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1512, height: 771 });
+
+    const project = await createProject(page, baseURL!, 'en');
+    const session = (await page.context().cookies()).find((cookie) => cookie.name === 'vc_session');
+    const headers = { authorization: `Bearer ${session!.value}` };
+    const base = `${process.env.SAAS_API_URL ?? 'http://127.0.0.1:3001'}/projects/${project.id}`;
+    const created = await page.request.post(`${base}/ai/conversations`, { headers, data: { title: 'Workshop' } });
+    expect(created.ok()).toBe(true);
+
+    const { conversation } = await created.json();
+
+    const messages = [
+      { clientId: 'one', role: 'user', content: 'Build a workshop page' },
+      { clientId: 'two', role: 'assistant', content: 'What are your hours?' },
+      { clientId: 'three', role: 'user', content: 'Show Saturday hours' },
+      { clientId: 'four', role: 'assistant', content: 'Saturday morning' },
+    ];
+
+    expect(
+      (
+        await page.request.put(`${base}/ai/conversations/${conversation.id}/transcript`, {
+          headers,
+          data: { messages },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.put(`${base}/ide-state`, {
+          headers,
+          data: { state: { chat: { metadata: { aiConversationId: conversation.id } } } },
+        })
+      ).ok(),
+    ).toBe(true);
+
+    const snapshots = [
+      {
+        id: 'test-snapshot',
+        kind: turnIndex !== null ? 'before-ai-change' : 'manual',
+        createdAt: new Date().toISOString(),
+        ...(turnIndex !== null ? { conversationId: conversation.id, turnIndex } : {}),
+      },
+    ];
+
+    await page.route('**/api/chat', (route) => route.abort());
+    await page.route('**/ide-panel/snapshots', (route) => route.fulfill({ json: { data: { snapshots } } }));
+
+    const loaded = page.waitForResponse((response) => response.url().endsWith('/ide-panel/snapshots'));
+    await openProject(page, project.id);
+    await loaded;
+    await expect(page.getByText('What are your hours?', { exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Conversation history', exact: true }).click();
+
+    const rollback = page.getByRole('button', { name: /Rollback to checkpoint Build a workshop page/i }).first();
+    await expect(rollback).toBeVisible();
+    await expect(rollback).toBeEnabled({ enabled: turnIndex === 0 });
+
+    const later = page.getByRole('button', { name: /Rollback to checkpoint Show Saturday hours/i }).first();
+    await expect(later).toBeVisible();
+    await expect(later).toBeEnabled({ enabled: turnIndex === 1 });
+  });
+}

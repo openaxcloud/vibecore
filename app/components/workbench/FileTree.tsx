@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import type { WorkspaceStatus } from '@vibecore/runtime-contract';
+import { RuntimeError, type WorkspaceStatus } from '@vibecore/runtime-contract';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
@@ -34,6 +34,28 @@ import {
 import { getCurrentChatId } from '~/utils/fileLocks';
 import { createScopedLogger, renderLogger } from '~/utils/logger';
 import { path } from '~/utils/path';
+
+function appliedChangeUnconfirmed(error: unknown): boolean {
+  if (
+    !(error instanceof RuntimeError) ||
+    error.status !== 409 ||
+    error.code !== 'PROJECT_FILE_PERSISTENCE_FAILED' ||
+    typeof error.details !== 'string'
+  ) {
+    return false;
+  }
+
+  try {
+    const body = JSON.parse(error.details);
+    return (
+      body?.retryable === false &&
+      body.persistence?.runtime === 'applied' &&
+      body.persistence?.manifest === 'unconfirmed'
+    );
+  } catch {
+    return false;
+  }
+}
 
 const logger = createScopedLogger('FileTree');
 
@@ -1001,7 +1023,11 @@ function FileContextMenu({
         toast.error(formatFileTreeCopy(copy.toast.deleteFailed, { entityLower }));
       }
     } catch (error) {
-      toast.error(formatFileTreeCopy(copy.toast.deleteError, { entityLower }));
+      toast.error(
+        appliedChangeUnconfirmed(error)
+          ? copy.toast.changeUnconfirmed
+          : formatFileTreeCopy(copy.toast.deleteError, { entityLower }),
+      );
       logger.error(error);
     }
   };
@@ -1096,7 +1122,11 @@ function FileContextMenu({
 
       toast.success(formatFileTreeCopy(copy.toast.renamed, { entityTitle }));
     } catch (error) {
-      toast.error(formatFileTreeCopy(copy.toast.renameFailed, { entityLower }));
+      toast.error(
+        appliedChangeUnconfirmed(error)
+          ? copy.toast.changeUnconfirmed
+          : formatFileTreeCopy(copy.toast.renameFailed, { entityLower }),
+      );
       logger.error(error);
     } finally {
       setIsRenaming(false);

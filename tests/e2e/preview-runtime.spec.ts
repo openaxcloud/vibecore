@@ -1,5 +1,6 @@
+import { ownRegistration, test } from './helpers/private-runtime-lease';
 import { previewStage } from '../../scripts/private-runtime-recipe/preview-stage.js';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { clickOrbitSave } from './helpers/orbit-save';
 import JSZip from 'jszip';
 import { observeWorkspaceStartup } from './helpers/workspace-startup-evidence';
@@ -33,6 +34,7 @@ async function authenticate(page: import('@playwright/test').Page) {
 
     if (response.ok()) {
       payload = JSON.parse(responseText) as { token: string; organization: { id: string } };
+      ownRegistration(response, payload);
       break;
     }
 
@@ -145,7 +147,9 @@ test('project preview boots a real app and renders inside the webview', { tag: '
     }
   });
   await previewStage(retry, 'open-preview', () => page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click());
-  await previewStage(retry, 'iframe', () => expectPreviewIframe(page, 180_000));
+  await previewStage(retry, 'iframe', async () => {
+    await expectPreviewIframe(page, 180_000);
+  });
   await previewStage(retry, 'marker', () =>
     expect(page.frameLocator('iframe[title="preview"]').locator('#app')).toContainText(
       'VibeCore preview runtime smoke',

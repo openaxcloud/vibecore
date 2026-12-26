@@ -868,6 +868,20 @@ export class CnpgProvisioner implements DatabaseProvisioner {
     if (intent.backupUid || intent.reconcileOnly) {
       // A previously bound resource must not be recreated under its old receipt.
       resource = await this.k8s.get('Backup', DB_NAMESPACE, intent.backupName);
+      if (resource === undefined && intent.reconcileOnly && !intent.backupUid) {
+        // The creator may have committed its reservation before issuing CREATE.
+        // Poll only its durable receipt, then authenticate one exact resource read.
+        for (const delay of [0, 25, 50, 100, 200, 400]) {
+          if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          const current = await repository.get(input.projectId, environment, input.snapshotId);
+          if (!current || current.id !== intent.id || current.nonce !== intent.nonce) throw backupProofError();
+          if (current.backupUid) {
+            resource = await this.k8s.get('Backup', DB_NAMESPACE, intent.backupName);
+            validateProvenBackup(resource, { ...intent, backupUid: current.backupUid });
+            break;
+          }
+        }
+      }
     } else {
       try {
         resource = await this.k8s.createBackup(manifest);

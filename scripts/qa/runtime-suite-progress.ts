@@ -53,6 +53,15 @@ function persistReceipt(file: string, value: object) {
   }
 }
 
+// Playwright messages can include user content. Persist only a fixed category.
+export function criticalStepErrorClass(error: TestStep['error']) {
+  if (!error) {
+    return undefined;
+  }
+
+  return error.message?.includes('strict mode violation:') ? 'strict-mode-violation' : 'step-error';
+}
+
 const criticalSteps = new Set([
   'authenticate', 'create-project', 'import-zip', 'open-ide',
   'workspace-running', 'click-preview', 'iframe-visible', 'iframe-content',
@@ -68,15 +77,20 @@ export default class RuntimeSuiteProgress implements Reporter {
 
   private lastStep: StepRecord | null = null;
   private firstFailure: Failure | null = null;
+  private firstFailureSource: ReturnType<typeof location> = null;
 
   // One small atomic snapshot per attempt. A later retry or reporter process
   // gets a different path even when the previous process died during a step.
-  private critical = new Map<TestResult, {
-    attempt: string;
-    stage: string | null;
-    stageState: 'started' | 'passed' | 'failed' | null;
-    durationMs: number | null;
-  }>();
+  private critical = new Map<
+    TestResult,
+    {
+      attempt: string;
+      stage: string | null;
+      stageState: 'started' | 'passed' | 'failed' | null;
+      durationMs: number | null;
+      errorClass?: ReturnType<typeof criticalStepErrorClass>;
+    }
+  >();
 
   private persistCritical(result: TestResult, status: 'started' | TestResult['status']) {
     const snapshot = this.critical.get(result);
@@ -95,6 +109,7 @@ export default class RuntimeSuiteProgress implements Reporter {
       retry,
       lastStep: this.lastStep,
       firstFailure: this.firstFailure,
+      firstFailureSource: this.firstFailureSource,
     });
   }
 
@@ -124,7 +139,7 @@ export default class RuntimeSuiteProgress implements Reporter {
       this.critical.set(result, { attempt: randomUUID(), stage: null, stageState: null, durationMs: null });
       this.persistCritical(result, 'started');
     }
-    if (isPreviewMenu(test)) this.lastStep = null;
+    this.lastStep = null;
     this.record('started', test, result.retry);
   }
 
@@ -146,6 +161,7 @@ export default class RuntimeSuiteProgress implements Reporter {
     if (critical && critical.stageState !== 'failed' && step.category === 'test.step' && criticalSteps.has(step.title)) {
       critical.stage = step.title;
       critical.stageState = step.error ? 'failed' : 'passed';
+      critical.errorClass = criticalStepErrorClass(step.error);
       critical.durationMs = step.duration;
       this.persistCritical(result, 'started');
     }
@@ -156,31 +172,27 @@ export default class RuntimeSuiteProgress implements Reporter {
       durationMs: step.duration,
       state: step.error ? 'failed' : 'passed',
     };
-    if (step.error) {
-      this.firstFailure ??= {
-        label: step.title,
-        retry: result.retry,
-        durationMs: step.duration,
-        errorClass: 'step-error',
-      };
-    }
     this.record('started', test, result.retry);
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
     this.boundary(test, result, result.status);
     this.persistCritical(result, result.status);
+    const critical = this.critical.get(result);
     this.critical.delete(result);
-    if (
-      isPreviewMenu(test) &&
-      (result.status === 'failed' || result.status === 'timedOut' || result.status === 'interrupted')
-    ) {
-      const active = this.lastStep?.retry === result.retry && this.lastStep.state === 'started';
-      this.firstFailure ??= {
-        label: active ? this.lastStep!.label : 'outside-step',
+    // Commit only a failed attempt, never a caught step exception. Never publish
+    // arbitrary titles, error messages or attachments, even for unknown specs.
+    if (!this.firstFailure && ['failed', 'timedOut', 'interrupted'].includes(result.status)) {
+      this.firstFailureSource = location(test);
+      const step = critical?.stage
+        ? { label: critical.stage, state: critical.stageState, durationMs: critical.durationMs }
+        : isPreviewMenu(test) ? this.lastStep : null;
+      const failed = step?.state === 'failed';
+      this.firstFailure = {
+        label: step && (failed || step.state === 'started') ? step.label : 'outside-step',
         retry: result.retry,
-        durationMs: result.duration,
-        errorClass: result.status,
+        durationMs: failed && step?.durationMs != null ? step.durationMs : result.duration,
+        errorClass: failed ? 'step-error' : result.status === 'timedOut' || result.status === 'interrupted' ? result.status : 'failed',
       };
     }
     this.record(result.status, test, result.retry);

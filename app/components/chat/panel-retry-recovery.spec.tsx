@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
+import { MemoryRouter, StaticRouter, useSearchParams } from 'react-router';
 import ts from 'typescript';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
@@ -125,6 +126,7 @@ function wrapper(fetcher: typeof fetch): Extracted {
   const bindings = {
     React,
     DatabaseHeading,
+    useSearchParams,
     useState: React.useState,
     useRef: React.useRef,
     useEffect: React.useEffect,
@@ -157,6 +159,11 @@ function wrapper(fetcher: typeof fetch): Extracted {
 }
 
 let root: Root | undefined;
+
+function renderInRouter(children: React.ReactNode) {
+  root!.render(<MemoryRouter>{children}</MemoryRouter>);
+}
+
 let server: Server | undefined;
 
 const sockets = new Set<Socket>();
@@ -275,7 +282,7 @@ describe('actual panel wrapper: explicit Retry over loopback HTTP', () => {
       </>
     );
     root = createRoot(document.getElementById('root')!);
-    await act(async () => root!.render(mount()));
+    await act(async () => renderInRouter(mount()));
     await until(() => requests.length === 1 && otherRequests === 1);
     await act(async () => {
       await pause(slowLoadMs + 30);
@@ -294,7 +301,7 @@ describe('actual panel wrapper: explicit Retry over loopback HTTP', () => {
     await act(async () => root!.unmount());
     root = createRoot(document.getElementById('root')!);
     await act(async () =>
-      root!.render(
+      renderInRouter(
         <>
           <Panel projectId="fixture" panel="database" />
           <Panel projectId="fixture" panel="database" />
@@ -350,7 +357,11 @@ describe('database context before an initial response', () => {
     const { Panel } = wrapper((input, init) => nativeFetch(new URL(String(input), origin), init));
 
     // No effect has run yet: absence of data must not mount the data consumer.
-    const initial = renderToString(<Panel projectId="fixture" panel="database" />);
+    const initial = renderToString(
+      <StaticRouter location="/">
+        <Panel projectId="fixture" panel="database" />
+      </StaticRouter>,
+    );
     expect(initial).toContain(title);
     expect(initial).toContain('aria-busy="true"');
     expect(initial).not.toContain('data-panel-content');
@@ -359,7 +370,7 @@ describe('database context before an initial response', () => {
 
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById('root')!);
-    await act(async () => root!.render(<Panel projectId="fixture" panel="database" />));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="database" />));
     await until(() => requests.length === 1);
     expect(databaseHeading()?.textContent).toBe(title);
     expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
@@ -393,7 +404,12 @@ describe('database context before an initial response', () => {
   it('does not imply loading without a project identifier', () => {
     const transport = vi.fn<typeof fetch>();
     const { Panel } = wrapper(transport);
-    const initial = renderToString(<Panel panel="database" />);
+
+    const initial = renderToString(
+      <StaticRouter location="/">
+        <Panel panel="database" />
+      </StaticRouter>,
+    );
     expect(initial).toContain('All databases');
     expect(initial).toContain('role="alert"');
     expect(initial).toContain('chat.copy.missingProjectIdReloadTheIde_66a40459');
@@ -422,7 +438,7 @@ describe('database context before an initial response', () => {
     const { Panel } = wrapper((input, init) => nativeFetch(new URL(String(input), origin), init));
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById('root')!);
-    await act(async () => root!.render(<Panel projectId="fixture" panel="database" />));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="database" />));
     await until(() => Boolean(document.querySelector('[role="alert"]')));
     expect(databaseHeading()?.textContent).toBe('All databases');
     expect(document.querySelector('[aria-busy="true"], [data-panel-content], [data-empty]')).toBeNull();
@@ -464,7 +480,7 @@ describe('database context before an initial response', () => {
     const { Panel } = wrapper((input, init) => nativeFetch(new URL(String(input), origin), init));
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById('root')!);
-    await act(async () => root!.render(<Panel projectId="fixture" panel="database" />));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="database" />));
     await until(() => Boolean(document.querySelector('[role="alert"]')));
     expect(projectPanelRefreshIntervalMs('database')).toBe(60_000);
     await act(async () => {
@@ -504,7 +520,7 @@ describe('database context before an initial response', () => {
     });
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById('root')!);
-    await act(async () => root!.render(<Panel projectId="fixture" panel="database" />));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="database" />));
     await until(() => requests.length === 1);
     expect(document.querySelector('[data-attempt="cached"]')).not.toBeNull();
     expect(databaseHeading()).toBeUndefined();
@@ -544,7 +560,7 @@ describe('panel cache arriving between render and effect', () => {
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById('root')!);
 
-    return act(async () => root!.render(children));
+    return act(async () => renderInRouter(children));
   }
 
   const loaded = (attempt: string) =>
@@ -604,7 +620,7 @@ describe('panel cache arriving between render and effect', () => {
     );
     expect(transport).toHaveBeenCalledTimes(1);
     await act(async () =>
-      root!.render(
+      renderInRouter(
         <SeedAfterRender cacheKey="fixture:security">
           <Panel key="second" projectId="fixture" panel="security" />
         </SeedAfterRender>,
@@ -634,7 +650,7 @@ describe('panel cache arriving between render and effect', () => {
         <Panel key="fixture:security" projectId="fixture" panel="security" />
       </SeedAfterRender>,
     );
-    await act(async () => root!.render(<Panel key={`${projectId}:${panel}`} projectId={projectId} panel={panel} />));
+    await act(async () => renderInRouter(<Panel key={`${projectId}:${panel}`} projectId={projectId} panel={panel} />));
     expect(transport).toHaveBeenCalledTimes(2);
     await act(async () => oldResponse.resolve(loaded('old')));
     expect(document.querySelector('[data-panel-content]')).toBeNull();
@@ -796,7 +812,7 @@ describe('panel cache arriving between render and effect', () => {
     }
 
     expect(readProjectPanelCache('fixture:security')).toBeUndefined();
-    await act(async () => root!.render(<Panel projectId="fixture" panel="security" initialPayload={null} />));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="security" initialPayload={null} />));
     expect(transport).toHaveBeenCalledTimes(2);
     expect(document.querySelector('[data-attempt="committed-after-mount"]')?.getAttribute('data-busy')).toBe('false');
     await act(async () => refresh.resolve(new Response('{}', { status: 400 })));
@@ -822,7 +838,7 @@ describe('panel cache arriving between render and effect', () => {
     await act(async () => retryResponse.resolve(new Response('{}', { status: 400 })));
     expect(document.querySelector('[data-attempt="stale"]')).toBeNull();
     expect(readProjectPanelCache('fixture:security')?.payload.data.attempt).toBe('stale');
-    await act(async () => root!.render(<Panel projectId="fixture" panel="security" initialPayload={null} />));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="security" initialPayload={null} />));
     expect(transport).toHaveBeenCalledTimes(3);
     expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(document.querySelector('[data-panel-content]')).toBeNull();
@@ -891,12 +907,12 @@ describe('panel cache arriving between render and effect', () => {
     const initial = <Panel key="fixture:security" projectId="fixture" panel="security" />;
     await mount(<SeedAfterRender cacheKey="fixture:security">{initial}</SeedAfterRender>);
     await act(async () =>
-      root!.render(<Panel key={otherKey} projectId={projectId} panel={panel} requestedWorkspaceId={workspaceId} />),
+      renderInRouter(<Panel key={otherKey} projectId={projectId} panel={panel} requestedWorkspaceId={workspaceId} />),
     );
     expect(String(transport.mock.calls[1][0])).toBe(
       `/api/projects/${projectId}/ide-panel/${panel}${workspaceId ? `?workspaceId=${workspaceId}` : ''}`,
     );
-    await act(async () => root!.render(initial));
+    await act(async () => renderInRouter(initial));
     expect(transport).toHaveBeenCalledTimes(2);
     expect(document.querySelector('[data-attempt="other-consumer"]')?.getAttribute('data-busy')).toBe('false');
     await act(async () => first.resolve(loaded('returned-first-scope')));

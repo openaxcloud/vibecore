@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
  */
 
 const RACINE = new URL('..', import.meta.url).pathname;
+const EXEMPLES = ['.env.example', '.env.production.example', 'docs/qualification.env.example'];
 
 /* Variables fournies par l'hôte, le lanceur ou l'outillage : rien à documenter. */
 const FOURNIES_PAR_L_HOTE =
@@ -52,7 +53,7 @@ function variablesLuesParLeCode() {
 function variablesDocumentees() {
   const noms = new Set();
 
-  for (const fichier of ['.env.example', '.env.production.example']) {
+  for (const fichier of EXEMPLES) {
     const texte = readFileSync(`${RACINE}${fichier}`, 'utf8');
 
     for (const trouve of texte.matchAll(/^([A-Za-z_][A-Za-z0-9_]*)=/gmu)) {
@@ -90,7 +91,7 @@ describe('.env.example — l’écart avec le code doit rester nul', () => {
      */
     const suspects = [];
 
-    for (const fichier of ['.env.example', '.env.production.example']) {
+    for (const fichier of EXEMPLES) {
       const texte = readFileSync(`${RACINE}${fichier}`, 'utf8');
 
       for (const ligne of texte.split('\n')) {

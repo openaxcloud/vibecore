@@ -464,11 +464,13 @@ function memoryForServerSave(
 
   // Le serveur fusionne les domaines : déplacer un onglet ne renvoie pas le fil.
   if (patch.ui || pending?.ui) {
-    dirty.ui = memory.ui;
+    // Never promote unrelated cached fields to local edits on a 412 retry.
+    dirty.ui = { ...pending?.ui, ...patch.ui };
   }
 
   if (patch.chat || pending?.chat) {
-    dirty.chat = memory.chat;
+    // Coalesce local messages by id without replaying replies from the read cache.
+    dirty.chat = patch.chat ? mergeProjectIdeMemory(pending ?? {}, patch).chat : pending?.chat;
   }
 
   const clearMessages = patch.chat?.clearMessages || pending?.chat?.clearMessages;
@@ -480,7 +482,7 @@ function memoryForServerSave(
   return {
     ...dirty,
     chat: {
-      ...memory.chat,
+      ...dirty.chat,
       clearMessages: true,
     },
   };
@@ -724,13 +726,12 @@ export function setProjectIdeMemoryUnloadingForTest(value: boolean) {
   documentUnloading = value;
 }
 
-/**
- * Tests-only read of the last known server version (the ETag we'll send as
- * `If-Match` on the next PUT).
- */
-export function getProjectIdeMemoryVersionForTest(projectId: string, workspaceId?: string): number | undefined {
+/** The last authenticated IDE revision for this exact scope, also used for If-Match. */
+export function getProjectIdeMemoryVersion(projectId: string, workspaceId?: string): number | undefined {
   return versionByProject.get(scopeKey(projectId, workspaceId));
 }
+
+export const getProjectIdeMemoryVersionForTest = getProjectIdeMemoryVersion;
 
 function parseEtagHeader(header: string | null | undefined): number | undefined {
   if (!header) {

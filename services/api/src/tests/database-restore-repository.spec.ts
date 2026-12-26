@@ -3,11 +3,15 @@
  * Opt in with a dedicated loopback control database; never uses shared QA.
  * Physical archive/application behavior belongs to the separate physical harness.
  */
-import { randomUUID } from 'node:crypto';
 import { fork } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDatabaseClient, type DatabaseClient } from '@vibecore/database';
 import { ciphertextKeyId, decryptJson, encryptJson, reencryptJson } from '@vibecore/security';
+import JSZip from 'jszip';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
@@ -111,6 +115,140 @@ run('restore repository (dedicated local PostgreSQL)', () => {
     await prisma?.$disconnect();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it('reopens the same ZIP project with a fresh Prisma client after replacing its files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-reopen-'));
+    const previousRoot = process.env.PROJECT_STORAGE_DIR;
+    process.env.PROJECT_STORAGE_DIR = root;
+
+    const firstFiles = {
+      'ancien.md': Buffer.from('Été 東京\r\n'),
+      'image.bin': Buffer.from([0, 255, 128, 65]),
+      'empty.txt': Buffer.alloc(0),
+    };
+    const replacement = {
+      'nouveau.md': Buffer.from('Après réimport\r\n'),
+      'image.bin': Buffer.from([0, 254, 128, 66]),
+      'empty.txt': Buffer.alloc(0),
+    };
+
+    async function encode(files: Record<string, Buffer>) {
+      const archive = new JSZip();
+
+      for (const [path, bytes] of Object.entries(files)) {
+        archive.file(path, bytes);
+      }
+
+      return archive.generateAsync({ type: 'base64' });
+    }
+
+    async function checkExport(
+      app: Awaited<ReturnType<typeof buildApiApp>>,
+      id: string,
+      token: string,
+      files: Record<string, Buffer>,
+    ) {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/projects/${id}/export/zip`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(response.statusCode).toBe(200);
+
+      const archive = await JSZip.loadAsync(Buffer.from(response.json().archive.base64, 'base64'));
+      expect(Object.keys(archive.files).sort()).toEqual(Object.keys(files).sort());
+
+      for (const [path, bytes] of Object.entries(files)) {
+        expect(await archive.file(path)!.async('nodebuffer')).toEqual(bytes);
+      }
+    }
+
+    let app: Awaited<ReturnType<typeof buildApiApp>> | undefined;
+    let reader: DatabaseClient | undefined;
+
+    try {
+      app = await buildApiApp({ store, emailProvider: { send: async () => undefined } });
+
+      const name = randomUUID();
+
+      const registered = await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: { name, organizationName: name, email: name + '@example.com', password: 'password123' },
+      });
+      expect(registered.statusCode).toBe(201);
+
+      const { token, organization, user } = registered.json();
+      organizations.push(organization.id);
+      users.push(user.id);
+
+      const headers = { authorization: `Bearer ${token}` };
+
+      const created = await app.inject({
+        method: 'POST',
+        url: `/orgs/${organization.id}/projects/import/zip`,
+        headers,
+        payload: { name, zipBase64: await encode(firstFiles) },
+      });
+      expect(created.statusCode).toBe(201);
+
+      const id = created.json().project.id;
+      await checkExport(app, id, token, firstFiles);
+
+      const witnesses = ['.git', '.vibecore-workspaces/secondary'];
+
+      for (const path of witnesses) {
+        await mkdir(join(root, id, path), { recursive: true });
+        await writeFile(join(root, id, path, 'fixture.txt'), path, { flag: 'wx' });
+      }
+
+      const replaced = await app.inject({
+        method: 'POST',
+        url: `/projects/${id}/files/import/zip`,
+        headers,
+        payload: { zipBase64: await encode(replacement), replaceExisting: true },
+      });
+      expect(replaced.statusCode).toBe(200);
+      await app.close();
+      app = undefined;
+
+      reader = createDatabaseClient({ poolMax: 1 });
+
+      const reopenedStore = new PrismaApiStore(reader);
+      const confirmed = await reopenedStore.getProjectIdeState(id);
+      expect(confirmed?.projectId).toBe(id);
+
+      const entries = (
+        confirmed?.state as { files: { entries: { path: string; content: string; encoding?: 'base64' }[] } }
+      ).files.entries;
+      expect(entries.map((entry) => entry.path).sort()).toEqual(Object.keys(replacement).sort());
+
+      for (const [path, bytes] of Object.entries(replacement)) {
+        const entry = entries.find((file) => file.path === path)!;
+        expect(Buffer.from(entry.content, entry.encoding ?? 'utf8')).toEqual(bytes);
+        expect(await readFile(join(root, id, path))).toEqual(bytes);
+      }
+
+      app = await buildApiApp({ store: reopenedStore });
+      await checkExport(app, id, token, replacement);
+
+      for (const path of witnesses) {
+        expect(await readFile(join(root, id, path, 'fixture.txt'), 'utf8')).toBe(path);
+      }
+    } finally {
+      try {
+        await app?.close();
+      } finally {
+        if (previousRoot === undefined) {
+          delete process.env.PROJECT_STORAGE_DIR;
+        } else {
+          process.env.PROJECT_STORAGE_DIR = previousRoot;
+        }
+
+        await Promise.all([reader?.$disconnect(), rm(root, { recursive: true, force: true })]);
+      }
+    }
   });
 
   async function seed(environment: 'development' | 'production' = 'development') {

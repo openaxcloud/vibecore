@@ -291,3 +291,82 @@ describe('original technical source survives the display projection', () => {
     expect(screen.getAllByTestId('agent-stream-terminal')).toHaveLength(1);
   });
 });
+
+describe('simple project conversation', () => {
+  it('explains a proposal without claiming verification and keeps recovery visible', () => {
+    const props = { content: completeFile, chatMode: 'build' as const, projectIdeMode: true };
+    const result = render(view(props));
+    const status = screen.getByTestId('project-activity');
+    expect(status.textContent).toContain('Aperçu non vérifié');
+    expect(status.textContent).not.toMatch(/tsx|npm|App|React/);
+    expect(screen.getByTestId('agent-technical-details').hasAttribute('open')).toBe(false);
+    result.rerender(view({ ...props, annotations: [terminalError] }));
+    expect(screen.queryByTestId('project-activity')).toBeNull();
+    expect(screen.getByTestId('agent-stream-terminal').closest('details')).toBeNull();
+  });
+  it('keeps the user-facing next step but moves a standalone command claim to details', () => {
+    const body =
+      'Choisissez une photo pour le menu.\n\n' + completeFile + '\n\nVérifié avec `npm run test -- contact`.';
+    render(view({ content: body, chatMode: 'build', projectIdeMode: true }));
+    expect(screen.getByText('Choisissez une photo pour le menu.').closest('details')).toBeNull();
+    expect(screen.getByTestId('agent-technical-details').textContent).toContain('npm run test');
+  });
+});
+
+describe('project reply with a contradictory verdict', () => {
+  it.each(['error', 'incomplete'] as const)('keeps model claims secondary for a terminal %s', (status) => {
+    const claim = 'Tout est prêt et publié.';
+    const props = { content: claim + '\n\n' + completeFile, chatMode: 'build' as const, projectIdeMode: true };
+    const { rerender } = render(view({ ...props, annotations: [{ ...terminalError, status }] }));
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getAllByTestId('agent-stream-terminal')).toHaveLength(1);
+    expect(screen.getByTestId('agent-stream-terminal').closest('details')).toBeNull();
+    expect(screen.queryByTestId('agent-attention')).toBeNull();
+    rerender(view({ ...props, content: 'Choisissez une couleur.' }));
+    expect(screen.getByText('Choisissez une couleur.').closest('details')).toBeNull();
+  });
+});
+
+it('keeps a failed step visible even when the stream finished and the model claims success', () => {
+  const claim = 'Tout est publié.';
+  render(
+    view({
+      content: claim,
+      projectIdeMode: true,
+      chatMode: 'build',
+      annotations: [
+        { ...terminalError, status: 'complete', finishReason: 'stop', reason: 'finished' },
+        { type: 'agentLaneStream', kind: 'start', roleId: 'backend', title: 'Données' },
+        { type: 'agentLaneStream', kind: 'done', roleId: 'backend', status: 'failed' },
+      ],
+    }),
+  );
+  expect(screen.queryByTestId('agent-stream-terminal')).toBeNull();
+  expect(screen.getAllByTestId('agent-attention')).toHaveLength(1);
+  expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+  expect(screen.getByText(claim).closest('details')).toBe(screen.getByTestId('agent-technical-details'));
+});
+
+it('keeps a refused write primary when the transport completes and the agent claims publication', () => {
+  const claim = 'Tout est prêt et publié.';
+
+  const props = {
+    projectIdeMode: true,
+    chatMode: 'build' as const,
+    content: claim,
+    annotations: [{ ...terminalError, status: 'complete', finishReason: 'stop', reason: 'finished' }],
+  };
+
+  const { rerender } = render(view({ ...props, writeRefused: true }));
+  const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+  expect(details.open).toBe(false);
+  expect(screen.getByText(claim).closest('details')).toBe(details);
+  expect(screen.getByTestId('agent-attention').textContent).toContain('refusées');
+  expect(screen.queryByTestId('agent-stream-terminal')).toBeNull();
+  expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+  rerender(view({ ...props, messageId: 'unrelated' }));
+  expect(screen.getByText(claim).closest('details')).toBeNull();
+  expect(screen.queryByTestId('agent-attention')).toBeNull();
+});

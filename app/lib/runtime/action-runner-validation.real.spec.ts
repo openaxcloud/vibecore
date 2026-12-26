@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { RuntimeAdapter } from '@vibecore/runtime-contract';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ActionRunner } from './action-runner';
-import type { ActionCallbackData } from './message-parser';
+import { StreamingMessageParser, type ActionCallbackData } from './message-parser';
 import type { BoltShell } from '~/utils/shell';
 
 const healthyApp = 'export default function App() { return "healthy"; }\n';
@@ -187,4 +187,75 @@ it('does not repair or write repeated source whose final repaired payload was al
   expect(runtime.writeFile).toHaveBeenCalledTimes(1);
   expect(runner.consumeConfirmedFileWrite('repaired-duplicate')).toBeUndefined();
   build();
+});
+
+it('validates a nested file before mutating its parent and accepts a corrected action', async () => {
+  const path = 'src/pages/Home.tsx';
+
+  const runReply = async (turn: string, source: string) => {
+    const closed = vi.fn<(data: ActionCallbackData) => void>();
+    const parser = new StreamingMessageParser({ callbacks: { onActionClose: closed } });
+    parser.parse(
+      turn,
+      `<boltArtifact id="portfolio" title="Portfolio"><boltAction type="file" filePath="${path}">${source}</boltAction></boltArtifact>`,
+    );
+    expect(closed).toHaveBeenCalledTimes(1);
+
+    const [data] = closed.mock.calls[0];
+    runner.addAction(data);
+    await runner.runAction(data, false);
+
+    return runner.actions.get()[data.actionId].status;
+  };
+
+  expect(await runReply('invalid', invalidApp)).toBe('failed');
+  await expect(stat(join(directory, 'src/pages'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(runtime.writeFile).not.toHaveBeenCalled();
+
+  // A new runner represents an explicit retry after reopening the workspace.
+  runner = new ActionRunner(runtime, () => ({}) as BoltShell);
+
+  const corrected = 'export default function Home() {\n  return <main>Portfolio</main>;\n}\n';
+  expect(await runReply('corrected', corrected)).toBe('complete');
+  expect(await readFile(join(directory, path), 'utf8')).toBe(corrected);
+});
+
+it('preserves a regular file occupying the parent path', async () => {
+  const parent = join(directory, 'src/pages');
+  await writeFile(parent, 'existing file');
+
+  const data = action('collision', healthyApp, 'src/pages/Home.tsx');
+  runner.addAction(data);
+  await runner.runAction(data, false);
+  expect(runner.actions.get().collision.status).toBe('failed');
+  expect(await readFile(parent, 'utf8')).toBe('existing file');
+  expect(runtime.writeFile).not.toHaveBeenCalled();
+  expect(runner.consumeConfirmedFileWrite('collision')).toBeUndefined();
+});
+
+it('stops before writing when interrupted during parent creation', async () => {
+  let entered!: () => void;
+  let release!: () => void;
+
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(runtime.createDirectory).mockImplementationOnce(async () => {
+    entered();
+    await resume;
+  });
+
+  const data = action('interrupted', healthyApp, 'src/pages/Home.tsx');
+  runner.addAction(data);
+
+  const pending = runner.runAction(data, false);
+  await started;
+  runner.abortAll();
+  release();
+  await pending;
+  expect(runtime.writeFile).not.toHaveBeenCalled();
+  expect(runner.consumeConfirmedFileWrite('interrupted')).toBeUndefined();
 });

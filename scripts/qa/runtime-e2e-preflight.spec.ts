@@ -4,6 +4,14 @@ import { readFile, mkdtemp, writeFile, symlink, rm } from 'node:fs/promises';
 import { test } from 'vitest';
 import { summarizeRuntimeLog, tailLimit, collectRuntimeDiagnostics } from './runtime-e2e-diagnostics.js';
 import { checkRuntimeServices } from './runtime-e2e-preflight.js';
+import { criticalStepErrorClass } from './runtime-suite-progress.js';
+
+test('critical preview classifies ambiguous locators without retaining private Playwright output', () => {
+  const ambiguous = { message: 'locator.click: Error: strict mode violation: PRIVATE' };
+  assert.equal(criticalStepErrorClass(ambiguous), 'strict-mode-violation');
+  assert.equal(criticalStepErrorClass({ message: 'PRIVATE' }), 'step-error');
+  assert.equal(criticalStepErrorClass(undefined), undefined);
+});
 
 test('preview diagnostics retain sanitized step evidence through retry and interruption', () => {
   execFileSync(process.execPath, ['--test', 'scripts/qa/runtime-suite-progress.contract.mjs']);

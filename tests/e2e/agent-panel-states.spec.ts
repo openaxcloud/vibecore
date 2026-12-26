@@ -216,7 +216,7 @@ for (const viewport of [
     await expect(details).not.toHaveAttribute('open');
     await details.locator(':scope > summary').click();
     await expect(details).toHaveAttribute('open', '');
-    await expect(details.locator('pre')).toContainText('export const schema = z.object');
+    await expect(details.locator('pre').filter({ hasText: 'export const schema = z.object' })).toHaveCount(1);
 
     const mesuresAgent = await mesurerCibles();
 
@@ -291,5 +291,41 @@ for (const width of [390, 768, 1440]) {
     await erreur.getByRole('button').click();
     await expect(page.locator('.bolt-chat-message-row')).toHaveCount(2, { timeout: 90_000 });
     await expect(erreur).toHaveCount(0);
+  });
+}
+
+for (const [width, height, language] of [
+  [390, 900, 'fr'],
+  [820, 900, 'en'],
+  [1440, 900, 'fr'],
+  [1512, 771, 'en'],
+] as const) {
+  test(`project summary separates the command report from the conversation at ${width}`, async ({ page, request }) => {
+    const { token, projectId } = await seedProject(request, 'summary-' + width);
+    await useSession(page, token);
+    await page.context().addCookies([{ name: 'vibecore-lang', value: language, url: appBaseUrl }]);
+    await page.setViewportSize({ width, height });
+    await page.route('**/api/chat', (route) => route.abort());
+    await page.route('**/api/models**', (route) => route.fulfill({ json: { modelList: [] } }));
+    await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
+
+    const message = page.locator('.bolt-assistant-message').filter({ hasText: 'schéma déclaratif' }).first();
+    await expect(message).toBeVisible({ timeout: 45000 });
+
+    const panel = message.getByTestId('agent-technical-details');
+    await expect(panel).not.toHaveAttribute('open', '');
+    expect(await message.innerText()).not.toMatch(/npm run|export const schema/);
+    await expect(message.getByTestId('project-activity')).toContainText(
+      language === 'fr' ? 'Aperçu non vérifié' : 'Preview not verified',
+    );
+
+    const toggle = panel.locator(':scope > summary');
+    await toggle.press('Enter');
+    await expect(panel).toHaveAttribute('open', '');
+    await expect(panel).toContainText('npm run test -- contact');
+    await toggle.press('Space');
+    await expect(toggle).toBeFocused();
+    await expect(panel).not.toHaveAttribute('open', '');
+    expect(await message.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   });
 }

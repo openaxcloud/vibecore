@@ -119,6 +119,11 @@ export const projectIdeEn = {
   'projectIde.toolbar.refactor': 'Refactor',
   'projectIde.toolbar.refactor.title': 'Open refactor menu',
   'projectIde.toolbar.save': 'Save',
+  'projectIde.draft.pending':
+    'Save not confirmed. Keep this tab open and copy your draft before reopening the project.',
+  'projectIde.draft.copy': 'Copy draft',
+  'projectIde.draft.copied': 'Draft copied. Paste it somewhere safe before leaving.',
+  'projectIde.draft.manual': 'Copy the text manually before leaving.',
   'projectIde.toolbar.monacoOnly': 'Available with Monaco editor',
 } as const;
 
@@ -249,6 +254,11 @@ export const projectIdeFr: ProjectIdeCopy = {
   'projectIde.toolbar.refactor': 'Refactoriser',
   'projectIde.toolbar.refactor.title': 'Ouvrir le menu de refactorisation',
   'projectIde.toolbar.save': 'Enregistrer',
+  'projectIde.draft.pending':
+    'Enregistrement non confirmé. Gardez cet onglet ouvert et copiez le brouillon avant de rouvrir le projet.',
+  'projectIde.draft.copy': 'Copier le brouillon',
+  'projectIde.draft.copied': 'Brouillon copié. Collez-le en lieu sûr avant de quitter.',
+  'projectIde.draft.manual': 'Copiez le texte manuellement avant de quitter.',
   'projectIde.toolbar.monacoOnly': 'Disponible avec l’éditeur Monaco',
 };
 

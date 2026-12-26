@@ -1,5 +1,6 @@
+import { ownRegistration, test } from './helpers/private-runtime-lease';
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import JSZip from 'jszip';
 
 const API_BASE_URL =
@@ -22,6 +23,7 @@ async function authenticate(page: import('@playwright/test').Page) {
   expect(response.ok(), `Registration HTTP ${response.status()}`).toBeTruthy();
 
   const payload = (await response.json()) as { token: string; organization: { id: string } };
+  ownRegistration(response, payload);
 
   await page.context().addCookies([
     {
@@ -77,7 +79,13 @@ test('critical path: preview iframe loads imported app content', { tag: '@runtim
       timeout: 30_000,
     }),
   );
-  await test.step('click-preview', () => page.getByRole('button', { name: 'Preview' }).click());
+  await test.step('click-preview', () => {
+    // The project name also appears in Rename and Spotlight. Match only the desktop or mobile tab.
+    const desktop = page.getByRole('tablist').getByRole('button', { name: 'Preview', exact: true });
+    const mobile = page.getByRole('button', { name: 'Switch to Preview tab', exact: true });
+
+    return desktop.or(mobile).click();
+  });
   await test.step('iframe-visible', () =>
     expect(page.locator('iframe[title="preview"]').first()).toBeVisible({ timeout: 90_000 }),
   );

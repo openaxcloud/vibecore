@@ -85,9 +85,9 @@ export const chatResidualsEn = {
   'chatResiduals.progress.interrupted': 'Interrupted',
   'chatResiduals.progress.notStarted': 'Not started',
   'chatResiduals.progress.ariaNotStarted': 'Agent, not started — the request was refused before any work',
-  'chatResiduals.progress.ariaInterrupted': 'Agent, interrupted at {percent}% — the run did not finish',
+  'chatResiduals.progress.ariaInterrupted': 'Agent, interrupted — the run did not finish',
   'chatResiduals.progress.ariaDoneWithIssues':
-    'Agent, finished at {percent}% but the project still has errors — check the Problems panel',
+    'Agent, finished but the project still has errors — check the Problems panel',
   'chatResiduals.progress.working': 'Working',
   'chatResiduals.progress.aria': 'Agent, {phase}, {percent}% complete',
   'chatResiduals.progress.percent': '{percent}%',
@@ -191,9 +191,9 @@ export const chatResidualsFr: ChatResidualsCopy = {
   'chatResiduals.progress.interrupted': 'Interrompu',
   'chatResiduals.progress.notStarted': 'Non démarré',
   'chatResiduals.progress.ariaNotStarted': 'Agent, non démarré — la demande a été refusée avant tout travail',
-  'chatResiduals.progress.ariaInterrupted': 'Agent, interrompu à {percent} % — l’exécution ne s’est pas terminée',
+  'chatResiduals.progress.ariaInterrupted': 'Agent, interrompu — l’exécution ne s’est pas terminée',
   'chatResiduals.progress.ariaDoneWithIssues':
-    'Agent, terminé à {percent} % mais le projet contient encore des erreurs — consultez le panneau Problèmes',
+    'Agent, terminé mais le projet contient encore des erreurs — consultez le panneau Problèmes',
   'chatResiduals.progress.working': 'En cours',
   'chatResiduals.progress.aria': 'Agent, {phase}, progression {percent} %',
   'chatResiduals.progress.percent': '{percent} %',

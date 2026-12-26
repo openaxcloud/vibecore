@@ -217,6 +217,10 @@ export class RuntimeError extends Error {
   }
 }
 
+export interface FileWriteReceipt {
+  persistence?: 'manifest' | 'runtime-only';
+}
+
 export interface RuntimeAdapter {
   readonly mode: RuntimeMode;
   readonly workdir: string;
@@ -267,7 +271,12 @@ export interface RuntimeAdapter {
    * ignore le marqueur reste correcte : l'écriture est alors traitée comme
    * humaine, ce qui est le défaut sûr.
    */
-  writeFile(path: string, content: string, options?: 'utf8' | 'base64' | { streaming?: boolean }): Promise<void>;
+  writeFile(
+    path: string,
+    content: string,
+    options?: 'utf8' | 'base64' | { streaming?: boolean },
+    receipt?: FileWriteReceipt,
+  ): Promise<void>;
   createFile(path: string, content?: string): Promise<void>;
   createDirectory(path: string): Promise<void>;
   deleteFile(path: string): Promise<void>;

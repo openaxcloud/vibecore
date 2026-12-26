@@ -1,3 +1,4 @@
+import { registerQualificationMessages, type QualificationTransport } from './qualification-messages.js';
 import Fastify from 'fastify';
 import { Redis } from 'ioredis';
 import {
@@ -17,6 +18,7 @@ import { AiGateway, type AiChatRequest } from './gateway.js';
 import { aiGatewayLocaleFromHeader, aiGatewayMessage, localizedAiGatewayError } from './public-i18n.js';
 
 export interface AiGatewayAppOptions {
+  qualification?: QualificationTransport;
   gateway?: AiGateway;
   env?: Record<string, string | undefined>;
   logger?: boolean;
@@ -70,6 +72,8 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
       : (options.agentRunPersistence ?? (await createDefaultAgentRunPersistence()));
 
   app.addHook('onRequest', async (request, reply) => {
+    if (request.headers.authorization?.startsWith('Bearer vqgw1.') && request.routeOptions.url !== '/internal/qualification/messages')
+      return reply.code(403).send({ code: 'QUALIFICATION_ROUTE_REFUSED' });
     const locale = aiGatewayLocaleFromHeader(request.headers['accept-language']);
     reply.header('content-language', locale);
     reply.header('vary', 'Accept-Language');
@@ -79,6 +83,13 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
     await agentRunRateLimiter.close?.();
   });
 
+  if (options.qualification)
+    registerQualificationMessages(
+      app,
+      options.qualification,
+      env.AI_GATEWAY_SHARED_SECRET,
+      env.ECODE_SUBAGENT_EXECUTOR_TOKEN,
+    );
   app.get('/health', async () => ({ status: 'ok', service: 'ai-gateway' }));
   app.get('/providers/health', async () => ({ providers: await gateway.health() }));
   app.get('/models', async (request) => {

@@ -5,7 +5,7 @@ export type AssistantPresentationPart =
 /** Display projection only. It neither executes actions nor changes the stored/model transcript. */
 export function assistantPresentation(
   source: string,
-  options: { collapseFencedCode?: boolean } = {},
+  options: { collapseFencedCode?: boolean; collapseCommandReports?: boolean } = {},
 ): AssistantPresentationPart[] {
   const parts: AssistantPresentationPart[] = [];
   const token = /(?:^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n|<bolt(Artifact|Action)(?=[\s>]|$)|<bolt[A-Za-z]*$/g;
@@ -112,5 +112,38 @@ export function assistantPresentation(
     parts.push({ kind: 'prose', text: source.slice(consumed), offset: consumed });
   }
 
-  return parts;
+  if (!options.collapseCommandReports) {
+    return parts;
+  }
+
+  // Only standalone command reports. Keep questions, warnings and instructions in the conversation.
+  return parts.flatMap((part): AssistantPresentationPart[] => {
+    if (part.kind !== 'prose') {
+      return [part];
+    }
+
+    const report =
+      /^(?:Vérifié avec|Tested with|Verified with) +`(?:npm|pnpm|yarn) (?:run )?(?:test|build|lint|check|typecheck)(?: [^\n`]*)?`[.]?[ \t]*$/gim;
+
+    let cursor = 0;
+
+    const result: AssistantPresentationPart[] = [];
+
+    for (const found of part.text.matchAll(report)) {
+      const index = found.index!;
+
+      if (cursor < index) {
+        result.push({ kind: 'prose', text: part.text.slice(cursor, index), offset: part.offset + cursor });
+      }
+
+      result.push({ kind: 'activity', text: found[0], offset: part.offset + index, incomplete: false });
+      cursor = index + found[0].length;
+    }
+
+    if (cursor < part.text.length) {
+      result.push({ kind: 'prose', text: part.text.slice(cursor), offset: part.offset + cursor });
+    }
+
+    return result;
+  });
 }

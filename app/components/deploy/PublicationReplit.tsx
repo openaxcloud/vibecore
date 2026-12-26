@@ -21,6 +21,7 @@ import {
   type Deploiement,
   type Etape,
 } from './publication';
+import { validPublicationId } from './publication-selection';
 import {
   formatPublicationCopy as texte,
   getPublicationCopy,
@@ -53,6 +54,10 @@ export interface DemandeDeReparation {
 
 export interface PublicationReplitProps {
   deployments: readonly Deploiement[];
+
+  /** Undefined before a submission, null until its receipt is confirmed. */
+  currentDeployment?: Deploiement | null;
+  selectPublication?: (id: string) => void;
   busy?: boolean;
   language?: string | null;
   carteTarifaire?: CarteTarifaire | null;
@@ -162,6 +167,8 @@ function sharingKey(deployments: readonly Deploiement[], url: string) {
 export const PublicationReplit = memo(
   ({
     deployments,
+    currentDeployment,
+    selectPublication,
     busy = false,
     language,
     carteTarifaire,
@@ -197,8 +204,19 @@ export const PublicationReplit = memo(
     const pending = busy || actionPending;
     const { t } = useTranslation();
     const copy = getPublicationCopy(language);
-    const dernier = deployments[0];
-    const rollbackTarget = previousRollbackTarget(deployments);
+    const dernier = currentDeployment === undefined ? deployments[0] : (currentDeployment ?? undefined);
+
+    const results = useMemo(
+      () => (currentDeployment === undefined ? deployments : currentDeployment ? [currentDeployment] : []),
+      [currentDeployment, deployments],
+    );
+    const rollbackTarget = previousRollbackTarget(
+      currentDeployment === undefined
+        ? deployments
+        : currentDeployment
+          ? [currentDeployment, ...deployments.filter((row) => row.id !== currentDeployment.id)]
+          : [],
+    );
 
     // Même règle que le bouton principal (`intentionDeRepublication`) : « Re- » seulement s'il y a un déploiement à rejouer.
     const dejaPublie = deployments.length > 0;
@@ -208,8 +226,8 @@ export const PublicationReplit = memo(
 
     // « Nous avons mis en veille votre projet X… » : dit ici, pas enfoui dans le journal.
     const avis = useMemo(() => avisDuDeploiement(dernier), [dernier]);
-    const echecs = useMemo(() => resumeDesEchecs(deployments), [deployments]);
-    const domaines = useMemo(() => domainesConnectes(deployments), [deployments]);
+    const echecs = useMemo(() => resumeDesEchecs(results), [results]);
+    const domaines = useMemo(() => domainesConnectes(results), [results]);
     const previousPublication = dernier?.status !== 'READY' || dernier.url?.trim() !== domaines[0];
     const gabarits = useMemo(() => gabaritsDisponibles(carteTarifaire), [carteTarifaire]);
 
@@ -238,6 +256,17 @@ export const PublicationReplit = memo(
     const enCours = publicationEnCours(dernier);
     const pastille = etatDePastille(dernier);
 
+    const cible = dernier?.environment;
+    const currentLabel = pastille === 'live' && (cible === 'production' || cible === 'preview') ? cible : pastille;
+
+    const version = previousPublication
+      ? 'publication.previousVersion'
+      : cible === 'preview'
+        ? 'publication.previewVersion'
+        : cible === 'production'
+          ? 'publication.productionVersion'
+          : 'publication.unknownVersion';
+
     const [journauxOuverts, setJournauxOuverts] = useState(false);
     const [echecsOuverts, setEchecsOuverts] = useState(false);
     const [menuReparation, setMenuReparation] = useState(false);
@@ -264,7 +293,13 @@ export const PublicationReplit = memo(
 
     const resumeDePublication = (deploiement: Deploiement) => {
       if (deploiement.status === 'READY' || deploiement.status === 'FAILED') {
-        return texte(copy[deploiement.status === 'READY' ? 'publication.publishedAgo' : 'publication.failedAgo'], {
+        const label =
+          deploiement.status === 'FAILED'
+            ? copy['publication.failedAgo']
+            : deploiement.environment === 'preview'
+              ? copy['publication.previewAgo']
+              : copy['publication.publishedAgo'];
+        return texte(label, {
           ago: ilYA(deploiement.completedAt ?? deploiement.updatedAt ?? deploiement.createdAt),
         });
       }
@@ -586,8 +621,33 @@ export const PublicationReplit = memo(
               </div>
             ) : null}
 
+            {selectPublication && deployments.length > 0 && (currentDeployment === null || deployments.length > 1) && (
+              <label>
+                {copy['publication.chooseVersion']}
+                <select
+                  disabled={pending}
+                  value={currentDeployment?.id ?? ''}
+                  onChange={(event) => selectPublication(event.target.value)}
+                >
+                  <option value="" disabled>
+                    {copy['publication.chooseVersion']}
+                  </option>
+                  {deployments.map((row, index) =>
+                    validPublicationId(row.id) && deployments.filter((other) => other.id === row.id).length === 1 ? (
+                      <option key={row.id} value={row.id}>
+                        {row.createdAt ? ilYA(row.createdAt) : index + 1} · {resumeDePublication(row)} ·{' '}
+                        {row.id.slice(-8)}
+                      </option>
+                    ) : null,
+                  )}
+                </select>
+              </label>
+            )}
             {domaines[0] ? (
               <>
+                <p className="bolt-publication-quand" data-testid="publication-version">
+                  {copy[version]}
+                </p>
                 <a className="bolt-publication-voir" href={domaines[0]} target="_blank" rel="noreferrer noopener">
                   {copy[previousPublication ? 'publication.viewPrevious' : 'publication.viewApp']}
                   <span className="i-ph:arrow-square-out" aria-hidden />
@@ -597,6 +657,10 @@ export const PublicationReplit = memo(
                   copyLabel={previousPublication ? copy['publication.copyPrevious'] : undefined}
                 />
               </>
+            ) : currentDeployment !== undefined ? (
+              <button type="button" disabled>
+                {t('idePanels.deployment.copyUrl')}
+              </button>
             ) : null}
             <a href="/usage">{t('idePanels.deployment.seeUsage')}</a>
 
@@ -604,14 +668,20 @@ export const PublicationReplit = memo(
               titre={copy['publication.currentStatus']}
               action={
                 <span className="bolt-publication-pastille" data-etat={pastille} data-testid="publication-pastille">
-                  {copy[`publication.status.${pastille}` as const]}
+                  {currentDeployment === null
+                    ? copy['publication.unconfirmed']
+                    : copy[`publication.status.${currentLabel}` as const]}
                 </span>
               }
             >
               {dernier?.status === 'FAILED' || dernier?.status === 'READY' ? (
                 <p className="bolt-publication-quand">{resumeDePublication(dernier)}</p>
               ) : null}
-              {!dernier && <p className="bolt-publication-quand">{copy['publication.noHistory']}</p>}
+              {!dernier && (
+                <p className="bolt-publication-quand" data-testid="publication-version">
+                  {copy[currentDeployment === null ? 'publication.noConfirmedLink' : 'publication.draft']}
+                </p>
+              )}
             </Carte>
 
             <Carte
@@ -627,7 +697,7 @@ export const PublicationReplit = memo(
               {domaines.length > 0 ? (
                 <ul className="bolt-publication-domaines" data-testid="publication-domaines">
                   {domaines.map((domaine) => {
-                    const label = copy[sharingKey(deployments, domaine)];
+                    const label = copy[sharingKey(results, domaine)];
 
                     return (
                       <li key={domaine}>
@@ -659,7 +729,9 @@ export const PublicationReplit = memo(
                   })}
                 </ul>
               ) : (
-                <p className="bolt-publication-vide">{copy['publication.noDomain']}</p>
+                <p className="bolt-publication-vide">
+                  {copy[currentDeployment !== undefined ? 'publication.noConfirmedLink' : 'publication.noDomain']}
+                </p>
               )}
             </Carte>
 

@@ -13,7 +13,36 @@ export function useEditorCompositionHandoff(ready: boolean) {
   const pointers = useRef(new Set<number>());
   const fileFocus = useRef<{ node: HTMLElement; path: string; name: string; url: string }>();
 
+  const tabFocus = useRef<{ node: HTMLElement; pane: string; id: string; close: boolean; url: string }>();
+
   useBrowserLayoutEffect(() => {
+    const tab = tabFocus.current;
+    tabFocus.current = undefined;
+
+    if (
+      activated &&
+      tab &&
+      !tab.node.isConnected &&
+      tab.url === window.location.href &&
+      document.activeElement === document.body
+    ) {
+      const matches = [...document.querySelectorAll<HTMLElement>('[role="tab"][data-tab-id]')].filter(
+        (item) =>
+          item.dataset.tabId === tab.id &&
+          item.closest<HTMLElement>('[data-pane-strip]')?.dataset.paneStrip === tab.pane,
+      );
+
+      if (matches.length === 1) {
+        const target = tab.close
+          ? matches[0].querySelector<HTMLButtonElement>('button.bolt-project-tab-close')
+          : matches[0];
+
+        if (target?.getClientRects().length) {
+          target.focus({ preventScroll: true });
+        }
+      }
+    }
+
     const previous = fileFocus.current;
     fileFocus.current = undefined;
 
@@ -101,6 +130,16 @@ export function useEditorCompositionHandoff(ready: boolean) {
 
         if (path && name) {
           fileFocus.current = { node, path, name, url: window.location.href };
+        }
+      }
+
+      if (node instanceof HTMLElement && node.matches('[role="tab"], button.bolt-project-tab-close')) {
+        const owningTab = node.closest<HTMLElement>('[role="tab"][data-tab-id]');
+        const pane = owningTab?.closest<HTMLElement>('[data-pane-strip]')?.dataset.paneStrip;
+        const id = owningTab?.dataset.tabId;
+
+        if (pane && id) {
+          tabFocus.current = { node, pane, id, close: node !== owningTab, url: window.location.href };
         }
       }
 

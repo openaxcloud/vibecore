@@ -126,7 +126,10 @@ describe('WebContainerRuntimeAdapter', () => {
 
     await adapter.boot();
     await adapter.startWorkspace();
-    await adapter.writeFile('src/App.tsx', 'export default function App() {}');
+
+    const receipt = {};
+    await adapter.writeFile('src/App.tsx', 'export default function App() {}', undefined, receipt);
+    expect(receipt).toEqual({ persistence: 'runtime-only' });
 
     expect((await adapter.readFile('src/App.tsx')).content).toContain('App');
     expect(await adapter.listFiles('.')).toEqual([expect.objectContaining({ path: 'src', type: 'directory' })]);

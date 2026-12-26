@@ -16,10 +16,17 @@ const deployment = {
   rollbackUnavailableReason: 'Synthetic layout fixture',
 };
 
-async function fixture(page: Page, baseURL: string, history: boolean) {
+async function fixture(
+  page: Page,
+  baseURL: string,
+  history: boolean,
+  receipt?: { posts: number; id?: string; status: string; refreshed: boolean; includeB?: boolean },
+) {
+  const email = `publish-layout-${Date.now()}-${Math.random().toString(36).slice(2)}@local.test`;
+
   const registration = await page.request.post(`${api}/auth/register`, {
     data: {
-      email: `publish-layout-${Date.now()}-${Math.random().toString(36).slice(2)}@local.test`,
+      email,
       password: 'Password123!',
       name: 'Publish layout fixture',
     },
@@ -75,6 +82,13 @@ async function fixture(page: Page, baseURL: string, history: boolean) {
       return;
     }
 
+    if (receipt && url.pathname === `/api/projects/${project.id}/ide-panel/deployments` && req.method() === 'POST') {
+      receipt.posts++;
+      await route.fulfill({ json: { ok: true, deploymentId: receipt.id } });
+
+      return;
+    }
+
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method())) {
       blockedMutations.push(`${req.method()} ${url.pathname}`);
       await route.abort();
@@ -105,12 +119,35 @@ async function fixture(page: Page, baseURL: string, history: boolean) {
               deployments: history ? [deployment] : [],
             }
           : {
-              deployments: history ? [deployment] : [],
+              deployments: receipt
+                ? [
+                    { ...deployment, provider: 'fixture' },
+                    ...(receipt.posts || receipt.includeB
+                      ? [
+                          {
+                            ...deployment,
+                            id: 'current',
+                            url: 'https://new.example.test',
+                            status: receipt.status,
+                            environment: 'production',
+                          },
+                        ]
+                      : []),
+                  ]
+                : history
+                  ? [deployment]
+                  : [],
               gitCommits: [],
               connections: [],
-              workspaceId: '',
+              selectedWorkspaceId: url.searchParams.get('workspaceId') ?? '',
+              workspaceId: url.searchParams.get('workspaceId') ?? '',
               providerAvailability: [],
             };
+
+      if (receipt?.posts && panel === 'deployments') {
+        receipt.refreshed = true;
+      }
+
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -123,7 +160,7 @@ async function fixture(page: Page, baseURL: string, history: boolean) {
     await route.continue();
   });
 
-  return { projectId: project.id as string, blockedMutations };
+  return { projectId: project.id as string, email, blockedMutations };
 }
 
 for (const language of ['en', 'fr']) {
@@ -157,6 +194,9 @@ for (const language of ['en', 'fr']) {
       .filter({ hasText: 'Synthetic Publish layout shell ready' })
       .first()
       .waitFor({ state: 'attached' });
+
+    await expect(host.getByTestId('publication-pastille')).toHaveText(language === 'en' ? 'Preview' : 'Aperçu');
+    await expect(host.getByTestId('publication-version')).toContainText(language === 'en' ? 'draft' : 'brouillon');
 
     const copyName = language === 'en' ? 'Copy URL' : 'Copier l’URL';
     const copy = host.getByRole('button', { name: copyName, exact: true }).first();
@@ -221,3 +261,142 @@ for (const language of ['en', 'fr']) {
     ).toEqual([]);
   });
 }
+
+for (const [language, width, status, id] of [
+  ['en', 1440, 'READY', 'current'],
+  ['fr', 390, 'READY', 'current'],
+  ['en', 768, 'BUILDING', 'current'],
+  ['fr', 1440, 'READY', undefined],
+] as const) {
+  test.describe(`receipt ${language} ${width} ${status}`, () => {
+    test.use({ hasTouch: width < 1000, viewport: { width, height: 900 } });
+    test('only the acknowledged publication can be shared', async ({ page, baseURL }) => {
+      const receipt = { posts: 0, status, id, refreshed: false };
+      const { projectId, email } = await fixture(page, baseURL!, true, receipt);
+      await page.context().addCookies([{ name: 'vibecore-lang', value: language, url: baseURL! }]);
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          value: {
+            writeText: async (text: string) => {
+              document.body.dataset.copied = text;
+            },
+          },
+        });
+      });
+      await page.goto(`/projects/${projectId}/ide?panel=deployments`, { waitUntil: 'domcontentloaded' });
+
+      const panel = page.getByTestId('publication');
+      const link = panel.locator('a.bolt-publication-voir');
+      await expect(
+        page.locator('.bolt-user-message-bubble').filter({ hasText: 'Synthetic Publish layout shell ready' }).first(),
+      ).toBeAttached();
+      await expect(link).toHaveAttribute('href', deployment.url);
+      expect(receipt.posts).toBe(0);
+
+      const publish = panel.getByTestId('publication-republier');
+
+      if (width < 1000) {
+        await publish.tap();
+      } else {
+        await publish.press('Enter');
+      }
+
+      await expect.poll(() => receipt.refreshed).toBe(true);
+      expect(receipt.posts).toBe(1);
+
+      const copy = panel
+        .getByRole('button', { name: language === 'fr' ? 'Copier l’URL' : 'Copy URL', exact: true })
+        .first();
+
+      if (id && status === 'READY') {
+        await expect.soft(link).toHaveAttribute('href', 'https://new.example.test');
+
+        if (width < 1000) {
+          await copy.tap();
+        } else {
+          await copy.press('Space');
+        }
+
+        await expect(page.locator('body')).toHaveAttribute('data-copied', 'https://new.example.test');
+        await expect(panel.getByTestId('publication-pastille')).toHaveText('Production');
+      } else {
+        await expect(link).toHaveCount(0);
+        await expect(copy).toBeDisabled();
+        await expect(page.locator('body')).not.toHaveAttribute('data-copied', /.+/);
+      }
+
+      const reopen = page.url();
+      receipt.refreshed = false;
+
+      if (language === 'fr') {
+        await page.context().clearCookies();
+
+        const login = await page.request.post(`${api}/auth/login`, { data: { email, password: 'Password123!' } });
+        expect(login.ok()).toBe(true);
+        await page.context().addCookies([
+          { name: 'vc_session', value: (await login.json()).token, url: baseURL!, httpOnly: true, sameSite: 'Lax' },
+          { name: 'vibecore-lang', value: language, url: baseURL! },
+        ]);
+        await page.goto('about:blank');
+        await page.goto(reopen, { waitUntil: 'domcontentloaded' });
+      } else {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+      }
+
+      await expect.poll(() => receipt.refreshed).toBe(true);
+      await expect(
+        page.locator('.bolt-user-message-bubble').filter({ hasText: 'Synthetic Publish layout shell ready' }).first(),
+      ).toBeAttached();
+
+      if (id && status === 'READY') {
+        await expect(link).toHaveAttribute('href', 'https://new.example.test');
+
+        if (width < 1000) {
+          await copy.tap();
+        } else {
+          await copy.press('Space');
+        }
+
+        await expect(page.locator('body')).toHaveAttribute('data-copied', 'https://new.example.test');
+      } else {
+        await expect(copy).toBeDisabled();
+        await expect(link).toHaveCount(0);
+      }
+
+      expect(new URL(reopen).searchParams.get('publication')).toBe(id ?? '');
+      expect(receipt.posts).toBe(1);
+    });
+  });
+}
+
+test('a publication from another project cannot select this project’s previous link', async ({ page, baseURL }) => {
+  const prior = { posts: 0, status: 'READY', refreshed: false, includeB: true };
+  const origin = await fixture(page, baseURL!, true, prior);
+  const panel = page.getByTestId('publication');
+  const link = panel.locator('a.bolt-publication-voir');
+  const search = '?panel=deployments&publication=current';
+  await page.goto(`/projects/${origin.projectId}/ide${search}`, { waitUntil: 'domcontentloaded' });
+  await expect(link).toHaveAttribute('href', 'https://new.example.test');
+  expect(prior.posts).toBe(0);
+  await page.goto('about:blank');
+  await page.context().clearCookies();
+
+  const other = { posts: 0, status: 'READY', refreshed: false };
+  const { projectId } = await fixture(page, baseURL!, true, other);
+  expect(projectId).not.toBe(origin.projectId);
+  await page.goto(`/projects/${projectId}/ide${search}`, {
+    waitUntil: 'domcontentloaded',
+  });
+
+  const choice = panel.getByRole('combobox', { name: 'Choose a version' });
+  await expect(
+    page.locator('.bolt-user-message-bubble').filter({ hasText: 'Synthetic Publish layout shell ready' }).first(),
+  ).toBeAttached();
+  await expect(choice).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Copy URL', exact: true })).toBeDisabled();
+  await choice.press('ArrowDown');
+  await expect(link).toHaveAttribute('href', deployment.url);
+  await expect(page).toHaveURL(/publication=synthetic-ready/);
+  expect(other.posts).toBe(0);
+});

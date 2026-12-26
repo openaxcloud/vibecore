@@ -1,0 +1,7 @@
+enabled: false
+image: ""
+credentialsSecret: ""
+apiNamespace: ""
+apiPodLabel: ""
+authorityNamespace: ""
+signerNamespace: ""

@@ -61,6 +61,53 @@ describe('AI conversation message routes', () => {
     process.env = { ...originalEnv };
   });
 
+  it('issues the qualification audience from the session, authorized project and enrolled scope', async () => {
+    const store=new TestApiStore();
+    const seed=await buildTestApiApp({store});
+    const owner=await registerUser(seed,'issuer@qualification.invalid');
+    const target=await createConversation(seed,owner.token,owner.organizationId);
+    const headers={authorization:'Bearer '+owner.token};
+    const me=await seed.inject({method:'GET',url:'/auth/me',headers});
+    const scope={account:me.json().user.id,organization:owner.organizationId,project:target.projectId};
+    const url='/projects/'+target.projectId+'/qualification-audience';
+    const find=vi.fn(async()=>({rows:[scope]}));
+    const app=await buildTestApiApp({store,qualificationGatewayExclusion:scope,qualificationAudienceRegistry:{query:find}});
+    try {
+      const receipt=await app.inject({method:'GET',url,headers});
+      expect(receipt.statusCode).toBe(200);
+      expect(receipt.headers['cache-control']).toBe('no-store');
+      expect(receipt.json()).toEqual({...scope,audience:'qualification'});
+      expect(find.mock.calls[0]).toContainEqual([scope.account,scope.organization,scope.project]);
+      expect((await app.inject({method:'GET',url})).statusCode).toBe(401);
+      find.mockResolvedValueOnce({rows:[]});
+      expect((await app.inject({method:'GET',url,headers})).statusCode).toBe(403);
+      find.mockRejectedValueOnce(Error());
+      expect((await app.inject({method:'GET',url,headers})).statusCode).toBe(503);
+      expect((await seed.inject({method:'GET',url,headers})).statusCode).toBe(404);
+    } finally {await app.close();await seed.close();}
+  });
+
+  it('refuses the ordinary gateway only for the pinned qualification scope before dispatch', async () => {
+    const store=new TestApiStore();
+    const seed=await buildTestApiApp({store});
+    const owner=await registerUser(seed,'owner@qualification.invalid');
+    const other=await registerUser(seed,'control@qualification.invalid');
+    const target=await createConversation(seed,owner.token,owner.organizationId);
+    const normal=await createConversation(seed,other.token,other.organizationId);
+    const me=await seed.inject({method:'GET',url:'/auth/me',headers:{authorization:'Bearer '+owner.token}});
+    expect(me.statusCode).toBe(200);
+    const scope={account:me.json().user.id, project:target.projectId, organization:owner.organizationId};
+    const app=await buildTestApiApp({store, qualificationGatewayExclusion:scope});
+    scope.account='changed';scope.project='changed';
+    const send=vi.fn(async()=>Response.json({provider:'anthropic',model:'synthetic',content:'ok',usage:{inputTokens:1,outputTokens:1,estimatedCostCents:0}}));
+    vi.stubGlobal('fetch',send);
+    const post=(p:typeof target,token:string)=>app.inject({method:'POST',url:`/projects/${p.projectId}/ai/conversations/${p.conversationId}/messages`,headers:{authorization:'Bearer '+token},payload:{content:'test'}});
+    try {
+      expect((await post(target,owner.token)).statusCode).toBe(403);expect(send).not.toHaveBeenCalled();
+      expect((await post(normal,other.token)).statusCode).toBe(201);expect(send).toHaveBeenCalledTimes(1);
+    } finally {await app.close();await seed.close();}
+  });
+
   it('returns a coded 502 (not an opaque 500) when the ai-gateway is unreachable', async () => {
     const store = new TestApiStore();
     const app = await buildTestApiApp({ store });

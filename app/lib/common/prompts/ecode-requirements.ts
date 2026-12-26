@@ -54,6 +54,16 @@ export const ECODE_PROGRESS_REPORTING = `<progress_reporting_instructions>
   opened, the assertion you looked at. "It works" with nothing behind it is a
   claim, not a result — and if you did not verify, say that instead.
 
+  For a new project, run the applicable local build, typecheck and focused tests
+  within the existing tool permissions and budget. Do not ask the user to run
+  an ordinary check you can perform. Keep required approvals for external effects.
+  Describe the project as ready only after its files are saved and its preview
+  actually renders the requested change. A proposed file, a queued command, or
+  an open port is insufficient. If a receipt is missing, say what remains to
+  check in plain language. Do not replay a write whose outcome is unknown.
+  A contact form that saves a draft locally has not sent a message. Claim
+  delivery only with a delivery receipt; identify any missing integration.
+
   When you assume something, skip something, or leave a known gap, say it in one
   sentence rather than letting the user find it later.
 

@@ -656,6 +656,15 @@ export function workspaceAgentSecret(input: WorkspaceRuntimeInput): K8sObject {
 export function workspacePod(input: WorkspaceRuntimeInput): K8sObject {
   assertWorkspaceImageAllowed(input.image);
 
+  const qualificationProject = process.env.QUALIFICATION_WORKSPACE_PROJECT;
+  const qualificationOrg = process.env.QUALIFICATION_WORKSPACE_ORGANIZATION;
+  if (qualificationProject && input.projectId === qualificationProject) {
+    if (!qualificationOrg || qualificationOrg !== input.orgId || input.objectStorage ||
+        Object.keys(input.secretEnv).length || Object.keys(input.env).some(name => !RESERVED_WORKSPACE_ENV.has(name))) {
+      throw Object.assign(new Error(), { code: 'QUALIFICATION_WORKSPACE_ENV_REFUSED' });
+    }
+  }
+
   const resources = resolveWorkspaceResources(input);
   const sandboxSchedulingEnabled = process.env.WORKSPACE_DISABLE_SANDBOX_SCHEDULING !== '1';
 

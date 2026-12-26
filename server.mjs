@@ -39,11 +39,23 @@ import { redirectLegacyMarketingEntry } from './legacy-marketing-entry.mjs';
 const BUILD_PATH = process.env.BUILD_PATH ?? './build/server/index.js';
 const build = await import(path.resolve(BUILD_PATH));
 
-const port = Number(process.env.PORT ?? 3000);
+const dedicated = process.env.VIBECORE_WEB_ROLE === 'signed-qualification';
+const privatePort = 3187;
+const port = dedicated ? privatePort : Number(process.env.PORT ?? 3000);
+if ((!dedicated && port === privatePort) || (process.env.VIBECORE_WEB_ROLE && !dedicated)) throw new Error('Invalid web role or port');
 
 const app = express();
 app.disable('x-powered-by');
 
+if (dedicated) {
+  const { createDedicatedHandler } = await import('./app/lib/.server/qualification-listener.mjs');
+  app.use(createDedicatedHandler(build, createRequestHandler));
+}
+app.use((req, res, next) => {
+  if (req.headers.authorization?.startsWith('Bearer vcq1.') || req.path === '/internal/qualification/chat')
+    return res.sendStatus(403);
+  next();
+});
 app.use(compression());
 
 // Must precede both build/client and public static layers.
@@ -67,7 +79,8 @@ app.use(build.publicPath, express.static(build.assetsBuildDirectory));
 /* Couche 3 — `public/`, une heure. */
 app.use(express.static('public', { maxAge: '1h' }));
 
-app.use(morgan('tiny'));
+// The callback query contains the authorization code. Its loader emits bounded diagnostics.
+app.use(morgan('tiny', { skip: (req) => /^\/auth\/oauth\/[^/]+\/callback(?:\.data)?\/?$/i.test(req.path) }));
 
 /*
  * `no-store` sur `/api/*`, posé au moment de l'écriture des en-têtes.

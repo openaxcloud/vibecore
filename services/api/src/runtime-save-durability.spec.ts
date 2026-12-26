@@ -182,6 +182,91 @@ function expectPersistenceFailure(response: { statusCode: number; body: string; 
 }
 
 describe('runtime save durability acknowledgements', () => {
+  it.each([false, true])('protects an imported tree from a delayed opening (untracked file %s)', async (untracked) => {
+    const { app, store, projectStorage: storage, projectId, headers, close } = await context();
+    const base = `/projects/${projectId}`;
+    const zip = await new JSZip().file('new.txt', 'imported').generateAsync({ type: 'base64' });
+
+    const signal = () => {
+      let notify!: () => void;
+
+      const promise = new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+
+      return { notify, promise };
+    };
+
+    const committing = signal();
+    const allowCommit = signal();
+    const restoring = signal();
+    const allowRestore = signal();
+    const commit = store.upsertProjectIdeState.bind(store);
+    const restore = storage.restoreSnapshot.bind(storage);
+    vi.spyOn(store, 'upsertProjectIdeState').mockImplementationOnce(async (input) => {
+      committing.notify();
+      await allowCommit.promise;
+
+      return commit(input);
+    });
+    vi.spyOn(storage, 'restoreSnapshot').mockImplementationOnce(async (input) => {
+      restoring.notify();
+      await allowRestore.promise;
+
+      return restore(input);
+    });
+
+    try {
+      const importing = app
+        .inject({
+          method: 'POST',
+          url: base + '/files/import/zip',
+          headers,
+          payload: { zipBase64: zip, replaceExisting: true },
+        })
+        .then((response) => response);
+      await committing.promise;
+
+      const opening = app
+        .inject({ method: 'GET', url: base + (untracked ? '/files' : '/files/revision'), headers })
+        .then((response) => response);
+      await restoring.promise;
+      allowCommit.notify();
+      expect((await importing).statusCode).toBe(200);
+
+      if (untracked) {
+        await storage.writeFiles(projectId, [{ path: 'other.txt', content: 'not-in-manifest' }]);
+      }
+
+      allowRestore.notify();
+
+      const opened = await opening;
+
+      if (untracked) {
+        expect(opened.statusCode).toBe(409);
+        expect(opened.body).not.toContain('not-in-manifest');
+        expect(await storage.listFiles(projectId)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ path: 'new.txt', content: 'imported' }),
+            expect.objectContaining({ path: 'other.txt', content: 'not-in-manifest' }),
+          ]),
+        );
+
+        return;
+      }
+
+      expect(opened.statusCode).toBe(200);
+      expect(await storage.listFiles(projectId)).toMatchObject([{ path: 'new.txt', content: 'imported' }]);
+
+      const again = await app.inject({ method: 'GET', url: base + '/files/revision', headers });
+      expect(again.json().revision).toBe(opened.json().revision);
+    } finally {
+      allowCommit.notify();
+      allowRestore.notify();
+      await close();
+    }
+  });
+
   it.each(['PUT', 'POST'] as const)('%s fails before changing runtime when the manifest is absent', async (method) => {
     const c = await context();
 
@@ -499,6 +584,100 @@ describe('runtime save durability acknowledgements', () => {
       expect(c.store.projectIdeStates.has(c.projectId)).toBe(false);
     } finally {
       await c.close();
+    }
+  });
+});
+
+describe('checkpoint restore with a persisted editor manifest', () => {
+  it.each(['restore', 'corrupt archive', 'concurrent save', 'late save', 'damaged disk'])('%s', async (scenario) => {
+    const { app, store, projectStorage, projectId, headers, exportFiles, close } = await context();
+    const base = `/projects/${projectId}`;
+    const post = (url: string, payload = {}) => app.inject({ method: 'POST', url: base + url, headers, payload });
+
+    const write = async (value: string) => {
+      const zipBase64 = await new JSZip().file('index.html', value).generateAsync({ type: 'base64' });
+      expect((await post('/files/import/zip', { zipBase64, replaceExisting: true })).statusCode).toBe(200);
+    };
+
+    try {
+      await write('A');
+
+      const checkpoint = (await post('/checkpoints')).json().checkpoint;
+      expect(checkpoint.state).toBe('COMMITTED');
+      await write('B');
+
+      const before = await store.getProjectIdeState(projectId);
+      const restore = projectStorage.restoreSnapshot.bind(projectStorage);
+      const attempt = vi.spyOn(projectStorage, 'restoreSnapshot');
+
+      if (scenario === 'corrupt archive') {
+        vi.spyOn(projectStorage, 'getSnapshotFiles').mockResolvedValueOnce([
+          { path: 'index.html', content: 'corrupt', encoding: 'utf8' as const, updatedAt: new Date().toISOString() },
+        ]);
+      }
+
+      const concurrent = scenario === 'concurrent save' || scenario === 'late save';
+
+      if (concurrent) {
+        const state = JSON.parse(JSON.stringify(before!.state));
+        state.files.entries[0].content = 'C';
+
+        if (scenario === 'late save') {
+          const save = store.upsertProjectIdeState.bind(store);
+          vi.spyOn(store, 'upsertProjectIdeState').mockImplementationOnce(async () => {
+            await save({ projectId, state });
+            throw Object.assign(new Error(), { code: 'IDE_STATE_VERSION_CONFLICT' });
+          });
+        } else {
+          attempt.mockImplementationOnce(async (input) => {
+            await store.upsertProjectIdeState({ projectId, state });
+
+            return restore(input);
+          });
+        }
+      }
+
+      if (scenario === 'damaged disk') {
+        attempt.mockImplementationOnce((input) =>
+          restore({ ...input, files: input.files.map((file) => ({ ...file, content: 'different' })) }),
+        );
+      }
+
+      const result = await post(`/checkpoints/${checkpoint.id}/restore`);
+
+      if (scenario !== 'restore') {
+        expect(result.statusCode).toBe(409);
+        expect(result.json().restored).not.toBe(true);
+
+        if (scenario === 'corrupt archive') {
+          expect(attempt).not.toHaveBeenCalled();
+        }
+
+        if (scenario === 'late save') {
+          expect(result.json().safetyCheckpointId).toBeTruthy();
+          expect((await projectStorage.listFiles(projectId))[0].content).toBe('C');
+        }
+
+        if (!concurrent) {
+          expect(result.json().code).toBe('CHECKPOINT_RESTORE_HASH_MISMATCH');
+          expect(await store.getProjectIdeState(projectId)).toEqual(before);
+        }
+
+        expect(await exportFiles()).toEqual({ 'index.html': concurrent ? 'C' : 'B' });
+
+        return;
+      }
+
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({ restored: true, restoredHash: checkpoint.manifest.contentHashes.files });
+      expect((await store.getProjectIdeState(projectId))!.version).toBeGreaterThan(before!.version);
+      expect(await exportFiles()).toEqual({ 'index.html': 'A' });
+
+      const undo = await post(`/checkpoints/${result.json().safetyCheckpointId}/restore`);
+      expect(undo.statusCode).toBe(200);
+      expect(await exportFiles()).toEqual({ 'index.html': 'B' });
+    } finally {
+      await close();
     }
   });
 });

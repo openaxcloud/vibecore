@@ -1,0 +1,4 @@
+# Explicit opt-in only. Include in every ordinary proxied location, before access checks.
+# Preserve the normalized main-request URI before NGINX creates the auth subrequest.
+set $qualification_ordinary_uri $uri;
+auth_request /_vc_qualification_authorize;

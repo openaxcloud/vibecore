@@ -97,7 +97,7 @@ export interface ProjectRecord {
   name: string;
   slug: string;
   description?: string;
-  sourceType: 'blank' | 'template' | 'ai' | 'github' | 'gitlab' | 'bitbucket' | 'zip' | 'duplicate';
+  sourceType: 'blank' | 'template' | 'ai' | 'github' | 'github-private' | 'gitlab' | 'bitbucket' | 'zip' | 'duplicate';
   templateName?: string;
   gitRepositoryUrl?: string;
   gitDefaultBranch?: string;
@@ -2185,6 +2185,7 @@ export interface ApiStore {
   ): Promise<DatabaseInstanceRecord | undefined>;
   reconcileDatabaseProvisioning(input: DatabaseProvisioningReconciliation): Promise<DatabaseInstanceRecord | undefined>;
   createDatabaseSnapshot(input: {
+    authorizedProject?: { projectId: string; organizationId: string };
     expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';

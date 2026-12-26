@@ -310,13 +310,25 @@ describe('WorkspaceManager', () => {
     // First open: pod is created normally.
     await manager.startWorkspace(input);
 
+    // Model a legacy pod and a fresh manager without any cached scheme.
+    await store.update(input.workspaceId, { agentTokenScheme: 'root' });
+
+    const reopening = new WorkspaceManager(store, k8s, new TestEventBus(), 'test-workspace-agent-secret');
+
     // Reopen with a newly-added secret → pod spec (env) changes → apply is forbidden.
-    const reopened = await manager.startWorkspace({
+    const reopened = await reopening.startWorkspace({
       ...input,
       allowedSecrets: { DATABASE_URL: 'postgres://db' },
     });
 
     expect(reopened.status).toBe('RUNNING');
+
+    const token = await reopening.issueAgentToken(input.workspaceId);
+    const expected = deriveWorkspaceAgentSecret('test-workspace-agent-secret', input.workspaceId);
+
+    expect(verifyAgentToken(token, expected, input.workspaceId)).toBe(true);
+    expect(verifyAgentToken(token, 'test-workspace-agent-secret', input.workspaceId)).toBe(false);
+    expect((await store.get(input.workspaceId))?.agentTokenScheme).toBe(AGENT_TOKEN_SCHEME_DERIVED_V1);
 
     // The pod was recreated (delete then a fresh apply), not left un-updated.
     const podApplies = k8s.events.filter((event) => event === 'apply:Pod:workspace-workspace_1').length;

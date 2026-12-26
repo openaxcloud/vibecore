@@ -226,6 +226,26 @@ export const REPORTER_SCRIPT = `(function () {
     }
   }
 
+  // Only report a content observation. No page text, URL or host-controlled time.
+  var contentReported = false;
+
+  function observeContent() {
+    if (contentReported || blankReported || lastErrorMessage) {
+      return;
+    }
+
+    var mount = document.getElementById('root') || document.getElementById('app');
+
+    if (mount && (mount.innerText || '').trim()) {
+      contentReported = true;
+      send({ type: 'PREVIEW_CONTENT_VISIBLE' });
+    }
+  }
+
+  setTimeout(observeContent, 750);
+  setTimeout(observeContent, 3000);
+  setTimeout(observeContent, 10000);
+
   var blankReported = false;
   function reportBlank() {
     if (blankReported || !mountIsEmpty()) {

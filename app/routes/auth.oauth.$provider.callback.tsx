@@ -21,53 +21,48 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
    */
   const isLink = readCookie(request, oauthLinkCookie) === '1';
 
-  const failRedirect = (detail: string) =>
-    isLink
-      ? redirect(`/account-settings/connected?linkError=${provider}&detail=${encodeURIComponent(detail)}`, {
-          headers: clearAuthCookies(),
-        })
-      : redirect(`/login?oauth=${provider}&error=callback_failed&detail=${encodeURIComponent(detail)}`, {
-          headers: clearAuthCookies(),
-        });
+  function failure(
+    reason:
+      | 'access_denied'
+      | 'invalid_callback'
+      | 'temporarily_unavailable'
+      | 'not_configured'
+      | 'api_unreachable'
+      | 'callback_failed'
+      | 'bad_response'
+      | 'missing_token',
+  ) {
+    console.error('[oauth-callback]', provider, reason);
 
-  /*
-   * When the provider rejects the request after the consent screen — the user
-   * declines, the OAuth app is still in "Testing" publishing mode so only
-   * allow-listed test users may proceed, or an admin policy blocks the app —
-   * it redirects back here with `?error=…` (and often `error_description`) and
-   * NO `code`. Surface that real reason instead of collapsing it into the
-   * generic `invalid_callback`, which hides why login fails after consent.
-   */
+    const retryDraft =
+      !isLink &&
+      reason === 'access_denied' &&
+      safeReturnTo(readCookie(request, oauthReturnCookie)) === REGISTRATION_DRAFT_DESTINATION;
+    const target = isLink
+      ? `/account-settings/connected?linkError=${provider}&detail=${reason}`
+      : `/login?oauth=${provider}&error=${reason}` +
+        (retryDraft ? `&returnTo=${encodeURIComponent(REGISTRATION_DRAFT_DESTINATION)}` : '');
+
+    return redirect(target, { headers: clearAuthCookies() });
+  }
+
   const providerError = url.searchParams.get('error');
 
-  if (providerError) {
-    const detail = url.searchParams.get('error_description') ?? undefined;
-    console.error('[oauth-callback]', provider, 'provider_error', providerError, detail ?? '');
-
-    if (isLink) {
-      throw failRedirect(providerError + (detail ? `: ${detail}` : ''));
+  if (providerError !== null) {
+    switch (providerError) {
+      case 'access_denied':
+      case 'admin_policy_enforced':
+        throw failure('access_denied');
+      case 'temporarily_unavailable':
+      case 'server_error':
+        throw failure('temporarily_unavailable');
+      default:
+        throw failure('callback_failed');
     }
-
-    // Keep the review destination on retry. The idea itself stays in this tab.
-    const retryDraft =
-      providerError === 'access_denied' &&
-      safeReturnTo(readCookie(request, oauthReturnCookie)) === REGISTRATION_DRAFT_DESTINATION;
-    throw redirect(
-      `/login?oauth=${provider}&error=${encodeURIComponent(providerError)}` +
-        (detail ? `&detail=${encodeURIComponent(detail)}` : '') +
-        (retryDraft ? `&returnTo=${encodeURIComponent(REGISTRATION_DRAFT_DESTINATION)}` : ''),
-      { headers: clearAuthCookies() },
-    );
   }
 
   if (!code || !state || expected !== `${provider}:${state}`) {
-    if (isLink) {
-      throw failRedirect('invalid_callback');
-    }
-
-    throw redirect(`/login?oauth=${provider}&error=invalid_callback`, {
-      headers: clearAuthCookies(),
-    });
+    throw failure('invalid_callback');
   }
 
   let response: Response;
@@ -94,32 +89,25 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
        */
       body: JSON.stringify({ code, state }),
     });
-  } catch (error) {
-    /*
-     * A rejected fetch (api pod unreachable, DNS failure, connection reset)
-     * would otherwise bubble up as an unhandled 500 error boundary mid-OAuth.
-     * Surface it as a normal login error like every other failure path here.
-     */
-    const detail = error instanceof Error ? error.message : 'api_unreachable';
-    console.error('[oauth-callback]', provider, 'fetch_failed', detail);
-    throw failRedirect('api_unreachable');
+  } catch {
+    throw failure('api_unreachable');
   }
 
   if (!response.ok) {
-    let detail = 'unknown';
+    const body: unknown = await response.json().catch(() => null);
+    const apiCode = body && typeof body === 'object' && 'code' in body ? body.code : null;
 
-    try {
-      const err = (await response.json()) as { code?: string; error?: string };
-      detail = err.code ?? err.error ?? JSON.stringify(err);
-    } catch {
-      try {
-        detail = (await response.text()).slice(0, 200) || `http_${response.status}`;
-      } catch {
-        detail = `http_${response.status}`;
-      }
+    switch (apiCode) {
+      case 'OAUTH_STATE_INVALID':
+      case 'OAUTH_INVALID_CALLBACK':
+        throw failure('invalid_callback');
+      case 'OAUTH_PROVIDER_DISABLED':
+      case 'OAUTH_PROVIDER_MISSING_CREDENTIALS':
+      case 'OAUTH_PROVIDER_NOT_CONFIGURED':
+        throw failure('not_configured');
+      default:
+        throw failure('callback_failed');
     }
-    console.error('[oauth-callback]', provider, response.status, detail);
-    throw failRedirect(detail);
   }
 
   /*
@@ -135,22 +123,12 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 
   try {
     result = (await response.json()) as typeof result;
-  } catch (error) {
-    /*
-     * A 200 with an empty body or non-JSON payload (e.g. an upstream proxy/HTML
-     * error page that still carries a 200, or a truncated body) makes
-     * `response.json()` throw a SyntaxError that would otherwise bubble up as an
-     * unhandled 500 error boundary mid-OAuth. Degrade to the login error screen
-     * like every other failure path here.
-     */
-    const detail = error instanceof Error ? error.message : 'bad_response';
-    console.error('[oauth-callback]', provider, 'bad_response', detail);
-    throw failRedirect('bad_response');
+  } catch {
+    throw failure('bad_response');
   }
 
   if (!result?.token || typeof result.token !== 'string') {
-    console.error('[oauth-callback]', provider, 'missing token in successful response');
-    throw failRedirect('missing_token');
+    throw failure('missing_token');
   }
 
   /*
@@ -175,6 +153,8 @@ function clearLinkCookie() {
 /** Every OAuth cookie cleared (state, link, return), as a Set-Cookie header tuple array. */
 function clearAuthCookies(): Array<[string, string]> {
   return [
+    ['Cache-Control', 'no-store'],
+    ['Referrer-Policy', 'no-referrer'],
     ['Set-Cookie', clearStateCookie()],
     ['Set-Cookie', clearLinkCookie()],
     ['Set-Cookie', `${oauthReturnCookie}=; Path=/; HttpOnly; SameSite=Lax${cookieSecure()}; Max-Age=0`],

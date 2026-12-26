@@ -1,4 +1,4 @@
-"""Local Docker regression for the E2E setup. Requires PyYAML and npx wait-on."""
+"""Local Docker regression for the E2E setup. Requires PyYAML and the Compose images."""
 import os
 from pathlib import Path
 import shutil
@@ -18,9 +18,18 @@ cleanup = [next(s["run"] for s in jobs[j]["steps"] if s.get("name") == "Remove l
            for j in ("e2e", "canari-ios")]
 assert cleanup[0] == cleanup[1]
 
+audit = yaml.safe_load((root / ".github/workflows/i18n-live-audit.yml").read_text())["jobs"]["live-audit"]
+assert next(step["run"] for step in audit["steps"] if step.get("name") == "Remove local dependencies") == cleanup[0]
+assert set(audit["strategy"]["matrix"]["project"]) == {"desktop-1440", "desktop-1024", "tablet-768", "mobile-390"}
+assert next(step["run"] for step in audit["steps"] if step.get("name") == "Start local dependencies").strip() == start.strip()
+assert not {"POSTGRES_PORT", "REDIS_PORT", "DATABASE_URL", "REDIS_URL"}.intersection(audit["env"])
+
 with tempfile.TemporaryDirectory() as tmp, socket.socket() as sentinel:
     sentinel.bind(("127.0.0.1", 55432))
     sentinel.listen()
+    script = Path(".github/scripts/start-local-e2e-dependencies.sh")
+    (Path(tmp) / script.parent).mkdir(parents=True)
+    shutil.copy(root / script, Path(tmp) / script)
     shutil.copy(root / "docker-compose.dev.yml", tmp)
     env_file = Path(tmp, "github-env")
     env = dict(os.environ, GITHUB_ENV=str(env_file))

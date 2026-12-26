@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
+import * as validator from '~/services/agent/post-validate';
 
 const { runtimeAdapterMock, runtimeFiles } = vi.hoisted(() => {
   const runtimeFiles = new Map<string, string>();
@@ -244,4 +245,72 @@ describe('real proposal validation rejects malformed source without overwriting 
     expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
     expect(runtimeAdapterMock.createFile).not.toHaveBeenCalled();
   });
+});
+
+describe('batch validation at artifact close', () => {
+  async function closeBatch(fault?: Error) {
+    const store = new WorkbenchStore();
+    stores.push(store);
+    store.setAgentPatchReviewRequired(true);
+    store.addArtifact(artifactData());
+
+    for (const name of ['Home', 'Blog', 'Contact']) {
+      const source = !fault && name === 'Home' ? 'export const value = ;' : 'export const value = 1;';
+      const action = fileAction(name, source, `src/pages/${name}.tsx`);
+      await store._addAction(action);
+      await store._runAction(action, true);
+      await store._runAction(action, false);
+    }
+
+    const spy = fault && vi.spyOn(validator, 'validateGeneratedFiles').mockRejectedValueOnce(fault);
+
+    try {
+      store.updateArtifact(artifactData(), { closed: true });
+      await new Promise<void>((done) => store.addToExecutionQueue(async () => done()));
+    } finally {
+      if (spy) {
+        spy.mockRestore();
+      }
+    }
+
+    return store;
+  }
+
+  it('attributes a real TSX syntax error only to the matching proposal', async () => {
+    const store = await closeBatch();
+    const rows = Object.values(store.agentPatchProposals.get());
+    expect(rows.map((p) => p.status)).toEqual(['failed', 'pending', 'pending']);
+    expect(rows[0].validationDiagnostic).toEqual({
+      scope: 'file',
+      stageKey: 'workbenchRuntime.patch.stage.validation',
+      reasonKey: 'workbenchRuntime.patch.reason.syntax',
+    });
+    expect(rows[0].error).not.toContain('src/pages');
+  });
+
+  it.each([{}, { filePath: 'src/pages/Home.tsx' }])(
+    'keeps all three pending on an unattributed failure (%j)',
+    async (extra) => {
+      const marker = 'SYNTHETIC_PRIVATE_MARKER';
+      const store = await closeBatch(Object.assign(new Error(marker), { code: marker, ...extra }));
+      const rows = Object.values(store.agentPatchProposals.get());
+      expect(rows.map((p) => p.status)).toEqual(['pending', 'pending', 'pending']);
+
+      for (const row of rows) {
+        expect(row.validationDiagnostic).toEqual({
+          scope: 'batch',
+          stageKey: 'workbenchRuntime.patch.stage.validation',
+          reasonKey: 'workbenchRuntime.patch.reason.unknown',
+        });
+        expect(await store.applyAutomaticAgentPatchProposal(row.id)).toBe('ignored');
+      }
+      store.flushWorkspaceLogs();
+      expect(JSON.stringify(store.workspaceLogs.get())).not.toContain(marker);
+      expect(
+        JSON.stringify([rows.map((p) => [p.error, p.validationDiagnostic]), store.actionAlert.get()]),
+      ).not.toContain(marker);
+      expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
+      expect(runtimeAdapterMock.createFile).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -19,13 +19,25 @@ import { TestApiStore } from './test-api-store.js';
  * couvrirait toutes passerait au vert en n'en tenant qu'une.
  */
 
-async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable' = 'connexion-refusee') {
-  /* Agent injoignable : le port est fermé, donc la connexion est refusée. */
-  const agent = createServer((_request, response) => response.writeHead(503).end('{}'));
+async function demarrerFauxRuntime(
+  panne: 'connexion-refusee' | 'nom-introuvable' | 'agent-injoignable-reserve' = 'connexion-refusee',
+) {
+  /* Le mode réservé coupe la connexion tout en gardant la propriété du port. */
+  const agent = createServer((request, response) => {
+    if (panne === 'agent-injoignable-reserve') {
+      request.socket.destroy();
+      return;
+    }
+
+    response.writeHead(503).end('{}');
+  });
   await new Promise<void>((resolve) => agent.listen(0, '127.0.0.1', resolve));
 
   const agentPort = (agent.address() as { port: number }).port;
-  await new Promise<void>((resolve) => agent.close(() => resolve()));
+
+  if (panne !== 'agent-injoignable-reserve') {
+    await new Promise<void>((resolve) => agent.close(() => resolve()));
+  }
 
   const demarragesRecus: string[] = [];
 
@@ -138,6 +150,11 @@ async function demarrerFauxRuntime(panne: 'connexion-refusee' | 'nom-introuvable
       }
       process.env.WORKSPACE_MANAGER_URL = precedent.manager;
       process.env.WORKSPACE_AGENT_URL_TEMPLATE = precedent.agent;
+
+      if (agent.listening) {
+        await new Promise<void>((resolve) => agent.close(() => resolve()));
+      }
+
       await new Promise<void>((resolve) => (manager as Server).close(() => resolve()));
     },
   };
@@ -318,7 +335,8 @@ describe('une lecture sur un espace de travail éteint demande son démarrage', 
   });
 
   it('CONDITION 2 bis — après un échec, une nouvelle lecture peut redéclencher', async () => {
-    const runtime = await demarrerFauxRuntime();
+    // Garder l'adresse occupée et injoignable pendant les trois lectures.
+    const runtime = await demarrerFauxRuntime('agent-injoignable-reserve');
     runtime.tomberEnPanne();
 
     const { app, lireArbre } = await preparer();

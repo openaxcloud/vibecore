@@ -39,6 +39,12 @@ global:
     workspaceManager: ''
     previewProxy: ''
 
+# API-only repository OAuth. Names of existing Secrets, never credential values.
+githubRepositories:
+  enabled: false
+  clientIdSecretName: ''
+  clientSecretSecretName: ''
+
 secrets:
   existingSecret: vibecore-platform-secrets
 
@@ -459,3 +465,8 @@ database:
   # only AFTER annotating the live resources for Helm ownership (see template).
   rbacManaged:
     enabled: false
+
+# Private Service only. Set after independent verification of the dedicated ReplicaSet.
+qualificationBackend:
+  enabled: false
+  podTemplateHash: ""

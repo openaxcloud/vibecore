@@ -2238,6 +2238,7 @@ export class TestApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    authorizedProject?: { projectId: string; organizationId: string };
     expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
@@ -2245,6 +2246,15 @@ export class TestApiStore implements ApiStore {
     createdByUserId?: string;
     expiresAt?: string;
   }) {
+    if (input.authorizedProject) {
+      const { projectId, organizationId } = input.authorizedProject;
+      const owner = this.projects.get(projectId);
+      const instance = this.databaseInstances.get(input.databaseInstanceId);
+      if (!owner || owner.deletedAt || owner.runtimeDeletionPending || owner.organizationId !== organizationId ||
+          instance?.projectId !== projectId || instance.organizationId !== organizationId) {
+        throw new Error('RESTORE_INSTANCE_CHANGED');
+      }
+    }
     if (input.kind === 'auto' && input.expectedSnapshotIds) {
       const current = [...this.databaseSnapshots.values()].filter(
         (row) => row.databaseInstanceId === input.databaseInstanceId,

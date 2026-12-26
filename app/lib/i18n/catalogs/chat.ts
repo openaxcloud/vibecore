@@ -1155,7 +1155,7 @@ export const chatEn = {
   'chat.copy.forwardedPorts_fc7ae1ef': 'Forwarded ports',
   'chat.copy.frontend_152d1cf2': 'Frontend',
   'chat.copy.fullStackObservabilityData_527efc13': 'Full-stack observability data.',
-  'chat.copy.getPreviewRunning_0d5b5104': 'Get preview running',
+  'chat.copy.getPreviewRunning_0d5b5104': 'Ask the agent to start the preview',
   'chat.copy.gitStatus_1dc1b911': 'Git Status',
   'chat.copy.hardenApiPaths_87a1be38': 'Harden API paths',
   'chat.copy.hideTheBottomTerminalDrawerWithout_2b21049b':
@@ -2781,7 +2781,7 @@ export const chatFr = {
   'chat.copy.forwardedPorts_fc7ae1ef': 'Ports transférés',
   'chat.copy.frontend_152d1cf2': 'Interface utilisateur',
   'chat.copy.fullStackObservabilityData_527efc13': 'Données d’observabilité de l’application complète.',
-  'chat.copy.getPreviewRunning_0d5b5104': "Exécuter l'aperçu",
+  'chat.copy.getPreviewRunning_0d5b5104': 'Demander à l’agent de lancer l’aperçu',
   'chat.copy.gitStatus_1dc1b911': 'Statut Git',
   'chat.copy.hardenApiPaths_87a1be38': "Renforcer les chemins d'API",
   'chat.copy.hideTheBottomTerminalDrawerWithout_2b21049b':

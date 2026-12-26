@@ -20,6 +20,7 @@ import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu
 import { MessagePatchReview } from './MessagePatchReview';
 import { MessageTechnicalActivity } from './MessageTechnicalActivity';
 import { PlanChecklistView } from './PlanChecklist';
+import { ProjectActivity } from './ProjectActivity';
 import ThoughtBox from './ThoughtBox';
 import { ToolInvocations } from './ToolInvocations';
 import { extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
@@ -30,6 +31,7 @@ import { ConnectionResolvedNote } from './connector-cards/ConnectionResolvedNote
 import { ReconnectionRequiredBanner } from './connector-cards/ReconnectionRequiredBanner';
 import { SecretRequestCard } from './connector-cards/SecretRequestCard';
 import { corpsDuMessage as lireCorpsDuMessage } from './corps-du-message';
+import { readAgentLanes, unfinishedSteps } from './project-reply';
 import Popover from '~/components/ui/Popover';
 import { extractAndStripPlanChecklist } from '~/lib/chat/plan-checklist';
 import {
@@ -82,6 +84,8 @@ export interface AssistantMessageProps {
    * par la liste des messages ; on ne les pose pas deux fois.
    */
   masquerLesPuces?: boolean;
+  projectIdeMode?: boolean;
+  writeRefused?: boolean;
 
   /** Streaming belongs to this response, not every message in the transcript. */
   isStreaming?: boolean;
@@ -127,6 +131,8 @@ export const AssistantMessage = memo(
     provider,
     parts,
     addToolResult,
+    projectIdeMode = false,
+    writeRefused = false,
     masquerLesPuces = false,
     isStreaming: messageIsStreaming,
   }: AssistantMessageProps) => {
@@ -215,45 +221,8 @@ export const AssistantMessage = memo(
      * in annotation order so each specialist sub-agent renders token-by-token
      * while it works, Replit-style, before the final agentExecution arrives.
      */
-    const agentLaneStreams = (() => {
-      type AgentLaneStreamState = {
-        roleId: Extract<ContextAnnotation, { type: 'agentLaneStream' }>['roleId'];
-        title?: string;
-        text: string;
-        status: 'running' | 'complete' | 'partial' | 'failed';
-        summary?: string;
-        terminalOutput?: unknown;
-      };
+    const agentLaneStreams = readAgentLanes(annotations);
 
-      const lanes = new Map<string, AgentLaneStreamState>();
-
-      for (const annotation of filteredAnnotations) {
-        if (annotation.type !== 'agentLaneStream') {
-          continue;
-        }
-
-        const lane: AgentLaneStreamState = lanes.get(annotation.roleId) ?? {
-          roleId: annotation.roleId,
-          text: '',
-          status: 'running',
-        };
-
-        if (annotation.kind === 'start') {
-          lane.title = annotation.title ?? lane.title;
-          lane.status = 'running';
-        } else if (annotation.kind === 'delta') {
-          lane.text += typeof annotation.text === 'string' ? annotation.text : '';
-        } else if (annotation.kind === 'done') {
-          lane.status = annotation.status ?? 'complete';
-          lane.summary = annotation.summary;
-          lane.terminalOutput = annotation;
-        }
-
-        lanes.set(annotation.roleId, lane);
-      }
-
-      return lanes.size > 0 ? [...lanes.values()] : undefined;
-    })();
     const lanePanelRoles =
       agentOrchestration?.roles ??
       agentLaneStreams?.map((lane) => ({
@@ -378,7 +347,10 @@ export const AssistantMessage = memo(
     const corpsDuMessage = contentIsParsed ? content : lireCorpsDuMessage(content, parts);
     const noFiles = filteredAnnotations.some((annotation) => annotation.type === 'consigneSansFichier');
 
+    const projectBuild = projectIdeMode && chatMode === 'build' && !noFiles;
+
     const presentation = assistantPresentation(corpsDuMessage, {
+      collapseCommandReports: projectBuild,
       collapseFencedCode: chatMode === 'build' && !noFiles,
     });
 
@@ -561,11 +533,46 @@ export const AssistantMessage = memo(
     );
     const needsAttention =
       (!streamTerminal || streamTerminal.status === 'complete' || isStreaming) &&
-      ((!isStreaming && sourceIncomplete) ||
+      ((projectBuild && writeRefused && !isStreaming) ||
+        (!isStreaming && sourceIncomplete) ||
         ecartsIncomplets.length > 0 ||
-        agentExecution?.results.some((result) => result.status === 'failed' || result.status === 'partial') ||
-        agentLaneStreams?.some((lane) => lane.status === 'failed' || lane.status === 'partial'));
-    const technicalDetails = hasTechnicalDetails ? (
+        unfinishedSteps(agentExecution?.results) ||
+        unfinishedSteps(agentLaneStreams));
+
+    // A reply is not evidence of a successful write. Keep the actual verdict and recovery outside the disclosure.
+    const foldUnconfirmedReply =
+      projectBuild && !isStreaming && (needsAttention || (streamTerminal && streamTerminal.status !== 'complete'));
+    const replyContent = presentation.map((part) => {
+      if (part.kind === 'activity') {
+        return null;
+      }
+
+      const extracted = extractAndStripPlanChecklist(part.text);
+      const markdownBody = extracted ? extracted.remainingText : part.text;
+
+      return (
+        <Fragment key={`prose:${part.offset}`}>
+          {extracted ? <PlanChecklistView plan={extracted.plan} /> : null}
+          {markdownBody ? (
+            <Markdown
+              append={append}
+              chatMode={chatMode}
+              setChatMode={setChatMode}
+              model={model}
+              provider={provider}
+              projectBuild={projectBuild}
+              html={contentIsParsed && !noFiles}
+            >
+              {markdownBody}
+            </Markdown>
+          ) : null}
+        </Fragment>
+      );
+    });
+
+    const showDetails = hasTechnicalDetails || foldUnconfirmedReply;
+
+    const technicalDetails = showDetails ? (
       <details
         key={`technical:${messageId ?? 'message'}`}
         className="my-2 min-w-0 text-sm"
@@ -574,6 +581,12 @@ export const AssistantMessage = memo(
         <summary className="min-h-11 cursor-pointer rounded px-2 py-3 text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
           {copy['assistantMessage.activity.details']}
         </summary>
+        {foldUnconfirmedReply ? (
+          <div>
+            <p className="my-2 font-medium">{copy['assistantMessage.activity.unconfirmedReply']}</p>
+            {replyContent}
+          </div>
+        ) : null}
         {technicalActivities.length ? (
           <p className="my-2 text-xs text-bolt-elements-textSecondary">
             {
@@ -1196,32 +1209,7 @@ export const AssistantMessage = memo(
           <span aria-hidden>⋯</span>
         </button>
         {agentPlan?.needsApproval ? planContent : null}
-        {presentation.map((part) => {
-          if (part.kind === 'activity') {
-            return null;
-          }
-
-          const extracted = extractAndStripPlanChecklist(part.text);
-          const markdownBody = extracted ? extracted.remainingText : part.text;
-
-          return (
-            <Fragment key={`prose:${part.offset}`}>
-              {extracted ? <PlanChecklistView plan={extracted.plan} /> : null}
-              {markdownBody ? (
-                <Markdown
-                  append={append}
-                  chatMode={chatMode}
-                  setChatMode={setChatMode}
-                  model={model}
-                  provider={provider}
-                  html={contentIsParsed && !noFiles}
-                >
-                  {markdownBody}
-                </Markdown>
-              ) : null}
-            </Fragment>
-          );
-        })}
+        {!foldUnconfirmedReply ? replyContent : null}
         {messageId ? <MessagePatchReview messageId={messageId} content={content} parts={parts} /> : null}
         {connectorAnnotations.length > 0
           ? connectorAnnotations.map((annotation) => {
@@ -1250,18 +1238,39 @@ export const AssistantMessage = memo(
             addToolResult={addToolResult}
           />
         )}
-        {streamTerminal && !isStreaming ? (
+        {projectBuild &&
+        !needsAttention &&
+        technicalActivities.length > 0 &&
+        !corpsDuMessage.includes('__boltArtifact__') &&
+        (isStreaming || !streamTerminal || streamTerminal.status === 'complete') ? (
+          <ProjectActivity phase={isStreaming ? 'preparing' : 'unverified'} />
+        ) : null}
+        {streamTerminal &&
+        !isStreaming &&
+        !(
+          projectBuild &&
+          streamTerminal.status === 'complete' &&
+          (needsAttention || technicalActivities.length > 0 || corpsDuMessage.includes('__boltArtifact__'))
+        ) ? (
           <p className="my-2 break-words text-xs text-bolt-elements-textSecondary" data-testid="agent-stream-terminal">
-            {copy[`assistantMessage.streamTerminal.${streamTerminal.status}`]}
+            {projectBuild && streamTerminal.status !== 'complete'
+              ? copy[
+                  streamTerminal.status === 'error'
+                    ? 'assistantMessage.project.error'
+                    : 'assistantMessage.project.incomplete'
+                ]
+              : copy[`assistantMessage.streamTerminal.${streamTerminal.status}`]}
           </p>
         ) : null}
         {needsAttention ? (
           <p className="my-2 text-sm" role="status" data-testid="agent-attention">
             {
               copy[
-                !isStreaming && sourceIncomplete
-                  ? 'assistantMessage.activity.sourceIncomplete'
-                  : 'assistantMessage.activity.attention'
+                projectBuild && writeRefused
+                  ? 'assistantMessage.project.writeRefused'
+                  : !projectBuild && !isStreaming && sourceIncomplete
+                    ? 'assistantMessage.activity.sourceIncomplete'
+                    : 'assistantMessage.activity.attention'
               ]
             }
           </p>

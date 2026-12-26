@@ -1719,6 +1719,10 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       });
     }
   } else if (panel === 'deployments') {
+    type CreationResult = { deployment?: { id?: unknown } } | null;
+
+    let created: CreationResult = null;
+
     if (intent === 'cancel' || intent === 'redeploy' || intent === 'rollback') {
       // Validate the id so a missing field never builds `/deployments/undefined/<action>`.
       const deploymentId = (body.deploymentId ?? '').trim();
@@ -1733,12 +1737,20 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         );
       }
 
-      await apiRequest(request, `/projects/${projectId}/deployments/${encodeURIComponent(deploymentId)}/${intent}`, {
-        method: 'POST',
-        ...(intent === 'redeploy' ? { signal: AbortSignal.timeout(DEPLOY_REQUEST_TIMEOUT_MS) } : {}),
-      });
+      const result = await apiRequest<CreationResult>(
+        request,
+        `/projects/${projectId}/deployments/${encodeURIComponent(deploymentId)}/${intent}`,
+        {
+          method: 'POST',
+          ...(intent === 'redeploy' ? { signal: AbortSignal.timeout(DEPLOY_REQUEST_TIMEOUT_MS) } : {}),
+        },
+      );
+
+      if (intent === 'redeploy' && result?.deployment?.id !== deploymentId) {
+        created = result;
+      }
     } else {
-      await apiRequest(request, `/projects/${projectId}/deployments`, {
+      created = await apiRequest<CreationResult>(request, `/projects/${projectId}/deployments`, {
         method: 'POST',
         signal: AbortSignal.timeout(DEPLOY_REQUEST_TIMEOUT_MS),
         body: JSON.stringify({
@@ -1763,6 +1775,12 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
             : undefined,
         }),
       });
+    }
+
+    const id = created?.deployment?.id;
+
+    if (typeof id === 'string' && id.length > 0 && id === id.trim()) {
+      return json({ ok: true, deploymentId: id });
     }
   } else if (panel === 'env') {
     // scope is optional; the API defaults it to production for pre-scope clients.
@@ -3015,8 +3033,9 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
 
       state.integrations[integrationId] = {
         ...(state.integrations[integrationId] ?? {}),
-        connected: intent === 'connect',
-        status: intent === 'connect' ? 'active' : undefined,
+        configured: intent === 'connect',
+        connected: false,
+        status: intent === 'connect' ? 'unverified' : undefined,
         config: { organization: body.organization ?? '' },
       };
 
@@ -3032,10 +3051,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
          * Remove the stored integration token on disconnect — otherwise the
          * credential lingers in project secrets after the integration is gone.
          */
-        await apiRequest(request, `/projects/${projectId}/secrets`, {
-          method: 'DELETE',
-          body: JSON.stringify({ key: integrationSecretKey(integrationId) }),
-        }).catch(() => undefined);
+        await deleteOptionalIntegrationSecret(request, projectId, integrationSecretKey(integrationId));
       }
     } else if (intent === 'create-webhook') {
       const id = randomUUID();
@@ -3072,10 +3088,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
        * secrets keeps a live signing key for a webhook that no longer exists.
        */
       if (body.webhookId) {
-        await apiRequest(request, `/projects/${projectId}/secrets`, {
-          method: 'DELETE',
-          body: JSON.stringify({ key: `INTEGRATION_WEBHOOK_SECRET_${body.webhookId}` }),
-        }).catch(() => undefined);
+        await deleteOptionalIntegrationSecret(request, projectId, `INTEGRATION_WEBHOOK_SECRET_${body.webhookId}`);
       }
     } else if (intent === 'create-api-key') {
       const id = randomUUID();
@@ -4334,6 +4347,25 @@ function readIntegrationsState(envVarsResponse: unknown) {
     };
   } catch {
     return defaultIntegrationsState();
+  }
+}
+
+async function deleteOptionalIntegrationSecret(request: Request, projectId: string, key: string) {
+  try {
+    await apiRequest(request, `/projects/${projectId}/secrets`, { method: 'DELETE', body: JSON.stringify({ key }) });
+  } catch (error) {
+    if (error instanceof Response && error.status === 404) {
+      const detail = await error
+        .clone()
+        .json()
+        .catch(() => null);
+
+      if (detail && typeof detail === 'object' && 'code' in detail && detail.code === 'PROJECT_SECRET_NOT_FOUND') {
+        return;
+      }
+    }
+
+    throw error;
   }
 }
 

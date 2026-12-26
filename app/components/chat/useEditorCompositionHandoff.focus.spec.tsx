@@ -225,3 +225,55 @@ describe('Files keyboard focus across startup shell replacement', () => {
     expect(clicks).not.toHaveBeenCalled();
   });
 });
+
+function TabStripHarness({
+  ready,
+  nextPane = 'pane-main',
+  nextTab = 'tab-deployments',
+  focusOther = false,
+}: {
+  ready: boolean;
+  nextPane?: string;
+  nextTab?: string;
+  focusOther?: boolean;
+}) {
+  const active = useEditorCompositionHandoff(ready);
+  return (
+    <div key={String(active)} role="tablist" data-pane-strip={active ? nextPane : 'pane-main'}>
+      <div role="tab" data-tab-id={active ? nextTab : 'tab-deployments'} tabIndex={0}>
+        Publish
+        <button className="bolt-project-tab-close">Close Publish</button>
+      </div>
+      {active && focusOther && <input aria-label="Other control" autoFocus />}
+    </div>
+  );
+}
+
+it.each(['tab', 'button'] as const)('retains focus on the same pane and tab across replacement (%s)', (role) => {
+  const view = render(<TabStripHarness ready={false} />);
+  const old = screen.getByRole(role);
+  old.focus();
+  view.rerender(<TabStripHarness ready />);
+  tick();
+  expect(old.isConnected).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole(role));
+});
+
+it('respects focus claimed by another control during tab replacement', () => {
+  const view = render(<TabStripHarness ready={false} focusOther />);
+  screen.getByRole('button').focus();
+  view.rerender(<TabStripHarness ready focusOther />);
+  tick();
+  expect(document.activeElement).toBe(screen.getByRole('textbox'));
+});
+
+it.each([{ nextPane: 'secondary' }, { nextTab: 'tab-editor' }])(
+  'rejects a different replacement identity %j',
+  (props) => {
+    const view = render(<TabStripHarness ready={false} {...props} />);
+    screen.getByRole('button').focus();
+    view.rerender(<TabStripHarness ready {...props} />);
+    tick();
+    expect(document.activeElement).toBe(document.body);
+  },
+);

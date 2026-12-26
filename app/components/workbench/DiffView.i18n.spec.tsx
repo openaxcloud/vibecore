@@ -301,6 +301,7 @@ describe('DiffView i18n and recovery states', () => {
     expect(dialog.textContent).toContain('Vous ne pourrez pas l’annuler depuis cette vue.');
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rétablir le fichier' }));
+    expect(harness.saveCurrentDocument).toHaveBeenCalledWith();
     expect(within(dialog).getByRole('button', { name: 'Rétablissement…' }).hasAttribute('disabled')).toBe(true);
 
     await act(async () => {

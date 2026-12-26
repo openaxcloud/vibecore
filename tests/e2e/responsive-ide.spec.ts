@@ -1,4 +1,5 @@
-import { expect, test, type TestInfo } from '@playwright/test';
+import { ownRegistration, test } from './helpers/private-runtime-lease';
+import { expect, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
 import { observeWorkspaceStartup } from './helpers/workspace-startup-evidence';
 
@@ -666,6 +667,7 @@ async function authenticate(page: import('@playwright/test').Page) {
 
     if (response.ok()) {
       payload = JSON.parse(responseText) as { token: string; organization: { id: string } };
+      ownRegistration(response, payload);
       break;
     }
 

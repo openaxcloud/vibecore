@@ -46,9 +46,8 @@ export interface CheckpointTurn {
 
   /**
    * Zero-based ordinal of this assistant turn within its conversation, in the
-   * order the turns appear in the transcript. Used to line up the client's turns
-   * with the server's distinct `turnIndex` groups positionally, so the two only
-   * need to agree on *order*, not on the exact integer value.
+   * order the turns appear in the transcript. The API counts earlier assistant
+   * messages, including turns that produced no snapshot.
    */
   turnOrdinal: number;
 }
@@ -80,14 +79,8 @@ function compareByCreatedAt(a: CheckpointSnapshotLike, b: CheckpointSnapshotLike
  * Pair each assistant turn to the snapshot representing the project state BEFORE
  * that turn ran, using the persisted `(conversationId, turnIndex)` association.
  *
- * The matching only relies on ORDER agreement between client and server:
- *   1. Snapshots are grouped by `conversationId`.
- *   2. Within a conversation, the distinct `turnIndex` values are sorted ascending
- *      — each distinct value is one "turn group".
- *   3. Within a turn group, the EARLIEST snapshot (smallest createdAt) is the
- *      before-turn state.
- *   4. The conversation's turns (sorted by `turnOrdinal`) are mapped positionally
- *      onto those turn groups.
+ * Match both fields exactly. Sorting the available groups and taking the Nth
+ * one would silently shift later snapshots into gaps left by read-only turns.
  *
  * Snapshots lacking the association (legacy/manual) are ignored for pairing, so a
  * checkpoint never silently binds to an unrelated snapshot.
@@ -133,41 +126,12 @@ export function pairCheckpointsToSnapshots<S extends CheckpointSnapshotLike>(
     }
   }
 
-  /* Flatten each conversation's turn groups into an order-sorted array. */
-  const orderedTurnSnapshotsByConversation = new Map<string, S[]>();
-
-  for (const [conversationId, byTurn] of firstSnapshotByConversationTurn) {
-    const ordered = [...byTurn.entries()].sort((a, b) => a[0] - b[0]).map(([, snapshot]) => snapshot);
-    orderedTurnSnapshotsByConversation.set(conversationId, ordered);
-  }
-
-  /*
-   * Walk the turns conversation-by-conversation and assign the ordered snapshots
-   * positionally. Turns are taken in transcript order (turnOrdinal) so the Nth
-   * assistant turn of a conversation maps to the Nth turn group's first snapshot.
-   */
-  const turnsByConversation = new Map<string, CheckpointTurn[]>();
-
   for (const turn of turns) {
-    const conversationId = turn.backendConversationId ?? '';
-    const bucket = turnsByConversation.get(conversationId);
+    const snapshot = turn.backendConversationId
+      ? firstSnapshotByConversationTurn.get(turn.backendConversationId)?.get(turn.turnOrdinal)
+      : undefined;
 
-    if (bucket) {
-      bucket.push(turn);
-    } else {
-      turnsByConversation.set(conversationId, [turn]);
-    }
-  }
-
-  for (const [conversationId, conversationTurns] of turnsByConversation) {
-    const orderedSnapshots = orderedTurnSnapshotsByConversation.get(conversationId) ?? [];
-    const sortedTurns = [...conversationTurns].sort((a, b) => a.turnOrdinal - b.turnOrdinal);
-
-    sortedTurns.forEach((turn, position) => {
-      const snapshot = orderedSnapshots[position];
-
-      result.set(turn.key, snapshot ? { snapshot, match: 'association' } : { match: 'none' });
-    });
+    result.set(turn.key, snapshot ? { snapshot, match: 'association' } : { match: 'none' });
   }
 
   return result;

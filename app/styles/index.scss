@@ -5305,7 +5305,7 @@ body :where(.lucide, svg[data-lucide]) {
 
 .bolt-mobile-replit-run[data-run-state='starting'] {
   border-color: color-mix(in srgb, #bfdbfe, transparent 35%);
-  background: linear-gradient(180deg, #4cc9ff 0%, #2563eb 100%);
+  background: linear-gradient(180deg, #1675ce 0%, #194ab2 100%);
   color: #ffffff;
   box-shadow:
     0 12px 28px rgb(37 99 235 / 0.36),
@@ -5333,6 +5333,16 @@ body :where(.lucide, svg[data-lucide]) {
 .bolt-mobile-replit-run span {
   color: currentColor !important;
   font-size: 20px;
+}
+
+/* During startup this remains a Stop action. Keep the symbol inside its own
+ * progress ring instead of replacing it with the generic button spinner. */
+.bolt-mobile-replit-run[aria-busy='true'] > span {
+  opacity: 1;
+}
+
+.bolt-mobile-replit-run[aria-busy='true']::before {
+  content: none;
 }
 
 .bolt-mobile-replit-run[aria-busy='true']::after {
@@ -32161,16 +32171,9 @@ body:has(.bolt-project-statusbar)
     max-height: 17px !important;
   }
 
-  .bolt-mobile-agent-start-status {
-    display: inline-flex !important;
-    height: 24px;
-    align-items: center;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--vc-ide-accent-success) 14%, transparent);
-    color: var(--vc-ide-accent-success-on-tint);
-    font-size: 11px;
-    font-weight: 700;
-    padding: 0 8px;
+  .bolt-mobile-agent-start-card strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .bolt-mobile-agent-start-steps {
@@ -32179,7 +32182,11 @@ body:has(.bolt-project-statusbar)
     gap: 6px;
   }
 
-  .bolt-mobile-agent-start-steps > div {
+  .bolt-mobile-agent-start-steps > button {
+    min-height: var(--vc-touch-min, 44px);
+    align-content: center;
+    color: var(--vc-ide-text-primary);
+    border: 1px solid var(--vc-ide-border-visible);
     display: grid !important;
     min-width: 0;
     justify-items: center;
@@ -32187,6 +32194,18 @@ body:has(.bolt-project-statusbar)
     border-radius: 8px;
     background: var(--vc-ide-bg-hover);
     padding: 7px 4px;
+  }
+
+  /* Phosphor masks such as file-code must not inherit the code block background. */
+  .bolt-mobile-agent-start-actions button > span[class*='i-ph:'],
+  .bolt-mobile-agent-start-steps button > span[class*='i-ph:'] {
+    color: inherit !important;
+    background-color: currentColor !important;
+  }
+
+  .bolt-mobile-agent-start-steps > button:focus-visible {
+    outline: 2px solid var(--ecode-accent);
+    outline-offset: 1px;
   }
 
   .bolt-mobile-agent-start-steps span:last-child {

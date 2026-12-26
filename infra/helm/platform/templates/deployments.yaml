@@ -1,3 +1,15 @@
+{{- $gh := .Values.githubRepositories | default dict }}
+{{- $idRef := $gh.clientIdSecretName | default "" }}
+{{- $secretRef := $gh.clientSecretSecretName | default "" }}
+{{- if or (ne (empty $idRef) (empty $secretRef)) (and $gh.enabled (empty $idRef)) }}
+{{- fail "githubRepositories requires both Secret names when enabled and rejects partial pairs" }}
+{{- end }}
+{{- if and $idRef (or (eq $idRef $secretRef) (has .Values.secrets.existingSecret (list $idRef $secretRef))) }}
+{{- fail "githubRepositories requires two distinct dedicated Secrets outside the shared platform Secret" }}
+{{- end }}
+{{- if and $gh.enabled (not .Values.services.api.enabled) }}
+{{- fail "githubRepositories requires the API service" }}
+{{- end }}
 {{- range $name, $svc := .Values.services }}
 {{- if $svc.enabled }}
 {{- $imageTag := default $.Values.global.imageTag $svc.imageTag }}
@@ -166,6 +178,18 @@ spec:
             - configMapRef:
                 name: {{ include "vibecore-platform.fullname" $ }}-platform-env
           env:
+            {{- if and $gh.enabled (eq $name "api") }}
+            - name: INTEGRATION_GITHUB_CLIENT_ID
+              valueFrom:
+                secretKeyRef: {name: {{ $idRef | quote }}, key: client-id, optional: false}
+            - name: INTEGRATION_GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ $secretRef | quote }}, key: client-secret, optional: false}
+            - name: INTEGRATION_GITHUB_SCOPES
+              value: "repo"
+            - name: INTEGRATION_GITHUB_REDIRECT_URI
+              value: {{ printf "https://%s/integrations/oauth/github/callback" $.Values.global.appDomain | quote }}
+            {{- end }}
             {{- if $isScoped }}
             # AUDX-012 — SCOPED: only the keys this service actually reads are
             # projected, instead of all 31 platform secrets. Before this, every

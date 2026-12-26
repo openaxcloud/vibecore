@@ -16,27 +16,23 @@ import { shouldRetryAgentHop } from '../app.js';
 describe('agent hop retry contract (unchanged by the 4xx pass-through fix)', () => {
   it('never retries agent client errors (404/400) — they are terminal', () => {
     for (const status of [400, 404, 409, 422]) {
-      expect(
-        shouldRetryAgentHop({ kind: 'http', status, method: 'GET', attempt: 1, maxAttempts: 3 }),
-      ).toBe(false);
+      expect(shouldRetryAgentHop({ kind: 'http', status, method: 'GET', attempt: 1, maxAttempts: 3 })).toBe(false);
     }
   });
 
   it('still retries transient agent 5xx on idempotent reads', () => {
     for (const status of [502, 503, 504]) {
-      expect(
-        shouldRetryAgentHop({ kind: 'http', status, method: 'GET', attempt: 1, maxAttempts: 3 }),
-      ).toBe(true);
+      expect(shouldRetryAgentHop({ kind: 'http', status, method: 'GET', attempt: 1, maxAttempts: 3 })).toBe(true);
     }
   });
 
-  it('still retries connection failures regardless of method', () => {
-    expect(shouldRetryAgentHop({ kind: 'connection', method: 'POST', attempt: 1, maxAttempts: 3 })).toBe(true);
+  it('still retries a refused connection before a POST was delivered', () => {
+    expect(shouldRetryAgentHop({ kind: 'connection', notSent: true, method: 'POST', attempt: 1, maxAttempts: 3 })).toBe(
+      true,
+    );
   });
 
   it('does not retry a transient 5xx on a mutation (write may have applied)', () => {
-    expect(
-      shouldRetryAgentHop({ kind: 'http', status: 502, method: 'POST', attempt: 1, maxAttempts: 3 }),
-    ).toBe(false);
+    expect(shouldRetryAgentHop({ kind: 'http', status: 502, method: 'POST', attempt: 1, maxAttempts: 3 })).toBe(false);
   });
 });

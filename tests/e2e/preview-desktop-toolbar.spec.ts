@@ -6,7 +6,7 @@ const appBase = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:5173';
 
 test.use({ viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false });
 
-async function openPreviewWithLibrary(page: Page) {
+async function importPreviewProject(page: Page, html: string, readme: boolean) {
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   const registration = await page.request.post(`${apiBase}/auth/register`, {
@@ -30,12 +30,15 @@ async function openPreviewWithLibrary(page: Page) {
 
   const projectId = (await creation.json()).project.id as string;
   const archive = new JSZip();
-  archive.file('index.html', '<!doctype html><title>Toolbar audit</title><h1>Toolbar audit</h1>');
-  archive.file('README.md', '# Preview toolbar audit\n');
+  archive.file('index.html', html);
+
+  if (readme) {
+    archive.file('README.md', '# Preview toolbar audit\n');
+  }
 
   const imported = await page.request.post(`${apiBase}/projects/${projectId}/files/import/zip`, {
     headers,
-    data: { zipBase64: await archive.generateAsync({ type: 'base64' }) },
+    data: { zipBase64: await archive.generateAsync({ type: 'base64' }), ...(!readme ? { replaceExisting: true } : {}) },
   });
   expect(imported.ok()).toBeTruthy();
 
@@ -43,6 +46,16 @@ async function openPreviewWithLibrary(page: Page) {
     { name: 'vc_session', value: auth.token, url: appBase, httpOnly: true, sameSite: 'Lax' },
     { name: 'ecode_theme', value: 'dark', url: appBase, sameSite: 'Lax' },
   ]);
+
+  return projectId;
+}
+
+async function openPreviewWithLibrary(page: Page) {
+  const projectId = await importPreviewProject(
+    page,
+    '<!doctype html><title>Toolbar audit</title><h1>Toolbar audit</h1>',
+    true,
+  );
   await page.goto(`/projects/${projectId}/ide?panel=preview`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.bolt-project-webview-toolbar')).toBeVisible();
   await expect(
@@ -159,3 +172,79 @@ test('desktop Webview keeps commands visible beside Library and after resizing',
       .getByRole('heading', { name: 'Toolbar audit', exact: true }),
   ).toBeVisible();
 });
+
+const standalone =
+  '<!doctype html><title>Counter</title><button onclick="this.textContent=String(Number(this.textContent)+1)">0</button>';
+
+test('single HTML opens an interactive preview on desktop and yields to the editor', async ({ page }) => {
+  const id = await importPreviewProject(page, standalone, false);
+  await page.goto(`/projects/${id}/ide`);
+
+  const counter = page.frameLocator('[data-testid="preview-iframe"]:visible').getByRole('button');
+  await expect(counter).toHaveText('0');
+  await counter.click();
+  await expect(counter).toHaveText('1');
+  await counter.press('Enter');
+  await expect(counter).toHaveText('2');
+  await page.getByRole('tab', { name: /index\.html/ }).press('Enter');
+  await expect(page.getByTestId('responsive-code-editor')).toBeVisible();
+  await expect(page).toHaveURL(/[?&]panel=editor(?:&|$)/);
+  await page.reload();
+  await expect(page.getByTestId('responsive-code-editor')).toBeVisible();
+});
+
+for (const choice of [
+  'editor URL',
+  'saved editor',
+  'different revision',
+  'missing script',
+  'empty document',
+  'stopped',
+] as const) {
+  test(`single HTML keeps the editor for ${choice}`, async ({ page }) => {
+    const html =
+      choice === 'missing script'
+        ? '<h1>Waiting</h1><script src="/missing.js"></script>'
+        : choice === 'empty document'
+          ? '<title>Empty</title>'
+          : standalone;
+
+    const id = await importPreviewProject(page, html, false);
+
+    if (choice === 'saved editor' || choice === 'different revision') {
+      await page.route(`**/projects/${id}/ide-state`, async (route) => {
+        if (route.request().method() !== 'GET') {
+          return route.continue();
+        }
+
+        const response = await route.fetch();
+        const data = await response.json();
+
+        if (choice === 'saved editor') {
+          data.ideState.state.ui = { selectedFile: '/home/project/index.html', activeWorkspacePanel: 'editor' };
+        } else {
+          data.ideState.version += 1;
+        }
+
+        return route.fulfill({
+          response,
+          json: data,
+          headers: { ...response.headers(), etag: '"' + data.ideState.version + '"' },
+        });
+      });
+    }
+
+    if (choice === 'stopped') {
+      await page.addInitScript((project) => sessionStorage.setItem('vibecore.preview-stopped:' + project, '1'), id);
+    }
+
+    const restored = page.waitForResponse(
+      (response) => response.url().endsWith(`/projects/${id}/ide-state`) && response.request().method() === 'GET',
+    );
+    await page.goto(`/projects/${id}/ide${choice === 'editor URL' ? '?panel=editor' : ''}`);
+    await restored;
+    await expect(page.getByRole('tab', { selected: true, name: /index\.html/ })).toBeVisible();
+    await expect(page.getByTestId('responsive-code-editor')).toBeVisible();
+    await expect(page.getByTestId('preview-iframe')).not.toBeVisible();
+  });
+}

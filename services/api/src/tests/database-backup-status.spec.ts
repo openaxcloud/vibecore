@@ -337,3 +337,36 @@ describe('durably identified CNPG backup adapter (controlled ports)', () => {
     expect(f.intent).toBeUndefined();
   });
 });
+it('reconciles an existing intent before its creator makes the object visible', async () => {
+  const f = fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const create = f.port.createBackup!.bind(f.port);
+  f.port.createBackup = async (manifest) => {
+    entered();
+    await gate;
+    return create(manifest);
+  };
+  f.lostAck = true;
+  const first = f.provisioner.takeSnapshot(f.input);
+  await started;
+  const reserve = f.repo.reserve.bind(f.repo);
+  f.repo.reserve = async (input) => ({ ...(await reserve(input)), reconcileOnly: true });
+  const get = f.port.get.bind(f.port);
+  f.port.get = async (...args) => {
+    const found = await get(...args);
+    if (args[0] === 'Backup' && !found) release();
+    return found;
+  };
+  await expect(Promise.all([first, f.provisioner.takeSnapshot(f.input)])).resolves.toEqual([
+    { applied: true },
+    { applied: true },
+  ]);
+  expect(f.creates).toBe(1);
+});

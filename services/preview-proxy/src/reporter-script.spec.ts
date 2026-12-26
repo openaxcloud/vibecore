@@ -231,3 +231,20 @@ describe('preview reporter blank-overlay fail-safe', () => {
     expect(err?.message).toBe('Cannot redefine property: process');
   });
 });
+
+it('reports visible mount text once without forwarding content and ignores blank or failed mounts', () => {
+  for (const scenario of ['render', 'blank', 'failed']) {
+    const h = makeHarness();
+    h.run();
+    if (scenario === 'failed') {
+      h.dispatchError('broken');
+    }
+    if (scenario !== 'blank') {
+      h.root.textContent = 'private page content';
+    }
+    h.tick(1000);
+    h.tick(3000);
+    const reports = h.posted.filter((entry) => entry.type === 'PREVIEW_CONTENT_VISIBLE');
+    expect(reports).toEqual(scenario === 'render' ? [{ type: 'PREVIEW_CONTENT_VISIBLE' }] : []);
+  }
+});

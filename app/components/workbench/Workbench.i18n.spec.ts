@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  fileSaveNotice,
   formatWorkbenchSurfaceCopy,
   formatWorkbenchSurfaceNumber,
   getWorkbenchSurfaceCopy,
@@ -9,6 +10,16 @@ import {
 } from '~/lib/i18n/catalogs/workbench-surface';
 
 describe('Workbench i18n', () => {
+  it.each([
+    ['manifest', 'Saved x.ts to the project', 'x.ts enregistré dans le projet'],
+    ['runtime-only', 'Saved x.ts in the workspace', 'x.ts enregistré dans l’espace de travail'],
+    [undefined, 'Project save unconfirmed for x.ts', 'Sauvegarde de x.ts dans le projet non confirmée'],
+  ] as const)('localizes the completed write receipt %s', (persistence, en, fr) => {
+    const receipt = { persistence, filePath: '/src/x.ts' };
+    expect(fileSaveNotice(workbenchSurfaceEn, receipt)).toBe(en);
+    expect(fileSaveNotice(workbenchSurfaceFr, receipt)).toBe(fr);
+  });
+
   it('keeps complete EN/FR parity, interpolation, number formatting, and English fallback', () => {
     expect(Object.keys(workbenchSurfaceFr).sort()).toEqual(Object.keys(workbenchSurfaceEn).sort());
     expect(getWorkbenchSurfaceCopy('de-DE')).toBe(workbenchSurfaceEn);

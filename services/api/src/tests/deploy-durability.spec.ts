@@ -133,6 +133,43 @@ describe('internal deploy build + reap endpoints', () => {
     return { app, store, auth, projectId };
   }
 
+  it('ends a thrown inline build as FAILED and admits a fresh publication', async () => {
+    let attempts = 0;
+
+    const { app, auth, projectId } = await setup({
+      staticBuildRunner: async () => {
+        if (++attempts === 1) {
+          throw new Error('internal-runner-detail');
+        }
+
+        const outputDir = join(tempStaticRoot, 'output');
+        await mkdir(outputDir);
+        await writeFile(join(outputDir, 'index.html'), '<h1>Current</h1>');
+
+        return { ok: true, outputDir, logs: [] };
+      },
+    });
+    const publish = () =>
+      app.inject({
+        method: 'POST',
+        url: `/projects/${projectId}/deployments`,
+        headers: { authorization: `Bearer ${auth.token}` },
+        payload: { provider: 'static' },
+      });
+
+    try {
+      const failed = await publish();
+      expect(failed.json().deployment?.status).toBe('FAILED');
+      expect(failed.body).not.toContain('internal-runner-detail');
+
+      const next = await publish();
+      expect(next.json().deployment.status).toBe('READY');
+      expect(attempts).toBe(2);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('drives a QUEUED deployment to READY with logs flushed', async () => {
     const { app, store, auth, projectId } = await setup({
       staticBuildRunner: async (input) => {

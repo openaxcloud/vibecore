@@ -153,7 +153,7 @@ export function resolveGithubCredentials(
   const clientId = envProvider.INTEGRATION_GITHUB_CLIENT_ID ?? envProvider.GITHUB_INTEGRATION_CLIENT_ID;
   const clientSecret = envProvider.INTEGRATION_GITHUB_CLIENT_SECRET ?? envProvider.GITHUB_INTEGRATION_CLIENT_SECRET;
   const redirectUri = githubConnectorRedirectUri(envProvider);
-  const scopesValue = envProvider.INTEGRATION_GITHUB_SCOPES ?? 'read:org read:user read:project repo user:email';
+  const scopesValue = envProvider.INTEGRATION_GITHUB_SCOPES ?? 'repo';
 
   if (!clientId || !clientSecret) {
     return null;

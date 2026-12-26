@@ -964,3 +964,68 @@ test('an interrupted Back move cannot swallow a later Back to the same history e
     await page.unrouteAll({ behavior: 'wait' });
   }
 });
+
+test('tab options keep the selected tab through IDE state restoration and split it once', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const projectId = await seedProject(page, await authenticate(page), 'light');
+
+  let release!: () => void;
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  const stateUrl = `**/api/projects/${projectId}/ide-state`;
+
+  await page.route(stateUrl, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+
+      return;
+    }
+
+    await gate;
+    await route.fulfill({ json: { ideState: { version: 1, state: {} } } });
+  });
+
+  try {
+    const pending = page.waitForRequest((req) => req.method() === 'GET' && req.url().endsWith('/ide-state'));
+    await page.goto(`${appBaseUrl()}/projects/${projectId}/ide?panel=preview`, { waitUntil: 'domcontentloaded' });
+    await pending;
+    await page.getByTestId('ide-dock-deployments').click();
+    await expect(page).toHaveURL(/panel=deployments/);
+
+    const strips = page.locator('[data-pane-strip]');
+    await expect(strips).toHaveCount(1);
+
+    const selected = strips.locator('[role="tab"][aria-selected="true"]');
+    await expect(selected).toHaveAttribute('data-panel', 'deployments');
+
+    const tabId = await selected.getAttribute('data-tab-id');
+    const paneId = await strips.getAttribute('data-pane-strip');
+    expect(tabId).toBeTruthy();
+    expect(paneId).toBeTruthy();
+    await page.locator('.bolt-project-pane-leaf').getByTestId('tab-options').click();
+
+    const menu = page.getByTestId('tab-options-menu');
+    await expect(menu).toBeVisible();
+
+    const original = await menu.evaluateHandle((element) => element);
+    release();
+    await expect.poll(() => original.evaluate((element) => element.isConnected)).toBe(false);
+    await expect(menu).toHaveCount(1);
+    await expect(strips).toHaveAttribute('data-pane-strip', paneId!);
+    await expect(selected).toHaveAttribute('data-tab-id', tabId!);
+    await menu.getByTestId('tab-options-split-right').click();
+    await expect(menu).toHaveCount(0);
+    await expect(strips).toHaveCount(2);
+
+    const destination = strips.filter({ has: page.locator(`[aria-selected="true"][data-tab-id="${tabId}"]`) });
+    await expect(destination).toHaveCount(1);
+    await expect(destination).not.toHaveAttribute('data-pane-strip', paneId!);
+    await expect(strips.locator(`[data-tab-id="${tabId}"]`)).toHaveCount(1);
+  } finally {
+    release();
+  }
+});

@@ -95,6 +95,7 @@ export interface AutoApplyDecisionInput {
 
   /** Relue de la base à la réouverture : attend la revue (voir `AgentPatchProposal.relueDeLaBase`). */
   relueDeLaBase?: boolean;
+  validationDiagnostic?: { scope: 'file' | 'batch' };
 }
 
 export interface AutoApplyAttemptKeyInput {
@@ -121,6 +122,7 @@ export function shouldAutoApplyPatch(input: AutoApplyDecisionInput): boolean {
     !input.enFlux &&
     !input.tronquee &&
     !input.conflit &&
+    input.validationDiagnostic?.scope !== 'batch' &&
     !input.relueDeLaBase
   );
 }
@@ -132,6 +134,7 @@ export function canRetryAgentPatchAutomatically(input: Omit<AutoApplyDecisionInp
     !input.enFlux &&
     !input.tronquee &&
     !input.conflit &&
+    input.validationDiagnostic?.scope !== 'batch' &&
     !input.relueDeLaBase
   );
 }

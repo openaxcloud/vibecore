@@ -150,8 +150,7 @@ describe('resolveGithubCredentials', () => {
     expect(creds!.clientId).toBe('cid');
     expect(creds!.clientSecret).toBe('csec');
     expect(creds!.redirectUri).toBe('https://app.e-code.ai/integrations/oauth/github/callback');
-    expect(creds!.scopes).toContain('repo');
-    expect(creds!.scopes).toContain('user:email');
+    expect(creds!.scopes).toEqual(['repo']);
   });
 
   it('overrides scopes when INTEGRATION_GITHUB_SCOPES is set', () => {

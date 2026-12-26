@@ -22,7 +22,7 @@ const regions = [
   'mobile-agent-menu-sheet',
 ] as const;
 type Control = { region: (typeof regions)[number]; testId: string };
-type FocusState = { opener: Control | null; pending: Control | null };
+type FocusState = { tab?: TabFocus; opener: Control | null; pending: Control | null };
 
 const Context = createContext<RefObject<FocusState> | null>(null);
 const TabSearchContext = createContext<[string, Dispatch<SetStateAction<string>>] | null>(null);
@@ -163,4 +163,97 @@ export function useMobileOverlayFocus(ready: boolean, mobile: boolean) {
   }, [state]);
 
   return { rootRef, rememberOpener, restoreOpener };
+}
+
+type TabFocus = {
+  url: string;
+  pane: string;
+  panel: string;
+  label: string;
+  button: string | null;
+};
+
+/*
+ * The loading shell and live IDE have different tab ids. Restore only the
+ * selected URL tool in the same pane, never a file or another focused control.
+ */
+export function useDesktopTabHandoff(ref: RefObject<HTMLDivElement | null>) {
+  const shared = useContext(Context);
+
+  useLayoutHandoffEffect(() => {
+    const strip = ref.current;
+    const state = shared?.current;
+
+    if (!strip || !state) {
+      return undefined;
+    }
+
+    const pane = strip.dataset.paneStrip;
+    const url = window.location.href;
+    const panel = new URL(url).searchParams.get('panel');
+    const pending = state.tab;
+
+    if (pending && pending.pane === pane) {
+      delete state.tab;
+
+      if (
+        window.innerWidth >= 1200 &&
+        document.activeElement === document.body &&
+        pending.url === window.location.href
+      ) {
+        const selected = strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+
+        if (selected && selected.dataset.panel === pending.panel && selected.ariaLabel === pending.label) {
+          const target =
+            pending.button === null
+              ? selected
+              : Array.from(selected.querySelectorAll('button:enabled')).find(
+                  (button) => button.ariaLabel === pending.button,
+                );
+
+          if (target instanceof HTMLElement && target.getClientRects().length) {
+            target.focus({ preventScroll: true });
+          }
+        }
+      }
+    }
+
+    return () => {
+      const active = document.activeElement;
+      const tab = active?.closest<HTMLElement>('[role="tab"][aria-selected="true"]');
+
+      if (
+        window.innerWidth < 1200 ||
+        !pane ||
+        !panel ||
+        panel === 'editor' ||
+        !tab?.ariaLabel ||
+        tab.dataset.panel !== panel ||
+        !strip.contains(tab) ||
+        !active
+      ) {
+        return;
+      }
+
+      if (active !== tab && (!(active instanceof HTMLButtonElement) || !active.ariaLabel)) {
+        return;
+      }
+
+      const handoff = {
+        url,
+        pane,
+        panel,
+        label: tab.ariaLabel,
+        button: active === tab ? null : active.ariaLabel,
+      };
+      state.tab = handoff;
+
+      // Never reclaim focus on a later interaction if the pane disappeared.
+      queueMicrotask(() => {
+        if (state.tab === handoff) {
+          delete state.tab;
+        }
+      });
+    };
+  }, [shared, ref]);
 }

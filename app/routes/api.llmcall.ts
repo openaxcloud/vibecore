@@ -8,6 +8,7 @@ import {
 } from '~/lib/.server/llm/constants';
 import { removeUnsupportedModelSettings } from '~/lib/.server/llm/model-compat';
 import { streamText } from '~/lib/.server/llm/stream-text';
+import { isQualificationContext, qualificationDenied } from '~/lib/.server/qualification-ingress';
 import { requireWebSession } from '~/lib/.server/require-session';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { getApiRuntimeRoutesCopy } from '~/lib/i18n/catalogs/api-runtime-routes';
@@ -19,6 +20,10 @@ import { PROVIDER_LIST } from '~/utils/constants';
 import { createScopedLogger } from '~/utils/logger';
 
 export async function action(args: ActionFunctionArgs) {
+  if (isQualificationContext(args.context)) {
+    return qualificationDenied();
+  }
+
   return llmCallAction(args);
 }
 

@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { atom } from 'nanostores';
+import { afterEach, expect, it, vi } from 'vitest';
+import { PreviewRecoveryProvider, PreviousPreviewFailure, PreviewLanding } from './PreviewRecovery';
+
+afterEach(cleanup);
+
+it('preserves a failure from before mount, even on a late running signal, until acknowledged', () => {
+  const state = atom({ status: 'running' });
+  const retry = vi.fn();
+
+  const view = (scope: string, visible: boolean) => (
+    <PreviewRecoveryProvider scope={scope} state={state}>
+      {visible && <PreviousPreviewFailure language="fr" onRetry={retry} />}
+    </PreviewRecoveryProvider>
+  );
+
+  const ui = render(view('one', false));
+  act(() => {
+    state.set({ status: 'error', ...{ error: 'private diagnostic' } });
+    state.set({ status: 'running' });
+  });
+  ui.rerender(view('one', true));
+  expect(screen.getByRole('alert').textContent).toContain('échoué');
+  expect(screen.getByRole('alert').textContent).not.toContain('private diagnostic');
+  fireEvent.click(screen.getByRole('button', { name: 'Relancer l’aperçu' }));
+  expect(retry).toHaveBeenCalledOnce();
+  expect(screen.getByRole('alert')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Masquer cet avertissement' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  act(() => {
+    state.set({ status: 'error' });
+    state.set({ status: 'running' });
+  });
+  expect(screen.getByRole('alert')).toBeTruthy();
+  ui.rerender(view('two', true));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the idle view honest and code opt-in', () => {
+  const open = vi.fn();
+  const code = vi.fn();
+  render(<PreviewLanding language="en" status="idle" available={false} onPreview={open} onCode={code} />);
+  expect(screen.getByRole('status').textContent).toContain('No preview');
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'View code' }));
+  expect(code).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('distinguishes stopping, starting and failed attempts without starting a second process', () => {
+  const retry = vi.fn();
+
+  const view = (status: string) => (
+    <PreviewLanding language="en" status={status} available={false} onPreview={retry} onCode={vi.fn()} />
+  );
+
+  const ui = render(view('stopping'));
+  expect(screen.getByRole('status').textContent).toContain('Stopping');
+  fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+  ui.rerender(view('starting'));
+  expect(screen.getByRole('status').textContent).toContain('Starting');
+  fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+  expect(retry).not.toHaveBeenCalled();
+  ui.rerender(view('error'));
+  expect(screen.getByRole('alert').textContent).toContain('unverified');
+  fireEvent.click(screen.getByRole('button', { name: 'Restart preview' }));
+  expect(retry).toHaveBeenCalledOnce();
+});

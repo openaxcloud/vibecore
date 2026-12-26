@@ -106,6 +106,30 @@ gcloud builds submit \
 
 ## Step 2 — Sync the K8s Secret from GCP Secret Manager
 
+### Optional GitHub repository connector
+
+Keep the repository OAuth pair out of the shared MAP and platform Secret.
+Before enabling, check the admin catalog (a disabled entry blocks the connector,
+configured credentials and scopes take precedence), private Git transport,
+and the absence of old connector keys or aliases from shared sources.
+Leave the separate GitHub sign-in client unchanged.
+
+Provision two dedicated Kubernetes Secrets outside Helm in the API namespace.
+Use an approved confidential sync path and verify nonempty keys before rollout.
+
+| Secret Manager source | githubRepositories setting | Kubernetes key |
+| --- | --- | --- |
+| vibecore-prod-integration-github-client-id | clientIdSecretName | client-id |
+| vibecore-prod-integration-github-client-secret | clientSecretSecretName | client-secret |
+
+Set both names, then set githubRepositories.enabled to true. Only the API
+receives the references. Register https://app.e-code.ai/integrations/oauth/github/callback
+for production. The environment fallback requests repo only.
+Setting enabled to false removes these references on rollout. It does not
+revoke grants, clear stored connections or override admin configuration.
+
+### Shared platform credentials
+
 Production deploy is blocked until every provider and runtime variable
 required by `pnpm run production:validate` is populated with non-local
 values. Do not add placeholder values here: the validator intentionally
@@ -137,8 +161,6 @@ declare -A MAP=(
   [GOOGLE_CLIENT_SECRET]=vibecore-prod-google-client-secret
   [GITHUB_CLIENT_ID]=vibecore-prod-github-client-id
   [GITHUB_CLIENT_SECRET]=vibecore-prod-github-client-secret
-  [INTEGRATION_GITHUB_CLIENT_ID]=vibecore-prod-integration-github-client-id
-  [INTEGRATION_GITHUB_CLIENT_SECRET]=vibecore-prod-integration-github-client-secret
   [INTEGRATION_GITLAB_CLIENT_ID]=vibecore-prod-integration-gitlab-client-id
   [INTEGRATION_GITLAB_CLIENT_SECRET]=vibecore-prod-integration-gitlab-client-secret
   [INTEGRATION_BITBUCKET_CLIENT_ID]=vibecore-prod-integration-bitbucket-client-id
