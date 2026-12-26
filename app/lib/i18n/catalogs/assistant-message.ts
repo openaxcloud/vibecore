@@ -17,6 +17,8 @@ export const assistantMessageEn = {
   'assistantMessage.activity.incomplete': 'This source is incomplete. No successful write is confirmed here.',
   'assistantMessage.activity.source': 'Source proposed by the assistant. This is not a write or test confirmation.',
   'assistantMessage.project.writeRefused': 'Changes were refused. The preview does not include them.',
+  'assistantMessage.activity.simulatedContact':
+    'The agent describes a simulated contact form. Real message delivery is unconfirmed. The form still needs a verified connection to a recipient.',
   'assistantMessage.activity.unconfirmedReply': 'Agent reply · result not confirmed',
   'assistantMessage.activity.details': 'Technical details',
   'assistantMessage.activity.attention': 'Some work remains incomplete or unconfirmed. See the details.',
@@ -188,6 +190,8 @@ export const assistantMessageFr: AssistantMessageCopy = {
   'assistantMessage.activity.source':
     'Source proposée par l’assistant. Cela ne confirme ni un enregistrement ni des tests.',
   'assistantMessage.project.writeRefused': 'Des modifications ont été refusées. L’aperçu ne les inclut pas.',
+  'assistantMessage.activity.simulatedContact':
+    'L’agent décrit une simulation du formulaire de contact. Aucun envoi réel n’est confirmé. La connexion au destinataire reste à vérifier.',
   'assistantMessage.activity.unconfirmedReply': 'Réponse de l’agent · résultat non confirmé',
   'assistantMessage.activity.details': 'Détails techniques',
   'assistantMessage.activity.attention':

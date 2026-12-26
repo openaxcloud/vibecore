@@ -147,3 +147,71 @@ export function assistantPresentation(
     return result;
   });
 }
+
+/*
+ * A completed stream can still describe a simulated submission. This is a
+ * disclosure about the reply only, never a delivery or execution verdict.
+ */
+export function simulatedContactReply(parts: AssistantPresentationPart[]) {
+  const simulation =
+    /\b(?:envoi|soumission) (?:est )?simulée?|\b(?:submission|sending|delivery) (?:is )?(?:simulated|mocked)\b/i;
+
+  const contact = /\b(?:formulaire de contact|contact form)\b/i;
+
+  const prose = parts
+    .filter((part) => part.kind === 'prose')
+    .map((part) => part.text)
+    .join('\n')
+    .replace(/[*_`]/g, '');
+
+  if (!contact.test(prose) || !simulation.test(prose)) {
+    return undefined;
+  }
+
+  const offer = /(?:je peux (?:lancer|exécuter)|i can run) (?:le |la |the )?(?:build|compilation|npm run build)\b/i;
+
+  const claim =
+    /(?:formulaire de contact|contact form) (?:est |is )?(?:fonctionnel|opérationnel|prêt|works|working|functional|ready)/i;
+
+  const secondary: string[] = [];
+
+  const visible = parts.map((part) => {
+    if (part.kind !== 'prose') {
+      return part;
+    }
+
+    // Preserve the live action component, even when adjacent to the claim.
+    const text = part.text
+      .split(/(<div class="__boltArtifact__"[^>]*><\/div>|\n)/)
+      .map((line) => {
+        if (line.startsWith('<div class="__boltArtifact__"')) {
+          return line;
+        }
+
+        // Keep separate warnings and next steps even in the same paragraph.
+        const hidden: string[] = [];
+
+        const remaining = line.split(/(?<=[.!?])(?=\s)/).filter((sentence) => {
+          const plain = sentence.replace(/[*_`]/g, '');
+
+          if (simulation.test(plain) || claim.test(plain) || offer.test(plain)) {
+            hidden.push(sentence);
+            return false;
+          }
+
+          return true;
+        });
+
+        if (hidden.length) {
+          secondary.push(hidden.join(''));
+        }
+
+        return remaining.join('');
+      })
+      .join('');
+
+    return { ...part, text };
+  });
+
+  return { visible, secondary };
+}

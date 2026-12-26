@@ -82,10 +82,10 @@ const terminalError: JSONValue = {
   openArtifacts: 0,
 };
 
-function view(props: Partial<AssistantMessageProps> = {}) {
+function view(props: Partial<AssistantMessageProps> = {}, language: 'fr' | 'en' = 'fr') {
   return (
     <MemoryRouter>
-      <I18nextProvider i18n={createI18nInstance('fr')}>
+      <I18nextProvider i18n={createI18nInstance(language)}>
         <AssistantMessage
           content=""
           parts={undefined}
@@ -369,4 +369,74 @@ it('keeps a refused write primary when the transport completes and the agent cla
   rerender(view({ ...props, messageId: 'unrelated' }));
   expect(screen.getByText(claim).closest('details')).toBeNull();
   expect(screen.queryByTestId('agent-attention')).toBeNull();
+});
+
+describe('contact delivery in generated projects', () => {
+  const marker = '<div class="__boltArtifact__" data-message-id="aster" data-artifact-id="aster-0"></div>';
+
+  const build = {
+    projectIdeMode: true,
+    chatMode: 'build' as const,
+    annotations: [{ ...terminalError, status: 'complete', finishReason: 'stop', reason: 'finished' }],
+  };
+
+  it.each([
+    [
+      'fr',
+      'Formulaire de contact fonctionnel. Envoi simulé en local.',
+      'Si tu veux, je peux lancer le build.',
+      'Aucun envoi réel n’est confirmé.',
+    ],
+    [
+      'en',
+      'The contact form works. Submission is simulated locally.',
+      'If you want, I can run the build.',
+      'Real message delivery is unconfirmed.',
+    ],
+  ] as const)('keeps the simulation explicit and preserves the activity in %s', (language, claim, offer, warning) => {
+    const prose = '\n\n' + claim + '\n\n' + offer + '\n\nAster';
+
+    const { rerender } = render(
+      view(
+        { ...build, content: marker + prose, contentIsParsed: true, originalSource: completeFile + prose },
+        language,
+      ),
+    );
+
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getByText(offer).closest('details')).toBe(details);
+    expect(screen.getByText(warning, { exact: false }).closest('details')).toBeNull();
+    expect(screen.getByTestId('parsed-artifact').closest('details')).toBeNull();
+    expect(screen.getByText('Aster').closest('details')).toBeNull();
+    rerender(view({ ...build, content: completeFile + prose }, language));
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getByText(warning, { exact: false }).closest('details')).toBeNull();
+    rerender(view({ ...build, content: completeFile + prose, writeRefused: true }, language));
+    expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+    expect(screen.queryByText(warning, { exact: false })).toBeNull();
+  });
+});
+
+it('preserves actionable errors and avoids treating examples or negations as simulated delivery', () => {
+  const props = { projectIdeMode: true, chatMode: 'build' as const };
+  const message = 'Formulaire de contact fonctionnel. Envoi simulé. Adresse du destinataire manquante.';
+  const { rerender } = render(view({ ...props, content: completeFile + '\n' + message }));
+  expect(screen.getByText('Adresse du destinataire manquante.').closest('details')).toBeNull();
+
+  for (const text of [
+    'Contact form submission is not simulated.',
+    'Formulaire de contact. Simulation de prêt.',
+    'Contact form. The order failed.',
+  ]) {
+    rerender(view({ ...props, content: completeFile + '\n' + text }));
+    expect(screen.getByText(text).closest('details')).toBeNull();
+    expect(screen.queryByText(/Aucun envoi réel/)).toBeNull();
+  }
+
+  rerender(view({ ...props, content: message, chatMode: 'discuss' }));
+  expect(screen.getByText(message).closest('details')).toBeNull();
+  rerender(view({ ...props, content: message }));
+  expect(screen.getByText(message).closest('details')).toBeNull();
 });
