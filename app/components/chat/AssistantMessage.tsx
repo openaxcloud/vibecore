@@ -543,12 +543,12 @@ export const AssistantMessage = memo(
     const foldUnconfirmedReply =
       projectBuild && !isStreaming && (needsAttention || (streamTerminal && streamTerminal.status !== 'complete'));
     const simulation =
-      projectBuild &&
-      !isStreaming &&
-      !foldUnconfirmedReply &&
-      ((streamTerminal?.fileActions ?? 0) > 0 ||
-        sourcePresentation.some((part) => part.kind === 'activity' && /<boltAction\b/.test(part.text)))
-        ? simulatedContactReply(presentation)
+      projectBuild && !isStreaming && !foldUnconfirmedReply
+        ? simulatedContactReply(
+            presentation,
+            (streamTerminal?.fileActions ?? 0) > 0 ||
+              sourcePresentation.some((part) => part.kind === 'activity' && /<boltAction\b/.test(part.text)),
+          )
         : undefined;
 
     const replyContent = (simulation?.visible ?? presentation).map((part) => {

@@ -152,7 +152,7 @@ export function assistantPresentation(
  * A completed stream can still describe a simulated submission. This is a
  * disclosure about the reply only, never a delivery or execution verdict.
  */
-export function simulatedContactReply(parts: AssistantPresentationPart[]) {
+export function simulatedContactReply(parts: AssistantPresentationPart[], hasActions: boolean) {
   const simulation =
     /\b(?:envoi|soumission) (?:est )?simulée?|\b(?:submission|sending|delivery) (?:is )?(?:simulated|mocked)\b/i;
 
@@ -172,6 +172,14 @@ export function simulatedContactReply(parts: AssistantPresentationPart[]) {
 
   const claim =
     /(?:formulaire de contact|contact form) (?:est |is )?(?:fonctionnel|opérationnel|prêt|works|working|functional|ready)/i;
+
+  /*
+   * A prose-only delivery can claim success and defer verification.
+   * Leave ordinary explanations and examples alone.
+   */
+  if (!hasActions && !(claim.test(prose) && offer.test(prose))) {
+    return undefined;
+  }
 
   const secondary: string[] = [];
 

@@ -419,6 +419,34 @@ describe('contact delivery in generated projects', () => {
   });
 });
 
+it.each([
+  [
+    'fr',
+    'Formulaire de contact fonctionnel. Envoi simulé en local.',
+    'Si tu veux, je peux lancer le build.',
+    'Aucun envoi réel',
+  ],
+  [
+    'en',
+    'The contact form works. Submission is simulated locally.',
+    'If you want, I can run the build.',
+    'Real message delivery',
+  ],
+] as const)(
+  'does not certify a simulated form when verification was deferred without file actions (%s)',
+  (language, claim, offer, warning) => {
+    const props = { projectIdeMode: true, chatMode: 'build' as const, content: claim + '\n\n' + offer };
+    const { rerender } = render(view(props, language));
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getByText(offer).closest('details')).toBe(details);
+    expect(screen.getByText(warning, { exact: false }).closest('details')).toBeNull();
+    rerender(view({ ...props, chatMode: 'discuss' }, language));
+    expect(screen.getByText(claim).closest('details')).toBeNull();
+  },
+);
+
 it('preserves actionable errors and avoids treating examples or negations as simulated delivery', () => {
   const props = { projectIdeMode: true, chatMode: 'build' as const };
   const message = 'Formulaire de contact fonctionnel. Envoi simulé. Adresse du destinataire manquante.';
