@@ -50,8 +50,6 @@ secrets:
     GOOGLE_CLIENT_SECRET: vibecore-prod-google-client-secret
     GITHUB_CLIENT_ID: vibecore-prod-github-client-id
     GITHUB_CLIENT_SECRET: vibecore-prod-github-client-secret
-    INTEGRATION_GITHUB_CLIENT_ID: vibecore-prod-integration-github-client-id
-    INTEGRATION_GITHUB_CLIENT_SECRET: vibecore-prod-integration-github-client-secret
     INTEGRATION_GITLAB_CLIENT_ID: vibecore-prod-integration-gitlab-client-id
     INTEGRATION_GITLAB_CLIENT_SECRET: vibecore-prod-integration-gitlab-client-secret
     INTEGRATION_BITBUCKET_CLIENT_ID: vibecore-prod-integration-bitbucket-client-id
