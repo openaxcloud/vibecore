@@ -107,8 +107,13 @@ async function retour(cookie: string) {
 describe('OAuth garde la destination du visiteur', () => {
   it.each(['github', 'google'])('renvoie vers not_configured si %s est indisponible', async (provider) => {
     disponible = false;
+
     const response = await redirection(() =>
-      departOAuth({ params: { provider }, request: new Request('http://app.local/auth/oauth/' + provider), context: {} } as Parameters<typeof departOAuth>[0]),
+      departOAuth({
+        params: { provider },
+        request: new Request('http://app.local/auth/oauth/' + provider),
+        context: {},
+      } as Parameters<typeof departOAuth>[0]),
     );
     expect(response.headers.get('location')).toBe('/login?oauth=' + provider + '&error=not_configured');
     expect(response.headers.has('set-cookie')).toBe(false);

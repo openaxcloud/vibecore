@@ -179,6 +179,7 @@ it.each([
     start: { type: 'start', status: 'complete', content: 'npm run dev' },
     edit: { type: 'file', status: 'complete', filePath: 'src/App.tsx' },
   });
+
   const { container } = render(
     <I18nextProvider i18n={createI18nInstance(language)}>
       <Artifact artifactId="test" messageId="m" projectBuild />

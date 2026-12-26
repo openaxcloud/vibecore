@@ -387,6 +387,7 @@ const ActionList = memo(({ actions, projectBuild }: ActionListProps) => {
           const isLast = index === actions.length - 1;
           const hasShellPreview = type === 'shell' || type === 'start';
           const previewUnverified = projectBuild && type === 'start' && status === 'complete';
+
           const statusText = previewUnverified
             ? copy['chatRenderers.artifact.status.previewUnverified']
             : statusLabel(status, copy);
