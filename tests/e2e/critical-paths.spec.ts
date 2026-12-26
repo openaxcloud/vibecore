@@ -1,5 +1,6 @@
+import { ownRegistration, test } from './helpers/private-runtime-lease';
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import JSZip from 'jszip';
 
 const API_BASE_URL =
@@ -22,6 +23,7 @@ async function authenticate(page: import('@playwright/test').Page) {
   expect(response.ok(), `Registration HTTP ${response.status()}`).toBeTruthy();
 
   const payload = (await response.json()) as { token: string; organization: { id: string } };
+  ownRegistration(response, payload);
 
   await page.context().addCookies([
     {

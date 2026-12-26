@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { ownRegistration, test } from '../e2e/helpers/private-runtime-lease';
+import { expect, type Locator, type Page } from '@playwright/test';
 import JSZip from 'jszip';
 
 // This standalone Node recipe also runs outside the application's alias resolver.
@@ -84,6 +85,7 @@ test(
     expect(registration.ok()).toBe(true);
 
     const auth = await registration.json();
+    ownRegistration(registration, auth);
     const headers = { authorization: `Bearer ${auth.token}` };
 
     const created = await page.request.post(`${api}/orgs/${auth.organization.id}/projects`, {

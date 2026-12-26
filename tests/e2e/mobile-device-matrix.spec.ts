@@ -1,3 +1,4 @@
+import { registrationLease } from '../../scripts/qa/runtime-lease';
 import { expect, test, type APIRequestContext, type Browser, type Page, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
 
@@ -121,6 +122,9 @@ async function waitForRateLimitReset(responseText: string, fallbackMs = 10_000) 
   await new Promise((resolve) => setTimeout(resolve, waitMs));
 }
 
+// All profiles share the same project. Never stop it between profiles.
+let releaseMatrix: (() => Promise<void>) | undefined;
+
 async function authenticate(request: APIRequestContext): Promise<AuthPayload> {
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
@@ -139,7 +143,9 @@ async function authenticate(request: APIRequestContext): Promise<AuthPayload> {
     responseText = await response.text();
 
     if (response.ok()) {
-      return JSON.parse(responseText) as AuthPayload;
+      const account = JSON.parse(responseText) as AuthPayload;
+      releaseMatrix = registrationLease(response, account);
+      return account;
     }
 
     if (response.status() === 429 && attempt < 3) {
@@ -303,6 +309,12 @@ test.describe('compact IDE shell device matrix', () => {
 
   let auth: AuthPayload;
   let projectId: string;
+
+  test.afterAll(async () => {
+    const release = releaseMatrix;
+    releaseMatrix = undefined;
+    await release?.();
+  });
 
   test.beforeAll(async ({ request }) => {
     /*
