@@ -18,7 +18,7 @@
  * not at all.
  */
 
-export const IDE_CLIENT_SEARCH_PARAMS = new Set(['panel', 'commit', 'peWindow']);
+export const IDE_CLIENT_SEARCH_PARAMS = new Set(['panel', 'commit', 'peWindow', 'publication']);
 
 export function routeKeyWithoutClientIdeParams(url: URL) {
   const searchParams = new URLSearchParams(url.search);

@@ -397,6 +397,7 @@ import {
 } from '~/components/deploy/reparation-agent';
 import { fournisseurParDefaut, fournisseursOffrables } from '~/components/deploy/fournisseurs-disponibles';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
+import { publicationSelection, validPublicationId } from '~/components/deploy/publication-selection';
 import { causeDeLEchec, intentionDeRepublication, lignesDeJournal } from '~/components/deploy/publication';
 import { ligneRuntimeLisible } from '~/lib/ide/runtime-log-line';
 import {
@@ -12104,7 +12105,22 @@ function ProjectIdeApiServicePanel({
   const [actionNotice, setActionNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const publicationRequest = useRef(0);
-  const [publicationTarget, setPublicationTarget] = useState<string | null>();
+  const [selectionParams, setSelectionParams] = useSearchParams();
+  const [verifiedPublicationPayload, setVerifiedPublicationPayload] = useState<unknown>();
+
+  useEffect(
+    () => () => {
+      publicationRequest.current++;
+    },
+    [projectId, requestedWorkspaceId],
+  );
+
+  const selectPublication = (id: string | null) => {
+    const next = new URLSearchParams(window.location.search);
+    next.set('publication', validPublicationId(id) ? id : '');
+    setSelectionParams(next, { replace: true, preventScrollReset: true });
+  };
+
   const [slowLoad, setSlowLoad] = useState(false);
 
   // One-time share link returned by the share-link action; the raw token is never re-listed afterwards.
@@ -12238,6 +12254,7 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
+              ...(panel === 'deployments' ? { cache: 'no-store' as const } : {}),
               signal,
             },
           );
@@ -12248,6 +12265,9 @@ function ProjectIdeApiServicePanel({
         const response = { status: partage.status, ok: partage.ok };
 
         const result = partage.corps as {
+          panel?: string;
+          project?: { id?: string };
+          data?: { selectedWorkspaceId?: string };
           error?: { code: string; message: string; retryable: boolean } | string;
           status?: 'ok' | 'empty' | 'error';
         };
@@ -12288,6 +12308,17 @@ function ProjectIdeApiServicePanel({
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
         } else if (panel === 'database' && options?.silent) {
           setError(undefined);
+        }
+
+        if (
+          panel === 'deployments' &&
+          (result.status === 'ok' || result.status === 'empty') &&
+          projectId &&
+          result.panel === panel &&
+          result.project?.id === projectId &&
+          (!requestedWorkspaceId || result.data?.selectedWorkspaceId === requestedWorkspaceId)
+        ) {
+          setVerifiedPublicationPayload(result);
         }
 
         const loadedAt = new Date().toISOString();
@@ -12447,7 +12478,7 @@ function ProjectIdeApiServicePanel({
         : undefined;
 
     if (requestNumber !== undefined) {
-      setPublicationTarget(null);
+      selectPublication(null);
     }
 
     const isSnapshotRestore = panel === 'snapshots' && intent === 'restore';
@@ -12551,7 +12582,7 @@ function ProjectIdeApiServicePanel({
           id === id.trim() &&
           !payload?.data?.deployments?.some((row: { id?: string }) => row.id === id)
         ) {
-          setPublicationTarget(id);
+          selectPublication(id);
         }
       }
 
@@ -12781,7 +12812,20 @@ function ProjectIdeApiServicePanel({
             <ProjectIdePanelContent
               paneId={paneId}
               panel={panel}
-              data={panel === 'deployments' ? { ...data, publicationTarget } : data}
+              data={
+                panel === 'deployments'
+                  ? {
+                      ...data,
+                      currentDeployment: publicationSelection(
+                        selectionParams,
+                        data.deployments ?? [],
+                        Boolean(payload && payload === verifiedPublicationPayload && !error),
+                      ),
+                      selectPublication:
+                        payload && payload === verifiedPublicationPayload && !error ? selectPublication : undefined,
+                    }
+                  : data
+              }
               project={project}
               projectId={projectId}
               onSubmit={submit}
@@ -24397,12 +24441,7 @@ function ProjectDeploymentsPanel({
   const language = resolvedBaseChatLanguage(i18n);
   const deployments = data.deployments ?? [];
 
-  // Only a unique receipt can identify this submission. History may still list an older release first.
-  const matches = data.publicationTarget
-    ? deployments.filter((row: { id?: string }) => row.id === data.publicationTarget)
-    : [];
-
-  const currentDeployment = data.publicationTarget === undefined ? undefined : matches.length === 1 ? matches[0] : null;
+  const currentDeployment = data.currentDeployment;
   const latestDeployment = currentDeployment === undefined ? deployments[0] : currentDeployment;
   const workspaceId = data.selectedWorkspaceId ?? data.workspaceId ?? data.workspace?.id ?? '';
 
@@ -24528,6 +24567,7 @@ function ProjectDeploymentsPanel({
            */}
           <PublicationReplit
             currentDeployment={currentDeployment}
+            selectPublication={data.selectPublication}
             busy={busy}
             deployments={deployments}
             language={language}

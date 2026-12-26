@@ -21,6 +21,7 @@ import {
   type Deploiement,
   type Etape,
 } from './publication';
+import { validPublicationId } from './publication-selection';
 import {
   formatPublicationCopy as texte,
   getPublicationCopy,
@@ -56,6 +57,7 @@ export interface PublicationReplitProps {
 
   /** Undefined before a submission, null until its receipt is confirmed. */
   currentDeployment?: Deploiement | null;
+  selectPublication?: (id: string) => void;
   busy?: boolean;
   language?: string | null;
   carteTarifaire?: CarteTarifaire | null;
@@ -166,6 +168,7 @@ export const PublicationReplit = memo(
   ({
     deployments,
     currentDeployment,
+    selectPublication,
     busy = false,
     language,
     carteTarifaire,
@@ -618,6 +621,28 @@ export const PublicationReplit = memo(
               </div>
             ) : null}
 
+            {selectPublication && deployments.length > 0 && (currentDeployment === null || deployments.length > 1) && (
+              <label>
+                {copy['publication.chooseVersion']}
+                <select
+                  disabled={pending}
+                  value={currentDeployment?.id ?? ''}
+                  onChange={(event) => selectPublication(event.target.value)}
+                >
+                  <option value="" disabled>
+                    {copy['publication.chooseVersion']}
+                  </option>
+                  {deployments.map((row, index) =>
+                    validPublicationId(row.id) && deployments.filter((other) => other.id === row.id).length === 1 ? (
+                      <option key={row.id} value={row.id}>
+                        {row.createdAt ? ilYA(row.createdAt) : index + 1} · {resumeDePublication(row)} ·{' '}
+                        {row.id.slice(-8)}
+                      </option>
+                    ) : null,
+                  )}
+                </select>
+              </label>
+            )}
             {domaines[0] ? (
               <>
                 <p className="bolt-publication-quand" data-testid="publication-version">

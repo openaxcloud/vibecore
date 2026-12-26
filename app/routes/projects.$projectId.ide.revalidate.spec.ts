@@ -28,6 +28,7 @@ describe('project IDE shouldRevalidate (BUG-IDE-PANEL-RECLICK-REPROVISION-001)',
   it('does NOT revalidate when only client-IDE params change (panel switch)', () => {
     expect(revalidates(`${IDE_URL}?panel=preview`, `${IDE_URL}?panel=git`)).toBe(false);
     expect(revalidates(IDE_URL, `${IDE_URL}?panel=snapshots`)).toBe(false);
+    expect(revalidates(`${IDE_URL}?panel=deployments`, `${IDE_URL}?panel=deployments&publication=B`)).toBe(false);
     expect(revalidates(`${IDE_URL}?panel=git&commit=abc`, `${IDE_URL}?panel=git&commit=def`)).toBe(false);
   });
 

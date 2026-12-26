@@ -20,11 +20,13 @@ async function fixture(
   page: Page,
   baseURL: string,
   history: boolean,
-  receipt?: { posts: number; id?: string; status: string; refreshed: boolean },
+  receipt?: { posts: number; id?: string; status: string; refreshed: boolean; includeB?: boolean },
 ) {
+  const email = `publish-layout-${Date.now()}-${Math.random().toString(36).slice(2)}@local.test`;
+
   const registration = await page.request.post(`${api}/auth/register`, {
     data: {
-      email: `publish-layout-${Date.now()}-${Math.random().toString(36).slice(2)}@local.test`,
+      email,
       password: 'Password123!',
       name: 'Publish layout fixture',
     },
@@ -120,7 +122,7 @@ async function fixture(
               deployments: receipt
                 ? [
                     { ...deployment, provider: 'fixture' },
-                    ...(receipt.posts
+                    ...(receipt.posts || receipt.includeB
                       ? [
                           {
                             ...deployment,
@@ -137,7 +139,8 @@ async function fixture(
                   : [],
               gitCommits: [],
               connections: [],
-              workspaceId: '',
+              selectedWorkspaceId: url.searchParams.get('workspaceId') ?? '',
+              workspaceId: url.searchParams.get('workspaceId') ?? '',
               providerAvailability: [],
             };
 
@@ -157,7 +160,7 @@ async function fixture(
     await route.continue();
   });
 
-  return { projectId: project.id as string, blockedMutations };
+  return { projectId: project.id as string, email, blockedMutations };
 }
 
 for (const language of ['en', 'fr']) {
@@ -269,7 +272,7 @@ for (const [language, width, status, id] of [
     test.use({ hasTouch: width < 1000, viewport: { width, height: 900 } });
     test('only the acknowledged publication can be shared', async ({ page, baseURL }) => {
       const receipt = { posts: 0, status, id, refreshed: false };
-      const { projectId } = await fixture(page, baseURL!, true, receipt);
+      const { projectId, email } = await fixture(page, baseURL!, true, receipt);
       await page.context().addCookies([{ name: 'vibecore-lang', value: language, url: baseURL! }]);
       await page.addInitScript(() => {
         Object.defineProperty(navigator, 'clipboard', {
@@ -322,7 +325,78 @@ for (const [language, width, status, id] of [
         await expect(page.locator('body')).not.toHaveAttribute('data-copied', /.+/);
       }
 
+      const reopen = page.url();
+      receipt.refreshed = false;
+
+      if (language === 'fr') {
+        await page.context().clearCookies();
+
+        const login = await page.request.post(`${api}/auth/login`, { data: { email, password: 'Password123!' } });
+        expect(login.ok()).toBe(true);
+        await page.context().addCookies([
+          { name: 'vc_session', value: (await login.json()).token, url: baseURL!, httpOnly: true, sameSite: 'Lax' },
+          { name: 'vibecore-lang', value: language, url: baseURL! },
+        ]);
+        await page.goto('about:blank');
+        await page.goto(reopen, { waitUntil: 'domcontentloaded' });
+      } else {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+      }
+
+      await expect.poll(() => receipt.refreshed).toBe(true);
+      await expect(
+        page.locator('.bolt-user-message-bubble').filter({ hasText: 'Synthetic Publish layout shell ready' }).first(),
+      ).toBeAttached();
+
+      if (id && status === 'READY') {
+        await expect(link).toHaveAttribute('href', 'https://new.example.test');
+
+        if (width < 1000) {
+          await copy.tap();
+        } else {
+          await copy.press('Space');
+        }
+
+        await expect(page.locator('body')).toHaveAttribute('data-copied', 'https://new.example.test');
+      } else {
+        await expect(copy).toBeDisabled();
+        await expect(link).toHaveCount(0);
+      }
+
+      expect(new URL(reopen).searchParams.get('publication')).toBe(id ?? '');
       expect(receipt.posts).toBe(1);
     });
   });
 }
+
+test('a publication from another project cannot select this project’s previous link', async ({ page, baseURL }) => {
+  const prior = { posts: 0, status: 'READY', refreshed: false, includeB: true };
+  const origin = await fixture(page, baseURL!, true, prior);
+  const panel = page.getByTestId('publication');
+  const link = panel.locator('a.bolt-publication-voir');
+  const search = '?panel=deployments&publication=current';
+  await page.goto(`/projects/${origin.projectId}/ide${search}`, { waitUntil: 'domcontentloaded' });
+  await expect(link).toHaveAttribute('href', 'https://new.example.test');
+  expect(prior.posts).toBe(0);
+  await page.goto('about:blank');
+  await page.context().clearCookies();
+
+  const other = { posts: 0, status: 'READY', refreshed: false };
+  const { projectId } = await fixture(page, baseURL!, true, other);
+  expect(projectId).not.toBe(origin.projectId);
+  await page.goto(`/projects/${projectId}/ide${search}`, {
+    waitUntil: 'domcontentloaded',
+  });
+
+  const choice = panel.getByRole('combobox', { name: 'Choose a version' });
+  await expect(
+    page.locator('.bolt-user-message-bubble').filter({ hasText: 'Synthetic Publish layout shell ready' }).first(),
+  ).toBeAttached();
+  await expect(choice).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Copy URL', exact: true })).toBeDisabled();
+  await choice.press('ArrowDown');
+  await expect(link).toHaveAttribute('href', deployment.url);
+  await expect(page).toHaveURL(/publication=synthetic-ready/);
+  expect(other.posts).toBe(0);
+});
