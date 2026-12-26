@@ -1523,17 +1523,19 @@ describe('SaaS API', () => {
     await app.close();
   });
 
-  it('uses well-known authorization URL defaults for Google when only the client id is set', async () => {
+  it('uses well-known authorization URL defaults for configured Google and GitHub login', async () => {
     /*
      * Reproduces the prod gap: operators provisioned GOOGLE_CLIENT_ID
      * but not GOOGLE_OAUTH_AUTHORIZATION_URL, so /auth/oauth/google/start
      * returned `ready:true` with `authorizationUrl:null` and the web
      * route bounced to /login?error=not_configured. The well-known
      * provider map should fill in the canonical Google endpoints so
-     * `client_id` alone is enough to make the start endpoint usable.
+     * configured credentials are sufficient without an endpoint override.
      */
     const original = {
       clientId: process.env.GOOGLE_CLIENT_ID,
+      googleSecret: process.env.GOOGLE_CLIENT_SECRET,
+      githubSecret: process.env.GITHUB_CLIENT_SECRET,
       authorizationUrl: process.env.GOOGLE_OAUTH_AUTHORIZATION_URL,
       legacyAuthorizationUrl: process.env.GOOGLE_AUTHORIZATION_URL,
       githubClientId: process.env.GITHUB_CLIENT_ID,
@@ -1543,6 +1545,8 @@ describe('SaaS API', () => {
     delete process.env.GOOGLE_OAUTH_AUTHORIZATION_URL;
     delete process.env.GOOGLE_AUTHORIZATION_URL;
     delete process.env.GITHUB_OAUTH_AUTHORIZATION_URL;
+    process.env.GOOGLE_CLIENT_SECRET = 'fixture-only';
+    process.env.GITHUB_CLIENT_SECRET = 'fixture-only';
     process.env.GOOGLE_CLIENT_ID = 'test-google-client-id';
     process.env.GITHUB_CLIENT_ID = 'test-github-client-id';
 
@@ -1576,6 +1580,8 @@ describe('SaaS API', () => {
 
       await app.close();
     } finally {
+      restoreEnv('GOOGLE_CLIENT_SECRET', original.googleSecret);
+      restoreEnv('GITHUB_CLIENT_SECRET', original.githubSecret);
       restoreEnv('GOOGLE_CLIENT_ID', original.clientId);
       restoreEnv('GOOGLE_OAUTH_AUTHORIZATION_URL', original.authorizationUrl);
       restoreEnv('GOOGLE_AUTHORIZATION_URL', original.legacyAuthorizationUrl);
@@ -1611,6 +1617,50 @@ describe('SaaS API', () => {
         'state',
       ) as string;
     };
+
+    it('keeps callback diagnostics bounded when the exchange fails', async () => {
+      const marker = 'synthetic-private-field';
+      process.env.GITHUB_CLIENT_ID = 'fixture-id';
+      process.env.GITHUB_CLIENT_SECRET = marker;
+
+      let seen = false;
+      let leaked = false;
+
+      const app = await buildTestApiApp({
+        store: new TestApiStore(),
+        loggerStream: {
+          write(line) {
+            seen = true;
+            leaked ||= String(line).includes(marker);
+          },
+        },
+      });
+
+      try {
+        const state = await githubState(app);
+        vi.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error(marker), { code: marker }));
+
+        const result = await app.inject({
+          method: 'POST',
+          url: '/auth/oauth/github/callback?extra=' + marker,
+          headers: {
+            'x-login-pkce-verifier': marker,
+            'x-request-id': marker,
+            'x-correlation-id': marker,
+            cookie: 'fixture=' + marker,
+          },
+          payload: { code: marker, state },
+        });
+        expect(result.statusCode).toBe(500);
+        expect(result.json().code).toBe('OAUTH_RESOLVE_FAILED');
+        expect(result.body.includes(marker)).toBe(false);
+        expect(JSON.stringify(result.headers).includes(marker)).toBe(false);
+        expect(seen).toBe(true);
+        expect(leaked).toBe(false);
+      } finally {
+        await app.close();
+      }
+    });
 
     it('falls back to /user/emails when GitHub returns a null email for a private profile', async () => {
       process.env.GITHUB_CLIENT_ID = 'gh-code-client-id';

@@ -531,7 +531,7 @@ import {
   THUMBNAIL_CAPTURE_REASONS,
   type ThumbnailLogger,
 } from './thumbnail-capture.js';
-import { redactUrlCredentials } from './log-redaction.js';
+import { isSocialOAuthCallback, redactUrlCredentials } from './log-redaction.js';
 import { packageAgentHop } from './package-agent-hop.js';
 import { packageInstallResult } from './package-install-result.js';
 import { ReconciliationUneFois } from './reconciliation-une-fois.js';
@@ -6712,6 +6712,24 @@ async function resolveLoginProviderCredentials(
   };
 }
 
+const socialLoginErrorCodes = new Set([
+  'OAUTH_INVALID_CALLBACK',
+  'OAUTH_PROVIDER_NOT_CONFIGURED',
+  'OAUTH_PROVIDER_MISSING_CREDENTIALS',
+  'OAUTH_TOKEN_EXCHANGE_FAILED',
+  'OAUTH_TOKEN_MISSING',
+  'OAUTH_USERINFO_FAILED',
+  'OAUTH_EMAIL_MISMATCH',
+  'OAUTH_EMAIL_UNVERIFIED',
+  'OAUTH_PROFILE_INCOMPLETE',
+]);
+
+function socialLoginErrorCode(error: unknown) {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+
+  return typeof code === 'string' && socialLoginErrorCodes.has(code) ? code : 'OAUTH_RESOLVE_FAILED';
+}
+
 async function resolveOAuthProfile(
   provider: string,
   body: z.infer<typeof oauthCallbackSchema>,
@@ -10089,7 +10107,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     bodyLimit: Number(process.env.API_BODY_LIMIT_BYTES ?? 25 * 1024 * 1024),
     trustProxy,
     genReqId(request) {
-      const header = request.headers['x-request-id'];
+      const header = isSocialOAuthCallback(request.url) ? undefined : request.headers['x-request-id'];
       return typeof header === 'string' && header.length > 0 ? header : randomUUID();
     },
     logger: {
@@ -10353,7 +10371,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   await app.register(websocket, { options: { maxPayload: 8 * 1024 * 1024 } });
   app.addContentTypeParser('application/zip', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
   app.addHook('onRequest', async (request, reply) => {
-    const correlationHeader = request.headers['x-correlation-id'];
+    const correlationHeader = isSocialOAuthCallback(request.url) ? undefined : request.headers['x-correlation-id'];
 
     const correlationId =
       typeof correlationHeader === 'string' && correlationHeader.length > 0 ? correlationHeader : request.id;
@@ -10516,6 +10534,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     const statusCode = typeof error.statusCode === 'number' ? error.statusCode : 500;
+
+    if (['/auth/oauth/:provider/callback', '/auth/oauth/:provider/link'].includes(request.routeOptions.url ?? '')) {
+      request.log.error({ code: 'OAUTH_RESOLVE_FAILED' }, 'oauth callback failed');
+
+      return reply
+        .code(statusCode)
+        .send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code: 'OAUTH_RESOLVE_FAILED' });
+    }
 
     if (statusCode >= 500) {
       /*
@@ -11710,7 +11736,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     const creds = await resolveLoginProviderCredentials(provider, store);
 
-    if (!creds.enabled) {
+    if (!creds.enabled || ((provider === 'google' || provider === 'github') && !creds.configured)) {
       return null;
     }
 
@@ -11762,7 +11788,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    * Readiness of the social-login providers, so the login page can hide a button
    * whose provider an admin disabled / never configured (Replit shows only usable
    * sign-in options). One round-trip instead of hitting each /start. `ready`
-   * reflects resolveLoginProviderCredentials (enabled + a usable client_id).
+   * reflects resolveLoginProviderCredentials (enabled + usable credentials).
    */
   app.get('/auth/oauth/providers', async () => {
     const providers = await Promise.all(
@@ -11824,13 +11850,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           clientSecret: loginCreds.clientSecret,
         });
       } catch (err: any) {
-        request.log.error(
-          { provider, code: err?.code, statusCode: err?.statusCode, msg: err?.message },
-          'oauth resolveOAuthProfile failed',
-        );
-        return reply
-          .code(err?.statusCode ?? 500)
-          .send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code: err?.code ?? 'OAUTH_RESOLVE_FAILED' });
+        const code = socialLoginErrorCode(err);
+        request.log.error({ provider, code }, 'oauth profile resolution failed');
+
+        return reply.code(err?.statusCode ?? 500).send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code });
       }
 
       try {
@@ -11883,11 +11906,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
 
         return { token, user: { id: user.id, email: user.email, name: user.name } };
-      } catch (err: any) {
-        request.log.error(
-          { provider, code: err?.code, msg: err?.message, stack: err?.stack },
-          'oauth user/session persistence failed',
-        );
+      } catch {
+        request.log.error({ provider, code: 'OAUTH_SESSION_FAILED' }, 'oauth session persistence failed');
         return reply.code(500).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
       }
     },
@@ -11938,10 +11958,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           clientSecret: linkCreds.clientSecret,
         });
       } catch (err: any) {
-        request.log.error({ provider, code: err?.code, msg: err?.message }, 'oauth link resolveOAuthProfile failed');
-        return reply
-          .code(err?.statusCode ?? 500)
-          .send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code: err?.code ?? 'OAUTH_RESOLVE_FAILED' });
+        const code = socialLoginErrorCode(err);
+        request.log.error({ provider, code }, 'oauth profile resolution failed');
+
+        return reply.code(err?.statusCode ?? 500).send({ error: appPublicEnglish('OAUTH_RESOLVE_FAILED'), code });
       }
 
       /*
