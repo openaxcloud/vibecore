@@ -189,6 +189,8 @@ function bindCombinedSubmit(
   const bindings = {
     projectId,
     panel,
+    publicationRequest: { current: 0 },
+    selectPublication: vi.fn(), // Navigation only; the POST and file assertions use the actual submit function.
     requestedWorkspaceId: 'selected-workspace',
     FormData,
     fetchPanel,
@@ -288,16 +290,18 @@ describe('combined exact restore and publishing submit paths', () => {
       runtimeFiles.set(relativePath, content);
     });
 
-    const posting = runPublish(f.publish);
-
-    try {
-      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
-      expect(publishPost).not.toHaveBeenCalled();
-      expect(runtimeFiles.get('audit.txt')).toBe('RESTORED_A');
-    } finally {
-      finish?.();
-    }
-    await expect(posting).resolves.toBe(true);
+    await Promise.all([
+      expect(runPublish(f.publish)).resolves.toBe(true),
+      (async () => {
+        try {
+          await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+          expect(publishPost).not.toHaveBeenCalled();
+          expect(runtimeFiles.get('audit.txt')).toBe('RESTORED_A');
+        } finally {
+          finish?.();
+        }
+      })(),
+    ]);
     expect(publishPost).toHaveBeenCalledExactlyOnceWith(`/api/projects/${f.projectId}/ide-panel/deployments`, {
       method: 'POST',
       body: f.publish,
@@ -326,18 +330,20 @@ describe('combined exact restore and publishing submit paths', () => {
 
     const runRestore = bindCombinedSubmit(f.store, f.projectId, 'snapshots', restorePost);
     const runPublish = bindCombinedSubmit(f.store, f.projectId, 'deployments', publishPost);
-    const restoring = runRestore(f.restore);
-
-    try {
-      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
-      expect(f.store.currentDocument.get()?.value).toBe('BEFORE');
-      expect(f.store.prepareSnapshotFileRefresh(f.projectId, 'selected-workspace')).toBeUndefined();
-      await expect(runPublish(f.publish)).resolves.toBe(false);
-      expect(publishPost).not.toHaveBeenCalled();
-    } finally {
-      finish?.();
-    }
-    await expect(restoring).resolves.toBe(true);
+    await Promise.all([
+      expect(runRestore(f.restore)).resolves.toBe(true),
+      (async () => {
+        try {
+          await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+          expect(f.store.currentDocument.get()?.value).toBe('BEFORE');
+          expect(f.store.prepareSnapshotFileRefresh(f.projectId, 'selected-workspace')).toBeUndefined();
+          await expect(runPublish(f.publish)).resolves.toBe(false);
+          expect(publishPost).not.toHaveBeenCalled();
+        } finally {
+          finish?.();
+        }
+      })(),
+    ]);
     expect(f.store.currentDocument.get()?.value).toBe('RESTORED_A');
     await expect(runPublish(f.publish)).resolves.toBe(true);
     expect(versionsAtPublicationPost).toEqual(['RESTORED_A']);
@@ -358,17 +364,18 @@ describe('combined exact restore and publishing submit paths', () => {
     const restorePost = vi.fn(f.acknowledgedRestore);
     const runRestore = bindCombinedSubmit(f.store, f.projectId, 'snapshots', restorePost);
     const runPublish = bindCombinedSubmit(f.store, f.projectId, 'deployments', publishPost);
-    const publishing = runPublish(f.publish);
-
-    try {
-      await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
-      await expect(runRestore(f.restore)).resolves.toBe(false);
-      expect(restorePost).not.toHaveBeenCalled();
-    } finally {
-      reject?.(new Error('Fixture POST failed'));
-    }
-
-    await expect(publishing).resolves.toBe(false);
+    await Promise.all([
+      expect(runPublish(f.publish)).resolves.toBe(false),
+      (async () => {
+        try {
+          await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
+          await expect(runRestore(f.restore)).resolves.toBe(false);
+          expect(restorePost).not.toHaveBeenCalled();
+        } finally {
+          reject?.(new Error('Fixture POST failed'));
+        }
+      })(),
+    ]);
     await expect(runRestore(f.restore)).resolves.toBe(true);
     expect(f.store.currentDocument.get()?.value).toBe('RESTORED_A');
   });

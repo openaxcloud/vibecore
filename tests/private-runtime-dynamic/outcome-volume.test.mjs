@@ -1,19 +1,19 @@
-const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const test = require('node:test');
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'vitest';
 
 // Test only the receipt consumer. Never run Playwright or connect to a cluster.
 for (const volume of ['match', 'mismatch', 'unavailable', 'missing']) {
   test('saved volume evidence: ' + volume, (t) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'volume-proof-'));
-    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    t.onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true }));
     const dir = path.join(cwd, 'private-runtime-evidence');
     const commit = 'a'.repeat(40);
     const env = { PATH: cwd, GITHUB_SHA: commit };
-    const run = (arg) => spawnSync(process.execPath, [path.join(__dirname, 'outcome.cjs'), arg], { cwd, env });
+    const run = (arg) => spawnSync(process.execPath, [path.join(import.meta.dirname, 'outcome.cjs'), arg], { cwd, env });
     assert.equal(run('init').status, 0);
     const proof = JSON.stringify({
       commit, savedVersion: true, podEndpointReady: true, anonymousResponses: 2,
