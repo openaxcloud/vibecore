@@ -53,6 +53,9 @@ export interface DemandeDeReparation {
 
 export interface PublicationReplitProps {
   deployments: readonly Deploiement[];
+
+  /** Undefined before a submission, null until its receipt is confirmed. */
+  currentDeployment?: Deploiement | null;
   busy?: boolean;
   language?: string | null;
   carteTarifaire?: CarteTarifaire | null;
@@ -162,6 +165,7 @@ function sharingKey(deployments: readonly Deploiement[], url: string) {
 export const PublicationReplit = memo(
   ({
     deployments,
+    currentDeployment,
     busy = false,
     language,
     carteTarifaire,
@@ -197,8 +201,19 @@ export const PublicationReplit = memo(
     const pending = busy || actionPending;
     const { t } = useTranslation();
     const copy = getPublicationCopy(language);
-    const dernier = deployments[0];
-    const rollbackTarget = previousRollbackTarget(deployments);
+    const dernier = currentDeployment === undefined ? deployments[0] : (currentDeployment ?? undefined);
+
+    const results = useMemo(
+      () => (currentDeployment === undefined ? deployments : currentDeployment ? [currentDeployment] : []),
+      [currentDeployment, deployments],
+    );
+    const rollbackTarget = previousRollbackTarget(
+      currentDeployment === undefined
+        ? deployments
+        : currentDeployment
+          ? [currentDeployment, ...deployments.filter((row) => row.id !== currentDeployment.id)]
+          : [],
+    );
 
     // Même règle que le bouton principal (`intentionDeRepublication`) : « Re- » seulement s'il y a un déploiement à rejouer.
     const dejaPublie = deployments.length > 0;
@@ -208,8 +223,8 @@ export const PublicationReplit = memo(
 
     // « Nous avons mis en veille votre projet X… » : dit ici, pas enfoui dans le journal.
     const avis = useMemo(() => avisDuDeploiement(dernier), [dernier]);
-    const echecs = useMemo(() => resumeDesEchecs(deployments), [deployments]);
-    const domaines = useMemo(() => domainesConnectes(deployments), [deployments]);
+    const echecs = useMemo(() => resumeDesEchecs(results), [results]);
+    const domaines = useMemo(() => domainesConnectes(results), [results]);
     const previousPublication = dernier?.status !== 'READY' || dernier.url?.trim() !== domaines[0];
     const gabarits = useMemo(() => gabaritsDisponibles(carteTarifaire), [carteTarifaire]);
 
@@ -617,6 +632,10 @@ export const PublicationReplit = memo(
                   copyLabel={previousPublication ? copy['publication.copyPrevious'] : undefined}
                 />
               </>
+            ) : currentDeployment !== undefined ? (
+              <button type="button" disabled>
+                {t('idePanels.deployment.copyUrl')}
+              </button>
             ) : null}
             <a href="/usage">{t('idePanels.deployment.seeUsage')}</a>
 
@@ -624,7 +643,9 @@ export const PublicationReplit = memo(
               titre={copy['publication.currentStatus']}
               action={
                 <span className="bolt-publication-pastille" data-etat={pastille} data-testid="publication-pastille">
-                  {copy[`publication.status.${currentLabel}` as const]}
+                  {currentDeployment === null
+                    ? copy['publication.unconfirmed']
+                    : copy[`publication.status.${currentLabel}` as const]}
                 </span>
               }
             >
@@ -633,7 +654,7 @@ export const PublicationReplit = memo(
               ) : null}
               {!dernier && (
                 <p className="bolt-publication-quand" data-testid="publication-version">
-                  {copy['publication.draft']}
+                  {copy[currentDeployment === null ? 'publication.noConfirmedLink' : 'publication.draft']}
                 </p>
               )}
             </Carte>
@@ -651,7 +672,7 @@ export const PublicationReplit = memo(
               {domaines.length > 0 ? (
                 <ul className="bolt-publication-domaines" data-testid="publication-domaines">
                   {domaines.map((domaine) => {
-                    const label = copy[sharingKey(deployments, domaine)];
+                    const label = copy[sharingKey(results, domaine)];
 
                     return (
                       <li key={domaine}>
@@ -683,7 +704,9 @@ export const PublicationReplit = memo(
                   })}
                 </ul>
               ) : (
-                <p className="bolt-publication-vide">{copy['publication.noDomain']}</p>
+                <p className="bolt-publication-vide">
+                  {copy[currentDeployment !== undefined ? 'publication.noConfirmedLink' : 'publication.noDomain']}
+                </p>
               )}
             </Carte>
 

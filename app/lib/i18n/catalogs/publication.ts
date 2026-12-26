@@ -41,6 +41,8 @@ export const publicationEn = {
   'publication.status.preview': 'Preview',
   'publication.status.production': 'Production',
   'publication.previewAgo': 'Preview created {{ago}}',
+  'publication.unconfirmed': 'Unconfirmed',
+  'publication.noConfirmedLink': 'No link has been confirmed for this version.',
   'publication.draft': 'Your project is a draft. No published link is available here.',
   'publication.previewVersion':
     'This preview link may differ from your draft. It does not confirm a production release.',
@@ -142,6 +144,8 @@ export const publicationFr: PublicationCopy = {
   'publication.status.preview': 'Aperçu',
   'publication.status.production': 'Production',
   'publication.previewAgo': 'Aperçu créé {{ago}}',
+  'publication.unconfirmed': 'Non confirmée',
+  'publication.noConfirmedLink': 'Aucun lien confirmé pour cette version.',
   'publication.draft': 'Votre projet est un brouillon. Aucun lien publié n’est disponible ici.',
   'publication.previewVersion':
     'Cet aperçu peut différer du brouillon. Ce lien ne confirme pas une mise en production.',

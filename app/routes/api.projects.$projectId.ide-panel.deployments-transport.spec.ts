@@ -87,6 +87,36 @@ describe('IDE deployment transport parity', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [201, { deployment: { id: 'dep_created' } }, { ok: true, deploymentId: 'dep_created' }],
+    [202, { deployment: { id: 'dep_queued' } }, { ok: true, deploymentId: 'dep_queued' }],
+    [201, {}, { ok: true }],
+    [202, { deploymentId: 'dep_old', deployments: [{ id: 'dep_concurrent' }] }, { ok: true }],
+    [201, { deployment: { id: 42 } }, { ok: true }],
+    [202, { deployment: { id: '  ' } }, { ok: true }],
+  ] as const)('returns only the creation response ID (%i, %j)', async (status, payload, expected) => {
+    const transport = vi.fn(async () => Response.json(payload, { status }));
+    vi.stubGlobal('fetch', transport);
+
+    const result = await action(actionArgs('create'));
+
+    expect(result).toHaveProperty('data', expected);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ deployment: { id: 'replacement' } }, { ok: true, deploymentId: 'replacement' }],
+    [{ deployment: { id: 'isolated-deployment' } }, { ok: true }],
+    [{ deploymentId: 'isolated-deployment' }, { ok: true }],
+    [{}, { ok: true }],
+  ])('redeploy forwards only a fresh nested receipt (%j)', async (payload, expected) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(payload, { status: 201 })),
+    );
+    expect(await action(actionArgs('redeploy'))).toHaveProperty('data', expected);
+  });
+
   for (const intent of ['create', 'redeploy']) {
     it(`${intent} keeps synchronous builds alive beyond 30s and aborts at 610s`, async () => {
       const transport = pendingTransport();

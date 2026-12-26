@@ -12099,6 +12099,8 @@ function ProjectIdeApiServicePanel({
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const publicationRequest = useRef(0);
+  const [publicationTarget, setPublicationTarget] = useState<string | null>();
   const [slowLoad, setSlowLoad] = useState(false);
 
   // One-time share link returned by the share-link action; the raw token is never re-listed afterwards.
@@ -12434,6 +12436,16 @@ function ProjectIdeApiServicePanel({
       entree instanceof FormData ? entree : donneesDuFormulaire(entree as React.FormEvent<HTMLFormElement>);
 
     const intent = String(formData.get('intent') ?? 'default');
+
+    const requestNumber =
+      panel === 'deployments' && (intent === 'default' || intent === 'redeploy')
+        ? ++publicationRequest.current
+        : undefined;
+
+    if (requestNumber !== undefined) {
+      setPublicationTarget(null);
+    }
+
     const isSnapshotRestore = panel === 'snapshots' && intent === 'restore';
 
     const snapshotRefresh = isSnapshotRestore
@@ -12481,6 +12493,7 @@ function ProjectIdeApiServicePanel({
 
       const result = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
+        deploymentId?: unknown;
         filesRestore?: string;
         editorArchive?: string;
         editorWorkspaceId?: string;
@@ -12523,6 +12536,19 @@ function ProjectIdeApiServicePanel({
         }
 
         return false;
+      }
+
+      if (requestNumber !== undefined && requestNumber === publicationRequest.current && result.ok === true) {
+        const id = result.deploymentId;
+
+        if (
+          typeof id === 'string' &&
+          id.length > 0 &&
+          id === id.trim() &&
+          !payload?.data?.deployments?.some((row: { id?: string }) => row.id === id)
+        ) {
+          setPublicationTarget(id);
+        }
       }
 
       if (snapshotRefresh) {
@@ -12568,7 +12594,7 @@ function ProjectIdeApiServicePanel({
           // Clipboard may be blocked; the URL is still shown for manual copy.
         });
       } else {
-        setActionNotice(formatProjectPanelActionNotice(t, intent));
+        setActionNotice(requestNumber === undefined ? formatProjectPanelActionNotice(t, intent) : undefined);
       }
 
       // Il n'y a rien à réinitialiser quand l'appel ne vient pas d'un formulaire.
@@ -12751,7 +12777,7 @@ function ProjectIdeApiServicePanel({
             <ProjectIdePanelContent
               paneId={paneId}
               panel={panel}
-              data={data}
+              data={panel === 'deployments' ? { ...data, publicationTarget } : data}
               project={project}
               projectId={projectId}
               onSubmit={submit}
@@ -24295,7 +24321,14 @@ function ProjectDeploymentsPanel({
   const { t, i18n } = useTranslation();
   const language = resolvedBaseChatLanguage(i18n);
   const deployments = data.deployments ?? [];
-  const latestDeployment = deployments[0];
+
+  // Only a unique receipt can identify this submission. History may still list an older release first.
+  const matches = data.publicationTarget
+    ? deployments.filter((row: { id?: string }) => row.id === data.publicationTarget)
+    : [];
+
+  const currentDeployment = data.publicationTarget === undefined ? undefined : matches.length === 1 ? matches[0] : null;
+  const latestDeployment = currentDeployment === undefined ? deployments[0] : currentDeployment;
   const workspaceId = data.selectedWorkspaceId ?? data.workspaceId ?? data.workspace?.id ?? '';
 
   const { submit: submitDeployment, confirmation } = useDeploymentSubmit(
@@ -24354,7 +24387,7 @@ function ProjectDeploymentsPanel({
    * l'assistant, et le libellé du bouton dit déjà « Publier » dans ce cas.
    */
   const republier = useCallback(() => {
-    const intention = intentionDeRepublication(deployments);
+    const intention = intentionDeRepublication(latestDeployment ? [latestDeployment] : []);
 
     if (intention.geste === 'assistant') {
       setTab('manage');
@@ -24365,7 +24398,7 @@ function ProjectDeploymentsPanel({
     donnees.set('intent', 'redeploy');
     donnees.set('deploymentId', intention.deploymentId);
     submitDeployment(donnees);
-  }, [deployments, submitDeployment]);
+  }, [latestDeployment, submitDeployment]);
 
   /* La même mise en mots que la fin de tour : une seule implémentation. */
   const ilYADepuis = useCallback(
@@ -24419,6 +24452,7 @@ function ProjectDeploymentsPanel({
            * n'a pas d'équivalent chez Replit.
            */}
           <PublicationReplit
+            currentDeployment={currentDeployment}
             busy={busy}
             deployments={deployments}
             language={language}
