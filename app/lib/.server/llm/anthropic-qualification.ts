@@ -201,7 +201,7 @@ export async function qualificationExecution(request: Request, q: Qualification,
           turns=CASE WHEN $5=ANY(turns) THEN turns ELSE array_append(turns,$5) END
           WHERE account=$1 AND project=$2 AND run=$3 AND organization=$8 AND cardinality(calls)<max_calls AND expires>now() AND tariff='haiku45-standard-usd-v1'
           AND EXISTS (SELECT 1 FROM qualification_member WHERE account=$1 AND organization=$8 AND project=$2)
-          ${bound ? 'AND max_calls=1 AND $7::int=0 AND permit_hash=$11 AND permit_expires>now()' : "AND (to_jsonb(qualification_envelope)->>'permit_hash') IS NULL"}
+          ${bound ? 'AND max_calls=1 AND $7::int=0 AND permit_hash=$11 AND permit_expires>now() AND NOT canceled_unsent' : "AND (to_jsonb(qualification_envelope)->>'permit_hash') IS NULL"}
           AND pending IS NULL AND NOT ($4=ANY(calls)) AND cap-committed >= $6::bigint
           AND (($7::int=0 AND NOT ($5=ANY(turns)) AND cardinality(turns)<2)
             OR ($7::int BETWEEN 1 AND 8 AND ($5 || ':' || ($7::int-1)::text)=ANY(calls)))
@@ -226,10 +226,10 @@ export async function qualificationExecution(request: Request, q: Qualification,
       );
 
       return new Response(
-        validateStream(response.body, async (measured) => {
+        validateStream(response.body, async (input, output) => {
           const r = await q.db.query(
-            `UPDATE qualification_envelope SET pending=NULL ${bound ? ', measured_microusd=$7' : ''} WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL ${bound ? 'AND permit_hash=$6 AND measured_microusd IS NULL' : ''} RETURNING 1`,
-            [q.account, q.project, q.run, key, q.organization, ...(bound ? [permitHash, measured] : [])],
+            `UPDATE qualification_envelope SET pending=NULL ${bound ? ', usage_input=$7, usage_output=$8, measured_microusd=$7::int + 5*$8::int' : ''} WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL ${bound ? 'AND permit_hash=$6 AND measured_microusd IS NULL' : ''} RETURNING 1`,
+            [q.account, q.project, q.run, key, q.organization, ...(bound ? [permitHash, input, output] : [])],
           );
           check(r.rows.length === 1);
         }),
@@ -242,7 +242,7 @@ export async function qualificationExecution(request: Request, q: Qualification,
     checkBoundQuota: bound
       ? async () => {
           const result = await q.db.query(
-            'SELECT 1 FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4 AND permit_hash=$5 AND permit_expires>now() AND cardinality(calls)=0',
+            'SELECT 1 FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4 AND permit_hash=$5 AND permit_expires>now() AND NOT canceled_unsent AND cardinality(calls)=0',
             [q.account, q.organization, q.project, q.run, permitHash],
           );
           check(result.rows.length === 1);
@@ -255,10 +255,11 @@ export async function qualificationExecution(request: Request, q: Qualification,
 }
 
 // Forward complete SSE frames progressively. Hold the final frame until clean EOF and durable settlement.
-function validateStream(source: ReadableStream<Uint8Array>, settle: (measured: number) => Promise<void>) {
+function validateStream(source: ReadableStream<Uint8Array>, settle: (input: number, output: number) => Promise<void>) {
   let buffer = '',
     started = false,
-    measured = 0,
+    input = 0,
+    output = 0,
     initialOutput = 0,
     finalUsage = false,
     stop = '';
@@ -297,7 +298,7 @@ function validateStream(source: ReadableStream<Uint8Array>, settle: (measured: n
             tokens(usage.input_tokens, contextTokens);
             tokens(usage.output_tokens, outputTokens);
             check((usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0);
-            measured = usage.input_tokens;
+            input = usage.input_tokens;
             initialOutput = usage.output_tokens;
             started = true;
           } else if (event.type === 'message_delta') {
@@ -305,7 +306,7 @@ function validateStream(source: ReadableStream<Uint8Array>, settle: (measured: n
             fields(event.usage, ['output_tokens']);
             tokens(event.usage.output_tokens, outputTokens);
             check(event.usage.output_tokens >= initialOutput);
-            measured += 5 * event.usage.output_tokens;
+            output = event.usage.output_tokens;
             finalUsage = true;
           } else if (event.type === 'message_stop') {
             check(finalUsage);
@@ -333,7 +334,7 @@ function validateStream(source: ReadableStream<Uint8Array>, settle: (measured: n
       },
       async flush(controller) {
         check(!decoder.decode() && !buffer.trim() && stop);
-        await settle(measured);
+        await settle(input, output);
         controller.enqueue(encoder.encode(stop + '\n\n'));
       },
     }),

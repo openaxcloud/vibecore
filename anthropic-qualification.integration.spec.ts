@@ -104,6 +104,7 @@ beforeAll(async () => {
 
   await db.exec(await readFile('scripts/qa/anthropic-qualification/001-enrollment.sql', 'utf8'));
   await db.exec(await readFile('scripts/qa/anthropic-qualification/002-bound-send.sql', 'utf8'));
+  await db.exec(await readFile('scripts/qa/anthropic-qualification/003-bound-usage.sql', 'utf8'));
   expect((await db.query('SELECT count(*)::int AS n FROM qualification_member')).rows[0].n).toBe(0);
   await db.exec("INSERT INTO qualification_member VALUES ('qa','org','p')");
 });
@@ -633,7 +634,7 @@ test.each(['max_tokens', 'lost-response'])(
   },
 );
 
-test.each(['legacy', 'settled', 'lost'])('server-issued session, %s, reaches the authenticated quota authority', async (outcome) => {
+test.each(['legacy', 'settled', 'lost', 'canceled'])('server-issued session, %s, reaches the authenticated quota authority', async (outcome) => {
   const bound = outcome !== 'legacy';
   const { buildApiApp } = await import('./services/api/src/app');
   const { TestApiStore } = await import('./services/api/src/tests/test-api-store');
@@ -808,14 +809,26 @@ test.each(['legacy', 'settled', 'lost'])('server-issued session, %s, reaches the
         await (await openTurn('tools', { projectId: project, tools: ['other'] }, undefined, permit)).text();
         await (await openTurn('wrong-project', { projectId: 'p' }, undefined, permit)).text();
         expect(calls).toHaveLength(0);
+        const { fenceUnsentQualification } = await import('./services/api/src/qualification-unsent');
+        const { createHash } = await import('node:crypto');
+        const boundIdentity = { ...scope, run: q.run, hash: createHash('sha256').update(permit.slice(5)).digest('hex') };
+        expect(await fenceUnsentQualification(gatewayDb, { ...boundIdentity, project: 'unknown' })).toBe(false);
+        if (outcome === 'canceled') {
+          expect(await fenceUnsentQualification(gatewayDb, boundIdentity)).toBe(true);
+          expect(await fenceUnsentQualification(gatewayDb, boundIdentity)).toBe(true);
+          await (await openTurn('after-cancel', { projectId: project }, undefined, permit)).text();
+          expect(calls).toHaveLength(0);
+          return;
+        }
         if (outcome === 'lost') {
           fakeProvider = async () => { calls.push('accepted'); throw Error('synthetic lost response'); };
         }
         await Promise.all(['attempt','again'].map(async id => (await openTurn(id, {projectId: project}, undefined, permit)).text()));
         await (await openTurn('after', {projectId: project}, undefined, permit)).text();
         expect(calls).toHaveLength(1);
-        const receipt = (await db.query('SELECT measured_microusd, committed::int AS maximum, pending, cardinality(calls) AS sends FROM qualification_envelope WHERE account=$1', [account])).rows;
-        expect(receipt).toEqual([{ measured_microusd: outcome === 'lost' ? null : 10, maximum: amount,
+        expect(await fenceUnsentQualification(gatewayDb, boundIdentity)).toBe(false);
+        const receipt = (await db.query('SELECT usage_input, usage_output, measured_microusd, committed::int AS maximum, pending, cardinality(calls) AS sends FROM qualification_envelope WHERE account=$1', [account])).rows;
+        expect(receipt).toEqual([{ usage_input: outcome === 'lost' ? null : 5, usage_output: outcome === 'lost' ? null : 1, measured_microusd: outcome === 'lost' ? null : 10, maximum: amount,
           pending: outcome === 'lost' ? expect.stringMatching(/^(attempt|again):0$/) : null, sends: 1 }]);
         return;
       }
