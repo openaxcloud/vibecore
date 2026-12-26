@@ -148,10 +148,15 @@ export async function action(args: ActionFunctionArgs) {
         async () => qualificationDenied(),
         async () => {
           try {
+            const permitHash =
+              'permitHash' in scope && typeof scope.permitHash === 'string' ? scope.permitHash : undefined;
             const request = new Request(args.request);
             request.headers.delete('authorization');
 
-            return await chatAction({ ...args, request }, await qualificationExecution(request, qualification));
+            return await chatAction(
+              { ...args, request },
+              await qualificationExecution(request, qualification, permitHash),
+            );
           } catch {
             return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
           }
@@ -958,12 +963,14 @@ async function chatAction(
         let premiumModesEligible = true;
 
         if (projectId) {
-          const quota = await checkChatQuota({
-            ...(qualification ? { qualification: true } : {}),
-            projectId,
-            estimatedInputTokens,
-            cookieHeader: cookieHeader ?? undefined,
-          });
+          const quota: Awaited<ReturnType<typeof checkChatQuota>> = qualification?.checkBoundQuota
+            ? await qualification.checkBoundQuota()
+            : await checkChatQuota({
+                ...(qualification ? { qualification: true } : {}),
+                projectId,
+                estimatedInputTokens,
+                cookieHeader: cookieHeader ?? undefined,
+              });
 
           if (!quota.ok) {
             const quotaMessage = localizeApiChatQuotaError(language, quota.code, quota.message);

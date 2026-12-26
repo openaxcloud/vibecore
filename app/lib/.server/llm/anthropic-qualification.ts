@@ -21,7 +21,7 @@ export interface Qualification {
   run: string;
   db: Sql;
 
-  dedicatedSession?: { verificationKey: KeyLike };
+  dedicatedSession?: { verificationKey: KeyLike; boundSend?: boolean };
 
   dispatch(proof: {
     account: string;
@@ -47,7 +47,7 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
 
   const { payload } = await jwtVerify(match[1], q.dedicatedSession.verificationKey, {
     issuer: 'vibecore-qualification',
-    audience: 'vibecore-qualification-chat',
+    audience: q.dedicatedSession.boundSend ? 'vibecore-qualification-one-send' : 'vibecore-qualification-chat',
     algorithms: ['EdDSA'],
     typ: 'vc-qualification+jwt',
     requiredClaims: ['exp', 'iat', 'sub'],
@@ -60,7 +60,24 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
       payload.run === q.run,
   );
 
-  return { account: q.account, organization: q.organization, project: q.project, audience: 'qualification' };
+  if (q.dedicatedSession.boundSend) {
+    check(
+      request.method === 'POST' &&
+        new URL(request.url).pathname === '/api/chat' &&
+        !new URL(request.url).search &&
+        payload.route === '/internal/qualification/chat' &&
+        typeof payload.jti === 'string' &&
+        typeof payload.sid === 'string' &&
+        /^[a-f0-9]{64}$/.test(payload.sid),
+    );
+  }
+  return {
+    account: q.account,
+    organization: q.organization,
+    project: q.project,
+    audience: 'qualification',
+    permitHash: q.dedicatedSession.boundSend ? createHash('sha256').update(match[1]).digest('hex') : undefined,
+  };
 }
 
 function fields(object: unknown, allowed: string[]): asserts object is Record<string, unknown> {
@@ -72,7 +89,9 @@ function fields(object: unknown, allowed: string[]): asserts object is Record<st
   );
 }
 
-export async function qualificationExecution(request: Request, q: Qualification) {
+export async function qualificationExecution(request: Request, q: Qualification, permitHash?: string) {
+  const bound = q.dedicatedSession?.boundSend === true;
+  if (bound) check(permitHash && /^[a-f0-9]{64}$/.test(permitHash));
   const price = CATALOGUE_INTEGRE.find((entry) => entry.mode === 'lite')?.modeles.find(
     (entry) => entry.provider === 'anthropic' && entry.model === 'claude-haiku-4-5' && !entry.serviceTier,
   );
@@ -174,12 +193,15 @@ export async function qualificationExecution(request: Request, q: Qualification)
         digest(ticket),
         digest(init.body),
       ];
+      if (bound) args.push(permitHash!);
       const claim = await q.db.query(
-        `UPDATE qualification_envelope SET pending=$4, ticket_digest=$9, body_digest=$10, ticket_until=now()+interval '30 seconds',
+        `UPDATE qualification_envelope SET pending=$4, ticket_digest=$9, body_digest=$10, ticket_until=
+          ${bound ? "least(permit_expires, now()+interval '30 seconds')" : "now()+interval '30 seconds'"},
           committed=committed+$6::bigint, calls=array_append(calls,$4),
           turns=CASE WHEN $5=ANY(turns) THEN turns ELSE array_append(turns,$5) END
           WHERE account=$1 AND project=$2 AND run=$3 AND organization=$8 AND cardinality(calls)<max_calls AND expires>now() AND tariff='haiku45-standard-usd-v1'
           AND EXISTS (SELECT 1 FROM qualification_member WHERE account=$1 AND organization=$8 AND project=$2)
+          ${bound ? 'AND max_calls=1 AND $7::int=0 AND permit_hash=$11 AND permit_expires>now()' : "AND (to_jsonb(qualification_envelope)->>'permit_hash') IS NULL"}
           AND pending IS NULL AND NOT ($4=ANY(calls)) AND cap-committed >= $6::bigint
           AND (($7::int=0 AND NOT ($5=ANY(turns)) AND cardinality(turns)<2)
             OR ($7::int BETWEEN 1 AND 8 AND ($5 || ':' || ($7::int-1)::text)=ANY(calls)))
@@ -204,10 +226,10 @@ export async function qualificationExecution(request: Request, q: Qualification)
       );
 
       return new Response(
-        validateStream(response.body, async () => {
+        validateStream(response.body, async (measured) => {
           const r = await q.db.query(
-            'UPDATE qualification_envelope SET pending=NULL WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL RETURNING 1',
-            [q.account, q.project, q.run, key, q.organization],
+            `UPDATE qualification_envelope SET pending=NULL ${bound ? ', measured_microusd=$7' : ''} WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL ${bound ? 'AND permit_hash=$6 AND measured_microusd IS NULL' : ''} RETURNING 1`,
+            [q.account, q.project, q.run, key, q.organization, ...(bound ? [permitHash, measured] : [])],
           );
           check(r.rows.length === 1);
         }),
@@ -217,15 +239,26 @@ export async function qualificationExecution(request: Request, q: Qualification)
   });
 
   return {
+    checkBoundQuota: bound
+      ? async () => {
+          const result = await q.db.query(
+            'SELECT 1 FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4 AND permit_hash=$5 AND permit_expires>now() AND cardinality(calls)=0',
+            [q.account, q.organization, q.project, q.run, permitHash],
+          );
+          check(result.rows.length === 1);
+          return { ok: true } as const;
+        }
+      : undefined,
     qualificationModel: client(model),
     permit: { model, maxInputTokens: contextTokens, maxOutputTokens: outputTokens },
   };
 }
 
 // Forward complete SSE frames progressively. Hold the final frame until clean EOF and durable settlement.
-function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promise<void>) {
+function validateStream(source: ReadableStream<Uint8Array>, settle: (measured: number) => Promise<void>) {
   let buffer = '',
     started = false,
+    measured = 0,
     initialOutput = 0,
     finalUsage = false,
     stop = '';
@@ -264,6 +297,7 @@ function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promis
             tokens(usage.input_tokens, contextTokens);
             tokens(usage.output_tokens, outputTokens);
             check((usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0);
+            measured = usage.input_tokens;
             initialOutput = usage.output_tokens;
             started = true;
           } else if (event.type === 'message_delta') {
@@ -271,6 +305,7 @@ function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promis
             fields(event.usage, ['output_tokens']);
             tokens(event.usage.output_tokens, outputTokens);
             check(event.usage.output_tokens >= initialOutput);
+            measured += 5 * event.usage.output_tokens;
             finalUsage = true;
           } else if (event.type === 'message_stop') {
             check(finalUsage);
@@ -298,7 +333,7 @@ function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promis
       },
       async flush(controller) {
         check(!decoder.decode() && !buffer.trim() && stop);
-        await settle();
+        await settle(measured);
         controller.enqueue(encoder.encode(stop + '\n\n'));
       },
     }),

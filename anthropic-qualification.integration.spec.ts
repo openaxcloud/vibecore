@@ -103,6 +103,7 @@ beforeAll(async () => {
   }
 
   await db.exec(await readFile('scripts/qa/anthropic-qualification/001-enrollment.sql', 'utf8'));
+  await db.exec(await readFile('scripts/qa/anthropic-qualification/002-bound-send.sql', 'utf8'));
   expect((await db.query('SELECT count(*)::int AS n FROM qualification_member')).rows[0].n).toBe(0);
   await db.exec("INSERT INTO qualification_member VALUES ('qa','org','p')");
 });
@@ -632,7 +633,8 @@ test.each(['max_tokens', 'lost-response'])(
   },
 );
 
-test('a server-issued session reaches the real API audience lookup before the single SDK send', async () => {
+test.each(['legacy', 'settled', 'lost'])('server-issued session, %s, reaches the authenticated quota authority', async (outcome) => {
+  const bound = outcome !== 'legacy';
   const { buildApiApp } = await import('./services/api/src/app');
   const { TestApiStore } = await import('./services/api/src/tests/test-api-store');
   const { apiRequest, sessionCookie } =
@@ -767,6 +769,7 @@ test('a server-issued session reaches the real API audience lookup before the si
     const privateIssuer = await buildApiApp({
       ...options,
       qualificationIssuerOnly: true,
+      qualificationBoundSend: bound,
       qualificationSessionLimit: { run: q.run, expires: Date.now() + 60_000 },
       qualificationSessionSigningKey: pair.privateKey,
       qualificationGatewayExclusion: scope,
@@ -779,6 +782,43 @@ test('a server-issued session reaches the real API audience lookup before the si
       expect(businessQuota.json().ok).toBe(true);
       const unavailable = await privateIssuer.inject({ method: 'POST', url: quotaPath, headers, payload: {} });
       expect(unavailable.statusCode).toBe(404);
+      if (bound) {
+        const issue = () => privateIssuer.inject({ method: 'POST', url: '/projects/' + project + '/qualification-session', headers });
+        vi.stubEnv('BILLING_CREDITS_ENABLED', 'true');
+        expect((await issue()).statusCode).toBe(402);
+        vi.stubEnv('BILLING_CREDITS_ENABLED', undefined);
+        expect((await issue()).statusCode).toBe(503);
+        vi.stubEnv('BILLING_CREDITS_ENABLED', 'false');
+        await store.createQuotaOverride({ organizationId: organization.id, key: 'ai.messages', limit: 0, reason: 'synthetic denial' });
+        expect((await issue()).statusCode).toBe(402);
+        for (const key of ['ai.messages', 'ai.inputTokens', 'ai.outputTokens'] as const) {
+          await store.createQuotaOverride({ organizationId: organization.id, key, limit: 300000, reason: 'synthetic quota' });
+        }
+        const responses = await Promise.all([issue(), issue()]);
+        expect(responses.map(r => r.statusCode).sort()).toEqual([200, 409]);
+        const permit = responses.find(r => r.statusCode === 200)!.json().session;
+        Object.assign(q, { dedicatedSession: { verificationKey: pair.publicKey, boundSend: true } });
+        const { decodeJwt, SignJWT } = await import('jose');
+        const claims = decodeJwt(permit.slice('vcq1.'.length));
+        const otherSession = await new SignJWT({ ...claims, sid: '0'.repeat(64) })
+          .setProtectedHeader({ alg: 'EdDSA', typ: 'vc-qualification+jwt' }).sign(pair.privateKey);
+        await (await openTurn('another-session', {projectId: project}, undefined, 'vcq1.' + otherSession)).text();
+        await (await openTurn('old', { projectId: project }, undefined, dedicated)).text();
+        await (await openTurn('power', { projectId: project, agentPower: { buildTier: 'power' } }, undefined, permit)).text();
+        await (await openTurn('tools', { projectId: project, tools: ['other'] }, undefined, permit)).text();
+        await (await openTurn('wrong-project', { projectId: 'p' }, undefined, permit)).text();
+        expect(calls).toHaveLength(0);
+        if (outcome === 'lost') {
+          fakeProvider = async () => { calls.push('accepted'); throw Error('synthetic lost response'); };
+        }
+        await Promise.all(['attempt','again'].map(async id => (await openTurn(id, {projectId: project}, undefined, permit)).text()));
+        await (await openTurn('after', {projectId: project}, undefined, permit)).text();
+        expect(calls).toHaveLength(1);
+        const receipt = (await db.query('SELECT measured_microusd, committed::int AS maximum, pending, cardinality(calls) AS sends FROM qualification_envelope WHERE account=$1', [account])).rows;
+        expect(receipt).toEqual([{ measured_microusd: outcome === 'lost' ? null : 10, maximum: amount,
+          pending: outcome === 'lost' ? expect.stringMatching(/^(attempt|again):0$/) : null, sends: 1 }]);
+        return;
+      }
       const issued = await privateIssuer.inject({
         method: 'POST',
         url: '/projects/' + project + '/qualification-session',
@@ -802,6 +842,7 @@ test('a server-issued session reaches the real API audience lookup before the si
       );
       expect(rows).toEqual([{ amount: 0, calls: 0, pending: null }]);
     } finally {
+      vi.unstubAllEnvs();
       await privateIssuer.close();
       quotaGate.mockResolvedValue({ ok: true });
     }

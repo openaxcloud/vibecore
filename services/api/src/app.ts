@@ -654,6 +654,7 @@ export type WorkspacePodStaticBuild = (
 
 export interface ApiAppOptions {
   qualificationIssuerOnly?: boolean;
+  qualificationBoundSend?: boolean;
   qualificationSessionLimit?: {run:string; expires:number};
   qualificationSessionSigningKey?: KeyLike;
   qualificationAudienceRegistry?: { query(sql: string, values: string[]): Promise<{ rows: unknown[] }> };
@@ -9815,14 +9816,67 @@ function registerQualificationIssuer(
       const expiry = Math.min(now + 120, Number(envelope?.expiry), limit ? Math.floor(limit.expires / 1000) : Infinity);
       if (envelopes.rows.length !== 1 || !envelope?.run || !Number.isSafeInteger(expiry) || expiry <= now)
         return reply.code(403).send({ code: 'QUALIFICATION_SCOPE_REFUSED' });
-      const session = await new SignJWT({ organization, project: project.id, run: envelope.run })
+      const bound = options.qualificationIssuerOnly === true && options.qualificationBoundSend === true;
+      const route = '/internal/qualification/chat';
+      const sessionExpiry = Math.min(expiry, Math.floor(Date.parse(request.currentSession.expiresAt) / 1000));
+      if (!(sessionExpiry > now)) return reply.code(403).send({ code: 'QUALIFICATION_SESSION_REQUIRED' });
+      if (bound) {
+        // A commercial wallet hold cannot be settled by the dedicated registry.
+        if (process.env.BILLING_CREDITS_ENABLED === 'true')
+          return reply.code(402).send({ code: 'CREDITS_RESERVATION_REFUSED' });
+        if (process.env.BILLING_CREDITS_ENABLED !== 'false')
+          return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
+        await requireOrganizationNotSuspended(store, organization);
+        const subscription = await store.getSubscription(organization);
+        const key =
+          subscription && ['ACTIVE', 'TRIALING', 'PAST_DUE'].includes(subscription.status)
+            ? subscription.planKey
+            : 'free';
+        const plan = await store.getBillingPlan(key);
+        if (!plan && key !== 'free') return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
+        for (const [metric, increment] of [
+          ['ai.messages', 1],
+          ['ai.inputTokens', 200000],
+          ['ai.outputTokens', 8192],
+        ] as const) {
+          const override = await store.getQuotaOverride(organization, metric);
+          const limit =
+            override && (!override.expiresAt || Date.parse(override.expiresAt) > Date.now())
+              ? override.limit
+              : (plan?.limits?.[metric] ?? planByKey(key).limits[metric]);
+          const used = await store.sumUsage(organization, metric, monthlyUsagePeriodStart(subscription));
+          if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(limit))
+            return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
+          try {
+            assertQuota({ key: metric, used, limit, increment });
+          } catch {
+            return reply.code(402).send({ code: 'QUALIFICATION_QUOTA_REFUSED' });
+          }
+        }
+      }
+      const binding = bound
+        ? { route, jti: randomUUID(), sid: createHash('sha256').update(request.currentSession.id).digest('hex') }
+        : {};
+      const session = await new SignJWT({ organization, project: project.id, run: envelope.run, ...binding })
         .setProtectedHeader({ alg: 'EdDSA', typ: 'vc-qualification+jwt' })
         .setIssuer('vibecore-qualification')
-        .setAudience('vibecore-qualification-chat')
+        .setAudience(bound ? 'vibecore-qualification-one-send' : 'vibecore-qualification-chat')
         .setSubject(account)
         .setIssuedAt(now)
-        .setExpirationTime(expiry)
+        .setExpirationTime(sessionExpiry)
         .sign(key);
+      if (bound) {
+        const digest = createHash('sha256').update(session).digest('hex');
+        const issued = await registry.query(
+          `UPDATE qualification_envelope SET permit_hash=$5, permit_expires=to_timestamp($6::bigint)
+           WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4 AND max_calls=1
+             AND expires>=to_timestamp($6::bigint) AND now()<to_timestamp($6::bigint)
+             AND permit_hash IS NULL AND committed=0 AND pending IS NULL AND cardinality(calls)=0
+             AND cap>=240960 AND tariff='haiku45-standard-usd-v1' RETURNING 1`,
+          [account, organization, project.id, envelope.run, digest, String(sessionExpiry)],
+        );
+        if (issued.rows.length !== 1) return reply.code(409).send({ code: 'QUALIFICATION_PERMIT_REFUSED' });
+      }
       return { session: 'vcq1.' + session };
     } catch {
       return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
