@@ -75,15 +75,30 @@ export function useGlobalIdePalette() {
   return shared ?? local;
 }
 
+interface TabOptionsHandoff {
+  paneId: string;
+  tabId: string;
+  url: string;
+  trigger: HTMLButtonElement;
+  itemId?: string;
+}
+
+const TabOptionsContext = createContext<MutableRefObject<TabOptionsHandoff | undefined> | null>(null);
+
+export const useTabOptionsHandoff = () => useContext(TabOptionsContext);
+
 function ScopedPaletteProvider({ projectId, children }: { projectId: string; children: ReactNode }) {
   const [state, dispatch] = useReducer(reducePalette, null);
   const globalPalette = useGlobalPaletteState();
+  const tabOptions = useRef<TabOptionsHandoff>();
 
   return (
     <PaletteDispatchContext.Provider value={dispatch}>
       <PaletteStateContext.Provider value={state}>
         <GlobalPaletteContext.Provider value={globalPalette}>
-          <IdeSettingsDraftProvider projectId={projectId}>{children}</IdeSettingsDraftProvider>
+          <TabOptionsContext.Provider value={tabOptions}>
+            <IdeSettingsDraftProvider projectId={projectId}>{children}</IdeSettingsDraftProvider>
+          </TabOptionsContext.Provider>
         </GlobalPaletteContext.Provider>
       </PaletteStateContext.Provider>
     </PaletteDispatchContext.Provider>

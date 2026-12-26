@@ -45,7 +45,10 @@ describe('le panneau Déploiements applique la règle', () => {
     expect(rappel, 'le rappel republier a disparu').not.toBeNull();
 
     const corps = rappel![1];
-    expect(corps).toContain('intentionDeRepublication(deployments)');
+    expect(source).toContain(
+      'const latestDeployment = currentDeployment === undefined ? deployments[0] : currentDeployment;',
+    );
+    expect(corps).toContain('intentionDeRepublication(latestDeployment ? [latestDeployment] : [])');
     expect(corps).toContain("donnees.set('intent', 'redeploy')");
     expect(corps).toContain("donnees.set('deploymentId', intention.deploymentId)");
     expect(corps).toContain('submitDeployment(donnees)');

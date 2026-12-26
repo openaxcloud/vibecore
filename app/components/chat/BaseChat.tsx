@@ -179,6 +179,7 @@ import {
   useGlobalIdePalette,
   useIdePalette,
   useRetainIdePalettes,
+  useTabOptionsHandoff,
 } from './IdePaletteState';
 import {
   parseMemoryTags,
@@ -301,7 +302,11 @@ import { modelListFromResponse } from './modelList';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import LlmErrorAlert from './LLMApiAlert';
-import { TerminalInteractionHandoffBoundary } from '~/components/workbench/terminal/TerminalInteractionHandoff';
+import {
+  TerminalInteractionHandoffBoundary,
+  useBottomTerminalView,
+  type ProjectBottomTerminalView,
+} from '~/components/workbench/terminal/TerminalInteractionHandoff';
 import { editorKindForLayout, useResponsiveLayout, EditorFocusHandoffBoundary } from '@vibecore/editor';
 import { useSwipeGesture } from '~/lib/hooks/useMobileGestures';
 import { useMobileIdePersistence } from '~/lib/hooks/useMobileIdePersistence';
@@ -392,6 +397,7 @@ import {
 } from '~/components/deploy/reparation-agent';
 import { fournisseurParDefaut, fournisseursOffrables } from '~/components/deploy/fournisseurs-disponibles';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
+import { publicationSelection, validPublicationId } from '~/components/deploy/publication-selection';
 import { causeDeLEchec, intentionDeRepublication, lignesDeJournal } from '~/components/deploy/publication';
 import { ligneRuntimeLisible } from '~/lib/ide/runtime-log-line';
 import {
@@ -664,7 +670,6 @@ type IdePaneTab = {
   filePath?: string;
   preview?: boolean;
 };
-type ProjectBottomTerminalView = 'terminal' | 'output' | 'problems' | 'debug';
 type AgentToolAction = {
   panel: IdeWorkspacePanel | IdeRightPanel;
   title: string;
@@ -3866,7 +3871,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const initialBottomTerminalUiState = useMemo(readProjectBottomTerminalUiState, []);
     const [terminalBottomOpen, setTerminalBottomOpen] = useState<boolean>(initialBottomTerminalUiState.open);
     const [terminalBottomHeight, setTerminalBottomHeight] = useState<number>(initialBottomTerminalUiState.height);
-    const [bottomTerminalView, setBottomTerminalView] = useState<ProjectBottomTerminalView>('terminal');
+    const [bottomTerminalView, setBottomTerminalView] = useBottomTerminalView(terminalBottomOpen && !useMobileIde);
     const [editorMinimapEnabled, setEditorMinimapEnabled] = useState(true);
     const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile' | 'custom'>('desktop');
 
@@ -12099,6 +12104,23 @@ function ProjectIdeApiServicePanel({
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const publicationRequest = useRef(0);
+  const [selectionParams, setSelectionParams] = useSearchParams();
+  const [verifiedPublicationPayload, setVerifiedPublicationPayload] = useState<unknown>();
+
+  useEffect(
+    () => () => {
+      publicationRequest.current++;
+    },
+    [projectId, requestedWorkspaceId],
+  );
+
+  const selectPublication = (id: string | null) => {
+    const next = new URLSearchParams(window.location.search);
+    next.set('publication', validPublicationId(id) ? id : '');
+    setSelectionParams(next, { replace: true, preventScrollReset: true });
+  };
+
   const [slowLoad, setSlowLoad] = useState(false);
 
   // One-time share link returned by the share-link action; the raw token is never re-listed afterwards.
@@ -12232,6 +12254,7 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
+              ...(panel === 'deployments' ? { cache: 'no-store' as const } : {}),
               signal,
             },
           );
@@ -12242,6 +12265,9 @@ function ProjectIdeApiServicePanel({
         const response = { status: partage.status, ok: partage.ok };
 
         const result = partage.corps as {
+          panel?: string;
+          project?: { id?: string };
+          data?: { selectedWorkspaceId?: string };
           error?: { code: string; message: string; retryable: boolean } | string;
           status?: 'ok' | 'empty' | 'error';
         };
@@ -12282,6 +12308,17 @@ function ProjectIdeApiServicePanel({
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
         } else if (panel === 'database' && options?.silent) {
           setError(undefined);
+        }
+
+        if (
+          panel === 'deployments' &&
+          (result.status === 'ok' || result.status === 'empty') &&
+          projectId &&
+          result.panel === panel &&
+          result.project?.id === projectId &&
+          (!requestedWorkspaceId || result.data?.selectedWorkspaceId === requestedWorkspaceId)
+        ) {
+          setVerifiedPublicationPayload(result);
         }
 
         const loadedAt = new Date().toISOString();
@@ -12434,6 +12471,16 @@ function ProjectIdeApiServicePanel({
       entree instanceof FormData ? entree : donneesDuFormulaire(entree as React.FormEvent<HTMLFormElement>);
 
     const intent = String(formData.get('intent') ?? 'default');
+
+    const requestNumber =
+      panel === 'deployments' && (intent === 'default' || intent === 'redeploy')
+        ? ++publicationRequest.current
+        : undefined;
+
+    if (requestNumber !== undefined) {
+      selectPublication(null);
+    }
+
     const isSnapshotRestore = panel === 'snapshots' && intent === 'restore';
 
     const snapshotRefresh = isSnapshotRestore
@@ -12481,6 +12528,7 @@ function ProjectIdeApiServicePanel({
 
       const result = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
+        deploymentId?: unknown;
         filesRestore?: string;
         editorArchive?: string;
         editorWorkspaceId?: string;
@@ -12523,6 +12571,19 @@ function ProjectIdeApiServicePanel({
         }
 
         return false;
+      }
+
+      if (requestNumber !== undefined && requestNumber === publicationRequest.current && result.ok === true) {
+        const id = result.deploymentId;
+
+        if (
+          typeof id === 'string' &&
+          id.length > 0 &&
+          id === id.trim() &&
+          !payload?.data?.deployments?.some((row: { id?: string }) => row.id === id)
+        ) {
+          selectPublication(id);
+        }
       }
 
       if (snapshotRefresh) {
@@ -12568,7 +12629,7 @@ function ProjectIdeApiServicePanel({
           // Clipboard may be blocked; the URL is still shown for manual copy.
         });
       } else {
-        setActionNotice(formatProjectPanelActionNotice(t, intent));
+        setActionNotice(requestNumber === undefined ? formatProjectPanelActionNotice(t, intent) : undefined);
       }
 
       // Il n'y a rien à réinitialiser quand l'appel ne vient pas d'un formulaire.
@@ -12751,7 +12812,20 @@ function ProjectIdeApiServicePanel({
             <ProjectIdePanelContent
               paneId={paneId}
               panel={panel}
-              data={data}
+              data={
+                panel === 'deployments'
+                  ? {
+                      ...data,
+                      currentDeployment: publicationSelection(
+                        selectionParams,
+                        data.deployments ?? [],
+                        Boolean(payload && payload === verifiedPublicationPayload && !error),
+                      ),
+                      selectPublication:
+                        payload && payload === verifiedPublicationPayload && !error ? selectPublication : undefined,
+                    }
+                  : data
+              }
               project={project}
               projectId={projectId}
               onSubmit={submit}
@@ -14286,6 +14360,62 @@ function IdeTabBar({
 
   const actionsButtonRef = useRef<HTMLButtonElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const handoff = useTabOptionsHandoff();
+  const restoredItem = useRef<string>();
+
+  // Floating a pane can unmount its menu before React commits the close.
+  const actionsDismissed = useRef(false);
+
+  useLayoutEffect(() => {
+    setActionsOpen(false);
+
+    if (!handoff || !paneId || !activeTabId) {
+      return undefined;
+    }
+
+    const saved = handoff.current;
+
+    if (
+      saved?.paneId === paneId &&
+      saved.tabId === activeTabId &&
+      !saved.trigger.isConnected &&
+      saved.url === window.location.href &&
+      document.activeElement === document.body
+    ) {
+      handoff.current = undefined;
+      restoredItem.current = saved.itemId;
+      setActionsOpen(true);
+    }
+
+    return () => {
+      const trigger = actionsButtonRef.current;
+      const focused = document.activeElement;
+
+      if (
+        actionsDismissed.current ||
+        trigger?.getAttribute('aria-expanded') !== 'true' ||
+        !(focused instanceof HTMLElement) ||
+        (trigger !== focused && !actionsMenuRef.current?.contains(focused))
+      ) {
+        return;
+      }
+
+      const receipt = {
+        paneId,
+        tabId: activeTabId,
+        url: window.location.href,
+        trigger,
+        itemId: focused === trigger ? undefined : focused.dataset.testid,
+      };
+      handoff.current = receipt;
+      queueMicrotask(() => {
+        if (handoff.current === receipt) {
+          handoff.current = undefined;
+        }
+      });
+    };
+  }, [handoff, paneId, activeTabId]);
+
   const toolMenuRef = useRef<HTMLDivElement | null>(null);
   const commandPaletteShortcut = formatKeybindingCombo('cmd+k');
 
@@ -14322,6 +14452,8 @@ function IdeTabBar({
       return undefined;
     }
 
+    actionsDismissed.current = false;
+
     const place = () => {
       const rect = actionsButtonRef.current?.getBoundingClientRect();
 
@@ -14341,6 +14473,7 @@ function IdeTabBar({
   }, [actionsOpen]);
 
   const closeOptionsMenu = useCallback((options: { restoreFocus?: boolean } = {}) => {
+    actionsDismissed.current = true;
     setActionsOpen(false);
 
     if (options.restoreFocus) {
@@ -14351,8 +14484,8 @@ function IdeTabBar({
   /** Run a menu action, then close and hand focus back to the trigger. */
   const runOptionsAction = useCallback(
     (action: () => void) => {
-      action();
       closeOptionsMenu({ restoreFocus: true });
+      action();
     },
     [closeOptionsMenu],
   );
@@ -14404,9 +14537,19 @@ function IdeTabBar({
       return undefined;
     }
 
-    window.requestAnimationFrame(() =>
-      actionsMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus(),
-    );
+    const frame = window.requestAnimationFrame(() => {
+      const menu = actionsMenuRef.current;
+      const focused = document.activeElement;
+
+      if (focused !== document.body && focused !== actionsButtonRef.current) {
+        return;
+      }
+
+      const items = Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+      const item = items.find((candidate) => candidate.dataset.testid === restoredItem.current) ?? items[0];
+
+      item?.focus();
+    });
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -14445,6 +14588,8 @@ function IdeTabBar({
     document.addEventListener('pointerdown', handlePointerDown, true);
 
     return () => {
+      cancelAnimationFrame(frame);
+      restoredItem.current = undefined;
       window.removeEventListener('keydown', handleEscape, true);
       document.removeEventListener('pointerdown', handlePointerDown, true);
     };
@@ -24295,7 +24440,9 @@ function ProjectDeploymentsPanel({
   const { t, i18n } = useTranslation();
   const language = resolvedBaseChatLanguage(i18n);
   const deployments = data.deployments ?? [];
-  const latestDeployment = deployments[0];
+
+  const currentDeployment = data.currentDeployment;
+  const latestDeployment = currentDeployment === undefined ? deployments[0] : currentDeployment;
   const workspaceId = data.selectedWorkspaceId ?? data.workspaceId ?? data.workspace?.id ?? '';
 
   const { submit: submitDeployment, confirmation } = useDeploymentSubmit(
@@ -24354,7 +24501,7 @@ function ProjectDeploymentsPanel({
    * l'assistant, et le libellé du bouton dit déjà « Publier » dans ce cas.
    */
   const republier = useCallback(() => {
-    const intention = intentionDeRepublication(deployments);
+    const intention = intentionDeRepublication(latestDeployment ? [latestDeployment] : []);
 
     if (intention.geste === 'assistant') {
       setTab('manage');
@@ -24365,7 +24512,7 @@ function ProjectDeploymentsPanel({
     donnees.set('intent', 'redeploy');
     donnees.set('deploymentId', intention.deploymentId);
     submitDeployment(donnees);
-  }, [deployments, submitDeployment]);
+  }, [latestDeployment, submitDeployment]);
 
   /* La même mise en mots que la fin de tour : une seule implémentation. */
   const ilYADepuis = useCallback(
@@ -24419,6 +24566,8 @@ function ProjectDeploymentsPanel({
            * n'a pas d'équivalent chez Replit.
            */}
           <PublicationReplit
+            currentDeployment={currentDeployment}
+            selectPublication={data.selectPublication}
             busy={busy}
             deployments={deployments}
             language={language}
