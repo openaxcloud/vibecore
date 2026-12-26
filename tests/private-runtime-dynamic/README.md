@@ -4,7 +4,7 @@ Le créneau planifié conserve Orbit et README en premier, puis exécute la publ
 
 Si Orbit et README passent, la suite Chromium et les audits suivent même quand la publication échoue. Leur premier échec conserve son code de sortie et arrête les contrôles suivants. Si ces contrôles passent, le wrapper renvoie le code de publication. Le test de cette règle se lance avec `bash tests/private-runtime-dynamic/wrapper-check.sh`.
 
-Le fichier `dynamic-publication-status.json` distingue un passage non démarré, en cours, échoué, expiré/tué, sans preuve valide ou réussi. Le succès exige une sortie zéro et un reçu neuf pour le SHA du run. Si la phase navigateur n’est jamais atteinte, aucun résultat de publication n’est attendu.
+Le fichier `dynamic-publication-status.json` distingue un passage non démarré, en cours, échoué, expiré/tué, sans preuve valide ou réussi. Le succès exige une sortie zéro et un reçu neuf pour le SHA du run et la confirmation `volume: "match"` dans `saved-preview.json` après relecture de `rule.json` sur le volume. Une relecture absente, impossible ou divergente invalide le verdict. Le contrôle local des reçus se lance avec `node --test tests/private-runtime-dynamic/outcome-volume.test.cjs`. Si la phase navigateur n’est jamais atteinte, aucun résultat de publication n’est attendu.
 
 Dans le namespace jetable, le worker de la même image plateforme consomme la file Redis et appelle l’API interne. Le gestionnaire peut appliquer le Deployment et le Service du serveur. L’API émet un domaine localhost et le proxy interroge l’état auprès de cette API, puis adresse le Service du namespace de la recette.
 

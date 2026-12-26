@@ -16,12 +16,46 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  pull-requests: write
 
 jobs:
-  terraform:
+  validate:
     name: Terraform fmt, validate, plan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [staging, prod]
+
+    defaults:
+      run:
+        working-directory: infra/terraform/envs/${{ matrix.env }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive ../..
+
+      - name: Terraform init
+        run: terraform init -backend=false
+
+      - name: Terraform validate
+        run: terraform validate
+
+  terraform:
+    name: Terraform authenticated plan
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -41,7 +75,6 @@ jobs:
           terraform_version: 1.9.8
 
       - name: Authenticate to Google Cloud
-        if: github.event_name != 'pull_request'
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -51,17 +84,15 @@ jobs:
         run: terraform fmt -check -recursive ../..
 
       - name: Terraform init
-        run: terraform init -backend=${{ github.event_name != 'pull_request' }}
+        run: terraform init -backend=true
 
       - name: Terraform validate
         run: terraform validate
 
       - name: Terraform plan ${{ matrix.env }}
-        if: github.event_name != 'pull_request'
         run: terraform plan -input=false -out=tfplan
 
       - name: Upload plan ${{ matrix.env }}
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: terraform-${{ matrix.env }}-plan
