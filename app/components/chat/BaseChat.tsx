@@ -21757,11 +21757,11 @@ function ProjectIntegrationsPanel({
     icon,
     ...(integrationState[id] ?? {}),
 
-    // Legacy project configuration is not a verified personal GitHub connection.
-    ...(id === 'github' ? { connected: false, status: undefined } : {}),
+    // Older records used connected for local configuration alone.
+    configured: id !== 'github' && (integrationState[id]?.configured ?? integrationState[id]?.connected) === true,
   }));
 
-  const connected = catalog.filter((item) => item.connected);
+  const configured = catalog.filter((item) => item.configured);
 
   const filtered = catalog.filter(
     (item) =>
@@ -21771,10 +21771,6 @@ function ProjectIntegrationsPanel({
 
   const selected = catalog.find((item) => item.id === selectedIntegrationId) ?? null;
   const secretKeys = new Set(secrets.map((secret: any) => secret.key));
-
-  function statusClass(status?: string) {
-    return status === 'error' ? 'error' : status === 'syncing' ? 'syncing' : status === 'active' ? 'active' : 'idle';
-  }
 
   function integrationCategoryLabel(categoryId?: string) {
     const categoryEntry = INTEGRATION_CATEGORIES.find(([id]) => id === categoryId);
@@ -21829,17 +21825,17 @@ function ProjectIntegrationsPanel({
             })}
           </section>
           <section>
-            <h4>{t('chat.copy.connected_c2f9b7b4')}</h4>
-            <strong>{connected.length}</strong>
+            <h4>{t('baseChatAst.common.configuration')}</h4>
+            <strong>{configured.length}</strong>
             <div className="bolt-project-integrations-connected-list">
-              {connected.slice(0, 10).map((item) => (
+              {configured.slice(0, 10).map((item) => (
                 <button key={item.id} type="button" onClick={() => setSelectedIntegrationId(item.id)}>
                   <span className={item.icon} aria-hidden />
                   <span>{item.name}</span>
-                  <i data-status={statusClass(item.status)} />
+                  <i data-status="idle" />
                 </button>
               ))}
-              {!connected.length && <small>{t('chat.copy.noConnectedIntegrationsYet_23fcaf4d')}</small>}
+              {!configured.length && <small>{t('baseChatAst.status.none')}</small>}
             </div>
           </section>
         </aside>
@@ -21848,7 +21844,7 @@ function ProjectIntegrationsPanel({
           <div className="bolt-project-integrations-tabs">
             {[
               ['browse', t('baseChatAst.integrations.browse')],
-              ['connected', t('chat.copy.connectedValue0_0b1b1081', { value0: connected.length })],
+              ['connected', `${t('baseChatAst.common.configuration')} (${configured.length})`],
               ['webhooks', t('chat.copy.webhooksValue0_598b5795', { value0: webhooks.length })],
               ['api-keys', t('chat.copy.apiKeysValue0_41fce3bd', { value0: apiKeys.length })],
             ].map(([id, label]) => (
@@ -21884,31 +21880,33 @@ function ProjectIntegrationsPanel({
                 <>
                   <div
                     className="bolt-project-integration-permissions"
-                    data-connected={selected.connected ? 'true' : 'false'}
+                    data-configured={selected.configured ? 'true' : 'false'}
                   >
                     <strong>
-                      {selected.connected
-                        ? t('chat.copy.value0CurrentlyHasAccessTo_25db6291', { value0: selected.name })
+                      {selected.configured
+                        ? t('baseChatAst.integrations.syncUnverified')
                         : t('chat.copy.beforeYouConnectValue0WillBe_513f1b91', { value0: selected.name })}
                     </strong>
-                    <ul>
-                      {integrationPermissions(selected.category).map((permission: string) => (
-                        <li key={permission}>
-                          <span className="i-ph:check-circle" aria-hidden />
-                          {t(permission)}
-                        </li>
-                      ))}
-                    </ul>
+                    {!selected.configured && (
+                      <ul>
+                        {integrationPermissions(selected.category).map((permission: string) => (
+                          <li key={permission}>
+                            <span className="i-ph:check-circle" aria-hidden />
+                            {t(permission)}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <small>
-                      {selected.connected
+                      {selected.configured
                         ? t('baseChatAst.integrations.syncUnavailable')
                         : t('chat.copy.youCanRevokeThisAccessAt_76f2b594')}
                     </small>
                   </div>
                   <form onSubmit={onSubmit}>
-                    <input type="hidden" name="intent" value={selected.connected ? 'disconnect' : 'connect'} />
+                    <input type="hidden" name="intent" value={selected.configured ? 'disconnect' : 'connect'} />
                     <input type="hidden" name="integrationId" value={selected.id} />
-                    {selected.connected ? null : (
+                    {selected.configured ? null : (
                       <>
                         <PanelInput
                           name="apiToken"
@@ -21922,18 +21920,16 @@ function ProjectIntegrationsPanel({
                         />
                       </>
                     )}
-                    <PanelButton disabled={busy} variant={selected.connected ? 'outline' : undefined}>
-                      {selected.connected
-                        ? t('chat.copy.revokeAccess_094386f6', {})
-                        : t('chat.copy.connectValue0_521bd823', { value0: selected.name })}
+                    <PanelButton disabled={busy} variant={selected.configured ? 'outline' : undefined}>
+                      {selected.configured ? t('chat.copy.remove_e963907d') : t('chat.copy.save_efc007a3')}
                     </PanelButton>
                   </form>
                   <PanelRows
                     rows={[
                       [
                         t('baseChatAst.common.status'),
-                        selected.connected
-                          ? platformStateLabel(t, selected.status ?? 'active')
+                        selected.configured
+                          ? t('baseChatAst.integrations.syncUnverified')
                           : t('baseChatAst.status.notConnected'),
                       ],
                       [
@@ -21968,9 +21964,7 @@ function ProjectIntegrationsPanel({
                       <strong>{item.name}</strong>
                       <p>{item.description}</p>
                     </div>
-                    {item.connected && (
-                      <em data-status={statusClass(item.status)}>{platformStateLabel(t, item.status ?? 'active')}</em>
-                    )}
+                    {item.configured && <em data-status="idle">{t('baseChatAst.integrations.syncUnverified')}</em>}
                   </div>
                   <footer>
                     <small>{integrationCategoryLabel(item.category)}</small>
@@ -21982,7 +21976,7 @@ function ProjectIntegrationsPanel({
                       onClick={() => setSelectedIntegrationId(item.id)}
                       data-testid={`button-connect-${item.id}`}
                     >
-                      {item.connected ? t('chat.copy.manage_bf58d17e') : t('chat.copy.connect_b65463cb')}
+                      {item.configured ? t('chat.copy.manage_bf58d17e') : t('chat.copy.connect_b65463cb')}
                     </PanelButton>
                   </footer>
                 </article>
@@ -21997,7 +21991,7 @@ function ProjectIntegrationsPanel({
                   {t('baseChatAst.integrations.syncUnavailable')}
                 </p>
               )}
-              {connected.map((item) => (
+              {configured.map((item) => (
                 <article key={item.id}>
                   <span className={item.icon} aria-hidden />
                   <div>
@@ -22027,11 +22021,11 @@ function ProjectIntegrationsPanel({
                   </PanelButton>
                 </article>
               ))}
-              {!connected.length && (
+              {!configured.length && (
                 <EmptyState
                   variant="compact"
                   icon="i-ph:plugs-connected"
-                  title={t('chat.copy.noConnectedIntegrations_b428bc03')}
+                  title={t('baseChatAst.status.none')}
                   description={t('baseChatAst.integrations.syncUnavailable')}
                   actionLabel={t('baseChatAst.integrations.browse')}
                   onAction={() => setActiveTab('browse')}

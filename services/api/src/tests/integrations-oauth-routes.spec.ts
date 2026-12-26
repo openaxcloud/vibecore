@@ -151,6 +151,8 @@ describe('Integrations OAuth routes (TestApiStore)', () => {
   });
 
   it('connect returns an authorize URL with the encoded state', async () => {
+    delete process.env.INTEGRATION_GITHUB_SCOPES;
+
     const store = new TestApiStore();
     const app = await buildTestApiApp({ store });
     const tenant = await registerUserAndProject(app, 'connect@example.com', 'ConnectOrg');
@@ -169,6 +171,7 @@ describe('Integrations OAuth routes (TestApiStore)', () => {
     const url = new URL(body.authorizationUrl);
     expect(url.origin + url.pathname).toBe('https://github.com/login/oauth/authorize');
     expect(url.searchParams.get('client_id')).toBe('route-test-client-id');
+    expect(url.searchParams.get('scope')).toBe('repo');
     expect(url.searchParams.get('state')).toBeTruthy();
     await app.close();
   });
