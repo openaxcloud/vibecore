@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { beginLease } from './runtime-lease';
+import { beginLease } from './runtime-lease.js';
 
 const ns = 'vc-private-0123456789abcdef';
 const id = 'ws-' + createHash('sha256').update('project:user').digest('hex').slice(0, 16);

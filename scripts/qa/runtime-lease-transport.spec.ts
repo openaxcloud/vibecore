@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
-import { registrationLease } from './runtime-lease';
+import { registrationLease } from './runtime-lease.js';
 
 const mocks = vi.hoisted(() => ({ exec: vi.fn(), read: vi.fn() }));
 vi.mock('node:child_process', () => ({ execFileSync: mocks.exec }));

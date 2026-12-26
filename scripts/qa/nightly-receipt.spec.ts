@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { resolve } from 'node:path';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import Reporter from './runtime-suite-progress';
+import Reporter from './runtime-suite-progress.js';
 
 test.each([true, false])('the first failure survives later preview errors, known=%s', (known) => {
   const dir = mkdtempSync(resolve(tmpdir(), 'receipt-'));

@@ -163,6 +163,7 @@ let root: Root | undefined;
 function renderInRouter(children: React.ReactNode) {
   root!.render(<MemoryRouter>{children}</MemoryRouter>);
 }
+
 let server: Server | undefined;
 
 const sockets = new Set<Socket>();
@@ -403,6 +404,7 @@ describe('database context before an initial response', () => {
   it('does not imply loading without a project identifier', () => {
     const transport = vi.fn<typeof fetch>();
     const { Panel } = wrapper(transport);
+
     const initial = renderToString(
       <StaticRouter location="/">
         <Panel panel="database" />
