@@ -1,3 +1,4 @@
+import { agentConnectionWasNotSent, agentDeliveryUnknown, agentReadMethod } from './agent-hop-delivery.js';
 import { requireDeploymentWorkspaceId } from './deployment-workspace.js';
 import { publishMigrationOwner } from './database-migration-work-link.js';
 import { admitDatabaseWrite, type DatabaseWriteAdmission } from './database-write-admission.js';
@@ -9682,13 +9683,6 @@ export async function seedProviderRegistry(store: ApiStore) {
   }
 }
 
-/**
- * Decides whether a failed api->agent hop attempt should be retried. Pure so the
- * policy is unit-testable. A `connection` failure means the request never reached
- * the agent (reset/refused/timeout) and is safe to retry for ANY method; an
- * `http` 502/503/504 came FROM the agent, so a write may have applied — only
- * retry idempotent reads. Never retry once the attempt budget is exhausted.
- */
 /*
  * True when a fetch failed because the workspace Service name did not resolve
  * yet. The Service and its endpoints are created together with the pod, so a
@@ -9721,6 +9715,7 @@ export function isWorkspaceDnsNotResolvedYet(error: unknown, depth = 0): boolean
 
 export function shouldRetryAgentHop(opts: {
   kind: 'connection' | 'http';
+  notSent?: boolean;
   status?: number;
   method: string;
   attempt: number;
@@ -9731,10 +9726,10 @@ export function shouldRetryAgentHop(opts: {
   }
 
   if (opts.kind === 'connection') {
-    return true;
+    return opts.notSent === true || agentReadMethod(opts.method);
   }
 
-  const idempotent = ['GET', 'HEAD', 'OPTIONS'].includes(opts.method.toUpperCase());
+  const idempotent = agentReadMethod(opts.method);
   const transient = opts.status === 502 || opts.status === 503 || opts.status === 504;
 
   return idempotent && transient;
@@ -15766,6 +15761,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     const method = (init.method ?? 'GET').toUpperCase();
+    const mutation = !agentReadMethod(method);
     const url = `${agentBaseUrl(workspaceId)}${path}`;
 
     let lastError: unknown;
@@ -15779,7 +15775,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
       }
 
-      const { init: timedInit, done } = withRequestTimeout({ ...init, headers });
+      const { init: timedInit, done } = withRequestTimeout({
+        ...init,
+        headers,
+        // A failed second connection after a redirect cannot prove the first hop was never sent.
+        ...(mutation ? { redirect: 'error' as const } : {}),
+      });
 
       let response: Response;
 
@@ -15789,12 +15790,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         done();
         lastError = error;
 
-        /*
-         * A connection-level failure (reset, refused, ENOTFOUND, our timeout
-         * abort) means the request never reached the agent, so it is safe to
-         * retry for ANY method. But a caller-aborted signal is a client
-         * disconnect — propagate it, do not retry.
-         */
         if (init.signal?.aborted) {
           throw Object.assign(new Error(appPublicEnglish('STREAM_ABORTED')), {
             statusCode: 499,
@@ -15803,7 +15798,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           });
         }
 
-        if (shouldRetryAgentHop({ kind: 'connection', method, attempt, maxAttempts })) {
+        const notSent = agentConnectionWasNotSent(error);
+        if (shouldRetryAgentHop({ kind: 'connection', notSent, method, attempt, maxAttempts })) {
           await agentSleep(agentRetryDelay(attempt));
           continue;
         }
@@ -15822,7 +15818,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
          * uses (425 WORKSPACE_NOT_STARTED / WORKSPACE_STARTING), so the UI shows
          * "starting" instead of a server error.
          */
-        if (isWorkspaceDnsNotResolvedYet(error)) {
+        if ((!mutation || notSent) && isWorkspaceDnsNotResolvedYet(error)) {
           /*
            * L'agent est injoignable sur une LECTURE : on demande le démarrage au
            * lieu de rendre `425` en boucle sans que personne n'agisse. Réservé aux
@@ -15860,6 +15856,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         throw Object.assign(new Error(appPublicEnglish('WORKSPACE_AGENT_UNAVAILABLE')), {
           statusCode: 502,
           code: 'WORKSPACE_AGENT_REQUEST_FAILED',
+          agentDeliveryUnknown: mutation && !notSent,
           cause: error,
         });
       }
@@ -15909,6 +15906,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         throw Object.assign(new Error(appPublicEnglish('WORKSPACE_AGENT_REQUEST_FAILED')), {
           statusCode: 502,
           code: 'WORKSPACE_AGENT_REQUEST_FAILED',
+          agentDeliveryUnknown: mutation,
           upstreamStatus: response.status,
         });
       }
@@ -16422,6 +16420,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * simplement le provisionnement avant de le dire.
        */
       const failureCode = (error as { code?: string } | undefined)?.code;
+
+      if (agentDeliveryUnknown(error)) {
+        throw error;
+      }
 
       if (failureCode !== 'WORKSPACE_AGENT_REQUEST_FAILED' && failureCode !== 'WORKSPACE_NOT_STARTED') {
         throw error;
@@ -17343,7 +17345,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     (error as { code?: string } | undefined)?.code === 'WORKSPACE_AGENT_REQUEST_FAILED';
 
   const shouldUseLocalRuntimeFallback = (error: unknown) =>
-    localRuntimeFallbackEnabled() && (isRuntimeManagerUnavailable(error) || isRuntimeAgentUnavailable(error));
+    localRuntimeFallbackEnabled() &&
+    !agentDeliveryUnknown(error) &&
+    (isRuntimeManagerUnavailable(error) || isRuntimeAgentUnavailable(error));
 
   const localRuntimeRoot = (workspaceId: string) => {
     const safeId = workspaceId.replace(/[^A-Za-z0-9_.-]/g, '_');

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { agentConnectionWasNotSent, agentDeliveryUnknown, agentReadMethod } from '../agent-hop-delivery.js';
 import { z } from 'zod';
 
 /*
@@ -183,40 +184,77 @@ describe('structured debugger API — controlled dependencies', () => {
 });
 
 describe('debugger control transport — lost-response regression', () => {
-  it('does not re-send the POST after a connection reset', async () => {
-    const retry = tree.statements.find(
-      (node): node is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(node) && node.name?.text === 'shouldRetryAgentHop',
-    )!;
-    const binding = {
-      AGENT_REQUEST_ATTEMPTS: 3,
-      agentToken: async () => 'synthetic-token',
-      agentBaseUrl: () => 'http://synthetic.invalid',
-      withRequestTimeout: (init: RequestInit) => ({ init, done: () => undefined }),
-      fetch: vi.fn().mockRejectedValue(Object.assign(new Error('response lost'), { code: 'ECONNRESET' })),
-      agentSleep: vi.fn(),
-      agentRetryDelay: () => 0,
-      isWorkspaceDnsNotResolvedYet: () => false,
-      appPublicEnglish: (key: string) => key,
-    };
-    const compiled = ts.transpileModule(
-      `${retry.getText(tree).replace(/^export\s+/, '')}\nreturn (${declarations.get('agentRequest')!.getText(tree)});`,
-      {
-        compilerOptions: { target: ts.ScriptTarget.ES2022 },
-      },
-    ).outputText;
+  it.each(['/debugger/v1/' + id + '/control', '/commands/run', '/files/write'])(
+    'does not repeat %s after the synthetic handler accepted the request and its response was lost',
+    async (path) => {
+      const retry = tree.statements.find(
+        (node): node is ts.FunctionDeclaration =>
+          ts.isFunctionDeclaration(node) && node.name?.text === 'shouldRetryAgentHop',
+      )!;
+      let applied = 0;
+      const binding = {
+        agentReadMethod,
+        agentConnectionWasNotSent,
+        agentDeliveryUnknown,
+        ensureWorkspaceReachable: vi.fn(),
+        AGENT_REQUEST_ATTEMPTS: 3,
+        agentToken: async () => 'synthetic-token',
+        agentBaseUrl: () => 'http://synthetic.invalid',
+        withRequestTimeout: (init: RequestInit) => ({ init, done: () => undefined }),
+        fetch: vi.fn(async () => {
+          applied++;
+          throw Object.assign(new Error('response lost'), { code: 'ECONNRESET' });
+        }),
+        agentSleep: vi.fn(),
+        agentRetryDelay: () => 0,
+        isWorkspaceDnsNotResolvedYet: () => false,
+        appPublicEnglish: (key: string) => key,
+      };
+      const compiled = ts.transpileModule(
+        `${retry.getText(tree).replace(/^export\s+/, '')}\nreturn (${declarations.get('agentRequest')!.getText(tree)});`,
+        {
+          compilerOptions: { target: ts.ScriptTarget.ES2022 },
+        },
+      ).outputText;
 
-    const transport = new Function(...Object.keys(binding), compiled)(...Object.values(binding));
-    await expect(
-      transport(
-        'authorized',
-        `/debugger/v1/${id}/control`,
-        { method: 'POST', body: '{"action":"step-over"}' },
-        undefined,
-        1,
-      ),
-    ).rejects.toMatchObject({ code: 'WORKSPACE_AGENT_REQUEST_FAILED' });
-    expect(binding.fetch).toHaveBeenCalledTimes(1);
-    expect(binding.agentSleep).not.toHaveBeenCalled();
-  });
+      const transport = new Function(...Object.keys(binding), compiled)(...Object.values(binding));
+      const ensuring = ts.transpileModule('return (' + declarations.get('agentMutateEnsuring')!.getText(tree) + ');', {
+        compilerOptions: { target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      const write = new Function('agentRequest', ...Object.keys(binding), ensuring)(
+        transport,
+        ...Object.values(binding),
+      );
+      const init = { method: 'POST', body: '{}' };
+      const result =
+        path === '/files/write'
+          ? write({}, { workspaceId: 'authorized' }, path, init)
+          : transport('authorized', path, init, undefined, path.startsWith('/debugger/') ? 1 : undefined);
+      const fallback = ts.transpileModule(
+        'return (' + declarations.get('shouldUseLocalRuntimeFallback')!.getText(tree) + ');',
+        {
+          compilerOptions: { target: ts.ScriptTarget.ES2022 },
+        },
+      ).outputText;
+      const mayFallback = new Function(
+        'localRuntimeFallbackEnabled',
+        'agentDeliveryUnknown',
+        'isRuntimeManagerUnavailable',
+        'isRuntimeAgentUnavailable',
+        fallback,
+      )(
+        () => true,
+        agentDeliveryUnknown,
+        () => false,
+        () => true,
+      );
+      const failure = await result.then(() => undefined, (error: unknown) => error);
+      expect(applied).toBe(1);
+      expect(failure).toMatchObject({ code: 'WORKSPACE_AGENT_REQUEST_FAILED', agentDeliveryUnknown: true });
+      expect(mayFallback(failure)).toBe(false);
+      expect(binding.fetch).toHaveBeenCalledTimes(1);
+      expect(binding.agentSleep).not.toHaveBeenCalled();
+      expect(binding.ensureWorkspaceReachable).not.toHaveBeenCalled();
+    },
+  );
 });
