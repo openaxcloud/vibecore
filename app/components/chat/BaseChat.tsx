@@ -3342,15 +3342,39 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       };
     }, [useMobileIde, mobilePanel]);
 
-    const closeMobileOverlays = useCallback(() => {
-      setMobileToolsSheetOpen(false);
-      setMobileTabSwitcherOpen(false);
-      setMobileMoreMenuOpen(false);
-      setMobileAgentMenuOpen(false);
-      setMobileToolsQuery('');
-      setMobileTabSearchQuery('');
-      persistMobileOverlay(null);
-    }, [persistMobileOverlay]);
+    /*
+     * The owner-frozen mobile header already renders this dialog. Bind the
+     * trap within this IDE root before its passive focus effect runs.
+     */
+    const agentMenuVisible = useMobileIde && clientHydrated && mobileAgentMenuOpen;
+    const mobileAgentMenuRef = useFocusTrap<HTMLElement>(agentMenuVisible);
+
+    useLayoutHandoffEffect(() => {
+      mobileAgentMenuRef.current = agentMenuVisible
+        ? (mobileFocusRootRef.current?.querySelector<HTMLElement>('.bolt-mobile-agent-menu-sheet') ?? null)
+        : null;
+    }, [agentMenuVisible, mobileAgentMenuRef, mobileFocusRootRef]);
+
+    const closeMobileOverlays = useCallback(
+      (dismissal?: React.MouseEvent<HTMLButtonElement>) => {
+        /*
+         * Only the close button and backdrop pass a click. Menu commands
+         * choose their own focus destination, and Escape restores separately.
+         */
+        if (dismissal && mobileAgentMenuRef.current) {
+          restoreOpener();
+        }
+
+        setMobileToolsSheetOpen(false);
+        setMobileTabSwitcherOpen(false);
+        setMobileMoreMenuOpen(false);
+        setMobileAgentMenuOpen(false);
+        setMobileToolsQuery('');
+        setMobileTabSearchQuery('');
+        persistMobileOverlay(null);
+      },
+      [persistMobileOverlay, mobileAgentMenuRef, restoreOpener],
+    );
 
     const closeMobileToolsSheet = useCallback(() => {
       setMobileToolsSheetOpen(false);
@@ -10490,12 +10514,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     }, [activeMobileOpenTabId, mobileBottomTabs]);
 
     const showMobileChrome = useMobileIde && clientHydrated;
-    const mobileAgentMenuRef = useFocusTrap<HTMLElement>(showMobileChrome && mobileAgentMenuOpen);
-
-    const dismissMobileAgentMenu = () => {
-      closeMobileOverlays();
-      restoreOpener();
-    };
 
     const keybindingSections = useMemo(
       () =>
@@ -11018,10 +11036,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               className="bolt-mobile-agent-menu-backdrop"
               aria-label={t('chat.copy.closeAgentOptions_8e9b146d')}
               data-testid="mobile-agent-menu-backdrop"
-              onClick={dismissMobileAgentMenu}
+              onClick={closeMobileOverlays}
             />
             <section
-              ref={mobileAgentMenuRef}
               className="bolt-mobile-agent-menu-sheet"
               role="dialog"
               aria-modal="true"
@@ -11039,7 +11056,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   type="button"
                   aria-label={t('chat.copy.closeAgentOptions_8e9b146d')}
                   data-testid="mobile-agent-menu-close"
-                  onClick={dismissMobileAgentMenu}
+                  onClick={closeMobileOverlays}
                 >
                   <span className="i-ph:x" aria-hidden />
                 </button>
