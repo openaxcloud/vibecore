@@ -331,8 +331,12 @@ jobs:
 
       - name: Qualification wallet isolation and settlement on PostgreSQL 16
         run: |
-          node --import tsx scripts/qa/anthropic-qualification/wallet-isolation.ts --ci-pg16
-          node --import tsx scripts/qa/anthropic-qualification/wallet-settlement.ts --ci-pg16
+          verdict=$(node --import tsx scripts/qa/anthropic-qualification/wallet-isolation.ts --ci-pg16)
+          test "$verdict" = QUALIFICATION_ISOLATION_VERIFIED
+          verdict=$(node --import tsx scripts/qa/anthropic-qualification/wallet-settlement.ts --ci-pg16)
+          test "$verdict" = QUALIFICATION_SETTLEMENT_VERIFIED
+          verdict=$(node --import tsx scripts/qa/anthropic-qualification/wallet-role-boundary.ts)
+          test "$verdict" = QUALIFICATION_ROLE_MATRIX_VERIFIED
 
       - name: Build web
         timeout-minutes: 20

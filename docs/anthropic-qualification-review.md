@@ -108,3 +108,18 @@ Les constructeurs du test injectent le portefeuille captif dans l'émetteur et d
 Le handler vérifie la retenue exacte avant le flux et l'arme avant la réservation du ticket physique. Seul le reçu terminal complet débite le portefeuille ; le chemin ordinaire de comptabilisation du chat ne reçoit pas ce tour captif. Après une réponse perdue, le maximum reste retenu. L'opérateur du banc ne libère une retenue armée qu'après lecture de l'attestation durable de non-envoi sur le registre primaire. Une terminaison technique acquise avec règlement commercial indisponible exige une réconciliation sur le même reçu, sans renvoyer le prompt.
 
 Recettes locales : `pnpm exec vitest run --maxWorkers=1 anthropic-qualification.integration.spec.ts packages/billing/src`, puis `node --import tsx scripts/qa/anthropic-qualification/wallet-isolation.ts --memory` et `node --import tsx scripts/qa/anthropic-qualification/wallet-settlement.ts --pglite`. Pour la prochaine PR, exiger les deux contrôles PG16 sur connexions distinctes déjà déclarés dans ci.yml, puis la matrice de privilèges avec les rôles effectivement prévus. Les tests de chat utilisent un portefeuille PGlite distinct et un fournisseur captif. Garder le pilote OFF dans l'attente de la qualification native, du transport TLS et de l'identité fournisseur.
+
+### Native SQL role gate (qualification only, HOLD)
+
+The disposable PG16 CI job runs wallet-isolation.ts, wallet-settlement.ts, and
+wallet-role-boundary.ts in that order. Each must exit zero and emit its exact
+success receipt. Only fixture setup connects as the CI owner. Separate random
+LOGINs run the business operations. The fixture roles last until the disposable
+CI database service is destroyed. Never run this recipe against a shared server.
+
+The current web adapter both writes ticket_digest to mint a ticket and confirms
+usage via q.db. The gateway consumes by updating that same column. Column grants
+alone therefore cannot enforce a gateway-only consume transition. The last
+gate requires rejection through the web connection and acceptance by the gateway
+for the same live fixture ticket. QUALIFICATION_WEB_CAN_CONSUME_GATEWAY_TICKET
+blocks release. Passing the two financial recipes alone cannot lift this hold.

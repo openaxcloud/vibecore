@@ -13,6 +13,8 @@ import {
 } from '../../../services/api/src/qualification-wallet';
 import { openQualificationCiPostgres } from './ci-pg16';
 
+import { openWalletRole, walletGrants } from './ci-wallet-roles';
+
 async function main() {
   const native = process.argv[2] === '--ci-pg16';
   assert.ok(native || process.argv[2] === '--pglite');
@@ -38,8 +40,7 @@ async function main() {
       }
     };
   }
-  const a = adapter(first),
-    b = adapter(second);
+  const roles: Awaited<ReturnType<typeof openWalletRole>>[] = [];
   try {
     // Fresh private schema (or database for PGlite); prerequisites for the real wallet migrations.
     await first.exec('CREATE TABLE "Plan"(id text PRIMARY KEY); CREATE TABLE "Organization"(id text PRIMARY KEY)');
@@ -53,6 +54,13 @@ async function main() {
     await first.exec(
       `INSERT INTO "Organization" VALUES ('o'); INSERT INTO "CreditWallet"(id,"organizationId","balanceCents","updatedAt") VALUES ('w','o',100,now())`,
     );
+    if (service) {
+      for (let i = 0; i < 2; i++) roles.push(await openWalletRole(service.fixture, service.schema, walletGrants));
+      assert.notEqual(roles[0].pid, roles[1].pid);
+      assert.notEqual(roles[0].role, roles[1].role);
+    }
+    const a = adapter(roles[0]?.client ?? first),
+      b = adapter(roles[1]?.client ?? second);
     const scope: WalletScope = {
       actor: 'a',
       organization: 'o',
@@ -124,8 +132,18 @@ async function main() {
     );
     await reserveQualificationWallet(a, observed, 10, expires);
     assert.equal(await armQualificationWallet(a, observed), true);
+    if (service) {
+      roles.push(await openWalletRole(service.fixture, service.schema, ['SELECT ON qualification_envelope']));
+      roles.push(
+        await openWalletRole(service.fixture, service.schema, [
+          'SELECT ON qualification_envelope',
+          'UPDATE(canceled_unsent,permit_expires) ON qualification_envelope',
+        ]),
+      );
+    }
+    const reader = roles[2]?.client ?? second;
     const registry = {
-      query: async <T>(sql: string, args: unknown[]): Promise<T[]> => (await second.query(sql, args)).rows,
+      query: async <T>(sql: string, args: unknown[]): Promise<T[]> => (await reader.query(sql, args)).rows,
     };
     await assert.rejects(reconcileQualificationWallet(a, registry, observed, 0.3));
     // Materialize the same terminal row that the captive handler's integration suite verifies.
@@ -196,7 +214,7 @@ async function main() {
     await assert.rejects(reconcileUnsentWallet(a, registry, canceled));
     const { fenceUnsentQualification } = await import('../../../services/api/src/qualification-unsent');
     assert.equal(
-      await fenceUnsentQualification(second, {
+      await fenceUnsentQualification(roles[3]?.client ?? second, {
         account: canceled.actor,
         organization: canceled.organization,
         project: canceled.project,
@@ -211,10 +229,15 @@ async function main() {
       { balanceCents: 100, heldCents: 0 },
     ]);
   } finally {
+    await Promise.all(roles.map((login) => login.client.end()));
     await first.close();
   }
 }
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+main()
+  .then(() => {
+    if (process.argv[2] === '--ci-pg16') console.log('QUALIFICATION_SETTLEMENT_VERIFIED');
+  })
+  .catch((error) => {
+    console.error('QUALIFICATION_WALLET_SETTLEMENT_FAILED');
+    process.exitCode = 1;
+  });
