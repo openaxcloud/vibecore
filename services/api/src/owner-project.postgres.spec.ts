@@ -13,6 +13,15 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
   let observer: PrismaApiStore;
   let app: Awaited<ReturnType<typeof buildApiApp>>;
   let directory: string;
+  const mailbox = new Map<string, string>();
+  function mailToken(email: string, path: string) {
+    const link = mailbox
+      .get(email)
+      ?.split(/\s+/)
+      .find((word) => word.startsWith('http://127.0.0.1:5173/' + path + '?'));
+    expect(Boolean(link)).toBe(true);
+    return new URL(link!).searchParams.get('token')!;
+  }
 
   beforeAll(async () => {
     const url = new URL(target!);
@@ -41,9 +50,14 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
 
     directory = await mkdtemp(join(tmpdir(), 'owner-project-'));
     vi.stubEnv('PROJECT_STORAGE_DIR', directory);
+    vi.stubEnv('APP_PUBLIC_URL', 'http://127.0.0.1:5173');
     app = await buildApiApp({
       store,
-      emailProvider: { send: vi.fn().mockResolvedValue(undefined) },
+      emailProvider: {
+        send: async (message) => {
+          mailbox.set(message.to, message.text);
+        },
+      },
       loggerStream: { write: vi.fn() },
     });
   });
@@ -69,7 +83,8 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     const response = await request('POST', '/auth/register', undefined, { name: 'Fixture', email, password });
     expect(response.statusCode).toBe(201);
 
-    const { user, token, organization, verificationToken } = response.json();
+    const { user, token, organization } = response.json();
+    const verificationToken = mailToken(email, 'verify-email');
     expect((await request('POST', '/auth/verify-email', undefined, { token: verificationToken })).statusCode).toBe(200);
 
     return { email, password, id: user.id as string, token: token as string, org: organization.id as string };
@@ -219,6 +234,32 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     }
   });
 
+  it('restores the same owner account and project through captured reset mail', async () => {
+    const owner = await register();
+    const projects = '/orgs/' + owner.org + '/projects';
+    const created = await request('POST', projects, owner.token, { name: 'Account recovery fixture' });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().project.id;
+    const reset = await request('POST', '/auth/password-reset/request', undefined, { email: owner.email });
+    expect(reset.json().accepted).toBe(true);
+    const token = mailToken(owner.email, 'reset-password');
+    const password = randomUUID() + 'Qa!';
+    const confirm = () => request('POST', '/auth/password-reset/confirm', undefined, { token, password });
+    expect((await confirm()).statusCode).toBe(200);
+    expect((await confirm()).statusCode).toBe(400);
+    expect((await request('GET', projects, owner.token)).statusCode).toBe(401);
+    expect(
+      (await request('POST', '/auth/login', undefined, { email: owner.email, password: owner.password })).statusCode,
+    ).toBe(401);
+    const login = await request('POST', '/auth/login', undefined, { email: owner.email, password });
+    expect(login.statusCode).toBe(200);
+    expect(login.json().user.id).toBe(owner.id);
+    const reopened = await request('GET', projects, login.json().token);
+    expect(reopened.json().projects.map((p: { id: string }) => p.id)).toContain(id);
+    expect((await request('POST', '/auth/logout', login.json().token)).statusCode).toBe(200);
+    expect((await request('GET', projects, login.json().token)).statusCode).toBe(401);
+  });
+
   it('accepts a new editor once, enforces preview and viewer access, and rejects an expired invitation', async () => {
     const owner = await register();
     const editor = await register();
@@ -260,6 +301,14 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
       404,
     );
 
+    const ownedFiles = await request('GET', project + '/files', owner.token);
+    expect(ownedFiles.statusCode).toBe(200);
+    expect(ownedFiles.body).toContain('README.md');
+    const files = await request('GET', project + '/files', outside.token);
+    expect(files.statusCode).toBe(404);
+    expect(files.body).not.toContain('README.md');
+    const outsidersProjects = await request('GET', '/orgs/' + outside.org + '/projects', outside.token);
+    expect(outsidersProjects.json().projects.map((p: { id: string }) => p.id)).not.toContain(id);
     const late = await request('POST', invitePath, owner.token, { email: outside.email, roleKey: 'viewer' });
     expect(late.statusCode).toBe(201);
     await store.prisma.organizationInvite.update({
