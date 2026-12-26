@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { COMPUTE_UNIT_CENTS, STORAGE_CENTS_PER_GIB_MONTH } from '@vibecore/billing';
 import { meterAllDatabaseStorage, meterDatabaseStorage } from './metering-service.js';
 import type { ApiStore } from './store.js';
+import { TestApiStore } from './tests/test-api-store.js';
 
 const DAY_MS = 86_400_000;
 const MIB = 1024 * 1024;
@@ -20,7 +21,7 @@ interface Recorded {
  * wallet balance, ledger writes and PAYG tracking. Non-shadow paths debit a
  * single wallet balance so we can assert the exact cents charged.
  */
-function makeStore(options: {
+async function makeStore(options: {
   instances: Array<{ organizationId: string; sizeBytes: number }>;
   nowMs: number;
   balanceCents?: number;
@@ -29,7 +30,15 @@ function makeStore(options: {
   const events: Recorded[] = [];
   const ledger: Array<{ deltaCents: number; reason: string }> = [];
   const payg: Array<{ organizationId: string; checkpointId: string; cents: number }> = [];
-  let balance = options.balanceCents ?? 0;
+  const walletStore = new TestApiStore();
+  if (options.balanceCents) {
+    await walletStore.recordCreditEntry({
+      organizationId: 'org-a',
+      deltaCents: options.balanceCents,
+      kind: 'GRANT',
+      reason: 'fixture',
+    });
+  }
   const locks = new Map<string, Promise<unknown>>();
 
   const store: Partial<ApiStore> = {
@@ -78,18 +87,18 @@ function makeStore(options: {
       }
     }) as ApiStore['withSerializedMutation'],
     listCreditPacks: (async () => []) as unknown as ApiStore['listCreditPacks'],
-    getCreditWallet: (async () => ({ organizationId: 'org', balanceCents: balance })) as unknown as ApiStore['getCreditWallet'],
-    recordCreditEntry: (async (input: { deltaCents: number; reason: string }) => {
-      balance += input.deltaCents;
-      ledger.push({ deltaCents: input.deltaCents, reason: input.reason });
-      return { balanceCents: balance };
-    }) as unknown as ApiStore['recordCreditEntry'],
+    getCreditWallet: walletStore.getCreditWallet.bind(walletStore),
+    recordCreditEntry: async (input) => {
+      const receipt = await walletStore.recordCreditEntry(input);
+      ledger.push(receipt.entry);
+      return receipt;
+    },
     recordPaygCharge: (async (input: { organizationId: string; checkpointId: string; cents: number }) => {
       payg.push(input);
     }) as unknown as ApiStore['recordPaygCharge'],
   };
 
-  return { store: store as ApiStore, events, ledger, payg, getBalance: () => balance };
+  return { store: store as ApiStore, events, ledger, payg };
 }
 
 describe('meterDatabaseStorage', () => {
@@ -97,7 +106,7 @@ describe('meterDatabaseStorage', () => {
     const nowMs = 10 * DAY_MS;
     // 12 GiB supplied directly (sweep already summed/capped per-DB) — must NOT be
     // re-capped to 10 GiB here.
-    const { store, ledger } = makeStore({ instances: [], nowMs, balanceCents: 1_000_000 });
+    const { store, ledger } = await makeStore({ instances: [], nowMs, balanceCents: 1_000_000 });
 
     const result = await meterDatabaseStorage(store, {
       organizationId: 'org-a',
@@ -116,7 +125,7 @@ describe('meterDatabaseStorage', () => {
 
   it('applies the month fraction for a daily slice', async () => {
     const nowMs = 11 * DAY_MS;
-    const { store } = makeStore({ instances: [], nowMs, balanceCents: 1_000_000 });
+    const { store } = await makeStore({ instances: [], nowMs, balanceCents: 1_000_000 });
     const result = await meterDatabaseStorage(store, {
       organizationId: 'org-a',
       billableGib: 30,
@@ -130,7 +139,7 @@ describe('meterDatabaseStorage', () => {
 
   it('debits nothing in shadow mode', async () => {
     const nowMs = 12 * DAY_MS;
-    const { store, ledger, events } = makeStore({ instances: [], nowMs, balanceCents: 1_000_000 });
+    const { store, ledger, events } = await makeStore({ instances: [], nowMs, balanceCents: 1_000_000 });
     const result = await meterDatabaseStorage(store, { organizationId: 'org-a', billableGib: 5, shadow: true, nowMs });
     expect(result.shadow).toBe(true);
     expect(result.paygCents).toBe(0);
@@ -139,10 +148,31 @@ describe('meterDatabaseStorage', () => {
     expect(events.filter((e) => e.type === 'database.storageGiBMonths')).toHaveLength(1);
   });
 
+  it('propagates a lost ledger receipt without reporting an estimated PAYG remainder', async () => {
+    const nowMs = 13 * DAY_MS;
+    const { store, ledger, payg } = await makeStore({ instances: [], nowMs, balanceCents: 2 });
+    const record = store.recordCreditEntry.bind(store);
+    const lostReceipt = new Error('fixture: receipt unavailable');
+    store.recordCreditEntry = async (input) => {
+      await record(input);
+      throw lostReceipt;
+    };
+
+    await expect(meterDatabaseStorage(store, {
+      organizationId: 'org-a',
+      billableGib: 100,
+      shadow: false,
+      nowMs,
+      paygReference: 'usage:db-storage:lost',
+    })).rejects.toBe(lostReceipt);
+    expect(ledger.map((entry) => entry.deltaCents)).toEqual([-2]);
+    expect(payg).toEqual([]);
+  });
+
   it('overflows uncovered cost into a PAYG tracking entry (spend-cap signal)', async () => {
     const nowMs = 13 * DAY_MS;
     // Wallet covers only 2 cents; the rest is PAYG overage.
-    const { store, payg } = makeStore({ instances: [], nowMs, balanceCents: 2 });
+    const { store, ledger, payg } = await makeStore({ instances: [], nowMs, balanceCents: 2 });
     const result = await meterDatabaseStorage(store, {
       organizationId: 'org-a',
       billableGib: 100, // 100 × 3 = 300 cents
@@ -151,6 +181,7 @@ describe('meterDatabaseStorage', () => {
       paygReference: 'usage:db-storage:test',
     });
     expect(result.costCents).toBe(300);
+    expect(ledger.map((entry) => entry.deltaCents)).toEqual([-2]);
     expect(result.fromBalance).toBe(2);
     expect(result.paygCents).toBe(298);
     expect(payg).toEqual([{ organizationId: 'org-a', checkpointId: 'usage:db-storage:test', cents: 298 }]);
@@ -161,7 +192,7 @@ describe('meterAllDatabaseStorage daily sweep', () => {
   it('sums billable GiB per org applying the 33 MB floor + 10 GiB cap PER database', async () => {
     const nowMs = 20 * DAY_MS;
     // org-a: one empty DB (→ 33MB floor) + one 20 GiB DB (→ capped to 10 GiB).
-    const { store, events } = makeStore({
+    const { store, events } = await makeStore({
       instances: [
         { organizationId: 'org-a', sizeBytes: 0 },
         { organizationId: 'org-a', sizeBytes: 20 * 1024 * MIB },
@@ -181,7 +212,7 @@ describe('meterAllDatabaseStorage daily sweep', () => {
 
   it('is idempotent per (org, UTC-day) across concurrent sweeps', async () => {
     const nowMs = 21 * DAY_MS + 5;
-    const { store, events } = makeStore({
+    const { store, events } = await makeStore({
       instances: [{ organizationId: 'org-a', sizeBytes: 5 * 1024 * MIB }],
       nowMs,
       balanceCents: 1_000_000,
