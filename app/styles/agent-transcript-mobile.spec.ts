@@ -145,7 +145,9 @@ describe('transcript de l’agent en mobile', () => {
   it('ne rend le quai de la ligne d’état que s’il a quelque chose à montrer, sans marge négative', () => {
     const baseChat = readFileSync(new URL('../components/chat/BaseChat.tsx', import.meta.url).pathname, 'utf8');
 
-    expect(baseChat).toContain('{progressAnnotations.length > 0 && (');
+    expect(baseChat).toMatch(
+      /\{progressAnnotations\.length > 0 && !requestToEdit && \(\s*<div className="bolt-agent-statusline-dock sticky top-0 z-10">/,
+    );
     expect(baseChat).not.toContain('{progressAnnotations && (');
     expect(baseChat).toContain('className="bolt-agent-statusline-dock sticky top-0 z-10"');
     expect(baseChat).not.toMatch(/bolt-agent-statusline-dock[^"]*-mt-/);
