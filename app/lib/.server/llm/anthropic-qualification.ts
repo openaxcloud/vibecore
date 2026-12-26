@@ -5,6 +5,7 @@ import { CATALOGUE_INTEGRE } from '@vibecore/billing/src/catalogue-integre';
 import type { QualificationChatWallet, WalletScope } from '@vibecore/billing/src/qualification-wallet';
 import { validateStream } from '@vibecore/security/src/qualification-stream.mjs';
 import { jwtVerify, type KeyLike } from 'jose';
+import { readRuntimeEnv } from '~/lib/modules/llm/runtime-env';
 
 const model = 'claude-haiku-4-5-20251001';
 const contextTokens = 200_000;
@@ -81,7 +82,7 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
   }
 
   if (q.dedicatedSession.boundSend && !q.captiveWallet) {
-    check(process.env.BILLING_CREDITS_ENABLED === 'false');
+    check(readRuntimeEnv('BILLING_CREDITS_ENABLED') === 'false');
   }
 
   let walletScope: WalletScope | undefined;
@@ -89,7 +90,7 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
   if (q.captiveWallet) {
     check(
       process.env.NODE_ENV === 'test' &&
-        process.env.BILLING_CREDITS_ENABLED === 'true' &&
+        readRuntimeEnv('BILLING_CREDITS_ENABLED') === 'true' &&
         q.dedicatedSession.boundSend &&
         q.captiveWallet.margin === payload.margin,
     );
@@ -253,7 +254,7 @@ export async function qualificationExecution(
       if (q.captiveWallet) {
         check(
           process.env.NODE_ENV === 'test' &&
-            process.env.BILLING_CREDITS_ENABLED === 'true' &&
+            readRuntimeEnv('BILLING_CREDITS_ENABLED') === 'true' &&
             walletScope &&
             (await q.captiveWallet.arm(walletScope)),
         );
