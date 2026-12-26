@@ -356,3 +356,69 @@ test.describe('desktop IDE tab close button', () => {
     });
   }
 });
+
+test.describe('desktop IDE loading shell', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false });
+
+  for (const position of ['tab', 'pin', 'close'] as const) {
+    test(`keeps keyboard focus on the selected Publish ${position} when chat mounts`, async ({ page, baseURL }) => {
+      const projectId = await createProject(page, baseURL!);
+
+      let release!: () => void;
+
+      const loading = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(/\/Chat\.client(?:-[^/?]+\.js|\.tsx)(?:\?|$)/, async (route) => {
+        await loading;
+        await route.continue();
+      });
+
+      const pane = page.locator('[role="tablist"][data-pane-strip="pane-main"]');
+      const tab = pane.getByRole('tab', { name: 'Publish', selected: true, exact: true });
+      const pin = tab.getByRole('button', { name: 'Pin Publish', exact: true });
+      const close = tab.getByRole('button', { name: 'Close Publish', exact: true });
+      const target = { tab, pin, close }[position];
+
+      const initial = await (async () => {
+        try {
+          await page.goto(`/projects/${projectId}/ide?panel=deployments`);
+          await expect(page.getByTestId('publication-republier')).toBeVisible();
+          await tab.focus();
+
+          if (position !== 'tab') {
+            await page.keyboard.press('Tab');
+          }
+
+          if (position === 'close') {
+            await page.keyboard.press('Tab');
+          }
+
+          await expect(target).toBeFocused();
+
+          return await target.elementHandle();
+        } finally {
+          release();
+        }
+      })();
+
+      await expect.poll(() => initial.evaluate((node) => node.isConnected)).toBe(false);
+      await expect(page).toHaveURL(/[?&]panel=deployments(?:&|$)/);
+      await expect(target).toBeFocused();
+
+      if (position === 'tab') {
+        await page.keyboard.press('Tab');
+        await expect(pin).toBeFocused();
+      }
+
+      if (position !== 'close') {
+        await page.keyboard.press('Tab');
+      }
+
+      await expect(close).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(/[?&]panel=editor(?:&|$)/);
+      await expect(pane.getByRole('tab', { selected: true, name: /README\.md/ })).toBeFocused();
+    });
+  }
+});

@@ -36,6 +36,7 @@ interface MessagesProps {
   model?: string;
   provider?: ProviderInfo;
   projectIdeMode?: boolean;
+  refusedReplies?: ReadonlySet<string>;
 
   /*
    * IDE-mode regenerate/rewind. The standalone chat rewinds via a ?rewindTo=
@@ -183,6 +184,7 @@ export const Messages = forwardRef<HTMLDivElement, MessagesProps>(
                         content={content}
                         contentIsParsed={message.contentIsParsed}
                         originalSource={message.originalSource}
+                        writeRefused={props.refusedReplies?.has(messageId)}
                         annotations={message.annotations}
                         messageId={messageId}
                         onRewind={handleRewind}

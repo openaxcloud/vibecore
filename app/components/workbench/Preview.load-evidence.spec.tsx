@@ -271,3 +271,42 @@ it('warns when a new run fails while an earlier frame is still displayed', async
   fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.runPreview' }));
   expect(workbenchStore.restartPreviewServer).toHaveBeenCalledWith({ intent: 'user' });
 });
+
+it('rejects queued diagnostics from an earlier opaque static document', () => {
+  const update = (content: string) =>
+    workbenchStore.files.set({ [`${WORK_DIR}/index.html`]: { type: 'file', content, isBinary: false } });
+  update('<p>First</p>');
+
+  const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+  const current = () => view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  const previous = current().contentWindow;
+  act(() => {
+    update('<p>Second</p>');
+  });
+  expect(current().srcdoc).toContain('Second');
+  report(current(), 'PREVIEW_ERROR', 'null', previous);
+  expect(workbenchStore.appendWorkspaceLog).not.toHaveBeenCalled();
+  report(current(), 'PREVIEW_ERROR', window.location.origin);
+  expect(workbenchStore.appendWorkspaceLog).not.toHaveBeenCalled();
+  report(current(), 'PREVIEW_ERROR', 'null');
+  expect(workbenchStore.appendWorkspaceLog).toHaveBeenCalledOnce();
+});
+
+it('isolates automatic HTML without relying on the browser popup preference', () => {
+  workbenchStore.files.set({ [`${WORK_DIR}/index.html`]: { type: 'file', content: '<p>QA</p>', isBinary: false } });
+
+  const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+  const frame = view.getByTestId('preview-iframe');
+  const permissions = frame.getAttribute('sandbox')?.split(/\s+/);
+  expect(permissions).toEqual(expect.arrayContaining(['allow-scripts', 'allow-forms']));
+
+  for (const grant of [
+    'allow-same-origin',
+    'allow-popups',
+    'allow-popups-to-escape-sandbox',
+    'allow-top-navigation',
+    'allow-top-navigation-by-user-activation',
+  ]) {
+    expect(permissions).not.toContain(grant);
+  }
+});

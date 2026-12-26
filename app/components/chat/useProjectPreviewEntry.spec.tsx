@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useProjectPreviewEntry } from './useProjectPreviewEntry';
+import { hasStandaloneBody, useProjectPreviewEntry } from './useProjectPreviewEntry';
 
 afterEach(cleanup);
 
@@ -38,4 +38,29 @@ it.each(['explicit', 'custom', 'pointer', 'keyboard'])('does not replace a user 
 
   rerender({ ...entry, available: true });
   expect(open).not.toHaveBeenCalled();
+});
+
+it.each([
+  '',
+  '<title>Empty</title>',
+  '<style>body{color:red}</style>',
+  '<div hidden>placeholder</div>',
+  '<h1>Wait</h1><script src="/src/main.js"></script>',
+  '<h1>Wait</h1><script type=module>import "./app.js"</script>',
+  '<meta http-equiv="refresh" content="1"><h1>Redirect</h1>',
+  '<iframe src="about:blank"></iframe>',
+])('does not adopt an empty or dependent document: %s', (html) => {
+  expect(hasStandaloneBody(html)).toBe(false);
+});
+
+it('inspects the body without executing the project', () => {
+  const run = vi.fn();
+  vi.stubGlobal('previewProbe', run);
+
+  try {
+    expect(hasStandaloneBody('<title>Counter</title><button>0</button><script>previewProbe()</script>')).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

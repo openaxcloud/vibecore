@@ -12,6 +12,10 @@ export const baseChatAstEn = {
   'baseChatAst.patch.regenerateSafely':
     'This change cannot be retried safely. Ask the agent to generate a complete change from your current files. Your edits are preserved.',
   'baseChatAst.patch.decisionRequired': 'Changes need your review',
+  'baseChatAst.patch.resume': 'Resume',
+  'baseChatAst.patch.notApplied_one': '1 change was not applied.',
+  'baseChatAst.patch.notApplied_other': '{count} changes were not applied.',
+  'baseChatAst.patch.detailsOnly': 'Change details',
   'baseChatAst.patch.detailsAndRetry': 'Details and retry',
   'baseChatAst.patch.retryChange': 'Retry this change',
   'baseChatAst.patch.retryChanges': 'Retry these changes',
@@ -768,6 +772,10 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.patch.regenerateSafely':
     'Cette modification ne peut pas être réessayée sans risque. Demandez à l’agent une modification complète à partir des fichiers actuels. Vos éditions sont conservées.',
   'baseChatAst.patch.decisionRequired': 'Des modifications attendent votre avis',
+  'baseChatAst.patch.resume': 'Reprendre',
+  'baseChatAst.patch.notApplied_one': '1 modification non appliquée.',
+  'baseChatAst.patch.notApplied_other': '{count} modifications non appliquées.',
+  'baseChatAst.patch.detailsOnly': 'Détails des modifications',
   'baseChatAst.patch.detailsAndRetry': 'Détails et nouvelle tentative',
   'baseChatAst.patch.retryChange': 'Réessayer cette modification',
   'baseChatAst.patch.retryChanges': 'Réessayer ces modifications',

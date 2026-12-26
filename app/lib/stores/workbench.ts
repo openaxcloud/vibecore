@@ -368,6 +368,7 @@ export class WorkbenchStore {
 
   // Cleanup temporarily unbinds the project; retain the owner of editor buffers.
   #filesProjectId: string | undefined;
+  #singleHtmlArchive?: { projectId: string; binding: number; viewEpoch: number; version: number; content: string };
   #autosaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   /*
@@ -1065,6 +1066,16 @@ export class WorkbenchStore {
         }
       }
     }
+
+    const entry = files[0];
+    this.#singleHtmlArchive =
+      files.length === 1 &&
+      entry.path === 'index.html' &&
+      !entry.isBinary &&
+      Number.isSafeInteger(payload.manifestVersion) &&
+      !concurrentSavedPaths.size
+        ? { projectId, binding, viewEpoch, version: payload.manifestVersion!, content: entry.content }
+        : undefined;
 
     this.#filesStore.replaceWithProjectStorageFiles(files, concurrentSavedPaths);
     this.setDocuments(this.files.get());
@@ -2216,6 +2227,33 @@ export class WorkbenchStore {
     return Object.entries(this.files.get()).find(([filePath, dirent]) => {
       return dirent?.type === 'file' && this.#isIndexHtmlPath(filePath);
     });
+  }
+
+  /** Only the exact HTML already hydrated for the current editor revision may open passively. */
+  standalonePreviewSource(projectId: string, version: number | undefined) {
+    const source = this.#singleHtmlArchive;
+
+    if (
+      !source ||
+      source.projectId !== projectId ||
+      this.#projectId !== projectId ||
+      source.binding !== this.#projectStorageBinding ||
+      source.viewEpoch !== this.#snapshotFileViewEpoch ||
+      source.version !== version ||
+      !this.filesHydrated.get() ||
+      this.unsavedFiles.get().size ||
+      this.previewStoppedByUser.get() ||
+      this.previews.get().length ||
+      this.previewServerState.get().status !== 'idle'
+    ) {
+      return undefined;
+    }
+
+    const file = this.files.get()[path.join(WORK_DIR, 'index.html')];
+
+    return file?.type === 'file' && !file.isBinary && file.content === source.content && this.#canUseStaticHtmlPreview()
+      ? source.content
+      : undefined;
   }
 
   #canUseStaticHtmlPreview() {

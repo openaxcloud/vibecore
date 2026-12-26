@@ -424,6 +424,56 @@ describe('project storage hydration after returning to the IDE', () => {
     vi.restoreAllMocks();
   });
 
+  it('only offers the standalone document of the active project, revision and binding', async () => {
+    const { store, projectId } = setup();
+    const html = '<button>0</button>';
+    const base64 = await new JSZip().file('index.html', html).generateAsync({ type: 'base64' });
+    stubArchive(async () => new Response(JSON.stringify({ archive: { base64 }, manifestVersion: 7 })));
+    await store.loadProjectStorageFiles();
+
+    const current = () => store.standalonePreviewSource(projectId, 7);
+    expect(current()).toBe(html);
+    expect(store.standalonePreviewSource('other', 7)).toBeUndefined();
+    expect(store.standalonePreviewSource(projectId, 8)).toBeUndefined();
+    expect(store.standalonePreviewSource(projectId, undefined)).toBeUndefined();
+    store.previewServerState.set({ status: 'error', error: 'build failed' });
+    expect(current()).toBeUndefined();
+    store.previewServerState.set({ status: 'idle' });
+    store.previewStoppedByUser.set(true);
+    expect(current()).toBeUndefined();
+    store.previewStoppedByUser.set(false);
+    expect(current()).toBe(html);
+    store.configureProject('other');
+    store.configureProject(projectId);
+    expect(current()).toBeUndefined();
+  });
+
+  it.each(['missing revision', 'another file', 'nested path', 'script source'])(
+    'declines passive HTML for %s',
+    async (reason) => {
+      const { store, projectId } = setup();
+
+      const zip = new JSZip().file(
+        reason === 'nested path' ? 'dist/index.html' : 'index.html',
+        reason === 'script source' ? '<script src="main.js"></script>' : '<button>0</button>',
+      );
+
+      if (reason === 'another file') {
+        zip.file('package.json', '{}');
+      }
+
+      const base64 = await zip.generateAsync({ type: 'base64' });
+      stubArchive(
+        async () =>
+          new Response(
+            JSON.stringify({ archive: { base64 }, manifestVersion: reason === 'missing revision' ? undefined : 7 }),
+          ),
+      );
+      await store.loadProjectStorageFiles();
+      expect(store.standalonePreviewSource(projectId, 7)).toBeUndefined();
+    },
+  );
+
   it.each(['confirmed', 'lost', 'conflict', 'revert', 'tab'] as const)(
     'explicit WebContainer save with %s response',
     async (outcome) => {

@@ -39,7 +39,9 @@ export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProp
     >
       {
         <p role="status" className="text-sm text-bolt-elements-textPrimary">
-          {t('baseChatAst.patch.failed', { count: visibleProposals.length })}
+          {t(retryable.length ? 'baseChatAst.patch.failed' : 'baseChatAst.patch.notApplied', {
+            count: visibleProposals.length,
+          })}
         </p>
       }
       <details
@@ -48,7 +50,7 @@ export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProp
         className="bolt-project-agent-patch-review-details"
       >
         <summary className="cursor-pointer text-sm text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2">
-          {t('baseChatAst.patch.detailsAndRetry')}
+          {t(retryable.length ? 'baseChatAst.patch.detailsAndRetry' : 'baseChatAst.patch.detailsOnly')}
         </summary>
         <div hidden={!detailsOpen}>
           <div className="bolt-project-agent-patch-review-head">

@@ -247,7 +247,7 @@ interface RestoreInput {
   workspaceId?: string;
   files: ProjectFile[];
 
-  // Only read-through repairs supply this guard. Explicit checkpoint restores are unchanged.
+  // Check for a superseding revision under the project lock before clearing the tree.
   supersededBy?: () => Promise<ProjectFile[] | undefined>;
 }
 

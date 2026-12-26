@@ -587,3 +587,97 @@ describe('runtime save durability acknowledgements', () => {
     }
   });
 });
+
+describe('checkpoint restore with a persisted editor manifest', () => {
+  it.each(['restore', 'corrupt archive', 'concurrent save', 'late save', 'damaged disk'])('%s', async (scenario) => {
+    const { app, store, projectStorage, projectId, headers, exportFiles, close } = await context();
+    const base = `/projects/${projectId}`;
+    const post = (url: string, payload = {}) => app.inject({ method: 'POST', url: base + url, headers, payload });
+
+    const write = async (value: string) => {
+      const zipBase64 = await new JSZip().file('index.html', value).generateAsync({ type: 'base64' });
+      expect((await post('/files/import/zip', { zipBase64, replaceExisting: true })).statusCode).toBe(200);
+    };
+
+    try {
+      await write('A');
+
+      const checkpoint = (await post('/checkpoints')).json().checkpoint;
+      expect(checkpoint.state).toBe('COMMITTED');
+      await write('B');
+
+      const before = await store.getProjectIdeState(projectId);
+      const restore = projectStorage.restoreSnapshot.bind(projectStorage);
+      const attempt = vi.spyOn(projectStorage, 'restoreSnapshot');
+
+      if (scenario === 'corrupt archive') {
+        vi.spyOn(projectStorage, 'getSnapshotFiles').mockResolvedValueOnce([
+          { path: 'index.html', content: 'corrupt', encoding: 'utf8' as const, updatedAt: new Date().toISOString() },
+        ]);
+      }
+
+      const concurrent = scenario === 'concurrent save' || scenario === 'late save';
+
+      if (concurrent) {
+        const state = JSON.parse(JSON.stringify(before!.state));
+        state.files.entries[0].content = 'C';
+
+        if (scenario === 'late save') {
+          const save = store.upsertProjectIdeState.bind(store);
+          vi.spyOn(store, 'upsertProjectIdeState').mockImplementationOnce(async () => {
+            await save({ projectId, state });
+            throw Object.assign(new Error(), { code: 'IDE_STATE_VERSION_CONFLICT' });
+          });
+        } else {
+          attempt.mockImplementationOnce(async (input) => {
+            await store.upsertProjectIdeState({ projectId, state });
+
+            return restore(input);
+          });
+        }
+      }
+
+      if (scenario === 'damaged disk') {
+        attempt.mockImplementationOnce((input) =>
+          restore({ ...input, files: input.files.map((file) => ({ ...file, content: 'different' })) }),
+        );
+      }
+
+      const result = await post(`/checkpoints/${checkpoint.id}/restore`);
+
+      if (scenario !== 'restore') {
+        expect(result.statusCode).toBe(409);
+        expect(result.json().restored).not.toBe(true);
+
+        if (scenario === 'corrupt archive') {
+          expect(attempt).not.toHaveBeenCalled();
+        }
+
+        if (scenario === 'late save') {
+          expect(result.json().safetyCheckpointId).toBeTruthy();
+          expect((await projectStorage.listFiles(projectId))[0].content).toBe('C');
+        }
+
+        if (!concurrent) {
+          expect(result.json().code).toBe('CHECKPOINT_RESTORE_HASH_MISMATCH');
+          expect(await store.getProjectIdeState(projectId)).toEqual(before);
+        }
+
+        expect(await exportFiles()).toEqual({ 'index.html': concurrent ? 'C' : 'B' });
+
+        return;
+      }
+
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({ restored: true, restoredHash: checkpoint.manifest.contentHashes.files });
+      expect((await store.getProjectIdeState(projectId))!.version).toBeGreaterThan(before!.version);
+      expect(await exportFiles()).toEqual({ 'index.html': 'A' });
+
+      const undo = await post(`/checkpoints/${result.json().safetyCheckpointId}/restore`);
+      expect(undo.statusCode).toBe(200);
+      expect(await exportFiles()).toEqual({ 'index.html': 'B' });
+    } finally {
+      await close();
+    }
+  });
+});

@@ -44,3 +44,27 @@ export function useProjectPreviewEntry(
     }
   }, [scope, ready, explicit, pristine, available, open]);
 }
+
+/** Inspect inert markup only. Never run a second copy of the user's app as a probe. */
+export function hasStandaloneBody(html: string | undefined) {
+  if (!html?.trim()) {
+    return false;
+  }
+
+  const template = document.createElement('template');
+  template.innerHTML = html;
+
+  const body = template.content;
+
+  if (
+    body.querySelector(
+      'script[src], script[type="module"], base, iframe, object, embed, meta[http-equiv="refresh" i], link[rel="stylesheet"]',
+    )
+  ) {
+    return false;
+  }
+
+  body.querySelectorAll('title,style,script,template,noscript,[hidden]').forEach((node) => node.remove());
+
+  return Boolean(body.textContent?.trim() || body.querySelector('input,button,textarea,select,svg'));
+}

@@ -726,13 +726,12 @@ export function setProjectIdeMemoryUnloadingForTest(value: boolean) {
   documentUnloading = value;
 }
 
-/**
- * Tests-only read of the last known server version (the ETag we'll send as
- * `If-Match` on the next PUT).
- */
-export function getProjectIdeMemoryVersionForTest(projectId: string, workspaceId?: string): number | undefined {
+/** The last authenticated IDE revision for this exact scope, also used for If-Match. */
+export function getProjectIdeMemoryVersion(projectId: string, workspaceId?: string): number | undefined {
   return versionByProject.get(scopeKey(projectId, workspaceId));
 }
+
+export const getProjectIdeMemoryVersionForTest = getProjectIdeMemoryVersion;
 
 function parseEtagHeader(header: string | null | undefined): number | undefined {
   if (!header) {

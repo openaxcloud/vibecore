@@ -25,10 +25,10 @@ import { totalAiUsage } from '~/lib/ai-usage-totals';
 import { latestTurnModelOutput } from '~/lib/model-output-evidence';
 import { SkillResources, type SkillResourceSnapshot } from './SkillResources';
 import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
-import { useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
+import { useDesktopTabHandoff, useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
 import { useMobileModalFocus } from './useMobileModalFocus';
 import { useHydrated } from 'remix-utils/use-hydrated';
-import { useProjectPreviewEntry } from './useProjectPreviewEntry';
+import { hasStandaloneBody, useProjectPreviewEntry } from './useProjectPreviewEntry';
 import { useSecurityScanSession } from './SecurityScanSession';
 import { IntegrationGithubVerification } from './IntegrationGithubVerification';
 import { AgentPatchReviewQueue } from './AgentPatchReviewQueue';
@@ -162,6 +162,8 @@ import {
   partitionMonitoringEvents as partitionMonitoringEventsHelper,
 } from './projectMonitoring';
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
+import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest } from './project-reply';
+import { editableUserText } from './UserMessage';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { formatRailBadgeValue } from '~/lib/labels/rail-badge';
 import { pairCheckpointsToSnapshots, type CheckpointTurn } from '~/lib/chat/checkpoint-snapshots';
@@ -308,6 +310,7 @@ import { useProjectChatBranches } from '~/lib/hooks/useProjectChatBranches';
 import {
   getProjectIdeMemory,
   getProjectIdeMemorySync,
+  getProjectIdeMemoryVersion,
   saveProjectIdeMemory,
   subscribeProjectIdeMemory,
   type ProjectIdeMemory,
@@ -3686,6 +3689,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const memoireProjetEnEchec = useStore(chargementMemoireProjetEnEchec);
     const [qrModalOpen, setQrModalOpen] = useState(false);
     const projectFiles = useStore(workbenchStore.files);
+    const filesHydrated = useStore(workbenchStore.filesHydrated);
 
     /*
      * BUG-PANEL-PERF-004 — miroir de la carte des fichiers COURANTE, lisible
@@ -4263,6 +4267,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [projectLayoutReadyFor, setProjectLayoutReadyFor] = useState<string | undefined>(undefined);
     const gardeDeRestauration = useRef(creerGardeDeRestauration());
     const pendingProjectSelectedFile = useRef<string | undefined>(undefined);
+    const freshProjectLayout = useRef<string>();
     const restoredProjectSelectionScope = useRef<{ projectId: string; workspaceId?: string } | undefined>(undefined);
     const scrollUpdateFrame = useRef<number | null>(null);
     const agentComposerRef = useRef<HTMLDivElement | null>(null);
@@ -4933,6 +4938,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       ],
     );
 
+    const refusedReplies = useMemo(() => refusedReplyIds(pendingAgentPatchProposals), [pendingAgentPatchProposals]);
+
+    const requestToEdit =
+      projectIdeMode && chatMode === 'build' && !isAgentRunning ? refusedRequest(messages, refusedReplies) : undefined;
+    const recoverReply =
+      projectIdeMode && chatMode === 'build' && !isAgentRunning && latestReplyNeedsRecovery(messages);
+
+    const visibleSuggestions = recoverReply
+      ? projectAgentSuggestions.filter(({ id }) => id === 'continue-last-request')
+      : projectAgentSuggestions;
+
     const mobileAgentFileCount = useMemo(() => Object.keys(projectFiles ?? {}).length, [projectFiles]);
 
     const visibleProjectMessageCount = useMemo(
@@ -4980,6 +4996,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
 
       gardeDeRestauration.current.oublier();
+      freshProjectLayout.current = undefined;
       restoredProjectSelectionScope.current = undefined;
       pendingProjectSelectedFile.current = undefined;
     }, [projectIdeMode, projectId]);
@@ -5410,6 +5427,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           }
 
           const ui = memory.ui;
+          freshProjectLayout.current =
+            !ui?.selectedFile && !ui?.paneTree && !ui?.activeWorkspacePanel && !ui?.floatingPanes?.length
+              ? projectId
+              : undefined;
 
           if (typeof ui?.rightPanelOpen === 'boolean') {
             setRightPanelOpen(ui.rightPanelOpen);
@@ -6189,6 +6210,22 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const explicitPanel = searchParams.has('panel') || isSecondaryProjectEditorWindow;
 
+    const singleIndex = projectFilePaths.length === 1 && projectFilePaths[0] === `${WORK_DIR}/index.html`;
+
+    const standaloneSource =
+      projectId &&
+      singleIndex &&
+      !useMobileIde &&
+      !explicitPanel &&
+      !currentWorkspaceId &&
+      filesHydrated &&
+      freshProjectLayout.current === projectId &&
+      projectLayoutReadyFor === projectId
+        ? workbenchStore.standalonePreviewSource(projectId, getProjectIdeMemoryVersion(projectId))
+        : undefined;
+
+    const standalone = useMemo(() => hasStandaloneBody(standaloneSource), [standaloneSource]);
+
     const pristineEditor =
       !useMobileIde &&
       !floatingPanes.length &&
@@ -6198,7 +6235,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       paneTree.activeTabId === 'tab-editor-default' &&
       paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
       paneTree.tabs.some((tab) => tab.id === 'tab-editor-default' && tab.panel === 'editor' && !tab.filePath) &&
-      (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile));
+      (!selectedFile ||
+        /(?:^|\/)README\.md$/i.test(selectedFile) ||
+        (standalone && selectedFile === projectFilePaths[0]));
 
     const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && hasWebEntry;
 
@@ -6215,9 +6254,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         ),
         explicit: Boolean(explicitPanel || previewStoppedByUser),
         pristine: pristineEditor,
-        available: liveWebPreview,
+        available: singleIndex ? standalone : liveWebPreview,
       },
       () => {
+        if (
+          singleIndex &&
+          (!projectId ||
+            window.location.pathname !== `/projects/${encodeURIComponent(projectId)}/ide` ||
+            window.location.search ||
+            workbenchStore.standalonePreviewSource(projectId, getProjectIdeMemoryVersion(projectId)) !==
+              standaloneSource)
+        ) {
+          return;
+        }
+
         // Adopting an existing server must not start a separate run.
         setPassivePreviewScope(porteeDeLaDisposition);
         openWorkspacePanel('preview', { replaceUrl: false });
@@ -8211,7 +8261,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
              * marge négative ; sa place sous l'en-tête est réglée en CSS
              * (`.bolt-agent-statusline-dock`).
              */}
-            {progressAnnotations.length > 0 && (
+            {progressAnnotations.length > 0 && !requestToEdit && (
               <div className="bolt-agent-statusline-dock sticky top-0 z-10">
                 {/*
                  * BUG-UX-AGENT-DONE-FALSE : le % vient du ratio d'actions de
@@ -8257,6 +8307,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 return chatStarted ? (
                   <>
                     <Messages
+                      refusedReplies={refusedReplies}
                       className="flex flex-col w-full flex-1 max-w-chat pb-4 mx-auto z-1"
                       messages={messages}
                       finDeTour={{
@@ -8389,11 +8440,42 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   {t('chat.copy.agentIsThinking_34aec774')}
                 </div>
               )}
+              {requestToEdit &&
+                !input &&
+                handleInputChange &&
+                !llmErrorAlert &&
+                !actionAlert &&
+                !projectHistoryLoadFailed && (
+                  <div className="bolt-project-agent-suggestions">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draft = editableUserText(
+                          requestToEdit.content,
+                          requestToEdit.id,
+                          requestToEdit.firstIdeaProvenance,
+                        );
+
+                        if (!textareaRef?.current?.value && draft) {
+                          insertIntoComposer(draft);
+                        }
+                      }}
+                    >
+                      <span className="i-ph:pencil-simple" aria-hidden />
+                      <span>{t('baseChatAst.patch.resume')}</span>
+                    </button>
+                  </div>
+                )}
               {projectIdeMode &&
+                !requestToEdit &&
                 !shouldShowMobileAgentStartState &&
-                (!useMobileIde || visibleProjectMessageCount === 0) && (
+                !llmErrorAlert &&
+                !actionAlert &&
+                !projectHistoryLoadFailed &&
+                visibleSuggestions.length > 0 &&
+                (recoverReply || !useMobileIde || visibleProjectMessageCount === 0) && (
                   <div className="bolt-project-agent-suggestions" aria-label={t('chat.copy.agentSuggestions_1622dc2b')}>
-                    {projectAgentSuggestions.map((suggestion) => (
+                    {visibleSuggestions.map((suggestion) => (
                       <button
                         key={suggestion.id}
                         type="button"
@@ -14152,6 +14234,7 @@ function IdeTabBar({
   const [dropSlot, setDropSlot] = useState<number | null>(null);
   const addTabButtonRef = useRef<HTMLButtonElement | null>(null);
   const tabStripRef = useRef<HTMLDivElement | null>(null);
+  useDesktopTabHandoff(tabStripRef);
 
   /*
    * UIB-12 — l'onglet actif reste visible dans la bande, sur bureau.

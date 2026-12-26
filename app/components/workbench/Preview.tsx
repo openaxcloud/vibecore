@@ -68,6 +68,7 @@ import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { captureAndUploadThumbnail } from '~/lib/thumbnail-capture';
 import { WORK_DIR } from '~/utils/constants';
+import { generateId } from '~/utils/fileUtils';
 
 /*
  * F7 — resolve a preview-error `filename` (usually a full iframe URL such as
@@ -963,6 +964,16 @@ export const Preview = memo(
     );
 
     const hasStaticPreview = Boolean(staticPreviewHtml && !activePreview);
+
+    /*
+     * Opaque srcdoc origins all serialize as "null". Give each document a new
+     * WindowProxy so a queued message cannot impersonate the next document.
+     */
+    const staticDocumentKey = useMemo(
+      () => (staticPreviewHtml ? `static-preview:${projectId ?? 'local'}:${generateId()}` : undefined),
+      [projectId, staticPreviewHtml],
+    );
+
     const lastPreviewableFilesSignature = useRef(previewableFilesSignature);
 
     const visiblePreviewUrl =
@@ -1049,7 +1060,11 @@ export const Preview = memo(
       previewStatus,
     });
     useEffect(() => {
-      const previewLoadIdentity = iframeUrl ? `${projectId ?? 'local'}:${iframeUrl}` : undefined;
+      const previewLoadIdentity = hasStaticPreview
+        ? staticDocumentKey
+        : iframeUrl
+          ? `${projectId ?? 'local'}:${iframeUrl}`
+          : undefined;
 
       if (previewLoadIdentityRef.current === previewLoadIdentity) {
         return;
@@ -1066,7 +1081,7 @@ export const Preview = memo(
       if (previewLoadIdentity) {
         setPreviewStatus(t('idePanels.preview.loadingWebview'));
       }
-    }, [iframeUrl, projectId, t]);
+    }, [hasStaticPreview, staticDocumentKey, iframeUrl, projectId, t]);
 
     /*
      * BUG-IDE-006 — DIRE quand le démarrage n'avance plus.
@@ -3207,12 +3222,12 @@ export const Preview = memo(
                  */}
                 {staticPreviewHtml && !activePreview ? (
                   <iframe
-                    key="static-preview"
+                    key={staticDocumentKey}
                     ref={iframeRef}
                     title={t('idePanels.preview.iframeTitle')}
                     className="border-none w-full h-full bg-white"
                     srcDoc={staticPreviewHtml}
-                    sandbox="allow-scripts allow-forms allow-popups allow-modals allow-storage-access-by-user-activation"
+                    sandbox="allow-scripts allow-forms allow-modals"
                     allow="cross-origin-isolated"
                     onLoad={() => recordPreviewLoad('static-preview')}
                     data-testid="preview-iframe"

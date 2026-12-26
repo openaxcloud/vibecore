@@ -16,6 +16,8 @@ export const assistantMessageEn = {
   'assistantMessage.activity.files': 'File and command details',
   'assistantMessage.activity.incomplete': 'This source is incomplete. No successful write is confirmed here.',
   'assistantMessage.activity.source': 'Source proposed by the assistant. This is not a write or test confirmation.',
+  'assistantMessage.project.writeRefused': 'Changes were refused. The preview does not include them.',
+  'assistantMessage.activity.unconfirmedReply': 'Agent reply · result not confirmed',
   'assistantMessage.activity.details': 'Technical details',
   'assistantMessage.activity.attention': 'Some work remains incomplete or unconfirmed. See the details.',
   'assistantMessage.activity.fallback': 'The requested model was unavailable; another model answered.',
@@ -185,6 +187,8 @@ export const assistantMessageFr: AssistantMessageCopy = {
     'Cette source est incomplète. Aucun enregistrement réussi n’est confirmé ici.',
   'assistantMessage.activity.source':
     'Source proposée par l’assistant. Cela ne confirme ni un enregistrement ni des tests.',
+  'assistantMessage.project.writeRefused': 'Des modifications ont été refusées. L’aperçu ne les inclut pas.',
+  'assistantMessage.activity.unconfirmedReply': 'Réponse de l’agent · résultat non confirmé',
   'assistantMessage.activity.details': 'Détails techniques',
   'assistantMessage.activity.attention':
     'Une partie du travail reste incomplète ou non confirmée. Consultez les détails.',

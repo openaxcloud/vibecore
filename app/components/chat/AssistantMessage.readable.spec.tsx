@@ -312,3 +312,61 @@ describe('simple project conversation', () => {
     expect(screen.getByTestId('agent-technical-details').textContent).toContain('npm run test');
   });
 });
+
+describe('project reply with a contradictory verdict', () => {
+  it.each(['error', 'incomplete'] as const)('keeps model claims secondary for a terminal %s', (status) => {
+    const claim = 'Tout est prêt et publié.';
+    const props = { content: claim + '\n\n' + completeFile, chatMode: 'build' as const, projectIdeMode: true };
+    const { rerender } = render(view({ ...props, annotations: [{ ...terminalError, status }] }));
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getAllByTestId('agent-stream-terminal')).toHaveLength(1);
+    expect(screen.getByTestId('agent-stream-terminal').closest('details')).toBeNull();
+    expect(screen.queryByTestId('agent-attention')).toBeNull();
+    rerender(view({ ...props, content: 'Choisissez une couleur.' }));
+    expect(screen.getByText('Choisissez une couleur.').closest('details')).toBeNull();
+  });
+});
+
+it('keeps a failed step visible even when the stream finished and the model claims success', () => {
+  const claim = 'Tout est publié.';
+  render(
+    view({
+      content: claim,
+      projectIdeMode: true,
+      chatMode: 'build',
+      annotations: [
+        { ...terminalError, status: 'complete', finishReason: 'stop', reason: 'finished' },
+        { type: 'agentLaneStream', kind: 'start', roleId: 'backend', title: 'Données' },
+        { type: 'agentLaneStream', kind: 'done', roleId: 'backend', status: 'failed' },
+      ],
+    }),
+  );
+  expect(screen.queryByTestId('agent-stream-terminal')).toBeNull();
+  expect(screen.getAllByTestId('agent-attention')).toHaveLength(1);
+  expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+  expect(screen.getByText(claim).closest('details')).toBe(screen.getByTestId('agent-technical-details'));
+});
+
+it('keeps a refused write primary when the transport completes and the agent claims publication', () => {
+  const claim = 'Tout est prêt et publié.';
+
+  const props = {
+    projectIdeMode: true,
+    chatMode: 'build' as const,
+    content: claim,
+    annotations: [{ ...terminalError, status: 'complete', finishReason: 'stop', reason: 'finished' }],
+  };
+
+  const { rerender } = render(view({ ...props, writeRefused: true }));
+  const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+  expect(details.open).toBe(false);
+  expect(screen.getByText(claim).closest('details')).toBe(details);
+  expect(screen.getByTestId('agent-attention').textContent).toContain('refusées');
+  expect(screen.queryByTestId('agent-stream-terminal')).toBeNull();
+  expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+  rerender(view({ ...props, messageId: 'unrelated' }));
+  expect(screen.getByText(claim).closest('details')).toBeNull();
+  expect(screen.queryByTestId('agent-attention')).toBeNull();
+});

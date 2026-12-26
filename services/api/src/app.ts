@@ -28623,13 +28623,30 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const snapshot = await store.getSnapshot(filesComponent.snapshotId);
 
-    if (!snapshot) {
+    if (!snapshot || snapshot.projectId !== project.id) {
       return reply.status(409).send({ error: appPublicCopy('CHECKPOINT_SNAPSHOT_MISSING_MESSAGE', transactionalLocaleForRequest(request)), code: 'CHECKPOINT_SNAPSHOT_MISSING' });
     }
 
     const files = await getSnapshotFiles(snapshot);
 
+    const hashFiles = (entries: ProjectFile[]) =>
+      createHash('sha256')
+        .update(entries.map((f) => `${f.path}\n${f.content}`).join('\x00'))
+        .digest('hex');
+
+    const archiveHash = hashFiles(files);
+
+    if (archiveHash !== manifest.contentHashes.files) {
+      return reply.status(409).send({
+        error: appPublicCopy('CHECKPOINT_RESTORE_HASH_MISMATCH', transactionalLocaleForRequest(request)),
+        code: 'CHECKPOINT_RESTORE_HASH_MISMATCH',
+        expectedHash: manifest.contentHashes.files,
+        archiveHash,
+      });
+    }
+
     // (1) Point de retour AVANT toute écriture destructive.
+    const baseline = await store.getProjectIdeState(project.id);
     const safety = await runProjectCheckpoint({ request, projectId: project.id });
 
     if (!safety.ok) {
@@ -28646,15 +28663,51 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       barrierExpiresAt: new Date(Date.now() + CHECKPOINT_QUIESCE_TIMEOUT_MS).toISOString(),
     });
 
-    try {
-      await rawProjectStorage.restoreSnapshot({ projectId: project.id, files });
+    const conflict = new Error();
 
-      // (3) Preuve par le contenu : relire le PROJET (pas l'archive) et re-hasher.
-      const afterRestore = await listProjectFilesIncludingIdeState(store, rawProjectStorage, project.id);
-      const restoredHash = createHash('sha256')
-        .update(afterRestore.map((f) => `${f.path}\n${f.content}`).join('\x00'))
-        .digest('hex');
-      const matches = restoredHash === manifest.contentHashes.files;
+    const checkRevision = (current?: ProjectIdeStateRecord) => {
+      if (current?.version !== baseline?.version) {
+        throw conflict;
+      }
+    };
+
+    let verifiedTree = false;
+
+    try {
+      await rawProjectStorage.restoreSnapshot({
+        projectId: project.id,
+        files,
+        async supersededBy() {
+          checkRevision(await store.getProjectIdeState(project.id));
+
+          return undefined;
+        },
+      });
+
+      // A normal read would first replace the restored tree with the pre-restore editor manifest.
+      const afterRestore = await rawProjectStorage.listFiles(project.id);
+      const restoredHash = hashFiles(afterRestore);
+      const matches = restoredHash === manifest.contentHashes.files && projectFilesMatch(afterRestore, files);
+
+      verifiedTree = matches;
+
+      if (matches && !baseline) {
+        checkRevision(await store.getProjectIdeState(project.id));
+      }
+
+      if (matches && baseline) {
+        // Check the same revision on every CAS retry. Never overwrite a newer editor save.
+        await mutateProjectIdeState(store, project.id, request.currentUser!.id, (_ctx, existing) => {
+          checkRevision(existing);
+
+          return {
+            ...mergeProjectIdeState(existing?.state, {
+              files: projectFileManifestState(afterRestore, { ecrit: true }),
+            }),
+            fileWriteClock: advanceFileWriteClock(existing),
+          };
+        });
+      }
 
       await audit(request, store, {
         action: 'project.checkpoint.restore',
@@ -28701,6 +28754,35 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
          */
         dependenciesDeclared: manifest.dependenciesDeclared ?? [],
       };
+    } catch (error) {
+      if (error !== conflict) {
+        throw error;
+      }
+
+      // A late editor save won the CAS. Only replace bytes still belonging to this failed restore.
+      if (verifiedTree) {
+        const winner = await store.getProjectIdeState(project.id);
+        const current = projectFileManifestFromPersistedIdeState(winner);
+
+        if (current.exists) {
+          await rawProjectStorage.restoreSnapshot({
+            projectId: project.id,
+            files: projectFilesWithUpdatedAt(current.files),
+            async supersededBy() {
+              const disk = await rawProjectStorage.listFiles(project.id);
+              const latest = await store.getProjectIdeState(project.id);
+
+              return latest?.version === winner?.version && projectFilesMatch(disk, files) ? undefined : disk;
+            },
+          });
+        }
+      }
+
+      return reply.status(409).send({
+        error: appPublicCopy('IDE_STATE_CONTENDED', transactionalLocaleForRequest(request)),
+        code: 'IDE_STATE_CONTENDED',
+        safetyCheckpointId: safety.checkpointId,
+      });
     } finally {
       // Dégel garanti, succès comme échec.
       await store.updateProjectCheckpoint(safety.checkpointId, { barrierExpiresAt: null }).catch(() => undefined);
