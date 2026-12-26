@@ -4,6 +4,7 @@ import { atom } from 'nanostores';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Preview } from './Preview';
 import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
+import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { WORK_DIR } from '~/utils/constants';
 
@@ -108,6 +109,24 @@ it.each(['PREVIEW_ERROR', 'PREVIEW_UNHANDLED_REJECTION'])(
     expect(status()).toContain('Unexpected token in App.tsx');
   },
 );
+it('keeps an unscoped edit unverified after load and visible content, without warning on the initial frame', async () => {
+  const { view, frame } = await mountPreview();
+  fireEvent.load(frame);
+  report(frame, 'PREVIEW_CONTENT_VISIBLE');
+  expect(view.queryByTestId('preview-version-note')).toBeNull();
+
+  act(() => {
+    workspaceEvents.emit('file:applied', { filePath: 'src/App.tsx', source: 'agent' });
+  });
+  fireEvent.load(frame);
+  report(frame, 'PREVIEW_CONTENT_VISIBLE');
+  expect(view.getByTestId('preview-version-note').textContent).toBe('idePanels.preview.checkVersion');
+
+  report(frame);
+  expect(view.queryByTestId('preview-version-note')).toBeNull();
+  expect(view.getByRole('alert').textContent).toContain('idePanels.preview.reportedErrorTitle');
+});
+
 it('does not overwrite an error received before iframe load', async () => {
   const { frame, status } = await mountPreview();
   report(frame);
