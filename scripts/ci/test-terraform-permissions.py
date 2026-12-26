@@ -19,8 +19,12 @@ class TerraformPermissions(unittest.TestCase):
         for job in (pr, plan):
             self.assertEqual(job["strategy"]["matrix"]["env"], ["staging", "prod"])
             self.assertEqual(job["defaults"]["run"]["working-directory"], "infra/terraform/envs/${{ matrix.env }}")
+        fixture = "python3 ../../ci/test_workspace_capacity.py"
+        for job in (pr, plan):
+            offline, = [step for step in job["steps"] if step.get("run") == fixture]
+            self.assertEqual(offline["if"], "matrix.env == 'prod'")
         self.assertEqual([s["run"] for s in pr["steps"] if "run" in s], [
-            "terraform fmt -check -recursive ../..", "terraform init -backend=false", "terraform validate"
+            fixture, "terraform fmt -check -recursive ../..", "terraform init -backend=false", "terraform validate"
         ])
         self.assertEqual([s["uses"].split("@")[0] for s in pr["steps"] if "uses" in s],
                          ["actions/checkout", "hashicorp/setup-terraform"])
