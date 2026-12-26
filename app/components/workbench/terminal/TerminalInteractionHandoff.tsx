@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type MutableRefObject,
   type ReactNode,
   type RefObject,
@@ -22,10 +23,33 @@ interface Transfer {
 const Context = createContext<MutableRefObject<Map<string, Transfer>> | null>(null);
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
+export type ProjectBottomTerminalView = 'terminal' | 'output' | 'problems' | 'debug';
+
+const BottomViewContext = createContext<MutableRefObject<ProjectBottomTerminalView> | null>(null);
+
+export function useBottomTerminalView(drawerOpen: boolean) {
+  const retained = useContext(BottomViewContext);
+  const view = useState<ProjectBottomTerminalView>(() => (drawerOpen && retained ? retained.current : 'terminal'));
+  const [active] = view;
+
+  useClientLayoutEffect(() => {
+    if (retained) {
+      retained.current = drawerOpen ? active : 'terminal';
+    }
+  }, [active, drawerOpen, retained]);
+
+  return view;
+}
+
 function ScopedProvider({ children }: { children: ReactNode }) {
   const transfers = useRef(new Map<string, Transfer>());
+  const view = useRef<ProjectBottomTerminalView>('terminal');
 
-  return <Context.Provider value={transfers}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={transfers}>
+      <BottomViewContext.Provider value={view}>{children}</BottomViewContext.Provider>
+    </Context.Provider>
+  );
 }
 
 /** Route lifetime isolates transient interaction receipts from other projects and windows. */

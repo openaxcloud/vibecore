@@ -360,6 +360,37 @@ test.describe('desktop IDE tab close button', () => {
 test.describe('desktop IDE loading shell', () => {
   test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false });
 
+  test('keeps Problems open across chat loading', async ({ page, baseURL }) => {
+    const projectId = await createProject(page, baseURL!);
+
+    let release!: () => void;
+
+    const loading = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/Chat\.client(?:-[^/?]+\.js|\.tsx)(?:\?|$)/, async (route) => {
+      await loading;
+      await route.continue();
+    });
+
+    const trigger = page.locator('.bolt-project-statusbar-pill:has(.bolt-project-statusbar-warning-count)').first();
+    const problems = page.locator('.bolt-project-bottom-terminal .bolt-project-problems-panel');
+
+    const initial = await (async () => {
+      try {
+        await page.goto(`/projects/${projectId}/ide?panel=editor`);
+        await trigger.press('Enter');
+        await expect(problems).toBeVisible();
+
+        return await trigger.elementHandle();
+      } finally {
+        release();
+      }
+    })();
+    await expect.poll(() => initial.evaluate((node) => node.isConnected)).toBe(false);
+    await expect(problems).toBeVisible();
+  });
+
   for (const position of ['tab', 'pin', 'close'] as const) {
     test(`keeps keyboard focus on the selected Publish ${position} when chat mounts`, async ({ page, baseURL }) => {
       const projectId = await createProject(page, baseURL!);
