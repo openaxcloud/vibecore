@@ -3535,6 +3535,7 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async createDatabaseSnapshot(input: {
+    authorizedProject?: { projectId: string; organizationId: string };
     expectedSnapshotIds?: string[];
     databaseInstanceId: string;
     kind: 'auto' | 'manual';
@@ -3547,6 +3548,16 @@ export class PrismaApiStore implements ApiStore {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${before.projectId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM "DatabaseInstance" WHERE id = ${before.id} FOR UPDATE`;
       const instance = await tx.databaseInstance.findUniqueOrThrow({ where: { id: before.id } });
+      if (input.authorizedProject) {
+        const { projectId, organizationId } = input.authorizedProject;
+        const owner = await tx.project.findFirst({
+          where: { id: projectId, organizationId, deletedAt: null, runtimeDeletionPending: false },
+          select: { id: true },
+        });
+        if (!owner || before.projectId !== projectId || instance.projectId !== projectId || instance.organizationId !== organizationId) {
+          throw new DatabaseRestoreError('RESTORE_INSTANCE_CHANGED');
+        }
+      }
       // Legacy backup addressing derives the original cluster name. Refuse to
       // label an old-cluster backup as a recovery point for the restored target.
       if (instance.activeTargetRef) throw new DatabaseRestoreError('RESTORE_BACKUP_TARGET_UNAVAILABLE', 503);
