@@ -1,9 +1,9 @@
-import { validateStream } from '../../../../services/ai-gateway/src/qualification-stream';
-import type { CaptiveQualificationWallet, WalletScope } from '../../../../services/api/src/qualification-wallet';
 // A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
 import { createHash, randomBytes } from 'node:crypto';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { CATALOGUE_INTEGRE } from '@vibecore/billing/src/catalogue-integre';
+import type { QualificationChatWallet, WalletScope } from '@vibecore/billing/src/qualification-wallet';
+import { validateStream } from '@vibecore/security/src/qualification-stream.mjs';
 import { jwtVerify, type KeyLike } from 'jose';
 
 const model = 'claude-haiku-4-5-20251001';
@@ -23,7 +23,7 @@ export interface Qualification {
   run: string;
   db: Sql;
 
-  captiveWallet?: CaptiveQualificationWallet;
+  captiveWallet?: QualificationChatWallet;
   dedicatedSession?: { verificationKey: KeyLike; boundSend?: boolean };
 
   dispatch(proof: {
@@ -79,8 +79,13 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
         /^[a-f0-9]{64}$/.test(payload.sid),
     );
   }
-  if (q.dedicatedSession.boundSend && !q.captiveWallet) check(process.env.BILLING_CREDITS_ENABLED === 'false');
+
+  if (q.dedicatedSession.boundSend && !q.captiveWallet) {
+    check(process.env.BILLING_CREDITS_ENABLED === 'false');
+  }
+
   let walletScope: WalletScope | undefined;
+
   if (q.captiveWallet) {
     check(
       process.env.NODE_ENV === 'test' &&
@@ -98,6 +103,7 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
       permitHash: createHash('sha256').update(match[1]).digest('hex'),
     };
     check(await q.captiveWallet.ready(walletScope));
+
     const linked = await q.db.query(
       `SELECT 1 FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4
        AND permit_hash=$5 AND permit_expires>now() AND expires>now() AND NOT canceled_unsent AND max_calls=1
@@ -106,6 +112,7 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
     );
     check(linked.rows.length === 1);
   }
+
   return {
     account: q.account,
     organization: q.organization,
@@ -132,7 +139,11 @@ export async function qualificationExecution(
   walletScope?: WalletScope,
 ) {
   const bound = q.dedicatedSession?.boundSend === true;
-  if (bound) check(permitHash && /^[a-f0-9]{64}$/.test(permitHash));
+
+  if (bound) {
+    check(permitHash && /^[a-f0-9]{64}$/.test(permitHash));
+  }
+
   const price = CATALOGUE_INTEGRE.find((entry) => entry.mode === 'lite')?.modeles.find(
     (entry) => entry.provider === 'anthropic' && entry.model === 'claude-haiku-4-5' && !entry.serviceTier,
   );
@@ -234,14 +245,20 @@ export async function qualificationExecution(
         digest(ticket),
         digest(init.body),
       ];
-      if (bound) args.push(permitHash!);
-      if (q.captiveWallet)
+
+      if (bound) {
+        args.push(permitHash!);
+      }
+
+      if (q.captiveWallet) {
         check(
           process.env.NODE_ENV === 'test' &&
             process.env.BILLING_CREDITS_ENABLED === 'true' &&
             walletScope &&
             (await q.captiveWallet.arm(walletScope)),
         );
+      }
+
       const claim = await q.db.query(
         `UPDATE qualification_envelope SET pending=$4, ticket_digest=$9, body_digest=$10, ticket_until=
           ${bound ? "least(permit_expires, now()+interval '30 seconds')" : "now()+interval '30 seconds'"},
@@ -290,6 +307,7 @@ export async function qualificationExecution(
             ],
           );
           check(r.rows.length === 1);
+
           if (q.captiveWallet) {
             check(walletScope);
             await q.captiveWallet.settle(walletScope);
@@ -309,6 +327,7 @@ export async function qualificationExecution(
             [q.account, q.organization, q.project, q.run, permitHash],
           );
           check(result.rows.length === 1);
+
           return { ok: true } as const;
         }
       : undefined,

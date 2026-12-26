@@ -1,5 +1,6 @@
 /* eslint-disable import/order */
 import { type ActionFunctionArgs } from 'react-router';
+import type { WalletScope } from '@vibecore/billing/src/qualification-wallet';
 import type { ExplicitRunPermit } from '@vibecore/billing/src/explicit-run';
 import { createExplicitRunExecution, type ExplicitRunExecution } from '~/lib/.server/llm/bounded-explicit-run';
 import { createDataStream, formatDataStreamPart, generateId, type JSONValue } from 'ai';
@@ -150,12 +151,18 @@ export async function action(args: ActionFunctionArgs) {
           try {
             const permitHash =
               'permitHash' in scope && typeof scope.permitHash === 'string' ? scope.permitHash : undefined;
+
             const request = new Request(args.request);
             request.headers.delete('authorization');
 
             return await chatAction(
               { ...args, request },
-              await qualificationExecution(request, qualification, permitHash, 'walletScope' in scope ? scope.walletScope as import('../../services/api/src/qualification-wallet').WalletScope : undefined),
+              await qualificationExecution(
+                request,
+                qualification,
+                permitHash,
+                'walletScope' in scope ? (scope.walletScope as WalletScope) : undefined,
+              ),
             );
           } catch {
             return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });

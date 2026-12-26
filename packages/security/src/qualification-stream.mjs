@@ -2,13 +2,13 @@ const model = 'claude-haiku-4-5-20251001';
 const contextTokens = 200_000;
 const outputTokens = 8192;
 
-function check(value: unknown): asserts value {
+function check(value) {
   if (!value) {
     throw Error('Qualification stopped');
   }
 }
 
-function fields(object: unknown, allowed: string[]): asserts object is Record<string, unknown> {
+function fields(object, allowed) {
   check(
     object &&
       typeof object === 'object' &&
@@ -17,10 +17,7 @@ function fields(object: unknown, allowed: string[]): asserts object is Record<st
   );
 }
 
-export function validateStream(
-  source: ReadableStream<Uint8Array>,
-  settle: (input: number, output: number) => Promise<void>,
-) {
+export function validateStream(source, settle) {
   let buffer = '',
     started = false,
     input = 0,
@@ -32,12 +29,12 @@ export function validateStream(
   const decoder = new TextDecoder('utf-8', { fatal: true }),
     encoder = new TextEncoder();
 
-  function tokens(value: unknown, max: number): asserts value is number {
+  function tokens(value, max) {
     check(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max);
   }
 
   return source.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
+    new TransformStream({
       transform(chunk, controller) {
         buffer += decoder.decode(chunk, { stream: true });
 

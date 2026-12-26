@@ -71,6 +71,7 @@ export const apiChatCatalog = {
     orchestrationSingleReason: 'Single-lane response is sufficient for this request.',
     plannedAgentLanes: 'Agent lanes planned: {roles}',
     planReady: 'Plan ready — approve to build',
+    qualificationQuotaUnavailable: 'The quota for this run could not be verified.',
     quotaExceeded:
       'The AI usage quota for this organization has been reached. Try again after it resets or change your plan.',
     responseGenerated: 'Response Generated',
@@ -171,6 +172,7 @@ export const apiChatCatalog = {
     orchestrationSingleReason: 'Un seul agent suffit pour traiter cette demande.',
     plannedAgentLanes: 'Agents spécialisés planifiés : {roles}',
     planReady: 'Plan prêt — approuvez-le pour lancer la création',
+    qualificationQuotaUnavailable: 'Le quota de cette demande n’a pas pu être vérifié.',
     quotaExceeded:
       'Le quota d’utilisation de l’IA de votre organisation est atteint. Réessayez après sa réinitialisation ou modifiez votre forfait.',
     responseGenerated: 'Réponse générée',
@@ -333,6 +335,10 @@ export function localizeApiChatQuotaError(
   code: string,
   englishMessage: string,
 ): string {
+  if (code === 'QUALIFICATION_UNAVAILABLE') {
+    return getApiChatCopy(language).qualificationQuotaUnavailable;
+  }
+
   if (code === 'CREDITS_RESERVATION_REFUSED') {
     return getApiChatCopy(language).creditReservationRefused;
   }

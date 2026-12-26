@@ -1,4 +1,4 @@
-import { validateStream } from './qualification-stream.js';
+import { validateStream } from '@vibecore/security/src/qualification-stream.mjs';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { authorizeAgentRun } from './agent-executor.js';

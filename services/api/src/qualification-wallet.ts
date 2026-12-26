@@ -4,15 +4,8 @@ import { createHash } from 'node:crypto';
 import { computeAiCostCents, computeCreditCostCents, planPackConsumption } from '@vibecore/billing';
 import type { DatabaseClient } from '@vibecore/database';
 
-export interface WalletScope {
-  actor: string;
-  organization: string;
-  project: string;
-  sessionHash: string;
-  route: '/internal/qualification/chat';
-  run: string;
-  permitHash: string;
-}
+import type { WalletScope } from '@vibecore/billing/src/qualification-wallet.js';
+export type { WalletScope } from '@vibecore/billing/src/qualification-wallet.js';
 
 export interface WalletTransaction {
   query<T>(sql: string, args: unknown[]): Promise<T[]>;

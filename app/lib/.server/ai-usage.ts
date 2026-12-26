@@ -1,3 +1,4 @@
+import { getApiChatCopy } from '~/lib/i18n/catalogs/api-chat';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('ai-usage');
@@ -182,7 +183,12 @@ export type CheckChatQuotaResult =
  */
 export async function checkChatQuota(input: CheckChatQuotaInput): Promise<CheckChatQuotaResult> {
   const unconfirmed: CheckChatQuotaResult = input.qualification
-    ? { ok: false, statusCode: 503, code: 'QUALIFICATION_UNAVAILABLE', message: 'QUALIFICATION_UNAVAILABLE' }
+    ? {
+        ok: false,
+        statusCode: 503,
+        code: 'QUALIFICATION_UNAVAILABLE',
+        message: getApiChatCopy('en').qualificationQuotaUnavailable,
+      }
     : { ok: true };
 
   if (!input.projectId) {
