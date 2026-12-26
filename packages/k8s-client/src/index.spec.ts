@@ -30,6 +30,17 @@ const input: WorkspaceRuntimeInput = {
 };
 
 describe('workspace Kubernetes manifests', () => {
+  it('constructs workspace env from project inputs without inheriting platform provider credentials', () => {
+    const pod = workspacePod({ ...input, env: { PUBLIC_FIXTURE: 'demo' }, secretEnv: {} });
+    for (const container of [...(pod.spec?.initContainers ?? []), ...(pod.spec?.containers ?? [])]) {
+      expect(container.envFrom ?? []).toEqual([]);
+      expect((container.env ?? []).map(entry => entry.name)).not.toContain('ANTHROPIC_API_KEY');
+      for (const entry of container.env ?? []) {
+        if (entry.valueFrom?.secretKeyRef) expect(entry.valueFrom.secretKeyRef.name).toBe(input.agentTokenSecretName);
+      }
+    }
+  });
+
   it('builds a gVisor non-root pod with locked-down security context', () => {
     const pod = workspacePod(input);
     const container = (pod.spec?.containers as any[])[0];

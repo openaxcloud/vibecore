@@ -238,6 +238,17 @@ export const PublicationReplit = memo(
     const enCours = publicationEnCours(dernier);
     const pastille = etatDePastille(dernier);
 
+    const cible = dernier?.environment;
+    const currentLabel = pastille === 'live' && (cible === 'production' || cible === 'preview') ? cible : pastille;
+
+    const version = previousPublication
+      ? 'publication.previousVersion'
+      : cible === 'preview'
+        ? 'publication.previewVersion'
+        : cible === 'production'
+          ? 'publication.productionVersion'
+          : 'publication.unknownVersion';
+
     const [journauxOuverts, setJournauxOuverts] = useState(false);
     const [echecsOuverts, setEchecsOuverts] = useState(false);
     const [menuReparation, setMenuReparation] = useState(false);
@@ -264,7 +275,13 @@ export const PublicationReplit = memo(
 
     const resumeDePublication = (deploiement: Deploiement) => {
       if (deploiement.status === 'READY' || deploiement.status === 'FAILED') {
-        return texte(copy[deploiement.status === 'READY' ? 'publication.publishedAgo' : 'publication.failedAgo'], {
+        const label =
+          deploiement.status === 'FAILED'
+            ? copy['publication.failedAgo']
+            : deploiement.environment === 'preview'
+              ? copy['publication.previewAgo']
+              : copy['publication.publishedAgo'];
+        return texte(label, {
           ago: ilYA(deploiement.completedAt ?? deploiement.updatedAt ?? deploiement.createdAt),
         });
       }
@@ -588,6 +605,9 @@ export const PublicationReplit = memo(
 
             {domaines[0] ? (
               <>
+                <p className="bolt-publication-quand" data-testid="publication-version">
+                  {copy[version]}
+                </p>
                 <a className="bolt-publication-voir" href={domaines[0]} target="_blank" rel="noreferrer noopener">
                   {copy[previousPublication ? 'publication.viewPrevious' : 'publication.viewApp']}
                   <span className="i-ph:arrow-square-out" aria-hidden />
@@ -604,14 +624,18 @@ export const PublicationReplit = memo(
               titre={copy['publication.currentStatus']}
               action={
                 <span className="bolt-publication-pastille" data-etat={pastille} data-testid="publication-pastille">
-                  {copy[`publication.status.${pastille}` as const]}
+                  {copy[`publication.status.${currentLabel}` as const]}
                 </span>
               }
             >
               {dernier?.status === 'FAILED' || dernier?.status === 'READY' ? (
                 <p className="bolt-publication-quand">{resumeDePublication(dernier)}</p>
               ) : null}
-              {!dernier && <p className="bolt-publication-quand">{copy['publication.noHistory']}</p>}
+              {!dernier && (
+                <p className="bolt-publication-quand" data-testid="publication-version">
+                  {copy['publication.draft']}
+                </p>
+              )}
             </Carte>
 
             <Carte

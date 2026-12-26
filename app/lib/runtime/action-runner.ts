@@ -1183,32 +1183,6 @@ export class ActionRunner {
       return;
     }
 
-    let folder = nodePath.dirname(relativePath);
-
-    // remove trailing slashes
-    folder = folder.replace(/\/+$/g, '');
-
-    /*
-     * BUG-QA0928-RUNTIME-ID-PROJET — un refus FAUTE DE WORKSPACE ne doit pas
-     * perdre le fichier. On ne s'arrête donc pas au dossier : on va jusqu'au
-     * contenu FINAL (nettoyé, auto-réparé), c'est lui qu'on garde pour le rejeu.
-     */
-    let refusFauteDeWorkspace: unknown;
-
-    if (folder !== '.') {
-      try {
-        await runtime.createDirectory(folder);
-        logger.debug('Created folder', folder);
-      } catch (error) {
-        if (!estRefusFauteDeWorkspace(error)) {
-          logger.error('Failed to create folder\n\n', error);
-          throw error;
-        }
-
-        refusFauteDeWorkspace = error;
-      }
-    }
-
     let payload: string;
 
     try {
@@ -1284,8 +1258,14 @@ export class ActionRunner {
     }
 
     try {
-      if (refusFauteDeWorkspace) {
-        throw refusFauteDeWorkspace;
+      const folder = nodePath.dirname(relativePath).replace(/\/+$/g, '');
+
+      if (folder !== '.') {
+        await runtime.createDirectory(folder);
+
+        if (action.abortSignal.aborted || this.#runtime !== runtime) {
+          return;
+        }
       }
 
       await runtime.writeFile(relativePath, payload, { streaming: isStreaming });

@@ -1143,7 +1143,8 @@ export class WorkspaceManager {
         mutation.uncertain = true;
       }
 
-      await this.#applyWorkspacePod(workspacePod(runtimeInput), input.namespace, record.podName);
+      const recreated = await this.#applyWorkspacePod(workspacePod(runtimeInput), input.namespace, record.podName);
+      const createdPod = !podExistedBeforeApply || recreated;
 
       if (mutation) {
         mutation.uncertain = false;
@@ -1176,13 +1177,13 @@ export class WorkspaceManager {
            * still holds the older secret. Never moves backwards — a pod that was
            * already 'derived-v1' and got reused keeps that scheme.
            */
-          ...(podExistedBeforeApply ? {} : { agentTokenScheme: AGENT_TOKEN_SCHEME_DERIVED_V1 }),
+          ...(createdPod ? { agentTokenScheme: AGENT_TOKEN_SCHEME_DERIVED_V1 } : {}),
         },
         attempt,
         true,
       );
 
-      if (!podExistedBeforeApply) {
+      if (createdPod) {
         this.#derivedSchemeWorkspaces.add(input.workspaceId);
       }
 
@@ -2095,7 +2096,7 @@ export class WorkspaceManager {
     try {
       await this.k8s.apply(pod);
 
-      return;
+      return false;
     } catch (error) {
       if (!isImmutablePodUpdateError(error)) {
         throw error;
@@ -2116,6 +2117,9 @@ export class WorkspaceManager {
     await this.k8s.delete('Pod', namespace, podName);
     await this.#waitForPodGone(namespace, podName);
     await this.k8s.apply(pod);
+
+    // The replacement reads the new Secret even if the original pod was legacy.
+    return true;
   }
 
   /*

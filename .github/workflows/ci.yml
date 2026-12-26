@@ -133,6 +133,9 @@ jobs:
         with:
           version: v3.16.2
 
+      - name: Private Git signer and wire isolation (Helm render only)
+        run: node services/private-git-signer/check-chart.mjs
+
       - name: Image provenance roundtrip (real Helm, Bash and jq)
         run: node --test scripts/release-gate/image-provenance-roundtrip.checks.mjs
 
@@ -248,7 +251,9 @@ jobs:
         run: node scripts/exceptions-securite-echeance.mjs --bloquant
 
       - name: Unit tests
-        run: pnpm run test
+        run: |
+          node --test scripts/qa/private-git-transport/*.checks.mjs
+          pnpm run test
 
       - name: Integration tests
         # services/** is excluded from the root `pnpm run test` (see
@@ -273,6 +278,10 @@ jobs:
         timeout-minutes: 15
         run: node --import tsx scripts/qa/database-restore-ci.ts
 
+      - name: Private Git restart and concurrent recovery (native PostgreSQL 16)
+        timeout-minutes: 10
+        run: node --test services/private-git-authority/crash-api.ci.test.mjs
+
       # Fresh socket-only PostgreSQL clusters under /tmp inside the existing
       # disposable service. Never its live PGDATA, a cloud DB, or production.
       - name: Physical PostgreSQL backup and WAL recovery proof
@@ -288,6 +297,26 @@ jobs:
       - name: PostgreSQL row-form persistence regressions
         timeout-minutes: 15
         run: node --import tsx scripts/qa/database-panel-persistence-ci.ts
+
+      - name: Qualification budget on two PostgreSQL 16 sessions
+        timeout-minutes: 4
+        env:
+          VIBECORE_QUALIFICATION_CI_PG16: '1'
+        run: |
+          pnpm exec vitest run infra/qualification-edge/filter.test.mjs
+          node --test scripts/qa/anthropic-qualification/private-service.checks.mjs scripts/qa/anthropic-qualification/attestation.checks.mjs
+          report=$(mktemp)
+          trap 'rm -f "$report"' EXIT
+          pnpm exec vitest run anthropic-qualification.integration.spec.ts -t 'one-call envelope serializes two competing admissions' --reporter=json --outputFile="$report"
+          node --input-type=module - "$report" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numPassedTests, 1);
+          const executed = report.testResults.flatMap(suite => suite.assertionResults).filter(test => test.status === 'passed');
+          assert.deepEqual(executed.map(test => test.title), ['one-call envelope serializes two competing admissions and retains a lost response']);
+          JS
 
       - name: Build web
         timeout-minutes: 20

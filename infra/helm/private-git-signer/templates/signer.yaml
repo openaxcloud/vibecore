@@ -1,0 +1,86 @@
+{{- if .Values.enabled }}
+{{- $image := required "a reviewed digest-pinned signer image is required" .Values.image }}
+{{- if not (regexMatch "^.+@sha256:[0-9a-f]{64}$" $image) }}{{ fail "pin the signer image" }}{{ end }}
+{{- $secret := required "a dedicated, pre-existing signer Secret is required" .Values.credentialsSecret }}
+{{- $transport := required "transport namespace required" .Values.transportNamespace }}
+{{- $authority := required "authority namespace required" .Values.authorityNamespace }}
+{{- if or (eq .Release.Namespace $transport) (eq .Release.Namespace $authority) }}{{ fail "install into a dedicated signer namespace" }}{{ end }}
+{{- if not .Values.githubCidrs }}{{ fail "review GitHub egress addresses before activation" }}{{ end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: private-git-signer}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: private-git-signer}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: private-git-signer}}
+  template:
+    metadata: {labels: {app: private-git-signer}}
+    spec:
+      serviceAccountName: private-git-signer
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: signer
+          image: {{ $image | quote }}
+          command: ["node", "/signer/start.mjs"]
+          env:
+            - {name: PRIVATE_GITHUB_APP_ENABLED, value: "1"}
+            - name: PRIVATE_GIT_AUTHORITY_ORIGIN
+              value: {{ required "authority HTTPS origin required" .Values.authorityOrigin | quote }}
+          ports: [{name: mtls, containerPort: 8443}]
+          readinessProbe: {tcpSocket: {port: mtls}}
+          resources: {requests: {cpu: 50m, memory: 96Mi}, limits: {cpu: "1", memory: 384Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          volumeMounts: [{name: signer-credentials, mountPath: /var/run/signer, readOnly: true}]
+      volumes:
+        - name: signer-credentials
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 0440
+            items:
+            {{- range list "app-id" "private-key" "tls.key" "tls.crt" "ca.crt" "authority.pub" "transport.fingerprint" }}
+              - {key: {{ . | quote }}, path: {{ . | quote }}}
+            {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: private-git-signer}
+spec: {selector: {app: private-git-signer}, ports: [{port: 8443, targetPort: mtls}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: private-git-signer}
+spec:
+  podSelector: {matchLabels: {app: private-git-signer}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $transport | quote }}}}
+          podSelector: {matchLabels: {app: private-git-transport}}
+      ports: [{protocol: TCP, port: 8443}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $authority | quote }}}}
+          podSelector: {matchLabels: {app: private-git-authority}}
+      ports: [{protocol: TCP, port: 8443}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+      {{- range .Values.githubCidrs }}
+      {{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}/32$" .) }}{{ fail "only individual reviewed IPv4 destinations are supported" }}{{ end }}
+        - ipBlock: {cidr: {{ . | quote }}}
+      {{- end }}
+      ports: [{protocol: TCP, port: 443}]
+{{- end }}

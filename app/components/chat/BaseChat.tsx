@@ -28,6 +28,7 @@ import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
 import { useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
 import { useMobileModalFocus } from './useMobileModalFocus';
 import { useHydrated } from 'remix-utils/use-hydrated';
+import { useProjectPreviewEntry } from './useProjectPreviewEntry';
 import { useSecurityScanSession } from './SecurityScanSession';
 import { IntegrationGithubVerification } from './IntegrationGithubVerification';
 import { AgentPatchReviewQueue } from './AgentPatchReviewQueue';
@@ -38,6 +39,7 @@ import {
   pointsDeRestaurationParMessage,
   type PointDeRestauration,
 } from '~/components/chat/fin-de-tour';
+import { PreviewLanding, PreviewRecoveryProvider } from '~/components/workbench/PreviewRecovery';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { getFinDeTourCopy } from '~/lib/i18n/catalogs/fin-de-tour';
 import {
@@ -162,11 +164,7 @@ import {
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { formatRailBadgeValue } from '~/lib/labels/rail-badge';
-import {
-  pairCheckpointsToSnapshots,
-  type CheckpointTurn,
-  type CheckpointSnapshotPairing,
-} from '~/lib/chat/checkpoint-snapshots';
+import { pairCheckpointsToSnapshots, type CheckpointTurn } from '~/lib/chat/checkpoint-snapshots';
 import { useAutoApplyEnabled } from '~/lib/hooks/useAutoApplyEnabled';
 import { autoApplyAttemptKey, propositionsAMontrer, shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
 import GitCloneButton from './GitCloneButton';
@@ -241,6 +239,7 @@ import {
   PanelToolTabs,
 } from '~/components/project-ide/PanelPrimitives';
 import { Badge } from '~/components/ui/Badge';
+import { UnsavedDraftNotice } from '~/components/project-ide/UnsavedDraftNotice';
 import { ProjectEditorToolbar } from '~/components/project-ide/ProjectEditorToolbar';
 import { ProjectOverviewPanel } from '~/components/project-ide/ProjectOverviewPanel';
 import {
@@ -252,6 +251,7 @@ import {
 import { CODE_CONFLIT_DISTANT, type FileMap } from '~/lib/stores/files';
 import { buildRuntimeDiagnostics, useDiagnosticsStore, type Diagnostic } from '~/lib/stores/diagnostics';
 import { parseProblemLocation, type ProblemLocation } from '~/lib/stores/problem-location';
+import { saveProjectEditor } from '~/components/workbench/editor-save-feedback';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { DEFAULT_THEME, applyThemeToDocument, kTheme, themeStore, toggleTheme, type Theme } from '~/lib/stores/theme';
 import { resolveProjectThemePreference } from '~/lib/stores/project-theme';
@@ -4773,33 +4773,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       const snapshotPairings = pairCheckpointsToSnapshots<ProjectSnapshot>(checkpointTurns, projectSnapshots);
 
       /*
-       * Legacy fallback. Snapshots created before the association existed carry no
-       * conversationId/turnIndex, so `pairCheckpointsToSnapshots` returns no match
-       * for their turns. Only when NO snapshot in the project carries the
-       * association do we fall back to the old best-effort ordinal heuristic — a
-       * project that has *any* associated snapshot is fully on the precise path,
-       * and we never silently bind an associated turn to an unrelated snapshot.
+       * Manual and legacy snapshots remain available in Snapshots. Their position
+       * in the list is not evidence that they belong to a particular chat turn.
        */
-      const hasAnyAssociatedSnapshot = projectSnapshots.some(
-        (snapshot) => snapshot.conversationId && snapshot.turnIndex !== undefined && snapshot.turnIndex !== null,
-      );
-
-      const resolveCheckpointSnapshot = (
-        pairing: CheckpointSnapshotPairing<ProjectSnapshot> | undefined,
-        legacyIndex: number,
-      ): ProjectSnapshot | undefined => {
-        if (pairing?.match === 'association') {
-          return pairing.snapshot;
-        }
-
-        if (hasAnyAssociatedSnapshot) {
-          /* Precise data exists but this turn has none — do not guess. */
-          return undefined;
-        }
-
-        return projectSnapshots[legacyIndex] ?? projectSnapshots[projectSnapshots.length - 1];
-      };
-
       const checkpoints: ProjectConversationCheckpoint[] = [];
 
       let checkpointNumber = 0;
@@ -4823,10 +4799,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
           const createdAt = messageCreatedAt(message) ?? messageCreatedAt(lastUserMessage) ?? conversation.updatedAt;
 
-          const snapshot = resolveCheckpointSnapshot(
-            snapshotPairings.get(turnKeyFor(conversation.id, message.id, index)),
-            checkpointNumber - 1,
-          );
+          const snapshot = snapshotPairings.get(turnKeyFor(conversation.id, message.id, index))?.snapshot;
 
           const title = shortContent(
             lastUserMessage?.content,
@@ -4859,13 +4832,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           const createdAt =
             messageCreatedAt(lastMessage) ?? messageCreatedAt(firstUserMessage) ?? conversation.updatedAt;
 
-          /*
-           * This branch covers a conversation with no assistant turn yet (e.g.
-           * "Waiting for the agent response"), so there is no turn to pair. Fall
-           * back to the legacy ordinal only when no associated snapshot exists.
-           */
-          const snapshot = resolveCheckpointSnapshot(undefined, checkpointNumber);
-
           checkpoints.push({
             id: `${conversation.id}:${lastMessage.id ?? 'latest'}`,
             title: shortContent(firstUserMessage?.content ?? lastMessage.content, conversation.title),
@@ -4878,9 +4844,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             conversationId: conversation.id,
             conversationTitle: conversation.title,
             createdAt,
-            ageLabel: timeAgo(t, language, createdAt ?? snapshot?.createdAt ?? conversation.createdAt),
-            commitSha: snapshot?.id?.slice(0, 8),
-            snapshot,
+            ageLabel: timeAgo(t, language, createdAt ?? conversation.createdAt),
             messages: conversation.messages,
             backendConversationId: conversation.backendConversationId,
           });
@@ -4891,7 +4855,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         const sourceMessages = messages;
         const lastMessage = sourceMessages[sourceMessages.length - 1];
         const createdAt = messageCreatedAt(lastMessage);
-        const snapshot = resolveCheckpointSnapshot(undefined, 0);
 
         checkpoints.push({
           id: `${lastMessage.id ?? 'current'}`,
@@ -4905,9 +4868,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           conversationId: `project:${projectId}`,
           conversationTitle: t('baseChatAst.conversation.current'),
           createdAt,
-          ageLabel: timeAgo(t, language, createdAt ?? snapshot?.createdAt),
-          commitSha: snapshot?.id?.slice(0, 8),
-          snapshot,
+          ageLabel: timeAgo(t, language, createdAt),
           messages: sourceMessages,
         });
       }
@@ -6214,6 +6175,59 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [setProjectPanelSearchParam],
     );
 
+    const [passivePreviewScope, setPassivePreviewScope] = useState<string>();
+    const passivePreview = passivePreviewScope === porteeDeLaDisposition && !activeProjectPanel;
+
+    const hasWebEntry = projectFilePaths.some((path) => /(?:^|\/)index\.html$/i.test(path));
+
+    const liveWebPreview = Boolean(
+      hasWebEntry &&
+        !previewStoppedByUser &&
+        (runtimePreviews[0]?.serving ?? runtimePreviews[0]?.ready) &&
+        runtimePreviews[0]?.baseUrl,
+    );
+
+    const explicitPanel = searchParams.has('panel') || isSecondaryProjectEditorWindow;
+
+    const pristineEditor =
+      !useMobileIde &&
+      !floatingPanes.length &&
+      !unsavedFiles.size &&
+      paneTree.type === 'leaf' &&
+      paneTree.tabs.length === 2 &&
+      paneTree.activeTabId === 'tab-editor-default' &&
+      paneTree.tabs.some((tab) => tab.id === 'tab-preview-default' && tab.panel === 'preview') &&
+      paneTree.tabs.some((tab) => tab.id === 'tab-editor-default' && tab.panel === 'editor' && !tab.filePath) &&
+      (!selectedFile || /(?:^|\/)README\.md$/i.test(selectedFile));
+
+    const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && hasWebEntry;
+
+    // The default README is a fallback. Respect saved splits, code tabs and explicit URLs.
+    useProjectPreviewEntry(
+      {
+        scope: porteeDeLaDisposition,
+        ready: Boolean(
+          projectIdeMode &&
+            projectId &&
+            projectStateReady &&
+            projectLayoutReadyFor === projectId &&
+            mobileNavigationReady,
+        ),
+        explicit: Boolean(explicitPanel || previewStoppedByUser),
+        pristine: pristineEditor,
+        available: liveWebPreview,
+      },
+      () => {
+        // Adopting an existing server must not start a separate run.
+        setPassivePreviewScope(porteeDeLaDisposition);
+        openWorkspacePanel('preview', { replaceUrl: false });
+
+        if (rightPanelMode === 'files') {
+          setRightPanelOpen(false);
+        }
+      },
+    );
+
     const openProjectFile = useCallback(
       (filePath: string, options: { paneId?: string; preview?: boolean } = {}) => {
         onUserProjectFileSelect(filePath);
@@ -6753,7 +6767,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
 
     const onProjectEditorSave = useCallback(() => {
-      workbenchStore.saveCurrentDocument().catch(handleSaveError);
+      void saveProjectEditor(workbenchStore, handleSaveError);
     }, [handleSaveError]);
 
     /*
@@ -6764,7 +6778,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      */
     const saveProjectEditorFile = useCallback(
       (filePath: string) => {
-        workbenchStore.saveFile(filePath).catch((error) => handleSaveError(error, filePath));
+        workbenchStore.saveExplicitTab(filePath).catch((error) => handleSaveError(error, filePath));
       },
       [handleSaveError],
     );
@@ -8113,6 +8127,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         {shouldShowMobileAgentStartState ? (
           <MobileAgentStartState
             fileCount={mobileAgentFileCount}
+            onOpenPanel={activateMobileTool}
             selectedFileLabel={mobileAgentSelectedFileLabel}
             isRunning={isAgentRunning}
             suggestions={projectAgentSuggestions.slice(0, 3)}
@@ -8292,6 +8307,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               })}
             >
               <div className="flex flex-col gap-2 bolt-project-agent-notice-stack">
+                {projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview ? (
+                  <button
+                    type="button"
+                    data-testid="agent-open-live-preview"
+                    className="min-h-[44px] flex items-center justify-center gap-2 rounded-lg border border-bolt-elements-borderColor text-sm text-bolt-elements-textPrimary"
+                    onClick={() => {
+                      setMobileIdePanel('preview');
+                      setProjectPanelSearchParam('preview');
+                    }}
+                  >
+                    <span className="i-ph:monitor" aria-hidden />
+                    {t('idePanels.preview.openLive')}
+                  </button>
+                ) : null}
                 {deployAlert && (
                   <DeployChatAlert
                     alert={deployAlert}
@@ -8894,6 +8923,26 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       (panel: IdeWorkspacePanel, paneId: string, filePath?: string) => {
         const paneDocument = filePath ? editorDocuments[filePath] : currentDocument;
 
+        if (panel === 'editor' && !filePath && showPreviewLanding) {
+          return (
+            <PreviewLanding
+              language={language}
+              status={previewServerStatus}
+              available={liveWebPreview}
+              onCode={() => openWorkspacePanel('editor', { paneId })}
+              onPreview={() => {
+                openWorkspacePanel('preview', { paneId });
+
+                if (!liveWebPreview) {
+                  void workbenchStore.startPreviewServer({ intent: 'user' }).catch(() => {
+                    // The preview panel surfaces the failure and offers a retry.
+                  });
+                }
+              }}
+            />
+          );
+        }
+
         const savePaneDocument = () => {
           if (paneDocument) {
             saveProjectEditorFile(paneDocument.filePath);
@@ -8924,6 +8973,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 onRefactor={() => runProjectEditorCommand('refactor')}
                 onSave={savePaneDocument}
               />
+              {paneDocument && !paneDocument.isBinary && unsavedFiles.has(paneDocument.filePath) ? (
+                <UnsavedDraftNotice
+                  key={JSON.stringify([projectId, paneId, paneDocument.filePath])}
+                  value={paneDocument.value}
+                />
+              ) : null}
               {paneDocument && !paneDocument.isBinary ? (
                 <EditorAdapter
                   className="bolt-project-editor-adapter"
@@ -9025,6 +9080,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               <div className="bolt-project-webview-frame" data-preview-device={previewDevice}>
                 <div className="bolt-project-webview-viewport">
                   <Preview
+                    autoStart={!passivePreview}
                     setSelectedElement={setSelectedElement}
                     projectId={projectId}
                     previewDevice={previewDevice}
@@ -9075,6 +9131,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       },
       [
         currentDocument,
+        liveWebPreview,
+        language,
+        openWorkspacePanel,
+        previewServerStatus,
+        showPreviewLanding,
         editorDocuments,
         editorMinimapEnabled,
         editorProjectFiles,
@@ -9083,6 +9144,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         saveProjectEditorFile,
         openIdeTool,
         openProjectFile,
+        passivePreview,
         previewDevice,
         projectFiles,
         projectId,
@@ -11723,7 +11785,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     return (
       <Tooltip.Provider delayDuration={500}>
-        {baseChat}
+        <PreviewRecoveryProvider
+          scope={projectIdeMode && projectId ? porteeDeLaDisposition : undefined}
+          state={workbenchStore.previewServerState}
+        >
+          {baseChat}
+        </PreviewRecoveryProvider>
         {projectIdeMode && <UnsavedEditorGuard dirty={unsavedFiles.size > 0} t={t} />}
       </Tooltip.Provider>
     );
@@ -24662,24 +24729,20 @@ function PanelRows({ rows, events, empty }: { rows: any[]; events?: any[]; empty
 
 function MobileAgentStartState({
   fileCount,
+  onOpenPanel,
   selectedFileLabel,
   isRunning,
   suggestions,
   onSuggestion,
 }: {
   fileCount: number;
+  onOpenPanel: (panel: 'files' | 'preview' | 'deployments') => void;
   selectedFileLabel?: string;
   isRunning: boolean;
   suggestions: ProjectAgentSuggestion[];
   onSuggestion: (prompt: string) => void;
 }) {
   const { t } = useTranslation();
-
-  const contextLabel = selectedFileLabel
-    ? t('baseChatAst.mobile.focusedOn', { file: selectedFileLabel })
-    : fileCount > 0
-      ? t('baseChatAst.mobile.filesIndexed', { count: fileCount })
-      : t('baseChatAst.mobile.contextReady');
 
   return (
     <section className="bolt-mobile-agent-start-state" aria-label={t('chat.copy.agentWorkspaceContext_c9e2d0ab')}>
@@ -24689,30 +24752,29 @@ function MobileAgentStartState({
             <MobileReplitAgentIcon />
           </span>
           <span>
-            <strong>{isRunning ? t('chat.copy.working_3b4dfc97') : t('chat.copy.agentReady_07195d6a')}</strong>
-            <small>{contextLabel}</small>
-          </span>
-          <span className="bolt-mobile-agent-start-status" data-running={isRunning ? 'true' : 'false'}>
-            {isRunning ? t('chat.copy.live_65c821a5') : t('chat.copy.idle_cc1ebdd0')}
+            <strong>{isRunning ? t('chat.copy.working_3b4dfc97') : t('baseChatAst.mobile.describeIdea')}</strong>
+            {selectedFileLabel || fileCount > 0 ? (
+              <small>
+                {selectedFileLabel ? t('baseChatAst.mobile.focusedOn', { file: selectedFileLabel }) : null}
+                {selectedFileLabel && fileCount > 0 ? ' · ' : null}
+                {fileCount > 0 ? t('baseChatAst.mobile.filesLoaded', { count: fileCount }) : null}
+              </small>
+            ) : null}
           </span>
         </header>
-        <div className="bolt-mobile-agent-start-steps" aria-label={t('chat.copy.workspaceReadiness_c8a908ef')}>
-          <div>
-            <span className="i-ph:check-circle" aria-hidden />
-            <span>{t('chat.copy.contextLoaded_fe9e1240')}</span>
-          </div>
-          <div>
-            <span className="i-ph:code" aria-hidden />
-            <span>
-              {fileCount > 0
-                ? t('chat.copy.value0Files_05f7ab26', { value0: fileCount })
-                : t('chat.copy.filesReady_cf37cc0b')}
-            </span>
-          </div>
-          <div>
+        <div className="bolt-mobile-agent-start-steps">
+          <button type="button" onClick={() => onOpenPanel('files')}>
+            <span className="i-ph:folder" aria-hidden />
+            <span>{t('baseChatAst.common.files')}</span>
+          </button>
+          <button type="button" onClick={() => onOpenPanel('preview')}>
             <span className="i-ph:monitor" aria-hidden />
-            <span>{t('chat.copy.previewAvailable_4a051188')}</span>
-          </div>
+            <span>{t('baseChatAst.common.webview')}</span>
+          </button>
+          <button type="button" onClick={() => onOpenPanel('deployments')}>
+            <span className="i-ph:rocket-launch" aria-hidden />
+            <span>{t('baseChatAst.common.publish')}</span>
+          </button>
         </div>
       </div>
 

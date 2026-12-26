@@ -480,6 +480,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             anchorRef={toolsMenuRef}
             menuRef={toolsPanelRef}
             focusOnMount={toolsKeyboardOpenRef.current}
+            onDismiss={() => setIsToolsMenuOpen(false)}
           >
             <div
               ref={toolsPanelRef}

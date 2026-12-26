@@ -206,6 +206,25 @@ describe('RemoteKubernetesRuntimeAdapter', () => {
     expect(adapter.workdir).toBe('/home/project');
   });
 
+  it.each(['manifest', 'runtime-only', 'unexpected', null])(
+    'reports only the current write receipt: %s',
+    async (header) => {
+      const fetchImpl = vi.fn(
+        async () => new Response(null, { status: 204, headers: header ? { 'x-vc-file-persistence': header } : {} }),
+      );
+      const adapter = new RemoteKubernetesRuntimeAdapter({
+        baseUrl: 'http://localhost',
+        workspaceId: 'test',
+        fetchImpl,
+      });
+
+      const receipt = {};
+      await adapter.writeFile('a.txt', 'B', undefined, receipt);
+      expect(receipt).toEqual(header === 'manifest' || header === 'runtime-only' ? { persistence: header } : {});
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('opens project workspace, loads file tree, saves edits, runs patches, and opens previews', async () => {
     const fetchMock = createFetchMock();
 

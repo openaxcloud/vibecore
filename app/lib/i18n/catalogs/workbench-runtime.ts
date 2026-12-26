@@ -9,6 +9,8 @@ export const workbenchRuntimeEn = {
   'workbenchRuntime.command.yarnInstall': 'yarn install',
   'workbenchRuntime.preview.starting': 'Preview is starting',
   'workbenchRuntime.preview.stoppedByUser': 'Preview stopped. Select Run to start it again.',
+  'workbenchRuntime.preview.unknownWebCommand':
+    'Set a web command in the project Procfile, for example {example}. Use an available preview port other than 8080.',
   'workbenchRuntime.preview.detecting': 'Detecting preview command',
   'workbenchRuntime.preview.staticCommand': 'Static HTML preview',
   'workbenchRuntime.preview.staticReady': 'Using a static HTML preview; this project does not need a dev server.',
@@ -70,6 +72,7 @@ export const workbenchRuntimeEn = {
   'workbenchRuntime.patch.stage.save': 'saving the editor file to the workspace',
   'workbenchRuntime.patch.stage.runtime': 'writing the workspace file',
   'workbenchRuntime.patch.reason.json': 'The generated JSON is invalid.',
+  'workbenchRuntime.patch.reason.syntax': 'The generated file contains a syntax error.',
   'workbenchRuntime.patch.reason.import': 'An imported file is missing.',
   'workbenchRuntime.patch.reason.conflict': 'The remote file changed; your work has been preserved.',
   'workbenchRuntime.patch.reason.missing': 'The workspace reports that the file is missing.',
@@ -110,6 +113,8 @@ export const workbenchRuntimeEn = {
   'workbenchRuntime.write.refreshSkipped': 'File refresh was skipped after the AI write.',
   'workbenchRuntime.write.commandReviewPending':
     'AI command skipped until reviewed file changes are accepted or rejected.',
+  'workbenchRuntime.validation.batchUnconfirmed':
+    'The changes could not be checked together. Review them before applying.',
   'workbenchRuntime.validation.failed': 'Generated file validation failed.',
   'workbenchRuntime.validation.patchBlocked': 'AI patch blocked for {file}.',
   'workbenchRuntime.validation.waitingForReview': 'AI patch waiting for review: {file}',
@@ -133,6 +138,9 @@ export const workbenchRuntimeEn = {
   'workbenchRuntime.storage.skippedLargeFile': 'Project storage sync skipped the large file {file}.',
   'workbenchRuntime.storage.sizeLimit': 'Project storage sync stopped at the size limit.',
   'workbenchRuntime.storage.synced': 'Project storage synced {count} files after {artifact}.',
+  'workbenchRuntime.storage.unconfirmedTitle': 'Project save unconfirmed',
+  'workbenchRuntime.storage.unconfirmedDetail':
+    'Keep this project open and check the saved files before resuming. The preview was not restarted.',
   'workbenchRuntime.storage.skipped': 'Project storage sync was skipped after {artifact}.',
   'workbenchRuntime.snapshot.beforeAi': 'Before AI changes {artifact}',
   'workbenchRuntime.repository.credentialsMissing': '{provider} credentials are unavailable.',
@@ -155,6 +163,8 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
   'workbenchRuntime.command.yarnInstall': 'yarn install',
   'workbenchRuntime.preview.starting': 'Démarrage de l’aperçu',
   'workbenchRuntime.preview.stoppedByUser': 'Aperçu arrêté. Sélectionnez Exécuter pour le redémarrer.',
+  'workbenchRuntime.preview.unknownWebCommand':
+    'Dans le fichier Procfile du projet, indiquez comment démarrer le site. Exemple : {example}. Choisissez un port libre autre que 8080.',
   'workbenchRuntime.preview.detecting': 'Détection de la commande d’aperçu',
   'workbenchRuntime.preview.staticCommand': 'Aperçu HTML statique',
   'workbenchRuntime.preview.staticReady':
@@ -223,6 +233,7 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
   'workbenchRuntime.patch.stage.save': 'la sauvegarde du fichier de l’éditeur dans l’espace de travail',
   'workbenchRuntime.patch.stage.runtime': 'l’écriture du fichier dans l’espace de travail',
   'workbenchRuntime.patch.reason.json': 'Le JSON généré est invalide.',
+  'workbenchRuntime.patch.reason.syntax': 'Le fichier généré contient une erreur de syntaxe.',
   'workbenchRuntime.patch.reason.import': 'Un fichier importé est absent.',
   'workbenchRuntime.patch.reason.conflict': 'Le fichier distant a changé ; votre travail est préservé.',
   'workbenchRuntime.patch.reason.missing': 'L’espace de travail indique que le fichier est absent.',
@@ -267,6 +278,8 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
   'workbenchRuntime.write.refreshSkipped': 'L’actualisation des fichiers a été ignorée après l’écriture de l’IA.',
   'workbenchRuntime.write.commandReviewPending':
     'Commande de l’IA ignorée jusqu’à l’acceptation ou au refus des modifications de fichiers examinées.',
+  'workbenchRuntime.validation.batchUnconfirmed':
+    'Les modifications n’ont pas pu être vérifiées ensemble. Examinez-les avant de les appliquer.',
   'workbenchRuntime.validation.failed': 'Échec de la validation du fichier généré.',
   'workbenchRuntime.validation.patchBlocked': 'Patch de l’IA bloqué pour {file}.',
   'workbenchRuntime.validation.waitingForReview': 'Patch de l’IA en attente d’examen : {file}',
@@ -295,6 +308,9 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
     'Synchronisation du stockage du projet : fichier volumineux {file} ignoré.',
   'workbenchRuntime.storage.sizeLimit': 'Synchronisation du stockage du projet arrêtée à la limite de taille.',
   'workbenchRuntime.storage.synced': 'Le stockage du projet a synchronisé {count} fichiers après {artifact}.',
+  'workbenchRuntime.storage.unconfirmedTitle': 'Enregistrement du projet à vérifier',
+  'workbenchRuntime.storage.unconfirmedDetail':
+    'Gardez le projet ouvert et vérifiez les fichiers enregistrés avant de reprendre. L’aperçu n’a pas été relancé.',
   'workbenchRuntime.storage.skipped': 'La synchronisation du stockage du projet a été ignorée après {artifact}.',
   'workbenchRuntime.snapshot.beforeAi': 'Avant les modifications de l’IA : {artifact}',
   'workbenchRuntime.repository.credentialsMissing': 'Les identifiants {provider} sont indisponibles.',

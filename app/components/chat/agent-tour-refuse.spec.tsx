@@ -66,11 +66,11 @@ describe('tour refusé avant tout travail (quota épuisé)', () => {
       expect(ligne.getAttribute('data-progress-state')).toBe('not-started');
 
       const barre = ligne.querySelector<HTMLElement>('[style*="width"]');
-      expect(barre?.style.width).toBe('0%');
+      expect(barre).toBeNull();
     });
   }
 
-  it('un vrai tour interrompu en route reste « interrompu » avec son pourcentage', () => {
+  it('un vrai tour interrompu en route reste « interrompu »', () => {
     expect(deriveProgressState({ completedCount: 1, totalCount: 3, hasActiveWork: false, failed: true })).toBe(
       'interrupted',
     );

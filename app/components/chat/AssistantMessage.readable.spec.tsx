@@ -291,3 +291,24 @@ describe('original technical source survives the display projection', () => {
     expect(screen.getAllByTestId('agent-stream-terminal')).toHaveLength(1);
   });
 });
+
+describe('simple project conversation', () => {
+  it('explains a proposal without claiming verification and keeps recovery visible', () => {
+    const props = { content: completeFile, chatMode: 'build' as const, projectIdeMode: true };
+    const result = render(view(props));
+    const status = screen.getByTestId('project-activity');
+    expect(status.textContent).toContain('Aperçu non vérifié');
+    expect(status.textContent).not.toMatch(/tsx|npm|App|React/);
+    expect(screen.getByTestId('agent-technical-details').hasAttribute('open')).toBe(false);
+    result.rerender(view({ ...props, annotations: [terminalError] }));
+    expect(screen.queryByTestId('project-activity')).toBeNull();
+    expect(screen.getByTestId('agent-stream-terminal').closest('details')).toBeNull();
+  });
+  it('keeps the user-facing next step but moves a standalone command claim to details', () => {
+    const body =
+      'Choisissez une photo pour le menu.\n\n' + completeFile + '\n\nVérifié avec `npm run test -- contact`.';
+    render(view({ content: body, chatMode: 'build', projectIdeMode: true }));
+    expect(screen.getByText('Choisissez une photo pour le menu.').closest('details')).toBeNull();
+    expect(screen.getByTestId('agent-technical-details').textContent).toContain('npm run test');
+  });
+});

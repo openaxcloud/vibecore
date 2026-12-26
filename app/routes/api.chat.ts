@@ -98,7 +98,70 @@ import {
 } from '~/lib/i18n/catalogs/api-chat';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 
+export const handle = { signedQualification: 1 };
+
 export async function action(args: ActionFunctionArgs) {
+  const dedicatedBearer = args.request.headers.get('authorization')?.startsWith('Bearer vcq1.');
+
+  if (
+    dedicatedBearer &&
+    !(args.context?.isolatedAnthropicQualification as { dedicatedSession?: unknown } | undefined)?.dedicatedSession
+  ) {
+    return Response.json({ code: 'QUALIFICATION_ROUTE_REFUSED' }, { status: 403 });
+  }
+
+  if (args.context && Object.hasOwn(args.context, 'isolatedAnthropicQualification')) {
+    const { qualificationExecution, verifyDedicatedSession } = await import(
+      '~/lib/.server/llm/anthropic-qualification'
+    );
+
+    const qualification = args.context
+      .isolatedAnthropicQualification as import('~/lib/.server/llm/anthropic-qualification').Qualification;
+
+    const { routeQualificationSpend, qualificationDenied } = await import('~/lib/.server/qualification-ingress');
+
+    try {
+      if (!qualification) {
+        return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+      }
+
+      const scope = Object.hasOwn(qualification, 'dedicatedSession')
+        ? await verifyDedicatedSession(args.request, qualification)
+        : await apiRequest<{ account: string; organization: string; project: string; audience: string }>(
+            args.request,
+            '/projects/' + encodeURIComponent(qualification.project) + '/qualification-audience',
+            { redirectOn401: false },
+          );
+
+      if (
+        scope.audience !== 'qualification' ||
+        scope.account !== qualification.account ||
+        scope.organization !== qualification.organization ||
+        scope.project !== qualification.project
+      ) {
+        return qualificationDenied();
+      }
+
+      return await routeQualificationSpend(
+        scope,
+        qualification.db,
+        async () => qualificationDenied(),
+        async () => {
+          try {
+            const request = new Request(args.request);
+            request.headers.delete('authorization');
+
+            return await chatAction({ ...args, request }, await qualificationExecution(request, qualification));
+          } catch {
+            return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
+          }
+        },
+      );
+    } catch {
+      return Response.json({ code: 'QUALIFICATION_UNAVAILABLE' }, { status: 503 });
+    }
+  }
+
   return chatAction(args);
 }
 
@@ -143,7 +206,10 @@ function parseCookies(cookieHeader: string): Record<string, string> {
   return cookies;
 }
 
-async function chatAction({ context, request }: ActionFunctionArgs) {
+async function chatAction(
+  { context, request }: ActionFunctionArgs,
+  qualification?: import('~/lib/.server/llm/anthropic-qualification').QualificationExecution,
+) {
   let clientDisconnected = false;
 
   const localeResolution = resolveRequestLocale(request);
@@ -425,7 +491,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
   let agentRoute: AgentRouteResolution | undefined;
 
-  let explicitRun: ExplicitRunExecution | undefined;
+  let explicitRun: ExplicitRunExecution | typeof qualification = qualification;
   let explicitPermit: ExplicitRunPermit | undefined;
 
   if (explicitModelChoice !== undefined) {
@@ -806,8 +872,6 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
      * A floor, not exact accounting (it excludes the system prefix, like the pre-flight).
      */
     const estimatedInputTokens = Math.ceil((totalMessageContent.length / 4) * 1.2);
-
-    let lastChunk: string | undefined = undefined;
 
     // Même garde atomique que flushUsage : aucune seconde écriture du tour.
     const solderUsageConnu = (code: string) => {
@@ -2972,36 +3036,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     }).pipeThrough(
       new TransformStream({
         transform: (chunk, controller) => {
-          if (!lastChunk) {
-            lastChunk = ' ';
-          }
-
-          if (typeof chunk === 'string') {
-            if (chunk.startsWith('g') && !lastChunk.startsWith('g')) {
-              controller.enqueue(encoder.encode(`0: "<div class=\\"__boltThought__\\">"\n`));
-            }
-
-            if (lastChunk.startsWith('g') && !chunk.startsWith('g')) {
-              controller.enqueue(encoder.encode(`0: "</div>\\n"\n`));
-            }
-          }
-
-          lastChunk = chunk;
-
-          let transformedChunk = chunk;
-
-          if (typeof chunk === 'string' && chunk.startsWith('g')) {
-            let content = chunk.split(':').slice(1).join(':');
-
-            if (content.endsWith('\n')) {
-              content = content.slice(0, content.length - 1);
-            }
-
-            transformedChunk = `0:${content}\n`;
-          }
-
-          // Convert the string stream to a byte stream
-          const str = typeof transformedChunk === 'string' ? transformedChunk : JSON.stringify(transformedChunk);
+          // Preserve SDK frame types: only text frames may contribute bytes to file actions.
+          const str = typeof chunk === 'string' ? chunk : JSON.stringify(chunk);
           const octets = encoder.encode(str);
 
           /*
@@ -3019,17 +3055,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
           controller.enqueue(octets);
         },
-        flush: (controller) => {
-          /*
-           * If the stream ended while still emitting reasoning tokens (the model
-           * was truncated mid-thought), the opening __boltThought__ div was never
-           * closed by the next non-`g` chunk. Close it here so the rest of the
-           * persisted message isn't swallowed into the (hidden) thought block.
-           */
-          if (typeof lastChunk === 'string' && lastChunk.startsWith('g')) {
-            controller.enqueue(encoder.encode(`0: "</div>\\n"\n`));
-          }
-
+        flush: () => {
           /*
            * LE VERDICT DU FLUX. Une reponse saine porte des milliers d'octets et un
            * `premierContenuMs` non nul ; une reponse tronquee porte quelques

@@ -1,10 +1,17 @@
 /* eslint-disable import/order */
 import { PublicationSaveError } from '~/lib/publication-save-error';
+import { importedWebCommand } from './imported-web-command';
 import { requireMaterializedPreviewManifest } from './preview-manifest-materialization';
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
 import { createSingleFlight } from '~/lib/ide/single-flight';
 import { requestProjectArchive, takeInitialProjectArchive } from '~/lib/ide/initial-project-archive';
-import type { CommandEvent, CommandRequest, RuntimeAdapter, WorkspaceSession } from '@vibecore/runtime-contract';
+import type {
+  CommandEvent,
+  CommandRequest,
+  FileWriteReceipt,
+  RuntimeAdapter,
+  WorkspaceSession,
+} from '@vibecore/runtime-contract';
 import fileSaver from 'file-saver';
 import Cookies from 'js-cookie';
 import JSZip from 'jszip';
@@ -58,6 +65,8 @@ import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { reportOptTelemetry } from '~/lib/telemetry/report-opt-telemetry';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import {
+  GeneratedFileJsonError,
+  GeneratedFileSyntaxError,
   validateGeneratedFile,
   validateGeneratedFiles,
   MissingImportError,
@@ -159,6 +168,7 @@ export interface AgentPatchProposal {
   createdAt: string;
   updatedAt: string;
   error?: string;
+  validationDiagnostic?: ReturnType<typeof describeAgentPatchFailure> & { scope: 'file' | 'batch' };
 
   /** Structured local validation failure; never recovered by matching translated UI text. */
   missingImport?: { filePath: string; importSpecifier: string };
@@ -302,6 +312,10 @@ export class WorkbenchStore {
   #runtime: RuntimeAdapter = getRuntimeAdapter();
   #runtimeWriteDestination: string | undefined;
   #projectStorageBinding = 0;
+  #editorOrigins = new Map<
+    string,
+    { binding: number; version: number; content: string; localContent: string; epoch: number; path: string }
+  >();
   #snapshotFileViewEpoch = 0;
   #selectedFileReadVersion = 0;
   #snapshotRefreshScope?: () => boolean;
@@ -379,6 +393,9 @@ export class WorkbenchStore {
 
   // Scope pending receipts by project binding so a late save cannot affect another project.
   #pendingFileSaves = new Map<string, number>();
+
+  // A local autosave or a publication flush cannot acknowledge a pending or rejected editor import.
+  #unconfirmedEditorFiles = new Set<string>();
   artifactIdList: string[] = [];
   workspaceStatus: WritableAtom<WorkspaceSession | undefined> =
     hotData.workspaceStatus ?? atom<WorkspaceSession | undefined>(undefined);
@@ -797,6 +814,7 @@ export class WorkbenchStore {
     this.agentPatchSelfRepair.set({});
 
     if (clearUnsavedFiles) {
+      this.#unconfirmedEditorFiles.clear();
       this.unsavedFiles.set(new Set<string>());
     }
 
@@ -1028,6 +1046,25 @@ export class WorkbenchStore {
         .filter(([path, version]) => savesBeforeRequest.get(path) !== version)
         .map(([path]) => path),
     );
+
+    this.#editorOrigins.clear();
+
+    if (this.#runtime.mode === 'webcontainer' && Number.isSafeInteger(payload.manifestVersion)) {
+      for (const file of files) {
+        const fullPath = path.join(WORK_DIR, file.path);
+
+        if (!file.isBinary && !concurrentSavedPaths.has(fullPath) && !this.unsavedFiles.get().has(fullPath)) {
+          this.#editorOrigins.set(fullPath, {
+            binding,
+            version: payload.manifestVersion!,
+            content: file.content,
+            localContent: file.content,
+            epoch: viewEpoch,
+            path: file.path,
+          });
+        }
+      }
+    }
 
     this.#filesStore.replaceWithProjectStorageFiles(files, concurrentSavedPaths);
     this.setDocuments(this.files.get());
@@ -1522,9 +1559,9 @@ export class WorkbenchStore {
      * failure leaves the detected command untouched.
      */
     try {
-      const pkgEntry = this.#findPackageJsonEntry();
+      const pkgEntry = this.#findPackageJsonEntry(command);
 
-      if (pkgEntry && pkgEntry[1]?.type === 'file') {
+      if (pkgEntry && pkgEntry[1]?.type === 'file' && ['npm', 'npx'].includes(command.command)) {
         let pkg: PreviewPackageManifest = {};
 
         if (pkgEntry[1].content) {
@@ -1642,7 +1679,7 @@ export class WorkbenchStore {
             status: 'error',
             command: command.label,
             error:
-              devExitCode === 127
+              devExitCode === 127 && ['npm', 'npx'].includes(command.command)
                 ? workbenchText('workbenchRuntime.preview.devMissingDependencies', { command: command.label })
                 : workbenchText('workbenchRuntime.preview.devExited', {
                     command: command.label,
@@ -2054,16 +2091,36 @@ export class WorkbenchStore {
   }
 
   async #detectPreviewCommand(forceInstall: boolean): Promise<PreviewCommand> {
+    const rootHas = (path: string) => this.#packageDirectoryHasFile('package.json', path);
+    const explicit = rootHas('Procfile');
+
+    const unknownWebCommandMessage = () =>
+      workbenchText('workbenchRuntime.preview.unknownWebCommand', {
+        example: rootHas('main.py') && !rootHas('app.py') ? 'web: python3 main.py' : 'web: python3 app.py',
+      });
+
     let packageJsonEntry = this.#findPackageJsonEntry();
 
-    /*
-     * Hydrate the package.json content if the files store only has the tree entry
-     * (content lazily unloaded). Without this the parse below is skipped and we
-     * fall through to the bare `npx vite` fallback — which fails (exit 1) for any
-     * app whose vite.config imports a devDep plugin (e.g. @vitejs/plugin-react),
-     * since `npx vite` installs no project dependencies. This is exactly what left
-     * complex generated apps stuck on "Stopped runtime" with node_modules empty.
-     */
+    if (explicit || !packageJsonEntry) {
+      const procfile = explicit ? ((await this.#runtime.readFile('Procfile')).content ?? '') : undefined;
+      const native = importedWebCommand(rootHas, procfile);
+
+      if (native) {
+        return { ...native, label: native.label ?? [native.command, ...native.args].join(' ') };
+      }
+
+      if (!explicit && this.#findIndexHtmlEntry() && !['go.mod', 'Cargo.toml', 'app.py', 'main.py'].some(rootHas)) {
+        return {
+          command: 'npx',
+          args: ['--offline', 'vite', '--host', '0.0.0.0'],
+          label: workbenchText('workbenchRuntime.command.npxVite'),
+        };
+      }
+
+      throw new Error(unknownWebCommandMessage());
+    }
+
+    // A lazy tree entry must be read before choosing the project's script.
     if (packageJsonEntry && packageJsonEntry[1]?.type === 'file' && !packageJsonEntry[1].content) {
       const cwd = this.#runtimeCwdForPackageJson(packageJsonEntry[0]);
       const relPath = cwd ? `${cwd}/package.json` : 'package.json';
@@ -2078,108 +2135,45 @@ export class WorkbenchStore {
       }
     }
 
-    if (packageJsonEntry?.[1]?.type === 'file' && packageJsonEntry[1].content) {
-      try {
-        const pkg = JSON.parse(packageJsonEntry[1].content) as {
-          scripts?: Record<string, string>;
-          packageManager?: string;
-          dependencies?: Record<string, string>;
-          devDependencies?: Record<string, string>;
-        };
+    const file = packageJsonEntry[1];
 
-        const scripts = pkg.scripts ?? {};
-        const cwd = this.#runtimeCwdForPackageJson(packageJsonEntry[0]);
-        const setupCommands = await this.#previewSetupCommands(packageJsonEntry[0], pkg, forceInstall);
-        const dependencies = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-        const shouldRunViteWithoutInstall = this.#canRunViteWithoutDependencyInstall(packageJsonEntry[0], dependencies);
+    let pkg: PreviewPackageManifest & { scripts?: Record<string, string>; packageManager?: string };
 
-        if (scripts.dev) {
-          const devScript = scripts.dev.toLowerCase();
-          const hostArgs = this.#devScriptHostArgs(devScript);
-
-          if (devScript.includes('vite') && this.#isSimpleViteDevScript(scripts.dev)) {
-            if (dependencies.vite && !shouldRunViteWithoutInstall) {
-              return {
-                command: 'npm',
-                args: ['run', 'dev', ...hostArgs],
-                label: workbenchText('workbenchRuntime.command.npmDev'),
-                cwd,
-                setupCommands,
-              };
-            }
-
-            return {
-              command: 'npx',
-              args: ['--yes', 'vite', ...this.#viteDevArgsFromScript(scripts.dev)],
-              label: workbenchText('workbenchRuntime.command.npxVite'),
-              cwd,
-              setupCommands,
-            };
-          }
-
-          if (devScript.includes('vite') && (!dependencies.vite || shouldRunViteWithoutInstall)) {
-            return {
-              command: 'npx',
-              args: ['--yes', 'vite', '--host', '0.0.0.0'],
-              label: workbenchText('workbenchRuntime.command.npxVite'),
-              cwd,
-            };
-          }
-
-          return {
-            command: 'npm',
-            args: ['run', 'dev', ...hostArgs],
-            label: workbenchText('workbenchRuntime.command.npmDev'),
-            cwd,
-            setupCommands,
-          };
-        }
-
-        if (scripts.start) {
-          return {
-            command: 'npm',
-            args: ['run', 'start'],
-            label: workbenchText('workbenchRuntime.command.npmStart'),
-            cwd,
-            setupCommands,
-          };
-        }
-      } catch (error) {
-        console.warn('Failed to parse package.json for preview command:', error);
-      }
+    try {
+      pkg = JSON.parse(file?.type === 'file' ? (file.content ?? '') : '');
+    } catch {
+      throw new Error(unknownWebCommandMessage());
     }
 
-    /*
-     * Install-aware fallback: if a package.json FILE exists but we couldn't parse
-     * its content, it is still a real npm project — install then `npm run dev`
-     * rather than bare `npx vite` (which fails for any plugin-using vite.config).
-     * Only fall back to npx vite when there is genuinely no package.json.
-     */
-    const fallbackPkg = this.#findPackageJsonEntry();
+    const scripts = pkg?.scripts;
+    const script = typeof scripts?.dev === 'string' && scripts.dev.trim() ? 'dev' : 'start';
 
-    if (fallbackPkg) {
-      const cwd = this.#runtimeCwdForPackageJson(fallbackPkg[0]);
+    if (typeof scripts?.[script] === 'string' && scripts[script].trim()) {
+      const args = script === 'dev' ? this.#devScriptHostArgs(scripts.dev) : [];
 
       return {
         command: 'npm',
-        args: ['run', 'dev'],
-        label: workbenchText('workbenchRuntime.command.npmDev'),
-        cwd,
-        setupCommands: [this.#installCommandForPackage(fallbackPkg[0], {})],
+        args: ['run', script, ...args],
+        label: workbenchText(
+          script === 'dev' ? 'workbenchRuntime.command.npmDev' : 'workbenchRuntime.command.npmStart',
+        ),
+        cwd: this.#runtimeCwdForPackageJson(packageJsonEntry[0]),
+        setupCommands: await this.#previewSetupCommands(packageJsonEntry[0], pkg, forceInstall),
       };
     }
 
-    return {
-      command: 'npx',
-      args: ['--yes', 'vite', '--host', '0.0.0.0'],
-      label: workbenchText('workbenchRuntime.command.npxVite'),
-    };
+    throw new Error(unknownWebCommandMessage());
   }
 
-  #findPackageJsonEntry() {
+  #findPackageJsonEntry(command?: PreviewCommand) {
     const candidates = Object.entries(this.files.get()).filter(
       ([filePath, dirent]) => dirent?.type === 'file' && this.#isPackageJsonPath(filePath),
     );
+
+    // Prepare dependencies only for the directory in which the selected command will run.
+    if (command) {
+      return candidates.find(([path]) => this.#runtimeCwdForPackageJson(path) === command.cwd);
+    }
 
     if (candidates.length <= 1) {
       return candidates[0];
@@ -2225,7 +2219,12 @@ export class WorkbenchStore {
   }
 
   #canUseStaticHtmlPreview() {
-    if (this.#findPackageJsonEntry()) {
+    if (
+      this.#findPackageJsonEntry() ||
+      ['Procfile', 'go.mod', 'Cargo.toml', 'app.py', 'main.py'].some((name) =>
+        this.#packageDirectoryHasFile('package.json', name),
+      )
+    ) {
       return false;
     }
 
@@ -2411,72 +2410,23 @@ export class WorkbenchStore {
     const normalizedWorkDir = WORK_DIR.replace(/^\/+/, '');
     const candidates = new Set([relativePath, `${WORK_DIR}/${relativePath}`, `${normalizedWorkDir}/${relativePath}`]);
 
-    return Array.from(candidates).some((candidate) => Boolean(files[candidate]));
-  }
-
-  #isSimpleViteDevScript(script: string) {
-    const trimmed = script.trim();
-
-    if (!trimmed || /[;&|<>$`]/.test(trimmed)) {
-      return false;
-    }
-
-    const tokens = trimmed.split(/\s+/);
-    const viteIndex = tokens.findIndex((token) => token === 'vite' || token.endsWith('/vite'));
-
-    return (
-      viteIndex >= 0 &&
-      tokens.slice(0, viteIndex).every((token) => token === 'npx' || token === 'pnpm' || token === 'exec')
-    );
-  }
-
-  #viteDevArgsFromScript(script: string) {
-    const tokens = script.trim().split(/\s+/);
-    const viteIndex = tokens.findIndex((token) => token === 'vite' || token.endsWith('/vite'));
-    const args = viteIndex >= 0 ? tokens.slice(viteIndex + 1) : [];
-    const hasHost = args.some((arg) => arg === '--host' || arg.startsWith('--host=') || arg === '-h');
-
-    return hasHost ? args : [...args, '--host', '0.0.0.0'];
+    return Array.from(candidates).some((candidate) => files[candidate]?.type === 'file');
   }
 
   #devScriptHostArgs(devScript: string) {
+    if (!/^[\w./:= -]+$/.test(devScript)) {
+      return [];
+    }
+
     if (devScript.includes('--host') || devScript.includes(' -h ') || devScript.includes(' --hostname ')) {
       return [];
     }
 
-    return devScript.includes('next') ? ['--', '-H', '0.0.0.0'] : ['--', '--host', '0.0.0.0'];
-  }
-
-  #packageDirectoryFileContent(packageJsonPath: string, fileName: string) {
-    const files = this.files.get();
-    const cwd = this.#packageJsonCwd(packageJsonPath);
-    const relativePath = cwd ? `${cwd}/${fileName}` : fileName;
-    const normalizedWorkDir = WORK_DIR.replace(/^\/+/, '');
-    const candidates = [relativePath, `${WORK_DIR}/${relativePath}`, `${normalizedWorkDir}/${relativePath}`];
-
-    for (const candidate of candidates) {
-      const file = files[candidate];
-
-      if (file?.type === 'file' && typeof file.content === 'string') {
-        return file.content;
-      }
+    if (/^next dev(?:\s|$)/.test(devScript)) {
+      return ['--', '-H', '0.0.0.0'];
     }
 
-    return undefined;
-  }
-
-  #canRunViteWithoutDependencyInstall(packageJsonPath: string, dependencies: Record<string, string>) {
-    const indexHtml = this.#packageDirectoryFileContent(packageJsonPath, 'index.html');
-
-    if (indexHtml && !/<script\b[^>]*\btype=["']module["'][^>]*>/i.test(indexHtml)) {
-      return true;
-    }
-
-    const runtimeDependencies = Object.keys(dependencies).filter(
-      (dependency) => dependency !== 'vite' && dependency !== 'typescript',
-    );
-
-    return runtimeDependencies.length === 0;
+    return /^(?:vite|astro dev|nuxt dev)(?:\s|$)/.test(devScript) ? ['--', '--host', '0.0.0.0'] : [];
   }
 
   appendWorkspaceLog(event: CommandEvent | string) {
@@ -2814,7 +2764,9 @@ export class WorkbenchStore {
     const saveKey = `${this.#projectStorageBinding}:${filePath}`;
 
     const unsavedChanges =
-      this.#pendingFileSaves.has(saveKey) || (originalContent !== undefined && originalContent !== newContent);
+      this.#unconfirmedEditorFiles.has(filePath) ||
+      this.#pendingFileSaves.has(saveKey) ||
+      (originalContent !== undefined && originalContent !== newContent);
     this.#editorStore.updateFile(filePath, newContent);
 
     const previousUnsavedFiles = this.unsavedFiles.get();
@@ -2955,6 +2907,9 @@ export class WorkbenchStore {
     const saveKey = `${binding}:${filePath}`;
     this.#pendingFileSaves.set(saveKey, (this.#pendingFileSaves.get(saveKey) ?? 0) + 1);
 
+    const hydratedOrigin = this.#editorOrigins.get(filePath);
+    const previousLocal = this.#filesStore.getFile(filePath)?.content;
+
     let effectiveContent: string;
 
     try {
@@ -2973,6 +2928,16 @@ export class WorkbenchStore {
       return undefined;
     }
 
+    if (
+      hydratedOrigin &&
+      hydratedOrigin.binding === binding &&
+      this.#editorOrigins.get(filePath) === hydratedOrigin &&
+      hydratedOrigin.localContent === previousLocal &&
+      !this.#enregistrementsDeLAgent.has(filePath)
+    ) {
+      hydratedOrigin.localContent = effectiveContent;
+    }
+
     if (binding === this.#projectStorageBinding) {
       this.#projectStorageSaveVersions.set(filePath, (this.#projectStorageSaveVersions.get(filePath) ?? 0) + 1);
     }
@@ -2985,7 +2950,11 @@ export class WorkbenchStore {
     const currentDocument = this.#editorStore.documents.get()[filePath];
     const newUnsavedFiles = new Set(this.unsavedFiles.get());
 
-    if (currentDocument?.value === document.value && !this.#pendingFileSaves.has(saveKey)) {
+    if (
+      currentDocument?.value === document.value &&
+      !this.#pendingFileSaves.has(saveKey) &&
+      !this.#unconfirmedEditorFiles.has(filePath)
+    ) {
       newUnsavedFiles.delete(filePath);
     }
 
@@ -3054,14 +3023,135 @@ export class WorkbenchStore {
     return version;
   }
 
-  async saveCurrentDocument() {
-    const currentDocument = this.currentDocument.get();
+  async saveCurrentDocument(intent?: 'explicit-save') {
+    return this.#saveEditorDocument(() => this.currentDocument.get(), intent);
+  }
+
+  async saveExplicitTab(filePath: string) {
+    return this.#saveEditorDocument(() => this.#editorStore.documents.get()[filePath], 'explicit-save');
+  }
+
+  async #saveEditorDocument(readTarget: () => ReturnType<typeof this.currentDocument.get>, intent?: 'explicit-save') {
+    const currentDocument = readTarget();
 
     if (currentDocument === undefined) {
-      return;
+      return undefined;
     }
 
-    await this.saveFile(currentDocument.filePath);
+    const binding = this.#projectStorageBinding;
+    const origin = this.#editorOrigins.get(currentDocument.filePath);
+    const priorLocal = origin?.localContent;
+    const initialContent = this.#filesStore.getFile(currentDocument.filePath)?.content;
+    const epoch = this.#snapshotFileViewEpoch;
+    const projectId = this.#projectId;
+    const session = this.workspaceStatus.get();
+    const sameScope = this.captureRuntimeScope();
+    const receipt: FileWriteReceipt = {};
+    const content = await this.saveFile(currentDocument.filePath, { receipt });
+
+    if (
+      binding !== this.#projectStorageBinding ||
+      content === undefined ||
+      readTarget()?.filePath !== currentDocument.filePath ||
+      readTarget()?.value !== currentDocument.value
+    ) {
+      return undefined;
+    }
+
+    if (
+      intent === 'explicit-save' &&
+      this.#runtime.mode === 'webcontainer' &&
+      receipt.persistence === 'runtime-only' &&
+      origin?.binding === binding &&
+      origin.epoch === epoch &&
+      priorLocal === initialContent &&
+      projectId &&
+      session?.runtimeMode === 'webcontainer' &&
+      session.metadata?.projectId === projectId &&
+      session.id === (session.metadata.workspaceId ?? projectId) &&
+      this.#editorOrigins.get(currentDocument.filePath) === origin
+    ) {
+      const { filePath } = currentDocument;
+      this.#editorOrigins.delete(filePath);
+      this.#unconfirmedEditorFiles.add(filePath);
+      this.unsavedFiles.set(new Set(this.unsavedFiles.get()).add(filePath));
+
+      try {
+        const zip = new JSZip();
+        zip.file(origin.path, content);
+
+        const zipBase64 = await zip.generateAsync({ type: 'base64' });
+
+        if (!sameScope() || epoch !== this.#snapshotFileViewEpoch || this.workspaceStatus.get()?.id !== session.id) {
+          return undefined;
+        }
+
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
+          method: 'POST',
+          redirect: 'error',
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            editorSessionId: session.id,
+            sourceVersion: origin.version,
+            previousContents: { [origin.path]: origin.content },
+            zipBase64,
+          }),
+        });
+        const data = response.ok
+          ? ((await response.json()) as {
+              editorSave?: { projectId?: unknown; sessionId?: unknown; path?: unknown; version?: unknown };
+            } | null)
+          : undefined;
+
+        const ack = data?.editorSave;
+
+        if (
+          ack?.projectId === projectId &&
+          ack.sessionId === session.id &&
+          ack.path === origin.path &&
+          typeof ack.version === 'number' &&
+          Number.isSafeInteger(ack.version) &&
+          ack.version > origin.version &&
+          sameScope() &&
+          epoch === this.#snapshotFileViewEpoch &&
+          this.workspaceStatus.get()?.id === session.id &&
+          !this.#editorOrigins.has(currentDocument.filePath)
+        ) {
+          this.#editorOrigins.set(currentDocument.filePath, {
+            ...origin,
+            version: ack.version,
+            content,
+            localContent: content,
+          });
+          receipt.persistence = 'manifest';
+          this.#unconfirmedEditorFiles.delete(filePath);
+
+          if (
+            this.#editorStore.documents.get()[filePath]?.value === currentDocument.value &&
+            !this.#pendingFileSaves.has(`${binding}:${filePath}`)
+          ) {
+            const remaining = new Set(this.unsavedFiles.get());
+            remaining.delete(filePath);
+            this.unsavedFiles.set(remaining);
+          }
+        }
+      } catch {
+        // Keep the completed local write. Only fresh hydration can establish a new origin.
+      }
+
+      if (
+        !sameScope() ||
+        epoch !== this.#snapshotFileViewEpoch ||
+        this.workspaceStatus.get()?.id !== session.id ||
+        readTarget()?.filePath !== currentDocument.filePath ||
+        readTarget()?.value !== currentDocument.value
+      ) {
+        return undefined;
+      }
+    }
+
+    return { filePath: currentDocument.filePath, persistence: receipt.persistence };
   }
 
   resetCurrentDocument() {
@@ -3164,6 +3254,10 @@ export class WorkbenchStore {
     try {
       await assertWorkspace();
       assertScope();
+
+      if (this.#unconfirmedEditorFiles.size > 0) {
+        throw new PublicationSaveError('PUBLICATION_FILES_NOT_SAVED');
+      }
 
       for (const filePath of [...this.unsavedFiles.get()]) {
         assertScope();
@@ -3345,6 +3439,7 @@ export class WorkbenchStore {
     this.agentPatchProposals.setKey(proposalId, {
       ...proposal,
       status: 'applying',
+      validationDiagnostic: undefined,
       updatedAt: new Date().toISOString(),
       error: undefined,
     });
@@ -3601,6 +3696,7 @@ export class WorkbenchStore {
           conflit: undefined,
           error: undefined,
           status: 'accepted',
+          validationDiagnostic: undefined,
           missingImport: undefined,
           updatedAt: new Date().toISOString(),
         });
@@ -3640,6 +3736,7 @@ export class WorkbenchStore {
         this.agentPatchProposals.setKey(proposalId, {
           ...proposal,
           status: 'failed',
+          validationDiagnostic: { ...diagnostic, scope: 'file' },
           updatedAt: new Date().toISOString(),
           error: message,
           missingImport:
@@ -4754,6 +4851,8 @@ export class WorkbenchStore {
       validationFiles.set(this.#relativeWorkbenchPath(proposal.relativePath), proposal.proposedContent);
     }
 
+    const scopeIsCurrent = this.captureRuntimeScope();
+
     try {
       await validateGeneratedFiles(
         proposals.map((proposal) => ({
@@ -4763,33 +4862,67 @@ export class WorkbenchStore {
         validationFiles,
       );
     } catch (error) {
-      const message = workbenchText('workbenchRuntime.validation.failed');
-      const failedPath = error instanceof Error && 'filePath' in error ? String(error.filePath) : null;
+      if (!scopeIsCurrent()) {
+        return;
+      }
 
-      for (const proposal of proposals) {
-        const proposalPath = this.#relativeWorkbenchPath(proposal.relativePath);
+      const diagnostic = describeAgentPatchFailure(error, 'validation');
 
-        if (failedPath && proposalPath !== failedPath) {
-          continue;
+      const message = workbenchText('workbenchRuntime.patch.failureDetail', {
+        stage: workbenchText(diagnostic.stageKey),
+        reason: workbenchText(diagnostic.reasonKey),
+      });
+      const matches =
+        error instanceof GeneratedFileJsonError ||
+        error instanceof GeneratedFileSyntaxError ||
+        error instanceof MissingImportError
+          ? proposals.filter((p) => this.#relativeWorkbenchPath(p.relativePath) === error.filePath)
+          : [];
+
+      const failed = matches.length === 1 ? matches[0] : undefined;
+
+      if (failed) {
+        if (this.agentPatchProposals.get()[failed.id] !== failed) {
+          return;
         }
 
-        const artifact = this.#getArtifact(proposal.artifactId);
-
-        artifact?.runner.skipAction(proposal.actionId);
-        this.agentPatchProposals.setKey(proposal.id, {
-          ...proposal,
+        this.#getArtifact(artifactId)?.runner.failAction(failed.actionId, message);
+        this.agentPatchProposals.setKey(failed.id, {
+          ...failed,
           status: 'failed',
           updatedAt: new Date().toISOString(),
           error: message,
+          validationDiagnostic: { ...diagnostic, scope: 'file' },
           missingImport:
             error instanceof MissingImportError
               ? { filePath: error.filePath, importSpecifier: error.importSpecifier }
               : undefined,
         });
-        this.#syncAgentPatchProposalToServer(proposal.id);
-        this.appendWorkspaceLog(
-          workbenchText('workbenchRuntime.validation.patchBlocked', { file: proposal.relativePath }),
-        );
+        this.#syncAgentPatchProposalToServer(failed.id);
+        this.appendWorkspaceLog(message);
+      } else {
+        const batchMessage = workbenchText('workbenchRuntime.validation.batchUnconfirmed');
+        const pending = proposals.filter((p) => this.agentPatchProposals.get()[p.id] === p);
+
+        if (!pending.length) {
+          return;
+        }
+
+        for (const proposal of pending) {
+          this.agentPatchProposals.setKey(proposal.id, {
+            ...proposal,
+            validationDiagnostic: { ...diagnostic, scope: 'batch' },
+          });
+        }
+
+        this.actionAlert.set({
+          type: 'error',
+          title: batchMessage,
+          description: workbenchText(diagnostic.reasonKey),
+          content: workbenchText(diagnostic.reasonKey),
+          source: 'preview',
+        });
+        this.appendWorkspaceLog(batchMessage);
       }
     }
 
@@ -5025,6 +5158,8 @@ export class WorkbenchStore {
     artifactId: string,
     { enregistrer, interrupted }: { enregistrer: boolean; interrupted?: boolean },
   ) {
+    const current = this.captureRuntimeScope();
+
     await this.loadRuntimeFiles('.').catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.validation.previewRefreshSkipped'));
     });
@@ -5050,8 +5185,29 @@ export class WorkbenchStore {
      * LOST. Validation must only decide whether to (re)start the preview, never
      * whether the files are saved.
      */
-    if (enregistrer) {
-      await this.#persistRuntimeFilesToProjectStorage(artifactId, interrupted);
+    if (!current()) {
+      return;
+    }
+
+    if (enregistrer && this.#projectId) {
+      const saved = await this.#persistRuntimeFilesToProjectStorage(artifactId, interrupted);
+
+      if (!current()) {
+        return;
+      }
+
+      if (!saved) {
+        this.#deferredStartArtifacts.delete(artifactId);
+        this.#deferredRefreshArtifacts.delete(artifactId);
+        this.actionAlert.set({
+          type: 'error',
+          title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
+          description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
+          content: '',
+        });
+
+        return;
+      }
     }
 
     // Persist first, but never restart over unresolved or failed file changes.
@@ -5253,21 +5409,21 @@ export class WorkbenchStore {
     const runtime = this.#runtime;
 
     if (!projectId) {
-      return;
+      return false;
     }
 
     try {
       const writes = this.#getArtifact(artifactId)?.confirmedWrites;
 
       if (interrupted && !writes?.size) {
-        return;
+        return false;
       }
 
       const sourceVersion = interrupted ? await this.#getArtifact(artifactId)?.sourceVersion : undefined;
 
       if (interrupted && sourceVersion === undefined) {
         this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skipped', { artifact: artifactId }));
-        return;
+        return false;
       }
 
       const previousContents = interrupted
@@ -5282,7 +5438,8 @@ export class WorkbenchStore {
 
       const zip = new JSZip();
 
-      let fileCount = 0;
+      const expected = new Map<string, number>();
+
       let totalBytes = 0;
 
       for (const [filePath, content] of Object.entries(files)) {
@@ -5290,21 +5447,21 @@ export class WorkbenchStore {
 
         if (byteLength > PROJECT_STORAGE_SYNC_MAX_FILE_BYTES) {
           this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skippedLargeFile', { file: filePath }));
-          continue;
+          return false;
         }
 
         if (totalBytes + byteLength > PROJECT_STORAGE_SYNC_MAX_TOTAL_BYTES) {
           this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.sizeLimit'));
-          break;
+          return false;
         }
 
         zip.file(filePath, content);
-        fileCount++;
+        expected.set(filePath, byteLength);
         totalBytes += byteLength;
       }
 
-      if (!fileCount) {
-        return;
+      if (!expected.size) {
+        return false;
       }
 
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
@@ -5326,11 +5483,34 @@ export class WorkbenchStore {
         throw Object.assign(new Error(), { code: 'PROJECT_IMPORT_HTTP_ERROR', status: response.status });
       }
 
+      const receipt: unknown = await response.json();
+
+      if (!receipt || typeof receipt !== 'object' || !('files' in receipt) || !Array.isArray(receipt.files)) {
+        return false;
+      }
+
+      /*
+       * The API returns path and UTF-8 size for persisted files. A redirect or
+       * partial receipt cannot confirm the batch; never replay an unknown POST.
+       */
+      for (const entry of receipt.files) {
+        if (expected.has(entry?.path) && expected.get(entry.path) === entry.sizeBytes) {
+          expected.delete(entry.path);
+        }
+      }
+
+      if (expected.size) {
+        return false;
+      }
+
       this.appendWorkspaceLog(
-        workbenchText('workbenchRuntime.storage.synced', { count: fileCount, artifact: artifactId }),
+        workbenchText('workbenchRuntime.storage.synced', { count: Object.keys(files).length, artifact: artifactId }),
       );
+
+      return true;
     } catch {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.storage.skipped', { artifact: artifactId }));
+      return false;
     }
   }
 

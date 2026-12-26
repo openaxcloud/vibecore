@@ -2,6 +2,7 @@ import { type ActionFunctionArgs } from 'react-router';
 
 import { buildSelfRepairMessageContent } from './api.agent.self-repair.message';
 import { streamText, type Messages } from '~/lib/.server/llm/stream-text';
+import { isQualificationContext, qualificationDenied } from '~/lib/.server/qualification-ingress';
 import { requireWebSession } from '~/lib/.server/require-session';
 import { apiRequest } from '~/lib/enterprise-api.server';
 import { remainingApiErrorResponse } from '~/lib/i18n/catalogs/remaining-api-routes';
@@ -59,6 +60,10 @@ function json(body: unknown, status = 200): Response {
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
+  if (isQualificationContext(context)) {
+    return qualificationDenied();
+  }
+
   if (request.method.toUpperCase() !== 'POST') {
     return remainingApiErrorResponse(request, 'METHOD_NOT_ALLOWED', 405);
   }

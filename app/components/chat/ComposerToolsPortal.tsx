@@ -17,14 +17,17 @@ export function ComposerToolsPortal({
   menuRef,
   children,
   focusOnMount = false,
+  onDismiss,
 }: {
   focusOnMount?: boolean;
+  onDismiss?: () => void;
   anchorRef: RefObject<HTMLDivElement>;
   menuRef: RefObject<HTMLDivElement>;
   children: ReactElement<{ style?: CSSProperties }>;
 }) {
   const initialFocusDone = useRef(false);
   const [portal, setPortal] = useState<HTMLDivElement>();
+  const [mobileSheet, setMobileSheet] = useState(false);
   const [position, setPosition] = useState<CSSProperties>();
 
   useEffect(() => {
@@ -75,6 +78,8 @@ export function ComposerToolsPortal({
           menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
         }
       }
+
+      setMobileSheet(Boolean(mobile));
 
       if (mobile || host === anchor) {
         setPosition(undefined);
@@ -132,5 +137,32 @@ export function ComposerToolsPortal({
     };
   }, [anchorRef, menuRef, portal, focusOnMount]);
 
-  return portal ? createPortal(cloneElement(children, { style: position }), portal) : null;
+  if (!portal) {
+    return null;
+  }
+
+  /*
+   * Keep the touch target mounted until click. Dismissing on pointerdown alone
+   * lets a tap on the sheet background activate an underlying project control.
+   */
+  return (
+    <>
+      {mobileSheet && onDismiss
+        ? createPortal(
+            <div
+              data-testid="composer-tools-backdrop"
+              aria-hidden="true"
+              className="fixed inset-0 z-[100]"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDismiss();
+              }}
+            />,
+            portal,
+          )
+        : null}
+      {createPortal(cloneElement(children, { style: position }), portal)}
+    </>
+  );
 }

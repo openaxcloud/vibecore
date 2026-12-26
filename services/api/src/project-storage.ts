@@ -1,4 +1,5 @@
 import { execFile as execFileCallback } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { access, link, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join, normalize, relative, sep } from 'node:path';
@@ -234,7 +235,30 @@ export interface GitProvider {
   }): Promise<{ url: string; number: number }>;
 }
 
+interface ImportOptions {
+  replaceExisting?: boolean;
+
+  // Commit the matching manifest before another process can restore the tree.
+  commitManifest?: (files: ProjectFile[]) => Promise<void>;
+}
+
+interface RestoreInput {
+  projectId: string;
+  workspaceId?: string;
+  files: ProjectFile[];
+
+  // Only read-through repairs supply this guard. Explicit checkpoint restores are unchanged.
+  supersededBy?: () => Promise<ProjectFile[] | undefined>;
+}
+
 export interface ProjectStorage {
+  materializeEditorSave?(
+    projectId: string,
+    path: string,
+    previous: string,
+    content: string,
+    isCurrent: () => Promise<boolean>,
+  ): Promise<'updated' | 'superseded' | 'conflict'>;
   writeFiles(
     projectId: string,
     files: Array<{ path: string; content: string; encoding?: FileEncoding }>,
@@ -242,10 +266,10 @@ export interface ProjectStorage {
   ): Promise<ProjectFile[]>;
   listFiles(projectId: string, workspaceId?: string): Promise<ProjectFile[]>;
   exportZip(projectId: string): Promise<StoredArchive & { base64: string }>;
-  importZip(projectId: string, base64: string, options?: { replaceExisting?: boolean }): Promise<ProjectFile[]>;
+  importZip(projectId: string, base64: string, options?: ImportOptions): Promise<ProjectFile[]>;
   createSnapshot(input: { projectId: string; label?: string; files: ProjectFile[] }): Promise<StoredArchive>;
   getSnapshotFiles(storageKey: string): Promise<ProjectFile[]>;
-  restoreSnapshot(input: { projectId: string; workspaceId?: string; files: ProjectFile[] }): Promise<ProjectFile[]>;
+  restoreSnapshot(input: RestoreInput): Promise<ProjectFile[]>;
 }
 
 export const SECONDARY_WORKSPACES_DIR = '.vibecore-workspaces';
@@ -864,6 +888,45 @@ export async function filesFromZip(
 }
 
 export class LocalProjectStorage implements ProjectStorage {
+  // The manifest is authoritative. Never replace the whole tree for one editor save.
+  async materializeEditorSave(
+    projectId: string,
+    path: string,
+    previous: string,
+    content: string,
+    isCurrent: () => Promise<boolean>,
+  ): Promise<'updated' | 'superseded' | 'conflict'> {
+    return withProjectLock<'updated' | 'superseded' | 'conflict'>(projectId, async () => {
+      if (!(await isCurrent())) return 'superseded';
+
+      const target = await containedWorkspacePath(projectId, undefined, path);
+      const info = await lstat(target).catch((error) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (!info?.isFile() || info.nlink !== 1) return 'conflict';
+
+      const current = await readFile(target);
+      if (current.equals(Buffer.from(content))) return 'updated';
+      if (!current.equals(Buffer.from(previous))) return 'conflict';
+
+      // Keep staged bytes outside the checkout so a concurrent export cannot archive them.
+      await mkdir(locksRoot(), { recursive: true });
+      const temp = join(locksRoot(), '.editor-' + randomUUID());
+      await writeFile(temp, content, { flag: 'wx', mode: info.mode & 0o777 });
+
+      try {
+        if (!(await isCurrent())) return 'superseded';
+        await assertContainedRealPath(safeWorkspacePath(projectId), target);
+        if (!(await readFile(target)).equals(current)) return 'conflict';
+        await rename(temp, target);
+        return 'updated';
+      } finally {
+        await unlink(temp).catch(() => undefined);
+      }
+    });
+  }
+
   async writeFiles(
     projectId: string,
     files: Array<Pick<ProjectFile, 'path' | 'content' | 'encoding' | typeof trackedExecutable>>,
@@ -900,7 +963,7 @@ export class LocalProjectStorage implements ProjectStorage {
     });
   }
 
-  async importZip(projectId: string, base64: string, options: { replaceExisting?: boolean } = {}) {
+  async importZip(projectId: string, base64: string, options: ImportOptions = {}) {
     return withProjectLock(projectId, async () => {
       const files = await filesFromZipBase64(base64);
 
@@ -922,7 +985,10 @@ export class LocalProjectStorage implements ProjectStorage {
         await writeFile(target, decodeFileContent(file.content, file.encoding));
       }
 
-      return walkFiles(safeProjectPath(projectId));
+      const imported = await walkFiles(safeProjectPath(projectId));
+      await options.commitManifest?.(imported);
+
+      return imported;
     });
   }
 
@@ -948,9 +1014,14 @@ export class LocalProjectStorage implements ProjectStorage {
     return files.map((file) => ({ ...file, updatedAt }));
   }
 
-  async restoreSnapshot(input: { projectId: string; workspaceId?: string; files: ProjectFile[] }) {
+  async restoreSnapshot(input: RestoreInput) {
     return withProjectLock(input.projectId, async () => {
       const target = safeWorkspacePath(input.projectId, input.workspaceId);
+      const newer = await input.supersededBy?.();
+
+      if (newer) {
+        return newer;
+      }
 
       /*
        * Clear the working tree but PRESERVE `.git` (and, for the primary tree,

@@ -72,19 +72,14 @@ describe('pairCheckpointsToSnapshots', () => {
     expect(result.get('t0')?.snapshot?.id).toBe('early');
   });
 
-  it('only requires ORDER agreement: server turnIndex values need not equal client ordinals', () => {
-    /*
-     * Server turnIndex values are 2 and 5 (e.g. earlier turns had no mutations),
-     * but they are still monotonic. The client turns are ordinals 0 and 1. The
-     * Nth turn group maps to the Nth client turn.
-     */
+  it('never treats snapshots of later turns as matches for earlier turns', () => {
     const turns = [turn('t0', 'conv1', 0), turn('t1', 'conv1', 1)];
     const snapshots = [snap('sA', 'conv1', 2, '2026-06-22T10:00:00Z'), snap('sB', 'conv1', 5, '2026-06-22T10:05:00Z')];
 
     const result = pairCheckpointsToSnapshots(turns, snapshots);
 
-    expect(result.get('t0')?.snapshot?.id).toBe('sA');
-    expect(result.get('t1')?.snapshot?.id).toBe('sB');
+    expect(result.get('t0')).toEqual({ match: 'none' });
+    expect(result.get('t1')).toEqual({ match: 'none' });
   });
 
   it('keeps conversations isolated — a snapshot never crosses into another conversation', () => {
@@ -120,21 +115,15 @@ describe('pairCheckpointsToSnapshots', () => {
     expect(result.get('t0')).toEqual({ match: 'none' });
   });
 
-  it('leaves extra turns (more turns than snapshot groups) unmatched rather than mispaired', () => {
+  it('leaves a non-mutating turn unmatched and preserves the later turn index', () => {
     const turns = [turn('t0', 'conv1', 0), turn('t1', 'conv1', 1), turn('t2', 'conv1', 2)];
-
-    /*
-     * Only turn 0 and turn 2 produced snapshots — but turn 1 has none. We have two
-     * groups (turnIndex 0 and 2) and three turns. Positional mapping binds the
-     * first two turns; the third is unmatched.
-     */
     const snapshots = [snap('s0', 'conv1', 0, '2026-06-22T10:00:00Z'), snap('s2', 'conv1', 2, '2026-06-22T10:10:00Z')];
 
     const result = pairCheckpointsToSnapshots(turns, snapshots);
 
     expect(result.get('t0')?.snapshot?.id).toBe('s0');
-    expect(result.get('t1')?.snapshot?.id).toBe('s2');
-    expect(result.get('t2')).toEqual({ match: 'none' });
+    expect(result.get('t1')).toEqual({ match: 'none' });
+    expect(result.get('t2')?.snapshot?.id).toBe('s2');
   });
 
   it('handles turns with no backendConversationId without crashing', () => {

@@ -1123,6 +1123,10 @@
     "en": "Static deploy: snapshot stored at {path}",
     "fr": "Déploiement statique : instantané stocké dans {path}."
   },
+  "DEPLOY_STATIC_RUNNER_FAILED": {
+    "en": "The app could not be published. Please try again.",
+    "fr": "Impossible de publier l’application. Réessayez."
+  },
   "DEPLOY_STATIC_SNAPSHOT_FAILED": {
     "en": "Static deploy: snapshot failed.",
     "fr": "Déploiement statique : échec de la création de l’instantané."
@@ -1634,6 +1638,10 @@
   "API_KEY_NOT_FOUND": {
     "en": "API key not found",
     "fr": "Clé API introuvable."
+  },
+  "PRIVATE_GIT_UNAVAILABLE": {
+    "en": "Private GitHub repository access is unavailable. Check the repository connector configuration.",
+    "fr": "L’accès aux dépôts GitHub privés est indisponible. Vérifiez la configuration du connecteur de dépôts."
   },
   "GITHUB_NOT_CONNECTED": {
     "en": "GitHub is not connected for this account.",
