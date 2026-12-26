@@ -95,6 +95,101 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     expect((await request('GET', '/projects/' + id, owner.token)).statusCode).toBe(200);
   });
 
+  it('holds the last project slot through import manifest commit or rollback', async () => {
+    for (const commit of [false, true]) {
+      const owner = await register();
+      await store.createQuotaOverride({
+        organizationId: owner.org,
+        key: 'projects.count',
+        limit: 1,
+        reason: 'fixture',
+      });
+      const id = randomUUID();
+      let release!: () => void;
+      let staged!: () => void;
+      const gate = new Promise<void>((done) => {
+        release = done;
+      });
+      const written = new Promise<void>((done) => {
+        staged = done;
+      });
+
+      const imported = store.createImportedProject(
+        { id, organizationId: owner.org, name: 'Imported', slug: 'imported' },
+        async (reader) => {
+          expect(await reader.countProjects(owner.org)).toBe(0);
+        },
+        async (writer) => {
+          await writer.upsertProjectIdeState({ projectId: id, state: { fixture: 'A' } });
+          staged();
+          await gate;
+          if (!commit) throw new Error('fixture rollback');
+        },
+      );
+      let ordinary: Promise<Awaited<ReturnType<typeof request>>> | undefined;
+      try {
+        await Promise.race([
+          written,
+          imported.then(() => {
+            throw new Error('import escaped gate');
+          }),
+        ]);
+        expect(await observer.getProject(id)).toBeUndefined();
+        expect(await observer.getProjectIdeState(id)).toBeUndefined();
+        ordinary = request('POST', '/orgs/' + owner.org + '/projects', owner.token, { name: 'Ordinary' }).then(
+          (r) => r,
+        );
+        await vi.waitFor(
+          async () => {
+            const [locks] = await observer.prisma.$queryRaw<Array<{ blocked: boolean }>>`
+            SELECT EXISTS (
+              SELECT FROM pg_locks w JOIN pg_locks h ON h.pid = ANY(pg_blocking_pids(w.pid))
+              WHERE w.locktype = 'advisory' AND NOT w.granted AND h.granted
+                AND h.locktype = w.locktype AND h.database = w.database
+                AND h.classid = w.classid AND h.objid = w.objid AND h.objsubid = w.objsubid
+                AND w.objid::bigint = (hashtext(${'projects:' + owner.org})::bit(32))::bigint
+                AND w.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            ) AS blocked
+          `;
+            expect(locks.blocked).toBe(true);
+          },
+          { timeout: 5000 },
+        );
+      } finally {
+        release();
+        await Promise.allSettled([imported, ordinary]);
+      }
+
+      const response = await ordinary!;
+      expect(await observer.countProjects(owner.org)).toBe(1);
+      if (!commit) {
+        await expect(imported).rejects.toThrow('fixture rollback');
+        expect(response.statusCode).toBe(201);
+        expect(await observer.getProject(id)).toBeUndefined();
+        expect(await observer.getProjectIdeState(id)).toBeUndefined();
+        continue;
+      }
+
+      expect((await imported).id).toBe(id);
+      expect(response.statusCode).toBe(429);
+      expect(response.json().code).toBe('QUOTA_EXCEEDED');
+      const saved = await observer.getProjectIdeState(id);
+      expect(saved?.state).toEqual({ fixture: 'A' });
+      const writes = await Promise.allSettled(
+        [store, observer].map((client, i) =>
+          client.upsertProjectIdeState({ projectId: id, expectedVersion: saved!.version, state: { fixture: i } }),
+        ),
+      );
+      expect(writes.filter((row) => row.status === 'fulfilled')).toHaveLength(1);
+      expect(writes.find((row) => row.status === 'rejected')).toMatchObject({
+        reason: { code: 'IDE_STATE_VERSION_CONFLICT' },
+      });
+      expect(writes.find((row) => row.status === 'fulfilled')).toMatchObject({
+        value: await observer.getProjectIdeState(id),
+      });
+    }
+  }, 30000);
+
   it('rolls back the inserted project when the lock transaction aborts before commit', async () => {
     const owner = await register();
     const original = store.createProject.bind(store);
