@@ -16147,12 +16147,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     expectedFence: string | null,
     path: string,
     init: RequestInit,
+    generation?: string,
   ): Promise<T> => {
     const requestId = randomUUID();
     if (!organizationId || expectedFence?.startsWith('stopping:') || expectedFence?.startsWith('retry-stop:')) {
       throw workspaceTransitionBusy();
     }
-    const pin = `start:${requestId}`;
+    const pin = generation ? `start:${requestId}:${generation}` : `start:${requestId}`;
     await store.beginWorkspaceAdmissionRequest(workspaceId, pin, organizationId, expectedFence);
 
     let result: T;
@@ -16246,7 +16247,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           workspaceId: authorized.workspaceId,
         }),
       }),
-    });
+    }, reservation.admission?.generation);
 
     demarrageDemande.catch((error) => {
       (request?.log ?? app.log)?.error(
@@ -19028,6 +19029,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             }),
           }),
         },
+        reservation.admission?.generation,
       );
     } catch (error) {
       /*
@@ -19183,12 +19185,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     if (pendingStart || pendingStop) {
       const current = await managerRequest<{
-        id: string; projectId: string; orgId: string; status: string; completedLifecycleRequestId?: string;
+        id: string; projectId: string; orgId: string; status: string; completedLifecycleRequestId?: string; admission?: WorkspaceAdmission;
       }>(`/v2/workspaces/${encodeURIComponent(authorized.workspaceId)}`, { signal: AbortSignal.timeout(2500) })
         .catch(() => undefined);
       if (current?.id === authorized.workspaceId && current.projectId === authorized.projectId &&
           authorized.organizationId && current.orgId === authorized.organizationId && current.completedLifecycleRequestId) {
-        if (current.status === 'RUNNING' && pendingStart === `start:${current.completedLifecycleRequestId}`) {
+        const legacyPin = `start:${current.completedLifecycleRequestId}`;
+        if (current.status === 'RUNNING' && (pendingStart === legacyPin ||
+            (current.admission && pendingStart === `${legacyPin}:${current.admission.generation}`))) {
           completedPin = pendingStart;
         }
         stopConfirmed = current.status === 'STOPPED' && pendingStop === `stopping:${current.completedLifecycleRequestId}`;
@@ -19351,6 +19355,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             }),
           }),
         },
+        reservation.admission?.generation,
       );
     } catch (restartError) {
       /*
@@ -28297,7 +28302,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * lire après, c'est démonter sans poignée — la même raison qui impose déjà de
      * démonter avant de supprimer.
      */
-    await store.prepareProjectDeletion(project.id, project.organizationId);
+    await store.prepareProjectDeletion(project.id, project.organizationId, (id, pins) =>
+      workspaceAdmissions.invalidateReservedStarts(id, project.id, project.organizationId, pins),
+    );
 
     const workspaceIds = (await store.listWorkspaces(project.id)).map((workspace) => workspace.id);
 
@@ -33337,7 +33344,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * lire après, c'est démonter sans poignée — la même raison qui impose déjà de
      * démonter avant de supprimer.
      */
-    await store.prepareProjectDeletion(project.id, project.organizationId);
+    await store.prepareProjectDeletion(project.id, project.organizationId, (id, pins) =>
+      workspaceAdmissions.invalidateReservedStarts(id, project.id, project.organizationId, pins),
+    );
 
     const workspaceIds = (await store.listWorkspaces(project.id)).map((workspace) => workspace.id);
 

@@ -1547,7 +1547,11 @@ export interface ApiStore {
   countProjects(organizationId: string): Promise<number>;
   softDeleteProject(projectId: string): Promise<ProjectRecord>;
   restoreProject(projectId: string): Promise<ProjectRecord>;
-  prepareProjectDeletion(projectId: string, expectedOrganizationId: string): Promise<ProjectRecord>;
+  prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ): Promise<ProjectRecord>;
 
   /**
    * Permanently removes the project row (child relations cascade at the DB

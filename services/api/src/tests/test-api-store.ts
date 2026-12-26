@@ -927,7 +927,11 @@ export class TestApiStore implements ApiStore {
     });
   }
 
-  async prepareProjectDeletion(projectId: string, expectedOrganizationId: string) {
+  async prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ) {
     return this.withSerializedMutation(`project-owner:${projectId}`, async () => {
       const project = await this.updateProject({ projectId });
 
@@ -938,11 +942,21 @@ export class TestApiStore implements ApiStore {
         });
       }
 
-      if ((await this.listWorkspaces(projectId)).some((workspace) => workspace.runtimeAdmissionRequests?.length)) {
+      const workspaces = await this.listWorkspaces(projectId);
+      for (const workspace of workspaces) {
+        const pins = workspace.runtimeAdmissionRequests ?? [];
+        if (!pins.length || (await confirmPending?.(workspace.id, pins))) {
+          continue;
+        }
+
         throw Object.assign(new Error(appPublicEnglish('PROJECT_TRANSFER_RUNTIME_UNCONFIRMED')), {
           statusCode: 409,
           code: 'PROJECT_TRANSFER_RUNTIME_UNCONFIRMED',
         });
+      }
+
+      for (const workspace of workspaces) {
+        workspace.runtimeAdmissionRequests = [];
       }
 
       project.deletedAt = now();

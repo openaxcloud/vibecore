@@ -1272,7 +1272,11 @@ export class PrismaApiStore implements ApiStore {
     });
   }
 
-  async prepareProjectDeletion(projectId: string, expectedOrganizationId: string) {
+  async prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const owners = await tx.$queryRaw<
         Array<{ organizationId: string }>
@@ -1288,10 +1292,21 @@ export class PrismaApiStore implements ApiStore {
       await guardProjectRestoreMutation(tx, projectId, true);
       const workspaces = await tx.workspace.findMany({
         where: { projectId },
-        select: { runtimeAdmissionRequests: true },
+        select: { id: true, runtimeAdmissionRequests: true },
       });
 
-      if (workspaces.some((workspace) => workspace.runtimeAdmissionRequests.length)) {
+      for (const workspace of workspaces) {
+        const pins = workspace.runtimeAdmissionRequests;
+        if (!pins.length) {
+          continue;
+        }
+
+        if (await confirmPending?.(workspace.id, pins)) {
+          // beginWorkspaceAdmissionRequest takes the same Project lock. Commit the
+          // verified clearance with closure, including when later teardown is retried.
+          await tx.workspace.update({ where: { id: workspace.id }, data: { runtimeAdmissionRequests: [] } });
+          continue;
+        }
         throw Object.assign(new Error(appPublicEnglish('PROJECT_TRANSFER_RUNTIME_UNCONFIRMED')), {
           statusCode: 409,
           code: 'PROJECT_TRANSFER_RUNTIME_UNCONFIRMED',

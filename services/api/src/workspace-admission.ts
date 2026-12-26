@@ -113,6 +113,51 @@ export class WorkspaceAdmissionClient {
     return result.released === true;
   }
 
+  /*
+   * Called under the project ownership lock, before closing or deleting any handles.
+   * Only a generation-bound v2 dispatch can be fenced by the manager's release CAS.
+   */
+  async invalidateReservedStarts(workspaceId: string, projectId: string, orgId: string, pins: string[]) {
+    if (!this.enabled || !pins.length) {
+      return false;
+    }
+
+    const matches = pins.map((pin) => /^start:([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(pin));
+    const generation = matches[0]?.[2];
+
+    if (!generation || !matches.every((match) => match?.[2] === generation)) {
+      return false;
+    }
+
+    const sameReservation = (record: AdmittedWorkspace | undefined) =>
+      record?.id === workspaceId &&
+      record.orgId === orgId &&
+      record.projectId === projectId &&
+      record.admission?.generation === generation;
+
+    try {
+      const current = await this.get(workspaceId);
+
+      if (!sameReservation(current) || !current) {
+        return false;
+      }
+
+      if (current.admission?.state === 'RESERVED') {
+        if (!(await this.release(current, 0))) {
+          return false;
+        }
+      } else if (current.admission?.state !== 'RELEASED') {
+        return false;
+      }
+
+      const confirmed = await this.get(workspaceId);
+
+      return sameReservation(confirmed) && confirmed?.admission?.state === 'RELEASED' && confirmed.status === 'STOPPED';
+    } catch {
+      return false;
+    }
+  }
+
   async stop(workspaceId: string, expectedOrganizationId?: string, stopId?: string) {
     const headers = stopId ? { 'x-workspace-stop-id': stopId } : undefined;
     const record = await this.get(workspaceId);
@@ -125,7 +170,10 @@ export class WorkspaceAdmissionClient {
     }
 
     if (!record?.admission) {
-      return this._request(`/workspaces/${encodeURIComponent(workspaceId)}/stop`, { method: 'POST', ...(headers ? { headers } : {}) });
+      return this._request(`/workspaces/${encodeURIComponent(workspaceId)}/stop`, {
+        method: 'POST',
+        ...(headers ? { headers } : {}),
+      });
     }
 
     return this._request(`/v2/workspaces/${encodeURIComponent(workspaceId)}/stop`, {
