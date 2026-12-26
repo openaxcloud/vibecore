@@ -250,6 +250,14 @@ jobs:
       - name: Exceptions de securite — echeances (annotations sur la PR)
         run: node scripts/exceptions-securite-echeance.mjs --bloquant
 
+      - name: Verify web image guard contract
+        run: python3 scripts/qa/test-web-image-guard.py
+
+      - name: Verify stale SQL writer exclusion on disposable PostgreSQL 16
+        env:
+          FIXTURE_PG16_FENCE: only-disposable-ci-postgres
+        run: node scripts/qa/pg16-existing-pool.cjs
+
       - name: Unit tests
         run: |
           node --test scripts/qa/private-git-transport/*.checks.mjs
