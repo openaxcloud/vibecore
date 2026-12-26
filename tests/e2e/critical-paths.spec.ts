@@ -77,7 +77,13 @@ test('critical path: preview iframe loads imported app content', { tag: '@runtim
       timeout: 30_000,
     }),
   );
-  await test.step('click-preview', () => page.getByRole('button', { name: 'Preview' }).click());
+  await test.step('click-preview', () => {
+    // The project name also appears in Rename and Spotlight. Match only the desktop or mobile tab.
+    const desktop = page.getByRole('tablist').getByRole('button', { name: 'Preview', exact: true });
+    const mobile = page.getByRole('button', { name: 'Switch to Preview tab', exact: true });
+
+    return desktop.or(mobile).click();
+  });
   await test.step('iframe-visible', () =>
     expect(page.locator('iframe[title="preview"]').first()).toBeVisible({ timeout: 90_000 }),
   );
