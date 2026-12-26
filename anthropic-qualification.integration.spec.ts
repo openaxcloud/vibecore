@@ -56,10 +56,11 @@ function reply(
     headers: { 'Content-Type': 'text/event-stream' },
   });
 }
+const ordinaryUsage = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('~/lib/.server/ai-usage', async (original) => ({
   ...(await original<typeof import('~/lib/.server/ai-usage')>()),
   checkChatQuota: quotaGate,
-  recordChatUsage: async () => undefined,
+  recordChatUsage: ordinaryUsage,
   recordProviderMetric: async () => undefined,
 }));
 vi.mock('~/lib/.server/llm/project-skills', () => ({ retrieveSkillsForAgentContext: async () => null }));
@@ -634,7 +635,7 @@ test.each(['max_tokens', 'lost-response'])(
   },
 );
 
-test.each(['legacy', 'settled', 'lost', 'canceled'])('server-issued session, %s, reaches the authenticated quota authority', async (outcome) => {
+test.each(['legacy', 'settled', 'lost', 'canceled','wallet-settled','wallet-lost','wallet-canceled','wallet-empty','wallet-down'])('server-issued session, %s, reaches the authenticated quota authority', async (outcome) => {
   const bound = outcome !== 'legacy';
   const { buildApiApp } = await import('./services/api/src/app');
   const { TestApiStore } = await import('./services/api/src/tests/test-api-store');
@@ -767,10 +768,26 @@ test.each(['legacy', 'settled', 'lost', 'canceled'])('server-issued session, %s,
     expect(calls).toHaveLength(0);
     // The live issuer role only exposes its two qualification routes. Exercise
     // the real quota reader before the separately mocked SDK transport test.
+    const paid = outcome.startsWith('wallet-');
+    const ledger = paid ? new PGLITE() : undefined;
+    if (ledger) {
+      await store.ensureCreditWallet(organization.id);
+      await ledger.exec('CREATE TABLE "Plan"(id text PRIMARY KEY); CREATE TABLE "Organization"(id text PRIMARY KEY)');
+      for (const m of ['0036_credits_wallet_and_model_registry','0037_credit_packs_and_power_tiers','0086_credit_reservations'])
+        await ledger.exec(await readFile('packages/database/prisma/migrations/'+m+'/migration.sql','utf8'));
+      await ledger.query('INSERT INTO "Organization" VALUES ($1)',[organization.id]);
+      await ledger.query(`INSERT INTO "CreditWallet"(id,"organizationId","balanceCents","updatedAt") VALUES ('w',$1,$2,now())`,[organization.id,outcome==='wallet-empty'?0:100]);
+      await ledger.query(`INSERT INTO "CreditPack"(id,"organizationId","purchasedCents","remainingCents","expiresAt") VALUES
+        ('old',$1,2,2,now()+interval '1 day'),('new',$1,3,3,now()+interval '2 days')`,[organization.id]);
+    }
+    const {captiveQualificationWallet} = await import('./services/api/src/qualification-wallet');
+    const wallet = ledger ? captiveQualificationWallet(work => ledger.transaction((tx:typeof ledger) => work({query:async(sql,args)=>(await tx.query(sql,args)).rows})),
+      {query:async(sql,args)=>(await gatewayDb.query(sql,args)).rows},0.3) : undefined;
     const privateIssuer = await buildApiApp({
       ...options,
       qualificationIssuerOnly: true,
       qualificationBoundSend: bound,
+      captiveWallet:wallet,
       qualificationSessionLimit: { run: q.run, expires: Date.now() + 60_000 },
       qualificationSessionSigningKey: pair.privateKey,
       qualificationGatewayExclusion: scope,
@@ -786,19 +803,28 @@ test.each(['legacy', 'settled', 'lost', 'canceled'])('server-issued session, %s,
       if (bound) {
         const issue = () => privateIssuer.inject({ method: 'POST', url: '/projects/' + project + '/qualification-session', headers });
         vi.stubEnv('BILLING_CREDITS_ENABLED', 'true');
-        expect((await issue()).statusCode).toBe(402);
+        if (!paid) expect((await issue()).statusCode).toBe(402);
         vi.stubEnv('BILLING_CREDITS_ENABLED', undefined);
         expect((await issue()).statusCode).toBe(503);
-        vi.stubEnv('BILLING_CREDITS_ENABLED', 'false');
+        vi.stubEnv('BILLING_CREDITS_ENABLED', paid?'true':'false');
         await store.createQuotaOverride({ organizationId: organization.id, key: 'ai.messages', limit: 0, reason: 'synthetic denial' });
         expect((await issue()).statusCode).toBe(402);
         for (const key of ['ai.messages', 'ai.inputTokens', 'ai.outputTokens'] as const) {
           await store.createQuotaOverride({ organizationId: organization.id, key, limit: 300000, reason: 'synthetic quota' });
         }
+        if (paid) vi.stubEnv('BILLING_CREDITS_ENABLED','true');
+        if (outcome==='wallet-empty' || outcome==='wallet-down') {
+          if (outcome==='wallet-down') await ledger.exec('DROP TABLE "CreditReservation"');
+          const rejected = await issue();
+          expect(rejected.statusCode).toBe(outcome==='wallet-empty'?402:503);
+          expect(rejected.json().session).toBeUndefined();
+          expect(calls).toHaveLength(0);
+          return;
+        }
         const responses = await Promise.all([issue(), issue()]);
         expect(responses.map(r => r.statusCode).sort()).toEqual([200, 409]);
         const permit = responses.find(r => r.statusCode === 200)!.json().session;
-        Object.assign(q, { dedicatedSession: { verificationKey: pair.publicKey, boundSend: true } });
+        Object.assign(q, { captiveWallet:wallet,dedicatedSession: { verificationKey: pair.publicKey, boundSend: true } });
         const { decodeJwt, SignJWT } = await import('jose');
         const claims = decodeJwt(permit.slice('vcq1.'.length));
         const otherSession = await new SignJWT({ ...claims, sid: '0'.repeat(64) })
@@ -813,23 +839,47 @@ test.each(['legacy', 'settled', 'lost', 'canceled'])('server-issued session, %s,
         const { createHash } = await import('node:crypto');
         const boundIdentity = { ...scope, run: q.run, hash: createHash('sha256').update(permit.slice(5)).digest('hex') };
         expect(await fenceUnsentQualification(gatewayDb, { ...boundIdentity, project: 'unknown' })).toBe(false);
-        if (outcome === 'canceled') {
+        if (paid) {
+          vi.stubEnv('BILLING_CREDITS_ENABLED', undefined);
+          expect((await openTurn('unknown-mode', {projectId:project},undefined,permit)).status).toBe(503);
+          vi.stubEnv('BILLING_CREDITS_ENABLED','true');
+        }
+        if (outcome === 'canceled' || outcome==='wallet-canceled') {
           expect(await fenceUnsentQualification(gatewayDb, boundIdentity)).toBe(true);
           expect(await fenceUnsentQualification(gatewayDb, boundIdentity)).toBe(true);
+          if (wallet) {
+            await wallet.unsent({actor:account,organization:organization.id,project,sessionHash:String(claims.sid),route:'/internal/qualification/chat',run:q.run,permitHash:boundIdentity.hash});
+            expect((await ledger.query('SELECT "heldCents" FROM "CreditWallet"')).rows).toEqual([{heldCents:0}]);
+          }
           await (await openTurn('after-cancel', { projectId: project }, undefined, permit)).text();
           expect(calls).toHaveLength(0);
           return;
         }
-        if (outcome === 'lost') {
+        if (paid) ordinaryUsage.mockClear();
+        if (outcome==='wallet-settled') fakeProvider = async () => {
+          const beforeSend = await ledger.query('SELECT status,"amountCents" FROM "CreditReservation"');
+          expect(beforeSend.rows).toEqual([{status:'QUALIFICATION_IN_FLIGHT',amountCents:33}]);
+          calls.push('accepted');
+          return reply('end_turn',{input_tokens:50000,output_tokens:1});
+        };
+        const lost=outcome==='lost'||outcome==='wallet-lost';
+        if (lost) {
           fakeProvider = async () => { calls.push('accepted'); throw Error('synthetic lost response'); };
         }
-        await Promise.all(['attempt','again'].map(async id => (await openTurn(id, {projectId: project}, undefined, permit)).text()));
+        const outputs = await Promise.all(['attempt','again'].map(async id => (await openTurn(id, {projectId: project}, undefined, permit)).text()));
+        if (outcome==='wallet-settled') expect(outputs.filter(output=>output.includes('First'))).toHaveLength(1);
         await (await openTurn('after', {projectId: project}, undefined, permit)).text();
         expect(calls).toHaveLength(1);
         expect(await fenceUnsentQualification(gatewayDb, boundIdentity)).toBe(false);
         const receipt = (await db.query('SELECT usage_input, usage_output, measured_microusd, committed::int AS maximum, pending, cardinality(calls) AS sends FROM qualification_envelope WHERE account=$1', [account])).rows;
-        expect(receipt).toEqual([{ usage_input: outcome === 'lost' ? null : 5, usage_output: outcome === 'lost' ? null : 1, measured_microusd: outcome === 'lost' ? null : 10, maximum: amount,
-          pending: outcome === 'lost' ? expect.stringMatching(/^(attempt|again):0$/) : null, sends: 1 }]);
+        if (paid) {
+          expect(ordinaryUsage).not.toHaveBeenCalled();
+          expect((await ledger.query('SELECT "balanceCents","heldCents" FROM "CreditWallet"')).rows).toEqual([{balanceCents:lost?100:97,heldCents:lost?33:0}]);
+          expect((await ledger.query('SELECT "inputTokens","outputTokens","creditCents" FROM "AgentCheckpoint"')).rows).toEqual(lost?[]:[{inputTokens:50000,outputTokens:1,creditCents:8}]);
+          expect((await ledger.query('SELECT "remainingCents" FROM "CreditPack" ORDER BY id')).rows).toEqual([{remainingCents:lost?3:0},{remainingCents:lost?2:0}]);
+        }
+        expect(receipt).toEqual([{ usage_input: lost ? null : paid?50000:5, usage_output: lost ? null : 1, measured_microusd: lost ? null : paid?50005:10, maximum: amount,
+          pending: lost ? expect.stringMatching(/^(attempt|again):0$/) : null, sends: 1 }]);
         return;
       }
       const issued = await privateIssuer.inject({
@@ -857,6 +907,7 @@ test.each(['legacy', 'settled', 'lost', 'canceled'])('server-issued session, %s,
     } finally {
       vi.unstubAllEnvs();
       await privateIssuer.close();
+      await ledger?.close();
       quotaGate.mockResolvedValue({ ok: true });
     }
     await (await openTurn('attempt', { projectId: project }, undefined, dedicated)).text();

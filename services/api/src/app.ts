@@ -655,6 +655,7 @@ export type WorkspacePodStaticBuild = (
 export interface ApiAppOptions {
   qualificationIssuerOnly?: boolean;
   qualificationBoundSend?: boolean;
+  captiveWallet?: import('./qualification-wallet.js').CaptiveQualificationWallet;
   qualificationSessionLimit?: {run:string; expires:number};
   qualificationSessionSigningKey?: KeyLike;
   qualificationAudienceRegistry?: { query(sql: string, values: string[]): Promise<{ rows: unknown[] }> };
@@ -9820,13 +9821,23 @@ function registerQualificationIssuer(
       const route = '/internal/qualification/chat';
       const sessionExpiry = Math.min(expiry, Math.floor(Date.parse(request.currentSession.expiresAt) / 1000));
       if (!(sessionExpiry > now)) return reply.code(403).send({ code: 'QUALIFICATION_SESSION_REQUIRED' });
+      const commercial = bound && process.env.BILLING_CREDITS_ENABLED === 'true' &&
+        process.env.NODE_ENV === 'test' && options.captiveWallet !== undefined;
       if (bound) {
-        // A commercial wallet hold cannot be settled by the dedicated registry.
-        if (process.env.BILLING_CREDITS_ENABLED === 'true')
+        if (options.captiveWallet && !commercial) return reply.code(503).send({code:'QUALIFICATION_UNAVAILABLE'});
+        if (!commercial && process.env.BILLING_CREDITS_ENABLED === 'true')
           return reply.code(402).send({ code: 'CREDITS_RESERVATION_REFUSED' });
-        if (process.env.BILLING_CREDITS_ENABLED !== 'false')
+        if (!commercial && process.env.BILLING_CREDITS_ENABLED !== 'false')
           return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
         await requireOrganizationNotSuspended(store, organization);
+        if (commercial) {
+          const memberCap = await store.getUserSpendLimit(organization, account);
+          const wallet = await store.getCreditWallet(organization);
+          // The captive single-send policy admits only a fully funded wallet without extra caps.
+          if (!wallet) return reply.code(503).send({code:'QUALIFICATION_UNAVAILABLE'});
+          if (memberCap || wallet?.budgetCapCents != null || wallet?.serviceShutdownCents != null)
+            return reply.code(402).send({ code: 'CREDITS_RESERVATION_REFUSED' });
+        }
         const subscription = await store.getSubscription(organization);
         const key =
           subscription && ['ACTIVE', 'TRIALING', 'PAST_DUE'].includes(subscription.status)
@@ -9857,10 +9868,10 @@ function registerQualificationIssuer(
       const binding = bound
         ? { route, jti: randomUUID(), sid: createHash('sha256').update(request.currentSession.id).digest('hex') }
         : {};
-      const session = await new SignJWT({ organization, project: project.id, run: envelope.run, ...binding })
+      const session = await new SignJWT({ organization, project: project.id, run: envelope.run, ...(commercial ? { margin: options.captiveWallet!.margin } : {}), ...binding })
         .setProtectedHeader({ alg: 'EdDSA', typ: 'vc-qualification+jwt' })
         .setIssuer('vibecore-qualification')
-        .setAudience(bound ? 'vibecore-qualification-one-send' : 'vibecore-qualification-chat')
+        .setAudience(commercial ? 'vibecore-qualification-captive-wallet' : bound ? 'vibecore-qualification-one-send' : 'vibecore-qualification-chat')
         .setSubject(account)
         .setIssuedAt(now)
         .setExpirationTime(sessionExpiry)
@@ -9876,6 +9887,14 @@ function registerQualificationIssuer(
           [account, organization, project.id, envelope.run, digest, String(sessionExpiry)],
         );
         if (issued.rows.length !== 1) return reply.code(409).send({ code: 'QUALIFICATION_PERMIT_REFUSED' });
+        if (commercial) {
+          try {
+            await options.captiveWallet!.reserve({actor:account,organization,project:project.id,sessionHash:binding.sid!,route,run:envelope.run,permitHash:digest},new Date(sessionExpiry*1000));
+          } catch (error) {
+            if ((error as {code?:string}).code === 'QUALIFICATION_CAPACITY_REFUSED') return reply.code(402).send({code:'CREDITS_RESERVATION_REFUSED'});
+            throw error;
+          }
+        }
       }
       return { session: 'vcq1.' + session };
     } catch {

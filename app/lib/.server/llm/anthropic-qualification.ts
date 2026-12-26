@@ -1,3 +1,4 @@
+import type { CaptiveQualificationWallet, WalletScope } from '../../../../services/api/src/qualification-wallet';
 // A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
 import { createHash, randomBytes } from 'node:crypto';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -21,6 +22,7 @@ export interface Qualification {
   run: string;
   db: Sql;
 
+  captiveWallet?: CaptiveQualificationWallet;
   dedicatedSession?: { verificationKey: KeyLike; boundSend?: boolean };
 
   dispatch(proof: {
@@ -47,7 +49,11 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
 
   const { payload } = await jwtVerify(match[1], q.dedicatedSession.verificationKey, {
     issuer: 'vibecore-qualification',
-    audience: q.dedicatedSession.boundSend ? 'vibecore-qualification-one-send' : 'vibecore-qualification-chat',
+    audience: q.captiveWallet
+      ? 'vibecore-qualification-captive-wallet'
+      : q.dedicatedSession.boundSend
+        ? 'vibecore-qualification-one-send'
+        : 'vibecore-qualification-chat',
     algorithms: ['EdDSA'],
     typ: 'vc-qualification+jwt',
     requiredClaims: ['exp', 'iat', 'sub'],
@@ -71,11 +77,39 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
         /^[a-f0-9]{64}$/.test(payload.sid),
     );
   }
+  if (q.dedicatedSession.boundSend && !q.captiveWallet) check(process.env.BILLING_CREDITS_ENABLED === 'false');
+  let walletScope: WalletScope | undefined;
+  if (q.captiveWallet) {
+    check(
+      process.env.NODE_ENV === 'test' &&
+        process.env.BILLING_CREDITS_ENABLED === 'true' &&
+        q.dedicatedSession.boundSend &&
+        q.captiveWallet.margin === payload.margin,
+    );
+    walletScope = {
+      actor: q.account,
+      organization: q.organization,
+      project: q.project,
+      run: q.run,
+      route: '/internal/qualification/chat',
+      sessionHash: payload.sid as string,
+      permitHash: createHash('sha256').update(match[1]).digest('hex'),
+    };
+    check(await q.captiveWallet.ready(walletScope));
+    const linked = await q.db.query(
+      `SELECT 1 FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4
+       AND permit_hash=$5 AND permit_expires>now() AND expires>now() AND NOT canceled_unsent AND max_calls=1
+       AND tariff='haiku45-standard-usd-v1' AND committed=0 AND cardinality(calls)=0 AND pending IS NULL`,
+      [q.account, q.organization, q.project, q.run, walletScope.permitHash],
+    );
+    check(linked.rows.length === 1);
+  }
   return {
     account: q.account,
     organization: q.organization,
     project: q.project,
     audience: 'qualification',
+    walletScope,
     permitHash: q.dedicatedSession.boundSend ? createHash('sha256').update(match[1]).digest('hex') : undefined,
   };
 }
@@ -89,7 +123,12 @@ function fields(object: unknown, allowed: string[]): asserts object is Record<st
   );
 }
 
-export async function qualificationExecution(request: Request, q: Qualification, permitHash?: string) {
+export async function qualificationExecution(
+  request: Request,
+  q: Qualification,
+  permitHash?: string,
+  walletScope?: WalletScope,
+) {
   const bound = q.dedicatedSession?.boundSend === true;
   if (bound) check(permitHash && /^[a-f0-9]{64}$/.test(permitHash));
   const price = CATALOGUE_INTEGRE.find((entry) => entry.mode === 'lite')?.modeles.find(
@@ -194,6 +233,13 @@ export async function qualificationExecution(request: Request, q: Qualification,
         digest(init.body),
       ];
       if (bound) args.push(permitHash!);
+      if (q.captiveWallet)
+        check(
+          process.env.NODE_ENV === 'test' &&
+            process.env.BILLING_CREDITS_ENABLED === 'true' &&
+            walletScope &&
+            (await q.captiveWallet.arm(walletScope)),
+        );
       const claim = await q.db.query(
         `UPDATE qualification_envelope SET pending=$4, ticket_digest=$9, body_digest=$10, ticket_until=
           ${bound ? "least(permit_expires, now()+interval '30 seconds')" : "now()+interval '30 seconds'"},
@@ -232,6 +278,10 @@ export async function qualificationExecution(request: Request, q: Qualification,
             [q.account, q.project, q.run, key, q.organization, ...(bound ? [permitHash, input, output] : [])],
           );
           check(r.rows.length === 1);
+          if (q.captiveWallet) {
+            check(walletScope);
+            await q.captiveWallet.settle(walletScope);
+          }
         }),
         { headers: { 'content-type': 'text/event-stream' } },
       );
@@ -239,6 +289,7 @@ export async function qualificationExecution(request: Request, q: Qualification,
   });
 
   return {
+    settledByCaptiveWallet: Boolean(walletScope && q.captiveWallet),
     checkBoundQuota: bound
       ? async () => {
           const result = await q.db.query(

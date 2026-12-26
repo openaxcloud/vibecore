@@ -155,7 +155,7 @@ export async function action(args: ActionFunctionArgs) {
 
             return await chatAction(
               { ...args, request },
-              await qualificationExecution(request, qualification, permitHash),
+              await qualificationExecution(request, qualification, permitHash, 'walletScope' in scope ? scope.walletScope as import('../../services/api/src/qualification-wallet').WalletScope : undefined),
             );
           } catch {
             return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
@@ -887,7 +887,7 @@ async function chatAction(
         abandonneParLeClient: code === 'STREAM_ABORTED' || code === 'CHAIN_DEADLINE',
       });
 
-      if (factureAbandon.facturer) {
+      if (factureAbandon.facturer && !qualification?.settledByCaptiveWallet) {
         const projetFacture = factureAbandon.projectId;
 
         tourDejaFacture = true;
@@ -2192,7 +2192,7 @@ async function chatAction(
                */
               let factureDuTour: Awaited<ReturnType<typeof recordChatUsage>>;
 
-              if (projectId) {
+              if (projectId && !qualification?.settledByCaptiveWallet) {
                 /*
                  * Fire-and-log: a billing/quota write failure must never break the
                  * data stream or abort the rest of onFinish (cleanup still runs).

@@ -83,15 +83,17 @@ export function reserveQualificationWallet(db: WalletDatabase, scope: WalletScop
       );
       return;
     }
-    requireState(
-      (
-        await tx.query(
-          `UPDATE "CreditWallet" SET "heldCents"="heldCents"+$2,"updatedAt"=now()
-      WHERE "organizationId"=$1 AND "balanceCents"-"heldCents">=$2 RETURNING id`,
-          [scope.organization, amount],
-        )
-      ).length === 1,
+    const held = await tx.query(
+      `UPDATE "CreditWallet" SET "heldCents"="heldCents"+$2,"updatedAt"=now()
+       WHERE "organizationId"=$1 AND "balanceCents"-"heldCents">=$2 RETURNING id`,
+      [scope.organization, amount],
     );
+    if (held.length !== 1) {
+      requireState(
+        (await tx.query('SELECT id FROM "CreditWallet" WHERE "organizationId"=$1', [scope.organization])).length === 1,
+      );
+      throw Object.assign(new Error(), { code: 'QUALIFICATION_CAPACITY_REFUSED' });
+    }
   });
 }
 
@@ -330,3 +332,34 @@ export async function reconcileUnsentWallet(wallet: WalletDatabase, registry: Wa
     );
   });
 }
+
+// Intentionally no production bootstrap or credential lookup for this port.
+export function captiveQualificationWallet(db: WalletDatabase, registry: WalletTransaction, margin: number) {
+  requireState(process.env.NODE_ENV === 'test' && Number.isFinite(margin) && margin >= 0);
+  const maximum = computeAiCostCents({
+    provider: 'anthropic',
+    model: 'claude-haiku-4-5',
+    inputTokens: 200000,
+    outputTokens: 8192,
+  });
+  requireState(maximum.matched && maximum.model?.provider === 'anthropic');
+  const amount = computeCreditCostCents({ rawProviderCents: maximum.costCents, margin });
+  return {
+    reserve: (scope: WalletScope, expires: Date) => reserveQualificationWallet(db, scope, amount, expires),
+    ready: (scope: WalletScope) =>
+      db(
+        async (tx) =>
+          (
+            await tx.query(
+              `SELECT id FROM "CreditReservation" WHERE ${scoped} AND status='QUALIFICATION_READY' AND "expiresAt">clock_timestamp() AND "amountCents"=$5`,
+              [...keys(scope), amount],
+            )
+          ).length === 1,
+      ),
+    arm: (scope: WalletScope) => armQualificationWallet(db, scope),
+    settle: (scope: WalletScope) => reconcileQualificationWallet(db, registry, scope, margin),
+    unsent: (scope: WalletScope) => reconcileUnsentWallet(db, registry, scope),
+    margin,
+  };
+}
+export type CaptiveQualificationWallet = ReturnType<typeof captiveQualificationWallet>;
