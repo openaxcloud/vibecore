@@ -89,7 +89,13 @@ exec "$FIXTURE_GIT" "$@"
     });
     expect(git(project, 'rev-parse', 'HEAD^')).toBe(tip);
     git(project, 'config', 'url.' + bare + '.insteadOf', remote);
-    await provider.push({ projectId: 'project', branch: 'topic' });
+    // Recreate the provider with the same storage, as when reopening this project.
+    const reopened = new GitCliProvider();
+    expect(await reopened.status('project')).toMatchObject({ branch: 'topic', detached: false, ahead: 1, behind: 0 });
+    expect((await reopened.logGraph('project', 1))[0]).toMatchObject({ sha: commit.sha, parents: [tip] });
+
+    await reopened.push({ projectId: 'project', branch: 'topic' });
+    expect(await reopened.status('project')).toMatchObject({ branch: 'topic', ahead: 0, behind: 0 });
     execFileSync(process.env.FIXTURE_GIT!, ['clone', '--quiet', '--no-local', bare, 'readback'], { cwd: root });
     expect(git(join(root, 'readback'), 'rev-parse', 'HEAD')).toBe(commit.sha);
     expect(await readFile(join(root, 'readback/proof'), 'utf8')).toBe('after\n');
