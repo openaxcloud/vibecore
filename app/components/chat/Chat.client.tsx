@@ -494,7 +494,7 @@ export const ChatImpl = memo(
      */
     const repriseDuTourARmer = useRef(false);
 
-    const reprendreLeDernierTourSiInterrompu = (fil: Message[]) => {
+    const reprendreLeDernierTourSiInterrompu = (fil: Message[], conversationId?: string) => {
       if (!projectIdeMode || !projectId || !tourInterrompuAReprendre(projectId)) {
         return;
       }
@@ -502,7 +502,7 @@ export const ChatImpl = memo(
       const dernier = [...fil].reverse().find((message) => message.role === 'assistant');
 
       if (dernier) {
-        workbenchStore.reprendreLeTourInterrompu(dernier.id);
+        workbenchStore.reprendreLeTourInterrompu(dernier.id, conversationId);
         repriseDuTourARmer.current = true;
       }
     };
@@ -1468,7 +1468,7 @@ export const ChatImpl = memo(
 
         return projectAiMessagesToChatMessages(payload.messages);
       },
-      applyTranscript: async (backendMessages) => {
+      applyTranscript: async (backendMessages, conversationId) => {
         /*
          * BUG-QA0929-REOUVERTURE-REJOUE — marquer le fil relu À PART : la passe du
          * parseur, que `setMessages` déclenche, remplace les messages rechargés par
@@ -1477,7 +1477,7 @@ export const ChatImpl = memo(
          * l'utilisateur.
          */
         workbenchStore.markHydratedMessages(backendMessages.map((message) => message.id));
-        reprendreLeDernierTourSiInterrompu(backendMessages);
+        reprendreLeDernierTourSiInterrompu(backendMessages, conversationId);
         setMessages(backendMessages);
         latestMessagesRef.current = backendMessages;
         setChatStarted(true);

@@ -1,4 +1,6 @@
 /* eslint-disable import/order */
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
 import { PublicationSaveError } from '~/lib/publication-save-error';
 import { importedWebCommand } from './imported-web-command';
 import { requireMaterializedPreviewManifest } from './preview-manifest-materialization';
@@ -347,7 +349,7 @@ export class WorkbenchStore {
   #messagesRattrapes = new Set<string>();
 
   /** Voir `reprendreLeTourInterrompu`. */
-  #toursInterrompusARevoir = new Set<string>();
+  #toursInterrompusARevoir = new Map<string, string | undefined>();
   #proposalHydration?: { controller: AbortController; result: Promise<boolean> };
   #previewStartPromise: Promise<string> | undefined;
 
@@ -916,6 +918,63 @@ export class WorkbenchStore {
     return 'vibecore.processed-proposal:' + JSON.stringify([this.#projectId, messageId, proposalId]);
   }
 
+  #proposalDigest(path: string, content: string) {
+    return bytesToHex(sha256(JSON.stringify([path, content])));
+  }
+
+  #wasProcessed(data: ActionCallbackData) {
+    if (!this.#projectId || !data.messageId || data.action.type !== 'file') {
+      return false;
+    }
+
+    const proposalId = data.artifactId + ':' + data.actionId;
+    const digest = this.#proposalDigest(data.action.filePath, data.action.content);
+
+    if (sessionStorage.getItem(this.#processedProposalKey(data.messageId, proposalId)) === digest) {
+      return true;
+    }
+
+    /*
+     * Restored transcripts carry the API's conversation-scoped aiTranscriptMessageId.
+     * Only translate the message prefix. Keep the lane, artifact and action indices exact.
+     */
+    const parent = decoderLane(data.messageId)?.messageId ?? data.messageId;
+    const conversation = this.#toursInterrompusARevoir.get(parent);
+
+    if (!conversation || !/^aimsg_[0-9a-f]{32}$/.test(parent) || !data.artifactId.startsWith(data.messageId + '-')) {
+      return false;
+    }
+
+    const suffix = proposalId.slice(parent.length);
+    const lane = data.messageId.slice(parent.length);
+
+    for (const key of Object.keys(sessionStorage)) {
+      const prefix = 'vibecore.processed-proposal:';
+
+      if (!key.startsWith(prefix) || sessionStorage.getItem(key) !== digest) {
+        continue;
+      }
+
+      const tuple: unknown = JSON.parse(key.slice(prefix.length));
+
+      if (!Array.isArray(tuple) || tuple[0] !== this.#projectId || typeof tuple[1] !== 'string') {
+        continue;
+      }
+
+      const clientId = decoderLane(tuple[1])?.messageId ?? tuple[1];
+
+      if (
+        clientId &&
+        key === this.#processedProposalKey(clientId + lane, clientId + suffix) &&
+        'aimsg_' + bytesToHex(sha256(conversation + ':' + clientId)).slice(0, 32) === parent
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   #syncAgentPatchProposalToServer(proposalId: string) {
     const projectId = this.#projectId;
 
@@ -932,7 +991,10 @@ export class WorkbenchStore {
 
     if (isTerminalAgentPatchStatus(proposal.status)) {
       try {
-        sessionStorage.setItem(this.#processedProposalKey(proposal.messageId, proposalId), '1');
+        sessionStorage.setItem(
+          this.#processedProposalKey(proposal.messageId, proposalId),
+          this.#proposalDigest(proposal.relativePath, proposal.proposedContent),
+        );
       } catch {
         // Session storage can be unavailable for this browser.
       }
@@ -4396,8 +4458,8 @@ export class WorkbenchStore {
    * appliquées automatiquement, l'utilisateur a pu travailler ailleurs
    * entre-temps), et les commandes ne sont pas relancées.
    */
-  reprendreLeTourInterrompu(messageId: string) {
-    this.#toursInterrompusARevoir.add(messageId);
+  reprendreLeTourInterrompu(messageId: string, conversationId?: string) {
+    this.#toursInterrompusARevoir.set(messageId, conversationId);
   }
 
   markHydratedMessages(messages: string[]) {
@@ -5125,7 +5187,7 @@ export class WorkbenchStore {
     /* Le tour repris ne propose que sa fermeture, et rien pour un fichier déjà identique. */
     if (aRevoir) {
       try {
-        if (sessionStorage.getItem(this.#processedProposalKey(data.messageId, data.artifactId + ':' + data.actionId))) {
+        if (this.#wasProcessed(data)) {
           return;
         }
       } catch {
