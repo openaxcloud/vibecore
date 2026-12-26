@@ -329,6 +329,11 @@ jobs:
           assert.deepEqual(executed.map(test => test.title), ['one-call envelope serializes two competing admissions and retains a lost response']);
           JS
 
+      - name: Qualification wallet isolation and settlement on PostgreSQL 16
+        run: |
+          node --import tsx scripts/qa/anthropic-qualification/wallet-isolation.ts --ci-pg16
+          node --import tsx scripts/qa/anthropic-qualification/wallet-settlement.ts --ci-pg16
+
       - name: Build web
         timeout-minutes: 20
         run: pnpm run build
