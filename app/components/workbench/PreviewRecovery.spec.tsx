@@ -69,3 +69,26 @@ it('distinguishes stopping, starting and failed attempts without starting a seco
   fireEvent.click(screen.getByRole('button', { name: 'Restart preview' }));
   expect(retry).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ['en', 'No app to preview yet', 'View code'],
+  ['fr', 'Pas encore d’application à prévisualiser', 'Voir le code'],
+] as const)('keeps code available without offering to run a missing app (%s)', (language, message, codeLabel) => {
+  const start = vi.fn();
+  const code = vi.fn();
+  render(
+    <PreviewLanding
+      language={language}
+      status="idle"
+      available={false}
+      awaitingFiles
+      onPreview={start}
+      onCode={code}
+    />,
+  );
+  expect(screen.getByRole('status').textContent).toContain(message);
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: codeLabel }));
+  expect(start).not.toHaveBeenCalled();
+  expect(code).toHaveBeenCalledOnce();
+});

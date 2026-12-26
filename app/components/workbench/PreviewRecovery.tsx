@@ -69,11 +69,12 @@ interface LandingProps {
   language: string;
   status: string;
   available: boolean;
+  awaitingFiles?: boolean;
   onPreview: () => void;
   onCode: () => void;
 }
 
-export function PreviewLanding({ language, status, available, onPreview, onCode }: LandingProps) {
+export function PreviewLanding({ language, status, available, awaitingFiles, onPreview, onCode }: LandingProps) {
   const priorFailure = useContext(PreviousFailure);
   const copy = previewRecoveryCopy(language);
   const failed = status === 'error' || Boolean(priorFailure);
@@ -89,17 +90,19 @@ export function PreviewLanding({ language, status, available, onPreview, onCode 
       <span aria-hidden className={failed ? 'i-ph:warning-circle text-3xl' : 'i-ph:monitor text-3xl'} />
       <h2 className="text-lg font-semibold">{copy.heading}</h2>
       <p role={failed ? 'alert' : 'status'} className="max-w-sm text-sm">
-        {message}
+        {awaitingFiles ? copy.awaitingFiles : message}
       </p>
       <div className="flex flex-wrap justify-center gap-2">
-        <button
-          className="min-h-[44px] rounded-lg border border-bolt-elements-borderColor px-4 font-medium"
-          type="button"
-          disabled={busy && !available}
-          onClick={onPreview}
-        >
-          {available ? copy.open : failed ? copy.retry : copy.run}
-        </button>
+        {!awaitingFiles && (
+          <button
+            className="min-h-[44px] rounded-lg border border-bolt-elements-borderColor px-4 font-medium"
+            type="button"
+            disabled={busy && !available}
+            onClick={onPreview}
+          >
+            {available ? copy.open : failed ? copy.retry : copy.run}
+          </button>
+        )}
         <button className="min-h-[44px] rounded-lg px-4 underline" type="button" onClick={onCode}>
           {copy.code}
         </button>

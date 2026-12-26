@@ -263,6 +263,7 @@ import { classNames } from '~/utils/classNames';
 import { PROVIDER_LIST, WORK_DIR } from '~/utils/constants';
 import { buildGitStatusMap } from '~/utils/fileExplorerMetadata';
 import { ExamplePrompts } from '~/components/chat/ExamplePrompts';
+import { isUngeneratedProject } from '~/lib/runtime/pending-generation';
 import { GenerateAppCta } from '~/components/chat/GenerateAppCta';
 import { GitTab } from '~/components/git/GitTab';
 import StarterTemplates from './StarterTemplates';
@@ -6268,7 +6269,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         /(?:^|\/)README\.md$/i.test(selectedFile) ||
         (standalone && selectedFile === projectFilePaths[0]));
 
-    const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && hasWebEntry;
+    const awaitingFiles = Boolean(
+      requestToEdit && promptDeSecours && !hasWebEntry && isUngeneratedProject(projectFiles),
+    );
+
+    const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && (hasWebEntry || awaitingFiles);
 
     // The default README is a fallback. Respect saved splits, code tabs and explicit URLs.
     useProjectPreviewEntry(
@@ -9040,6 +9045,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               language={language}
               status={previewServerStatus}
               available={liveWebPreview}
+              awaitingFiles={awaitingFiles}
               onCode={() => openWorkspacePanel('editor', { paneId })}
               onPreview={() => {
                 openWorkspacePanel('preview', { paneId });
@@ -9247,6 +9253,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         openWorkspacePanel,
         previewServerStatus,
         showPreviewLanding,
+        awaitingFiles,
         editorDocuments,
         editorMinimapEnabled,
         editorProjectFiles,
