@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
-import { validateCiDatabaseTarget } from '../database-restore-ci';
+import { validateCiDatabaseTarget } from '../database-restore-ci.js';
 
 export async function openWalletRole(admin: Client, schema: string, grants: string[]) {
   const url = validateCiDatabaseTarget(process.env);

@@ -10,10 +10,10 @@ import {
   settleQualificationWallet,
   type WalletDatabase,
   type WalletScope,
-} from '../../../services/api/src/qualification-wallet';
-import { openQualificationCiPostgres } from './ci-pg16';
+} from '../../../services/api/src/qualification-wallet.js';
+import { openQualificationCiPostgres } from './ci-pg16.js';
 
-import { openWalletRole, walletGrants } from './ci-wallet-roles';
+import { openWalletRole, walletGrants } from './ci-wallet-roles.js';
 
 async function main() {
   const native = process.argv[2] === '--ci-pg16';
@@ -212,7 +212,7 @@ async function main() {
     await reserveQualificationWallet(a, canceled, 100, expires);
     assert.equal(await armQualificationWallet(a, canceled), true);
     await assert.rejects(reconcileUnsentWallet(a, registry, canceled));
-    const { fenceUnsentQualification } = await import('../../../services/api/src/qualification-unsent');
+    const { fenceUnsentQualification } = await import('../../../services/api/src/qualification-unsent.js');
     assert.equal(
       await fenceUnsentQualification(roles[3]?.client ?? second, {
         account: canceled.actor,

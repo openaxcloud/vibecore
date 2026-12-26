@@ -1,14 +1,14 @@
 // Qualification gate only. No transport, external payment, sweep or shared-fixture cleanup.
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
-import { openWalletRole, walletGrants } from './ci-wallet-roles';
+import { openWalletRole, walletGrants } from './ci-wallet-roles.js';
 import { randomUUID } from 'node:crypto';
 import { createDatabaseClient } from '@vibecore/database';
-import { PrismaApiStore } from '../../../services/api/src/prisma-store';
-import { debitCredits } from '../../../services/api/src/credits-service';
-import type { ApiStore } from '../../../services/api/src/store';
-import { TestApiStore } from '../../../services/api/src/tests/test-api-store';
-import { validateCiDatabaseTarget } from '../database-restore-ci';
+import { PrismaApiStore } from '../../../services/api/src/prisma-store.js';
+import { debitCredits } from '../../../services/api/src/credits-service.js';
+import type { ApiStore } from '../../../services/api/src/store.js';
+import { TestApiStore } from '../../../services/api/src/tests/test-api-store.js';
+import { validateCiDatabaseTarget } from '../database-restore-ci.js';
 
 async function verify(owner: ApiStore, other: ApiStore, organizationId: string) {
   await owner.recordCreditEntry({

@@ -4,9 +4,9 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { consumeQualificationTicket } from '../../../services/ai-gateway/src/qualification-messages';
-import { openQualificationCiPostgres } from './ci-pg16';
-import { openWalletRole } from './ci-wallet-roles';
+import { consumeQualificationTicket } from '../../../services/ai-gateway/src/qualification-messages.js';
+import { openQualificationCiPostgres } from './ci-pg16.js';
+import { openWalletRole } from './ci-wallet-roles.js';
 
 async function verify() {
   const service = await openQualificationCiPostgres();
