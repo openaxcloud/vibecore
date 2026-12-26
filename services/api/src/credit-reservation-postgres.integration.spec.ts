@@ -6,19 +6,26 @@ import { PrismaApiStore } from './prisma-store.js';
 describe.skipIf(process.env.CREDIT_PACK_POSTGRES_PROOF !== '1')(
   'credit reservation atomicity on isolated PostgreSQL',
   () => {
-    const client = createDatabaseClient({ poolMax: 2 });
-    const store = new PrismaApiStore(client);
+    let client: ReturnType<typeof createDatabaseClient>;
+    let store: PrismaApiStore;
     const organizations: string[] = [];
     beforeAll(() => {
       const url = new URL(process.env.DATABASE_URL!);
       expect(url.hostname).toBe('127.0.0.1');
       expect(url.pathname).toBe('/credit_pack_proof');
       expect(process.env.NODE_ENV).toBe('test');
+      client = createDatabaseClient({ poolMax: 2 });
+      store = new PrismaApiStore(client);
     });
     afterAll(async () => {
-      await client.creditReservation.deleteMany({ where: { organizationId: { in: organizations } } });
-      await client.organization.deleteMany({ where: { id: { in: organizations } } });
-      await client.$disconnect();
+      if (client) {
+        try {
+          await client.creditReservation.deleteMany({ where: { organizationId: { in: organizations } } });
+          await client.organization.deleteMany({ where: { id: { in: organizations } } });
+        } finally {
+          await client.$disconnect();
+        }
+      }
     });
 
     async function fixture() {
