@@ -119,7 +119,7 @@ export const Artifact = memo(({ artifactId, projectBuild }: ArtifactProps) => {
               {copy['chatRenderers.artifact.openWorkbench']}
             </button>
             {artifact.title ? <p className="break-words text-xs">{artifact.title}</p> : null}
-            <ActionList actions={actions} />
+            <ActionList actions={actions} projectBuild />
           </div>
         </details>
       </section>
@@ -291,6 +291,7 @@ function ShellCodeBlock({ classsName, code }: ShellCodeBlockProps) {
 }
 
 interface ActionListProps {
+  projectBuild?: boolean;
   actions: ActionState[];
 }
 
@@ -373,7 +374,7 @@ function ActionDurationBadge({
   );
 }
 
-const ActionList = memo(({ actions }: ActionListProps) => {
+const ActionList = memo(({ actions, projectBuild }: ActionListProps) => {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language ?? 'en';
   const copy = getChatRenderersCopy(language);
@@ -385,7 +386,10 @@ const ActionList = memo(({ actions }: ActionListProps) => {
           const { status, type, content } = action;
           const isLast = index === actions.length - 1;
           const hasShellPreview = type === 'shell' || type === 'start';
-          const statusText = statusLabel(status, copy);
+          const previewUnverified = projectBuild && type === 'start' && status === 'complete';
+          const statusText = previewUnverified
+            ? copy['chatRenderers.artifact.status.previewUnverified']
+            : statusLabel(status, copy);
 
           return (
             <motion.li
@@ -402,7 +406,10 @@ const ActionList = memo(({ actions }: ActionListProps) => {
             >
               <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
                 <div
-                  className={classNames('text-lg', getIconColor(action.status))}
+                  className={classNames(
+                    'text-lg',
+                    previewUnverified ? 'text-bolt-elements-textSecondary' : getIconColor(action.status),
+                  )}
                   role="status"
                   aria-label={statusText}
                 >
@@ -417,7 +424,7 @@ const ActionList = memo(({ actions }: ActionListProps) => {
                   ) : status === 'pending' ? (
                     <div className="i-ph:circle-duotone"></div>
                   ) : status === 'complete' ? (
-                    <div className="i-ph:check"></div>
+                    <div className={previewUnverified ? 'i-ph:question' : 'i-ph:check'}></div>
                   ) : status === 'failed' || status === 'aborted' ? (
                     <div className="i-ph:x"></div>
                   ) : null}
@@ -485,7 +492,7 @@ const ActionList = memo(({ actions }: ActionListProps) => {
                     className={classNames(
                       'bolt-action-status shrink-0 rounded-full border px-1.5 py-0 text-[11px] font-medium leading-4',
                       'border-bolt-elements-borderColor bg-bolt-elements-background-depth-2',
-                      status === 'complete'
+                      status === 'complete' && !previewUnverified
                         ? 'text-bolt-elements-icon-success'
                         : status === 'failed'
                           ? 'text-bolt-elements-icon-error'

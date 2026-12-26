@@ -169,3 +169,32 @@ it.each([
   expect(screen.getByTestId('project-activity').getAttribute('data-phase')).toBe(phase);
   cleanup();
 });
+
+it.each([
+  ['en', 'Preview unverified for this version'],
+  ['fr', 'Aperçu non vérifié pour cette version'],
+] as const)('keeps completed start actions unverified in the %s project details', (language, label) => {
+  artifactsStore.set({ test: { id: 'test', type: 'regular', closed: true, runner: { actions: actionsStore } } });
+  actionsStore.set({
+    start: { type: 'start', status: 'complete', content: 'npm run dev' },
+    edit: { type: 'file', status: 'complete', filePath: 'src/App.tsx' },
+  });
+  const { container } = render(
+    <I18nextProvider i18n={createI18nInstance(language)}>
+      <Artifact artifactId="test" messageId="m" projectBuild />
+    </I18nextProvider>,
+  );
+
+  try {
+    fireEvent.click(container.querySelector('summary')!);
+
+    const [start, edit] = container.querySelectorAll('.bolt-action-row');
+    expect(start.querySelector('.bolt-action-status')?.textContent).toBe(label);
+    expect(start.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe(label);
+    expect(start.querySelector('.i-ph\\:check')).toBeNull();
+    expect(edit.querySelector('.i-ph\\:check')).not.toBeNull();
+    expect(screen.getByTestId('project-activity').getAttribute('data-phase')).toBe('unverified');
+  } finally {
+    cleanup();
+  }
+});
