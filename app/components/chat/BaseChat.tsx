@@ -10490,6 +10490,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     }, [activeMobileOpenTabId, mobileBottomTabs]);
 
     const showMobileChrome = useMobileIde && clientHydrated;
+    const mobileAgentMenuRef = useFocusTrap<HTMLElement>(showMobileChrome && mobileAgentMenuOpen);
+
+    const dismissMobileAgentMenu = () => {
+      closeMobileOverlays();
+      restoreOpener();
+    };
 
     const keybindingSections = useMemo(
       () =>
@@ -11012,9 +11018,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               className="bolt-mobile-agent-menu-backdrop"
               aria-label={t('chat.copy.closeAgentOptions_8e9b146d')}
               data-testid="mobile-agent-menu-backdrop"
-              onClick={closeMobileOverlays}
+              onClick={dismissMobileAgentMenu}
             />
             <section
+              ref={mobileAgentMenuRef}
               className="bolt-mobile-agent-menu-sheet"
               role="dialog"
               aria-modal="true"
@@ -11032,7 +11039,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   type="button"
                   aria-label={t('chat.copy.closeAgentOptions_8e9b146d')}
                   data-testid="mobile-agent-menu-close"
-                  onClick={closeMobileOverlays}
+                  onClick={dismissMobileAgentMenu}
                 >
                   <span className="i-ph:x" aria-hidden />
                 </button>

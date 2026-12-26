@@ -92,6 +92,20 @@ for (const language of ['en', 'fr'] as const) {
 
     if (compact) {
       const options = page.getByRole('button', { name: /^(Agent options|Options de l.agent)$/ });
+      await options.press('Enter');
+
+      const sheet = page.getByTestId('mobile-agent-menu-sheet');
+      const first = sheet.getByTestId('mobile-agent-menu-close');
+      const last = sheet.locator('button:enabled').last();
+      await expect(first).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(last).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(first).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await expect(options).toBeFocused();
+
       await options.tap();
 
       const close = page.getByRole('button', { name: /^(Close agent options|Fermer les options de l.agent)$/ }).last();
@@ -99,11 +113,13 @@ for (const language of ['en', 'fr'] as const) {
       await page.screenshot({ path: testInfo.outputPath(`menu-${language}.png`) });
       await close.tap();
       await expect(close).toBeHidden();
+      await expect(options).toBeFocused();
 
       const preview = page.getByRole('button', {
         name: language === 'fr' ? 'Passer à l’onglet Aperçu' : 'Switch to Preview tab',
         exact: true,
       });
+
       const agent = page.getByRole('button', { name: /^(Switch to Agent tab|Passer à l.onglet Agent)$/ });
       await preview.tap();
       await expect(page).toHaveURL(/panel=preview/);
