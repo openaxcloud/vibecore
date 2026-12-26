@@ -85,7 +85,9 @@ async function transactionState(observer: DatabaseClient, pid: number) {
 
 runDatabaseTests('workspace admission and project transfer — real PostgreSQL', () => {
   it('serializes a start dispatch with a Stop from another API connection', async () => {
-    const { storeA, storeB, workspace, source } = await fixture();
+    const { dbA, dbB, storeA, storeB, workspace, source } = await fixture();
+    const [pidA, pidB] = await Promise.all([backendPid(dbA), backendPid(dbB)]);
+    expect(pidA).not.toBe(pidB);
     const requestId = randomUUID();
     const stopFence = `stopping:${randomUUID()}`;
     const [start, stop] = await Promise.all([
