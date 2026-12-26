@@ -23,6 +23,17 @@ for (const language of ['en', 'fr']) {
     expect(creation.ok()).toBe(true);
 
     const projectId = (await creation.json()).project.id;
+
+    /*
+     * Match the terminal action's target even when the IDE session has already started.
+     * A receipt for a different workspace is deliberately ignored by the workbench.
+     */
+    const dashboard = await page.request.get(`${api}/projects/${projectId}/dashboard`, {
+      headers: { authorization: `Bearer ${auth.token}` },
+    });
+    expect(dashboard.ok()).toBe(true);
+
+    const workspaceId = (await dashboard.json()).workspace?.id ?? projectId;
     await page.context().addCookies([
       { name: 'vc_session', value: auth.token, url: baseURL!, httpOnly: true, sameSite: 'Lax' },
       { name: 'vibecore-lang', value: language, url: baseURL! },
@@ -36,11 +47,15 @@ for (const language of ['en', 'fr']) {
     await page.route('**/api/models/**', (route) => route.fulfill({ json: [] }));
 
     let rejectStop = true;
-    await page.route(`**/projects/${projectId}/ide-panel/terminal`, (route) => {
+    await page.route(`**/projects/${projectId}/ide-panel/terminal`, async (route) => {
       const request = route.request();
 
       if (request.method() === 'POST') {
-        const stopped = request.postData()!.includes('stop-workspace');
+        const form = await new Response(request.postDataBuffer(), { headers: request.headers() }).formData();
+        expect(form.get('workspaceId')).toBe(workspaceId);
+        expect(['stop-workspace', 'restart-workspace']).toContain(form.get('intent'));
+
+        const stopped = form.get('intent') === 'stop-workspace';
         calls.push(stopped ? 'stop' : 'restart');
 
         if (stopped && rejectStop) {
@@ -48,7 +63,7 @@ for (const language of ['en', 'fr']) {
           return route.fulfill({ status: 409, json: { ok: false } });
         }
 
-        return route.fulfill({ json: { ok: true, workspaceId: 'ws-fixture' } });
+        return route.fulfill({ json: { ok: true, workspaceId } });
       }
 
       calls.push('read');
@@ -56,8 +71,8 @@ for (const language of ['en', 'fr']) {
       return route.fulfill({
         json: {
           data: {
-            workspaceId: 'ws-fixture',
-            runtimeStatus: { id: 'ws-fixture', status: 'running' },
+            workspaceId,
+            runtimeStatus: { id: workspaceId, status: 'running' },
             runtimePorts: [{ port: 4321, ready: true }],
           },
         },
