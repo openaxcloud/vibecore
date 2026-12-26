@@ -179,6 +179,7 @@ import {
   useGlobalIdePalette,
   useIdePalette,
   useRetainIdePalettes,
+  useTabOptionsHandoff,
 } from './IdePaletteState';
 import {
   parseMemoryTags,
@@ -14315,6 +14316,62 @@ function IdeTabBar({
 
   const actionsButtonRef = useRef<HTMLButtonElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const handoff = useTabOptionsHandoff();
+  const restoredItem = useRef<string>();
+
+  // Floating a pane can unmount its menu before React commits the close.
+  const actionsDismissed = useRef(false);
+
+  useLayoutEffect(() => {
+    setActionsOpen(false);
+
+    if (!handoff || !paneId || !activeTabId) {
+      return undefined;
+    }
+
+    const saved = handoff.current;
+
+    if (
+      saved?.paneId === paneId &&
+      saved.tabId === activeTabId &&
+      !saved.trigger.isConnected &&
+      saved.url === window.location.href &&
+      document.activeElement === document.body
+    ) {
+      handoff.current = undefined;
+      restoredItem.current = saved.itemId;
+      setActionsOpen(true);
+    }
+
+    return () => {
+      const trigger = actionsButtonRef.current;
+      const focused = document.activeElement;
+
+      if (
+        actionsDismissed.current ||
+        trigger?.getAttribute('aria-expanded') !== 'true' ||
+        !(focused instanceof HTMLElement) ||
+        (trigger !== focused && !actionsMenuRef.current?.contains(focused))
+      ) {
+        return;
+      }
+
+      const receipt = {
+        paneId,
+        tabId: activeTabId,
+        url: window.location.href,
+        trigger,
+        itemId: focused === trigger ? undefined : focused.dataset.testid,
+      };
+      handoff.current = receipt;
+      queueMicrotask(() => {
+        if (handoff.current === receipt) {
+          handoff.current = undefined;
+        }
+      });
+    };
+  }, [handoff, paneId, activeTabId]);
+
   const toolMenuRef = useRef<HTMLDivElement | null>(null);
   const commandPaletteShortcut = formatKeybindingCombo('cmd+k');
 
@@ -14351,6 +14408,8 @@ function IdeTabBar({
       return undefined;
     }
 
+    actionsDismissed.current = false;
+
     const place = () => {
       const rect = actionsButtonRef.current?.getBoundingClientRect();
 
@@ -14370,6 +14429,7 @@ function IdeTabBar({
   }, [actionsOpen]);
 
   const closeOptionsMenu = useCallback((options: { restoreFocus?: boolean } = {}) => {
+    actionsDismissed.current = true;
     setActionsOpen(false);
 
     if (options.restoreFocus) {
@@ -14380,8 +14440,8 @@ function IdeTabBar({
   /** Run a menu action, then close and hand focus back to the trigger. */
   const runOptionsAction = useCallback(
     (action: () => void) => {
-      action();
       closeOptionsMenu({ restoreFocus: true });
+      action();
     },
     [closeOptionsMenu],
   );
@@ -14433,9 +14493,19 @@ function IdeTabBar({
       return undefined;
     }
 
-    window.requestAnimationFrame(() =>
-      actionsMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus(),
-    );
+    const frame = window.requestAnimationFrame(() => {
+      const menu = actionsMenuRef.current;
+      const focused = document.activeElement;
+
+      if (focused !== document.body && focused !== actionsButtonRef.current) {
+        return;
+      }
+
+      const items = Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+      const item = items.find((candidate) => candidate.dataset.testid === restoredItem.current) ?? items[0];
+
+      item?.focus();
+    });
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -14474,6 +14544,8 @@ function IdeTabBar({
     document.addEventListener('pointerdown', handlePointerDown, true);
 
     return () => {
+      cancelAnimationFrame(frame);
+      restoredItem.current = undefined;
       window.removeEventListener('keydown', handleEscape, true);
       document.removeEventListener('pointerdown', handlePointerDown, true);
     };
