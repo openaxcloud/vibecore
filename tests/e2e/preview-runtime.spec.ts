@@ -147,7 +147,9 @@ test('project preview boots a real app and renders inside the webview', { tag: '
     }
   });
   await previewStage(retry, 'open-preview', () => page.getByRole('button', { name: 'Switch to Preview tab', exact: true }).click());
-  await previewStage(retry, 'iframe', () => expectPreviewIframe(page, 180_000));
+  await previewStage(retry, 'iframe', async () => {
+    await expectPreviewIframe(page, 180_000);
+  });
   await previewStage(retry, 'marker', () =>
     expect(page.frameLocator('iframe[title="preview"]').locator('#app')).toContainText(
       'VibeCore preview runtime smoke',
