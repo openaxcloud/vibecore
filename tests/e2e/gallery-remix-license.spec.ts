@@ -98,9 +98,10 @@ test('gallery remix shows the versioned license, requires explicit consent, and 
   });
   expect(reauth.ok(), await reauth.text()).toBeTruthy();
 
+  // The starter files embed this name. The unique listing slug can contain the IBAN suffix "189".
   const createProject = await api.post(`${API_BASE_URL}/orgs/${admin.organization.id}/projects`, {
     headers: authHeaders,
-    data: { name: `Licensed CRM ${slug}` },
+    data: { name: 'Licensed CRM' },
   });
   expect(createProject.ok(), await createProject.text()).toBeTruthy();
 
