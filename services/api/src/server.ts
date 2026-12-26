@@ -4,9 +4,7 @@ import { privateGitSupervisor } from './private-git-supervisor.js';
 import { startOpenTelemetry } from './telemetry.js';
 
 if (process.env.VIBECORE_QUALIFICATION_ROLE === 'issuer' && process.env.PRIVATE_GIT_SUPERVISOR_ENABLED === '1') {
-  throw Object.assign(new Error('Qualification issuer and private Git supervisor require separate processes'), {
-    code: 'API_ROLE_CONFLICT',
-  });
+  throw Object.assign(new Error(), { code: 'API_ROLE_CONFLICT' });
 }
 
 const { qualificationConfig } = await import('@vibecore/security');
