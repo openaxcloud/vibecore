@@ -39,6 +39,8 @@ jobs:
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.9.8
+          # Never let the setup wrapper capture unredacted terraform show JSON.
+          terraform_wrapper: false
 
       - name: Authenticate to Google Cloud
         if: github.event_name != 'pull_request'
@@ -46,6 +48,10 @@ jobs:
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_TERRAFORM_SERVICE_ACCOUNT }}
+
+      - name: Test production workspace capacity policy offline
+        if: matrix.env == 'prod'
+        run: python3 ../../ci/test_workspace_capacity.py
 
       - name: Terraform fmt
         run: terraform fmt -check -recursive ../..
@@ -59,6 +65,13 @@ jobs:
       - name: Terraform plan ${{ matrix.env }}
         if: github.event_name != 'pull_request'
         run: terraform plan -input=false -out=tfplan
+
+      - name: Block unreviewed dormant workspace capacity
+        if: github.event_name != 'pull_request' && matrix.env == 'prod'
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform show -json tfplan | python3 ../../ci/workspace_capacity.py
 
       - name: Upload plan ${{ matrix.env }}
         if: github.event_name != 'pull_request'
