@@ -85,7 +85,7 @@ export function refusedReplyIds(proposals: readonly { messageId: string; status:
 
 /** Only the latest visible reply can offer to bring its own request back into the composer. */
 export function refusedRequest<T extends Message>(messages: T[] | undefined, refused: ReadonlySet<string>) {
-  if (!refused.size || !messages) {
+  if (!messages) {
     return undefined;
   }
 
@@ -93,9 +93,19 @@ export function refusedRequest<T extends Message>(messages: T[] | undefined, ref
     (m) => (m.role === 'assistant' || m.role === 'user') && !m.annotations?.includes('hidden'),
   );
 
-  if (last < 1 || messages[last].role !== 'assistant' || !refused.has(messages[last].id)) {
+  if (last < 1 || messages[last].role !== 'assistant') {
+    return undefined;
+  }
+
+  const reply = messages[last];
+
+  if (!refused.has(reply.id) && !emptyBuildReceipt(latestStreamTerminal(reply.annotations, reply.id))) {
     return undefined;
   }
 
   return messages.slice(0, last).findLast((m) => m.role === 'user' && !m.annotations?.includes('hidden'));
+}
+
+export function emptyBuildReceipt(terminal: ReturnType<typeof latestStreamTerminal>) {
+  return terminal?.status === 'incomplete' && terminal.reason === 'no-files' && terminal.fileActions === 0;
 }

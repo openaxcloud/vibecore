@@ -11,6 +11,8 @@ export const assistantMessageEn = {
   'assistantMessage.project.stopped': 'Work stopped. Ask the agent to continue when you’re ready.',
   'assistantMessage.project.details': 'Project details',
   'assistantMessage.project.error': 'An error interrupted the reply. Ask the agent to try again.',
+  'assistantMessage.project.noFiles':
+    'No app files were provided in this reply. You can review your request before sending it again.',
   'assistantMessage.project.incomplete': 'The reply stopped early. Ask the agent to continue.',
   'assistantMessage.activity.sourceIncomplete': 'The received technical content is incomplete. Review the changes.',
   'assistantMessage.activity.files': 'File and command details',
@@ -182,6 +184,8 @@ export const assistantMessageFr: AssistantMessageCopy = {
   'assistantMessage.project.stopped': 'Travail interrompu. Demandez à l’agent de reprendre quand vous le souhaitez.',
   'assistantMessage.project.details': 'Détails du projet',
   'assistantMessage.project.error': 'Une erreur a interrompu la réponse. Demandez à l’agent de réessayer.',
+  'assistantMessage.project.noFiles':
+    'Aucun fichier d’application dans cette réponse. Vous pouvez relire votre demande avant de la renvoyer.',
   'assistantMessage.project.incomplete': 'La réponse s’est interrompue. Demandez à l’agent de reprendre.',
   'assistantMessage.activity.sourceIncomplete': 'Le contenu technique reçu est incomplet. Vérifiez les changements.',
   'assistantMessage.activity.files': 'Détails des fichiers et commandes',

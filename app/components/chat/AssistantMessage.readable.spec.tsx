@@ -468,3 +468,15 @@ it('preserves actionable errors and avoids treating examples or negations as sim
   rerender(view({ ...props, content: message }));
   expect(screen.getByText(message).closest('details')).toBeNull();
 });
+
+it.each([
+  ['en', 'No app files'],
+  ['fr', 'Aucun fichier'],
+] as const)('explains an empty build without endorsing the reply (%s)', (language, notice) => {
+  const receipt = { ...terminalError, status: 'incomplete', finishReason: 'stop', reason: 'no-files', fileActions: 0 };
+  render(
+    view({ projectIdeMode: true, chatMode: 'build', content: 'Portfolio ready', annotations: [receipt] }, language),
+  );
+  expect(screen.getByTestId('agent-stream-terminal').textContent).toContain(notice);
+  expect(screen.getByText('Portfolio ready').closest('details')).not.toBeNull();
+});

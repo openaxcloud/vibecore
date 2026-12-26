@@ -31,6 +31,7 @@ import { ConnectionResolvedNote } from './connector-cards/ConnectionResolvedNote
 import { ReconnectionRequiredBanner } from './connector-cards/ReconnectionRequiredBanner';
 import { SecretRequestCard } from './connector-cards/SecretRequestCard';
 import { corpsDuMessage as lireCorpsDuMessage } from './corps-du-message';
+import { emptyBuildReceipt } from './project-reply';
 import { readAgentLanes, unfinishedSteps } from './project-reply';
 import Popover from '~/components/ui/Popover';
 import { extractAndStripPlanChecklist } from '~/lib/chat/plan-checklist';
@@ -1273,7 +1274,9 @@ export const AssistantMessage = memo(
               ? copy[
                   streamTerminal.status === 'error'
                     ? 'assistantMessage.project.error'
-                    : 'assistantMessage.project.incomplete'
+                    : emptyBuildReceipt(streamTerminal)
+                      ? 'assistantMessage.project.noFiles'
+                      : 'assistantMessage.project.incomplete'
                 ]
               : copy[`assistantMessage.streamTerminal.${streamTerminal.status}`]}
           </p>
