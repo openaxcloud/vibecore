@@ -216,6 +216,143 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     }
   });
 
+  async function attemptFixture(limit = 4) {
+    const owner = await register();
+    await store.createQuotaOverride({ organizationId: owner.org, key: 'projects.count', limit, reason: 'retry' });
+
+    const zip = new JSZip();
+    zip.file('notes.txt', 'first');
+
+    const body = {
+      name: 'Atelier',
+      attemptId: randomUUID().replaceAll('-', ''),
+      zipBase64: await zip.generateAsync({ type: 'base64' }),
+    };
+    const upload = (changes = {}, token = owner.token, org = owner.org) =>
+      request('POST', '/orgs/' + org + '/projects/import/zip', token, { ...body, ...changes });
+
+    const count = () => observer.prisma.project.count({ where: { organizationId: owner.org } });
+
+    return { upload, owner, count, body };
+  }
+
+  it('serializes matching ZIP retries across requests and replays the winner at quota', async () => {
+    const { upload, count, owner, body } = await attemptFixture(1);
+    const responses = await Promise.all([upload(), upload()]);
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 201]);
+
+    const id = responses[0].json().project.id;
+    expect(responses[1].json().project.id).toBe(id);
+    expect(await count()).toBe(1);
+    expect(await observer.prisma.importJob.count({ where: { organizationId: owner.org, targetProjectId: id } })).toBe(
+      1,
+    );
+    expect(
+      await observer.prisma.projectActivity.count({ where: { projectId: id, action: 'project.import_zip' } }),
+    ).toBe(1);
+    expect(await readFile(join(directory, id, 'notes.txt'), 'utf8')).toBe('first');
+
+    const replica = await buildApiApp({
+      store: observer,
+      projectStorage: storage,
+      emailProvider: { send: vi.fn() },
+      loggerStream: { write: vi.fn() },
+    });
+
+    try {
+      const replay = await replica.inject({
+        method: 'POST',
+        url: '/orgs/' + owner.org + '/projects/import/zip',
+        headers: { authorization: 'Bearer ' + owner.token },
+        payload: body,
+      });
+      expect(replay.statusCode).toBe(200);
+      expect(replay.json()).toMatchObject({ project: { id }, replayed: true });
+    } finally {
+      await replica.close();
+    }
+  });
+
+  it('leaves no receipt on manifest rollback so the same attempt can succeed', async () => {
+    const { upload, owner, count } = await attemptFixture(1);
+    const manifest = vi.spyOn(store, 'upsertProjectIdeState').mockRejectedValueOnce(new Error('manifest refused'));
+
+    try {
+      expect((await upload()).statusCode).toBe(500);
+      expect(await count()).toBe(0);
+      expect(await observer.prisma.importJob.count({ where: { organizationId: owner.org } })).toBe(0);
+    } finally {
+      manifest.mockRestore();
+    }
+
+    const next = await upload();
+    expect(next.statusCode).toBe(201);
+    expect(await count()).toBe(1);
+    expect(await readFile(join(directory, next.json().project.id, 'notes.txt'), 'utf8')).toBe('first');
+  });
+
+  it('rejects changed bytes or name for a ZIP attempt but allows a fresh intentional import', async () => {
+    const { upload, count } = await attemptFixture();
+    const response = await upload();
+    expect(response.statusCode).toBe(201);
+
+    const changed = new JSZip();
+    changed.file('notes.txt', 'second');
+    expect((await upload({ zipBase64: await changed.generateAsync({ type: 'base64' }) })).statusCode).toBe(409);
+    expect((await upload({ name: 'Other' })).statusCode).toBe(409);
+    expect(await count()).toBe(1);
+    expect(await readFile(join(directory, response.json().project.id, 'notes.txt'), 'utf8')).toBe('first');
+
+    const next = await upload({ attemptId: randomUUID().replaceAll('-', '') });
+    expect(next.statusCode).toBe(201);
+    expect(next.json().project.id).not.toBe(response.json().project.id);
+    expect(await count()).toBe(2);
+  });
+
+  it('scopes a ZIP attempt to both the authenticated user and the organization', async () => {
+    const { upload, owner } = await attemptFixture();
+    const peer = await register();
+    const first = await upload();
+    expect((await upload({}, peer.token)).statusCode).toBe(404);
+    await store.addMember({ organizationId: owner.org, userId: peer.id, roleKey: 'editor' });
+
+    const shared = await upload({}, peer.token);
+    const personal = await upload({}, peer.token, peer.org);
+    expect([first.statusCode, shared.statusCode, personal.statusCode]).toEqual([201, 201, 201]);
+    expect(new Set([first, shared, personal].map((r) => r.json().project.id)).size).toBe(3);
+    expect((await upload({}, peer.token)).json().project.id).toBe(shared.json().project.id);
+  });
+
+  it('recovers a durable ZIP receipt after a lost database acknowledgement without a second write', async () => {
+    const { upload, count } = await attemptFixture();
+    const create = store.createImportedProject.bind(store);
+
+    const lost = vi.spyOn(store, 'createImportedProject').mockImplementationOnce(async (...args) => {
+      await create(...args);
+      throw new Error('lost acknowledgement');
+    });
+
+    const writes = vi.spyOn(storage, 'writeFiles');
+
+    try {
+      const initial = await upload();
+      expect(initial.statusCode).toBe(201);
+      expect(lost).toHaveBeenCalledTimes(1);
+
+      const replay = await upload();
+      expect(replay.statusCode).toBe(200);
+
+      const id = initial.json().project.id;
+      expect(replay.json().project.id).toBe(id);
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(await count()).toBe(1);
+      expect(await readFile(join(directory, id, 'notes.txt'), 'utf8')).toBe('first');
+    } finally {
+      writes.mockRestore();
+      lost.mockRestore();
+    }
+  });
+
   it('creates one complete project for two ordinary requests competing for one slot', async () => {
     const owner = await register();
     await store.createQuotaOverride({ organizationId: owner.org, key: 'projects.count', limit: 1, reason: 'fixture' });

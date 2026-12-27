@@ -128,6 +128,7 @@ export async function action({ request }: EnterpriseActionArgs) {
 
   const formData = await request.formData();
   const archive = formData.get('archive');
+  const attemptId = formData.get('attemptId') || undefined;
   const name = String(formData.get('name') ?? '').trim() || undefined;
 
   if (!(archive instanceof File) || archive.size === 0) {
@@ -148,7 +149,7 @@ export async function action({ request }: EnterpriseActionArgs) {
        * que le serveur ait fini, et l'abandon retombait sur `importFailed`.
        */
       signal: AbortSignal.timeout(IMPORT_REQUEST_TIMEOUT_MS),
-      body: JSON.stringify({ name, zipBase64: base64FromArrayBuffer(await archive.arrayBuffer()) }),
+      body: JSON.stringify({ name, attemptId, zipBase64: base64FromArrayBuffer(await archive.arrayBuffer()) }),
     });
 
     return redirect(
@@ -177,6 +178,14 @@ export default function ImportZipPage() {
   const navigation = useNavigation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dismissedResult, setDismissedResult] = useState<ImportZipActionData>();
+  const [attemptId, setAttemptId] = useState('');
+
+  const newAttempt = () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+
+    setAttemptId(Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(''));
+  };
+
   const [fileName, setFileName] = useState('');
   const [sizeError, setSizeError] = useState<string | null>(null);
   const sourceLabel = importSourceLabel(copy, source);
@@ -193,6 +202,7 @@ export default function ImportZipPage() {
     const file = event.currentTarget.files?.[0];
 
     if (file) {
+      newAttempt();
       setDismissedResult(actionData);
     }
 
@@ -233,6 +243,7 @@ export default function ImportZipPage() {
           }
         }}
       >
+        <input type="hidden" name="attemptId" value={attemptId} />
         <FileArchive className="mb-4 h-6 w-6 text-bolt-elements-textTertiary" aria-hidden />
         {sizeError ? (
           <p role="alert" className="mb-4 text-sm text-[var(--status-error-text)]">
@@ -279,6 +290,7 @@ export default function ImportZipPage() {
           <input
             className="min-h-11 w-full max-w-full min-w-0 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-base outline-none sm:text-sm"
             name="name"
+            onChange={newAttempt}
             placeholder={copy['importRoutes.zip.form.projectPlaceholder']}
           />
         </label>

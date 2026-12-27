@@ -113,6 +113,30 @@ describe('localized import routes', () => {
     expect(view.container.querySelector('button[type="submit"]')?.hasAttribute('disabled')).toBe(true);
   });
 
+  it.each(['fr', 'en'])('keeps the ZIP attempt on timeout until a new selection (%s)', (language) => {
+    const form = () => (
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <ImportZipPage />
+      </I18nextProvider>
+    );
+
+    const view = render(form());
+    const file = view.container.querySelector('input[name="archive"]')!;
+    const attempt = () => view.container.querySelector<HTMLInputElement>('input[name="attemptId"]')?.value;
+    const select = () => fireEvent.change(file, { target: { files: [new File(['a'], 'draft.zip')] } });
+
+    select();
+
+    const id = attempt();
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    routeState.actionData = { errorCode: 'timeout' };
+    view.rerender(form());
+    expect(attempt()).toBe(id);
+    expect(screen.getByRole('alert').textContent).toMatch(/same file|même fichier/i);
+    select();
+    expect(attempt()).not.toBe(id);
+  });
+
   it('switches the zip import surface live and formats French archive sizes', async () => {
     routeState.actionData = { errorCode: 'archiveRequired' };
 

@@ -290,6 +290,14 @@ function assertFound<T>(value: T | null | undefined, message: string, code: stri
   return value;
 }
 
+export interface ZipReceipt {
+  actorUserId: string;
+  provider: 'zip-direct';
+  idempotencyKey: string;
+  sourceRef: string;
+  stagedFileCount: number;
+}
+
 export class PrismaApiStore implements ApiStore {
   readonly backupProvenance: PrismaDatabaseBackupProvenanceRepository;
 
@@ -941,12 +949,32 @@ export class PrismaApiStore implements ApiStore {
       reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride' | 'countProjects'>,
     ) => Promise<void>,
     persistManifest: (writer: Pick<ApiStore, 'getProjectIdeState' | 'upsertProjectIdeState'>) => Promise<void>,
+    receipt?: ZipReceipt,
   ) {
     for (let attempt = 0; ; attempt++) {
       try {
         // Waiters share the existing advisory-lock pool with other project creators.
         return await this.lockClient.$transaction(async (tx) => {
           await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'projects:' + input.organizationId);
+
+          if (receipt) {
+            /*
+             * Claim this operation before checking quota. The receipt is invisible
+             * until both the project and the initial manifest have committed.
+             */
+            const claim = await tx.importJob.createMany({
+              data: [
+                { ...receipt, organizationId: input.organizationId, state: 'COMMITTED', targetProjectId: input.id },
+              ],
+              skipDuplicates: true,
+            });
+
+            if (!claim.count) {
+              // Exit without inserting another project. The route verifies the winner's receipt.
+              throw new Error(appPublicEnglish('IMPORT_JOB_FAILED'));
+            }
+          }
+
           await checkQuota({
             getSubscription: (org) => this.getSubscription(org, tx),
             getBillingPlan: (plan) => this.getBillingPlan(plan, tx),

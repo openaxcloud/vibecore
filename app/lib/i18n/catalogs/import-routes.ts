@@ -23,7 +23,7 @@ export const importRoutesEn = {
   'importRoutes.zip.error.tooLarge':
     'This archive is {size}. Zip imports must be smaller than {limit} because they are uploaded in one request. Reduce the archive and try again.',
   'importRoutes.zip.error.timeout':
-    'Importing this archive took too long and was stopped. Reduce the archive and try again.',
+    'We could not confirm the import in time. Keep the same file selected and retry without changing the name.',
   'importRoutes.zip.error.importFailed': 'The zip archive could not be imported. Check the archive and try again.',
   'importRoutes.empty.meta.title': 'Create an empty project - E-Code',
   'importRoutes.empty.meta.description':
@@ -97,7 +97,7 @@ export const importRoutesFr: ImportRoutesCopy = {
   'importRoutes.zip.error.tooLarge':
     'Cette archive pèse {size}. Les imports zip doivent être inférieurs à {limit}, car ils sont téléversés en une seule requête. Réduisez l’archive, puis réessayez.',
   'importRoutes.zip.error.timeout':
-    'L’importation de cette archive a dépassé le délai et a été arrêtée. Réduisez l’archive, puis réessayez.',
+    'L’importation n’a pas pu être confirmée à temps. Gardez le même fichier sélectionné et réessayez sans changer le nom.',
   'importRoutes.zip.error.importFailed': 'Impossible d’importer l’archive zip. Vérifiez l’archive, puis réessayez.',
   'importRoutes.empty.meta.title': 'Créer un projet vide - E-Code',
   'importRoutes.empty.meta.description':

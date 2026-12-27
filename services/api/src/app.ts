@@ -392,7 +392,6 @@ import {
   resolveDefaultObjectStorage,
 } from './object-storage.js';
 import { teardownProjectExternalResources } from './project-teardown.js';
-import { PrismaApiStore } from './prisma-store.js';
 import {
   decodeFileContent,
   filesFromZip,
@@ -538,6 +537,7 @@ import { packageAgentHop } from './package-agent-hop.js';
 import { packageInstallResult } from './package-install-result.js';
 import { ReconciliationUneFois } from './reconciliation-une-fois.js';
 import { doitEcrireDansWorkspace, espaceStabilise } from './portee-reconciliation.js';
+import { PrismaApiStore, type ZipReceipt } from './prisma-store.js';
 import { privateGitBoundary } from './private-git-boundary.js';
 import {
   privatePushWorkspace,
@@ -1056,6 +1056,10 @@ const githubImportSchema = z.object({
   slug: z.string().min(2).optional(),
 });
 const zipImportSchema = z.object({
+  attemptId: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .optional(),
   name: z.string().min(1).optional(),
   slug: z.string().min(2).optional(),
   zipBase64: z.string().min(1),
@@ -24396,6 +24400,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     importedFiles: Parameters<ProjectStorage['writeFiles']>[1],
     input: Parameters<ApiStore['createProject']>[0],
     discardStagedZip?: () => Promise<void>,
+    receipt?: ZipReceipt,
   ) {
     let commitPossible = false;
 
@@ -24410,16 +24415,37 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       };
       const project =
         store instanceof PrismaApiStore
-          ? await store.createImportedProject({ ...input, id }, checkQuota, async (writer) => {
-              await persistProjectFileManifest(writer, id, files, request.currentUser!.id);
-              commitPossible = true;
-            })
+          ? await store.createImportedProject(
+              { ...input, id },
+              checkQuota,
+              async (writer) => {
+                await persistProjectFileManifest(writer, id, files, request.currentUser!.id);
+                commitPossible = true;
+              },
+              receipt,
+            )
           : await store.withSerializedMutation('projects:' + input.organizationId, async () => {
+              if (
+                receipt &&
+                (await store.findImportJobByIdempotencyKey(input.organizationId, receipt.idempotencyKey))
+              ) {
+                throw zipAttemptConflict();
+              }
+
               await checkQuota(store);
 
               commitPossible = true;
               const created = await store.createProject({ ...input, id });
               await persistProjectFileManifest(store, id, files, request.currentUser!.id);
+
+              if (receipt) {
+                const job = await store.createImportJob({ ...receipt, organizationId: input.organizationId });
+                await store.updateImportJob(job.id, {
+                  state: 'COMMITTED',
+                  targetProjectId: id,
+                  stagedFileCount: files.length,
+                });
+              }
 
               return created;
             });
@@ -24805,6 +24831,41 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     importRepositoryIntoProject(request, reply, 'bitbucket'),
   );
 
+  function zipAttemptConflict() {
+    return Object.assign(new Error(appPublicEnglish('IMPORT_JOB_FAILED')), {
+      statusCode: 409,
+      code: 'ZIP_ATTEMPT_CONFLICT',
+    });
+  }
+
+  async function confirmedZip(request: FastifyRequest, organizationId: string, receipt: ZipReceipt) {
+    const match = await store.findImportJobByIdempotencyKey(organizationId, receipt.idempotencyKey);
+
+    if (!match) {
+      return undefined;
+    }
+
+    const job = await store.getImportJob(match.id);
+
+    if (
+      !job?.targetProjectId ||
+      job.organizationId !== organizationId ||
+      job.provider !== receipt.provider ||
+      job.state !== 'COMMITTED' ||
+      job.sourceRef !== receipt.sourceRef
+    ) {
+      throw zipAttemptConflict();
+    }
+
+    const project = await requireProject(request, store, job.targetProjectId, 'projects:write');
+
+    if (project.organizationId !== organizationId || project.sourceType !== 'zip') {
+      throw zipAttemptConflict();
+    }
+
+    return project;
+  }
+
   app.post('/orgs/:orgId/projects/import/zip', async (request, reply) => {
     const { orgId } = parse(orgParams, request.params);
     const body = parse(zipImportSchema, request.body);
@@ -24828,24 +24889,71 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       });
     });
 
-    // Avoid staging over quota. The publication transaction checks again under lock.
-    await ensureQuota(request, orgId, 'projects.count');
+    const slug = body.slug ?? slugify(name);
+    const actorUserId = request.currentUser!.id;
+
+    const receipt: ZipReceipt | undefined = body.attemptId
+      ? {
+          actorUserId,
+          provider: 'zip-direct',
+          idempotencyKey:
+            'zip:' +
+            createHash('sha256')
+              .update(JSON.stringify([orgId, actorUserId, body.attemptId]))
+              .digest('hex'),
+          sourceRef: createHash('sha256')
+            .update(JSON.stringify([name, slug]))
+            .update(Buffer.from(body.zipBase64, 'base64'))
+            .digest('hex'),
+          stagedFileCount: entries.length,
+        }
+      : undefined;
+
+    if (receipt) {
+      const existing = await confirmedZip(request, orgId, receipt);
+
+      if (existing) {
+        return reply.code(200).send({ project: existing, replayed: true });
+      }
+    }
 
     const id = randomUUID();
 
-    if (await store.getProject(id)) {
-      throw Object.assign(new Error(appPublicEnglish('INVALID_PROJECT_PATH')), { statusCode: 409 });
+    let project: ProjectRecord;
+    let files: ProjectFile[];
+
+    try {
+      // Avoid staging over quota. The publication transaction checks again under lock.
+      await ensureQuota(request, orgId, 'projects.count');
+
+      if (await store.getProject(id)) {
+        throw Object.assign(new Error(appPublicEnglish('INVALID_PROJECT_PATH')), { statusCode: 409 });
+      }
+
+      const discard = await reserveZipDirectory(id);
+      ({ project, files } = await publishImportedProject(
+        request,
+        id,
+        entries,
+        { organizationId: orgId, name, slug, sourceType: 'zip' },
+        discard,
+        receipt,
+      ));
+    } catch (error) {
+      // Another replica may have won, or this transaction may have committed before losing its ACK.
+      const committed = receipt && (await confirmedZip(request, orgId, receipt));
+
+      if (!committed) {
+        throw error;
+      }
+
+      if (committed.id !== id) {
+        return reply.code(200).send({ project: committed, replayed: true });
+      }
+
+      project = committed;
+      files = await projectStorage.listFiles(id);
     }
-
-    const discard = await reserveZipDirectory(id);
-
-    const { project, files } = await publishImportedProject(
-      request,
-      id,
-      entries,
-      { organizationId: orgId, name, slug: body.slug ?? slugify(name), sourceType: 'zip' },
-      discard,
-    );
 
     await commitInitialScaffold(gitProvider, project.id);
     await recordUsage(request, orgId, 'projects.count');
