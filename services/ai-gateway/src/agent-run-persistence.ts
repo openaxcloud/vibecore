@@ -29,6 +29,10 @@ function mapResultStatus(status: AgentRunResult['status']): 'COMPLETE' | 'PARTIA
 export class PrismaAgentRunPersistence implements AgentRunPersistence {
   constructor(private readonly prisma: DatabaseClient) {}
 
+  close() {
+    return this.prisma.$disconnect();
+  }
+
   async recordRun(input: {
     runId: string;
     request: AgentRunRequest;
@@ -137,7 +141,7 @@ export class PrismaAgentRunPersistence implements AgentRunPersistence {
   }
 }
 
-export async function createDefaultAgentRunPersistence(): Promise<AgentRunPersistence | undefined> {
+export async function createDefaultAgentRunPersistence(): Promise<PrismaAgentRunPersistence | undefined> {
   if (!process.env.DATABASE_URL) {
     return undefined;
   }

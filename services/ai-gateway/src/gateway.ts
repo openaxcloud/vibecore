@@ -696,6 +696,11 @@ export function __setProviderKeyLoaderForTest(loader: ProviderKeyLoader | undefi
 
 let sharedGatewayDbClient: import('@vibecore/database').DatabaseClient | undefined;
 
+// Process-owned lazy client. Only the server entry point releases it after HTTP closes.
+export async function closeGatewayProviderPool() {
+  await sharedGatewayDbClient?.$disconnect();
+}
+
 async function loadProviderKeyRows(): Promise<ProviderKeyRow[]> {
   if (providerKeyLoaderForTest) {
     return providerKeyLoaderForTest();
@@ -707,7 +712,7 @@ async function loadProviderKeyRows(): Promise<ProviderKeyRow[]> {
 
   if (!sharedGatewayDbClient) {
     const { createDatabaseClient } = await import('@vibecore/database');
-    sharedGatewayDbClient = createDatabaseClient();
+    sharedGatewayDbClient ??= createDatabaseClient();
   }
 
   return sharedGatewayDbClient.providerConfig.findMany({

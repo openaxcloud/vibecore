@@ -1,4 +1,5 @@
 import { buildAiGatewayApp } from './app.js';
+import { closeGatewayProviderPool } from './gateway.js';
 
 const { qualificationConfig } = await import('@vibecore/security');
 const config = await qualificationConfig('gateway');
@@ -85,13 +86,21 @@ process.on('uncaughtException', (error) => {
  * onClose hooks run (Redis rate-limiter teardown) and in-flight requests drain
  * before exit, instead of being hard-killed.
  */
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
-    void app
-      .close()
-      .catch((error) => app.log.error({ err: error }, 'ai-gateway shutdown error'))
-      .finally(() => process.exit(0));
-  });
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  void app.close()
+    .then(async () => {
+      if (!config) await closeGatewayProviderPool();
+    })
+    .then(() => process.exit(0))
+    .catch((error: unknown) => {
+      app.log.error({ err: error }, 'ai-gateway shutdown error');
+      process.exit(1);
+    });
 }
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 await app.listen({ host: config ? '127.0.0.1' : '0.0.0.0', port });

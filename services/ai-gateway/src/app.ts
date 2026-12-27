@@ -66,10 +66,8 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
           windowMs: 60_000,
         }));
 
-  const agentRunPersistence =
-    options.agentRunPersistence === null
-      ? undefined
-      : (options.agentRunPersistence ?? (await createDefaultAgentRunPersistence()));
+  const ownedPersistence = options.agentRunPersistence === undefined ? await createDefaultAgentRunPersistence() : undefined;
+  const agentRunPersistence = options.agentRunPersistence ?? ownedPersistence;
 
   app.addHook('onRequest', async (request, reply) => {
     if (
@@ -87,7 +85,11 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
   });
 
   app.addHook('onClose', async () => {
-    await agentRunRateLimiter.close?.();
+    try {
+      await agentRunRateLimiter.close?.();
+    } finally {
+      await ownedPersistence?.close();
+    }
   });
 
   if (options.qualification) {
