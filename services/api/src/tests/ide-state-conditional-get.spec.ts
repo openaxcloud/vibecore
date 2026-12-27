@@ -1,5 +1,5 @@
 import { hashPassword } from '@vibecore/auth';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildApiApp } from '../app.js';
 import type { EmailProvider } from '../email.js';
@@ -109,4 +109,28 @@ describe('AUDX-167 ide-state conditional GET', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().ideState).toBeNull();
   });
+});
+
+it('refuses an initial chat save when a file manifest commits after its read', async () => {
+  const { app, store, project } = await setup();
+  const fresh = await store.createProject({ organizationId: project.organizationId, name: 'Race', slug: 'race' });
+  const state = { files: { entries: [{ path: 'main.txt', content: 'B' }] }, chat: { messages: [] } };
+  const write = store.upsertProjectIdeState.bind(store);
+  vi.spyOn(store, 'upsertProjectIdeState').mockImplementationOnce(async (input) => {
+    await write({ projectId: fresh.id, state });
+    return write(input);
+  });
+  try {
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/projects/${fresh.id}/ide-state`,
+      headers: { authorization: 'Bearer tok' },
+      payload: { state: { openTabs: ['a.ts'] } },
+    });
+    expect(response.statusCode).toBe(412);
+    expect(response.json().ideState).toMatchObject({ version: 1, state });
+    expect((await get(app, fresh.id)).json().ideState).toMatchObject({ version: 1, state });
+  } finally {
+    await app.close();
+  }
 });

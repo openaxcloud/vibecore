@@ -49484,6 +49484,7 @@ export namespace Prisma {
     name: string | null
     status: $Enums.WorkspaceStatus | null
     runtimeMode: string | null
+    passiveWakeFence: string | null
     environment: string | null
     gitPath: string | null
     gitRepositoryUrl: string | null
@@ -49497,6 +49498,7 @@ export namespace Prisma {
     name: string | null
     status: $Enums.WorkspaceStatus | null
     runtimeMode: string | null
+    passiveWakeFence: string | null
     environment: string | null
     gitPath: string | null
     gitRepositoryUrl: string | null
@@ -49510,6 +49512,7 @@ export namespace Prisma {
     name: number
     status: number
     runtimeMode: number
+    passiveWakeFence: number
     runtimeAdmissionRequests: number
     environment: number
     gitPath: number
@@ -49526,6 +49529,7 @@ export namespace Prisma {
     name?: true
     status?: true
     runtimeMode?: true
+    passiveWakeFence?: true
     environment?: true
     gitPath?: true
     gitRepositoryUrl?: true
@@ -49539,6 +49543,7 @@ export namespace Prisma {
     name?: true
     status?: true
     runtimeMode?: true
+    passiveWakeFence?: true
     environment?: true
     gitPath?: true
     gitRepositoryUrl?: true
@@ -49552,6 +49557,7 @@ export namespace Prisma {
     name?: true
     status?: true
     runtimeMode?: true
+    passiveWakeFence?: true
     runtimeAdmissionRequests?: true
     environment?: true
     gitPath?: true
@@ -49639,6 +49645,7 @@ export namespace Prisma {
     name: string
     status: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence: string | null
     runtimeAdmissionRequests: string[]
     environment: string
     gitPath: string | null
@@ -49670,6 +49677,7 @@ export namespace Prisma {
     name?: boolean
     status?: boolean
     runtimeMode?: boolean
+    passiveWakeFence?: boolean
     runtimeAdmissionRequests?: boolean
     environment?: boolean
     gitPath?: boolean
@@ -49693,6 +49701,7 @@ export namespace Prisma {
     name?: boolean
     status?: boolean
     runtimeMode?: boolean
+    passiveWakeFence?: boolean
     runtimeAdmissionRequests?: boolean
     environment?: boolean
     gitPath?: boolean
@@ -49708,6 +49717,7 @@ export namespace Prisma {
     name?: boolean
     status?: boolean
     runtimeMode?: boolean
+    passiveWakeFence?: boolean
     runtimeAdmissionRequests?: boolean
     environment?: boolean
     gitPath?: boolean
@@ -49723,6 +49733,7 @@ export namespace Prisma {
     name?: boolean
     status?: boolean
     runtimeMode?: boolean
+    passiveWakeFence?: boolean
     runtimeAdmissionRequests?: boolean
     environment?: boolean
     gitPath?: boolean
@@ -49731,7 +49742,7 @@ export namespace Prisma {
     updatedAt?: boolean
   }
 
-  export type WorkspaceOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "projectId" | "name" | "status" | "runtimeMode" | "runtimeAdmissionRequests" | "environment" | "gitPath" | "gitRepositoryUrl" | "createdAt" | "updatedAt", ExtArgs["result"]["workspace"]>
+  export type WorkspaceOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "projectId" | "name" | "status" | "runtimeMode" | "passiveWakeFence" | "runtimeAdmissionRequests" | "environment" | "gitPath" | "gitRepositoryUrl" | "createdAt" | "updatedAt", ExtArgs["result"]["workspace"]>
   export type WorkspaceInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     project?: boolean | ProjectDefaultArgs<ExtArgs>
     sessions?: boolean | Workspace$sessionsArgs<ExtArgs>
@@ -49768,6 +49779,7 @@ export namespace Prisma {
       name: string
       status: $Enums.WorkspaceStatus
       runtimeMode: string
+      passiveWakeFence: string | null
       runtimeAdmissionRequests: string[]
       environment: string
       gitPath: string | null
@@ -50210,6 +50222,7 @@ export namespace Prisma {
     readonly name: FieldRef<"Workspace", 'String'>
     readonly status: FieldRef<"Workspace", 'WorkspaceStatus'>
     readonly runtimeMode: FieldRef<"Workspace", 'String'>
+    readonly passiveWakeFence: FieldRef<"Workspace", 'String'>
     readonly runtimeAdmissionRequests: FieldRef<"Workspace", 'String[]'>
     readonly environment: FieldRef<"Workspace", 'String'>
     readonly gitPath: FieldRef<"Workspace", 'String'>
@@ -112120,6 +112133,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMinAggregateOutputType = {
+    completedLifecycleRequestId: string | null
     id: string | null
     orgId: string | null
     projectId: string | null
@@ -112141,6 +112155,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMaxAggregateOutputType = {
+    completedLifecycleRequestId: string | null
     id: string | null
     orgId: string | null
     projectId: string | null
@@ -112162,6 +112177,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCountAggregateOutputType = {
+    completedLifecycleRequestId: number
     id: number
     orgId: number
     projectId: number
@@ -112186,6 +112202,7 @@ export namespace Prisma {
 
 
   export type WorkspaceRuntimeMinAggregateInputType = {
+    completedLifecycleRequestId?: true
     id?: true
     orgId?: true
     projectId?: true
@@ -112207,6 +112224,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMaxAggregateInputType = {
+    completedLifecycleRequestId?: true
     id?: true
     orgId?: true
     projectId?: true
@@ -112228,6 +112246,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCountAggregateInputType = {
+    completedLifecycleRequestId?: true
     id?: true
     orgId?: true
     projectId?: true
@@ -112323,6 +112342,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeGroupByOutputType = {
+    completedLifecycleRequestId: string | null
     id: string
     orgId: string
     projectId: string
@@ -112362,6 +112382,7 @@ export namespace Prisma {
 
 
   export type WorkspaceRuntimeSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112384,6 +112405,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["workspaceRuntime"]>
 
   export type WorkspaceRuntimeSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112406,6 +112428,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["workspaceRuntime"]>
 
   export type WorkspaceRuntimeSelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112428,6 +112451,7 @@ export namespace Prisma {
   }, ExtArgs["result"]["workspaceRuntime"]>
 
   export type WorkspaceRuntimeSelectScalar = {
+    completedLifecycleRequestId?: boolean
     id?: boolean
     orgId?: boolean
     projectId?: boolean
@@ -112449,12 +112473,13 @@ export namespace Prisma {
     admissionReservedAt?: boolean
   }
 
-  export type WorkspaceRuntimeOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "orgId" | "projectId" | "plan" | "status" | "pvcName" | "podName" | "serviceName" | "agentTokenSecretName" | "agentTokenScheme" | "error" | "createdAt" | "lastActiveAt" | "lastMeteredAt" | "updatedAt" | "admissionAttemptId" | "admissionGeneration" | "admissionState" | "admissionReservedAt", ExtArgs["result"]["workspaceRuntime"]>
+  export type WorkspaceRuntimeOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"completedLifecycleRequestId" | "id" | "orgId" | "projectId" | "plan" | "status" | "pvcName" | "podName" | "serviceName" | "agentTokenSecretName" | "agentTokenScheme" | "error" | "createdAt" | "lastActiveAt" | "lastMeteredAt" | "updatedAt" | "admissionAttemptId" | "admissionGeneration" | "admissionState" | "admissionReservedAt", ExtArgs["result"]["workspaceRuntime"]>
 
   export type $WorkspaceRuntimePayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     name: "WorkspaceRuntime"
     objects: {}
     scalars: $Extensions.GetPayloadResult<{
+      completedLifecycleRequestId: string | null
       id: string
       orgId: string
       projectId: string
@@ -112557,8 +112582,8 @@ export namespace Prisma {
      * // Get first 10 WorkspaceRuntimes
      * const workspaceRuntimes = await prisma.workspaceRuntime.findMany({ take: 10 })
      * 
-     * // Only select the `id`
-     * const workspaceRuntimeWithIdOnly = await prisma.workspaceRuntime.findMany({ select: { id: true } })
+     * // Only select the `completedLifecycleRequestId`
+     * const workspaceRuntimeWithCompletedLifecycleRequestIdOnly = await prisma.workspaceRuntime.findMany({ select: { completedLifecycleRequestId: true } })
      * 
      */
     findMany<T extends WorkspaceRuntimeFindManyArgs>(args?: SelectSubset<T, WorkspaceRuntimeFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$WorkspaceRuntimePayload<ExtArgs>, T, "findMany", GlobalOmitOptions>>
@@ -112602,9 +112627,9 @@ export namespace Prisma {
      *   ]
      * })
      * 
-     * // Create many WorkspaceRuntimes and only return the `id`
-     * const workspaceRuntimeWithIdOnly = await prisma.workspaceRuntime.createManyAndReturn({
-     *   select: { id: true },
+     * // Create many WorkspaceRuntimes and only return the `completedLifecycleRequestId`
+     * const workspaceRuntimeWithCompletedLifecycleRequestIdOnly = await prisma.workspaceRuntime.createManyAndReturn({
+     *   select: { completedLifecycleRequestId: true },
      *   data: [
      *     // ... provide data here
      *   ]
@@ -112693,9 +112718,9 @@ export namespace Prisma {
      *   ]
      * })
      * 
-     * // Update zero or more WorkspaceRuntimes and only return the `id`
-     * const workspaceRuntimeWithIdOnly = await prisma.workspaceRuntime.updateManyAndReturn({
-     *   select: { id: true },
+     * // Update zero or more WorkspaceRuntimes and only return the `completedLifecycleRequestId`
+     * const workspaceRuntimeWithCompletedLifecycleRequestIdOnly = await prisma.workspaceRuntime.updateManyAndReturn({
+     *   select: { completedLifecycleRequestId: true },
      *   where: {
      *     // ... provide filter here
      *   },
@@ -112897,6 +112922,7 @@ export namespace Prisma {
    * Fields of the WorkspaceRuntime model
    */
   interface WorkspaceRuntimeFieldRefs {
+    readonly completedLifecycleRequestId: FieldRef<"WorkspaceRuntime", 'String'>
     readonly id: FieldRef<"WorkspaceRuntime", 'String'>
     readonly orgId: FieldRef<"WorkspaceRuntime", 'String'>
     readonly projectId: FieldRef<"WorkspaceRuntime", 'String'>
@@ -165640,6 +165666,7 @@ export namespace Prisma {
     name: 'name',
     status: 'status',
     runtimeMode: 'runtimeMode',
+    passiveWakeFence: 'passiveWakeFence',
     runtimeAdmissionRequests: 'runtimeAdmissionRequests',
     environment: 'environment',
     gitPath: 'gitPath',
@@ -166439,6 +166466,7 @@ export namespace Prisma {
 
 
   export const WorkspaceRuntimeScalarFieldEnum: {
+    completedLifecycleRequestId: 'completedLifecycleRequestId',
     id: 'id',
     orgId: 'orgId',
     projectId: 'projectId',
@@ -170170,6 +170198,7 @@ export namespace Prisma {
     name?: StringFilter<"Workspace"> | string
     status?: EnumWorkspaceStatusFilter<"Workspace"> | $Enums.WorkspaceStatus
     runtimeMode?: StringFilter<"Workspace"> | string
+    passiveWakeFence?: StringNullableFilter<"Workspace"> | string | null
     runtimeAdmissionRequests?: StringNullableListFilter<"Workspace">
     environment?: StringFilter<"Workspace"> | string
     gitPath?: StringNullableFilter<"Workspace"> | string | null
@@ -170192,6 +170221,7 @@ export namespace Prisma {
     name?: SortOrder
     status?: SortOrder
     runtimeMode?: SortOrder
+    passiveWakeFence?: SortOrderInput | SortOrder
     runtimeAdmissionRequests?: SortOrder
     environment?: SortOrder
     gitPath?: SortOrderInput | SortOrder
@@ -170217,6 +170247,7 @@ export namespace Prisma {
     name?: StringFilter<"Workspace"> | string
     status?: EnumWorkspaceStatusFilter<"Workspace"> | $Enums.WorkspaceStatus
     runtimeMode?: StringFilter<"Workspace"> | string
+    passiveWakeFence?: StringNullableFilter<"Workspace"> | string | null
     runtimeAdmissionRequests?: StringNullableListFilter<"Workspace">
     environment?: StringFilter<"Workspace"> | string
     gitPath?: StringNullableFilter<"Workspace"> | string | null
@@ -170239,6 +170270,7 @@ export namespace Prisma {
     name?: SortOrder
     status?: SortOrder
     runtimeMode?: SortOrder
+    passiveWakeFence?: SortOrderInput | SortOrder
     runtimeAdmissionRequests?: SortOrder
     environment?: SortOrder
     gitPath?: SortOrderInput | SortOrder
@@ -170259,6 +170291,7 @@ export namespace Prisma {
     name?: StringWithAggregatesFilter<"Workspace"> | string
     status?: EnumWorkspaceStatusWithAggregatesFilter<"Workspace"> | $Enums.WorkspaceStatus
     runtimeMode?: StringWithAggregatesFilter<"Workspace"> | string
+    passiveWakeFence?: StringNullableWithAggregatesFilter<"Workspace"> | string | null
     runtimeAdmissionRequests?: StringNullableListFilter<"Workspace">
     environment?: StringWithAggregatesFilter<"Workspace"> | string
     gitPath?: StringNullableWithAggregatesFilter<"Workspace"> | string | null
@@ -174275,6 +174308,7 @@ export namespace Prisma {
     AND?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
     OR?: WorkspaceRuntimeWhereInput[]
     NOT?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
+    completedLifecycleRequestId?: StringNullableFilter<"WorkspaceRuntime"> | string | null
     id?: StringFilter<"WorkspaceRuntime"> | string
     orgId?: StringFilter<"WorkspaceRuntime"> | string
     projectId?: StringFilter<"WorkspaceRuntime"> | string
@@ -174297,6 +174331,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeOrderByWithRelationInput = {
+    completedLifecycleRequestId?: SortOrderInput | SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -174323,6 +174358,7 @@ export namespace Prisma {
     AND?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
     OR?: WorkspaceRuntimeWhereInput[]
     NOT?: WorkspaceRuntimeWhereInput | WorkspaceRuntimeWhereInput[]
+    completedLifecycleRequestId?: StringNullableFilter<"WorkspaceRuntime"> | string | null
     orgId?: StringFilter<"WorkspaceRuntime"> | string
     projectId?: StringFilter<"WorkspaceRuntime"> | string
     plan?: JsonFilter<"WorkspaceRuntime">
@@ -174344,6 +174380,7 @@ export namespace Prisma {
   }, "id">
 
   export type WorkspaceRuntimeOrderByWithAggregationInput = {
+    completedLifecycleRequestId?: SortOrderInput | SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -174372,6 +174409,7 @@ export namespace Prisma {
     AND?: WorkspaceRuntimeScalarWhereWithAggregatesInput | WorkspaceRuntimeScalarWhereWithAggregatesInput[]
     OR?: WorkspaceRuntimeScalarWhereWithAggregatesInput[]
     NOT?: WorkspaceRuntimeScalarWhereWithAggregatesInput | WorkspaceRuntimeScalarWhereWithAggregatesInput[]
+    completedLifecycleRequestId?: StringNullableWithAggregatesFilter<"WorkspaceRuntime"> | string | null
     id?: StringWithAggregatesFilter<"WorkspaceRuntime"> | string
     orgId?: StringWithAggregatesFilter<"WorkspaceRuntime"> | string
     projectId?: StringWithAggregatesFilter<"WorkspaceRuntime"> | string
@@ -181133,6 +181171,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -181155,6 +181194,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -181175,6 +181215,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -181197,6 +181238,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -181218,6 +181260,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -181231,6 +181274,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -181245,6 +181289,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -185592,6 +185637,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCreateInput = {
+    completedLifecycleRequestId?: string | null
     id: string
     orgId: string
     projectId: string
@@ -185614,6 +185660,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUncheckedCreateInput = {
+    completedLifecycleRequestId?: string | null
     id: string
     orgId: string
     projectId: string
@@ -185636,6 +185683,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUpdateInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -185658,6 +185706,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUncheckedUpdateInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -185680,6 +185729,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCreateManyInput = {
+    completedLifecycleRequestId?: string | null
     id: string
     orgId: string
     projectId: string
@@ -185702,6 +185752,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUpdateManyMutationInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -185724,6 +185775,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeUncheckedUpdateManyInput = {
+    completedLifecycleRequestId?: NullableStringFieldUpdateOperationsInput | string | null
     id?: StringFieldUpdateOperationsInput | string
     orgId?: StringFieldUpdateOperationsInput | string
     projectId?: StringFieldUpdateOperationsInput | string
@@ -192661,6 +192713,7 @@ export namespace Prisma {
     name?: SortOrder
     status?: SortOrder
     runtimeMode?: SortOrder
+    passiveWakeFence?: SortOrder
     runtimeAdmissionRequests?: SortOrder
     environment?: SortOrder
     gitPath?: SortOrder
@@ -192675,6 +192728,7 @@ export namespace Prisma {
     name?: SortOrder
     status?: SortOrder
     runtimeMode?: SortOrder
+    passiveWakeFence?: SortOrder
     environment?: SortOrder
     gitPath?: SortOrder
     gitRepositoryUrl?: SortOrder
@@ -192688,6 +192742,7 @@ export namespace Prisma {
     name?: SortOrder
     status?: SortOrder
     runtimeMode?: SortOrder
+    passiveWakeFence?: SortOrder
     environment?: SortOrder
     gitPath?: SortOrder
     gitRepositoryUrl?: SortOrder
@@ -195001,6 +195056,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeCountOrderByAggregateInput = {
+    completedLifecycleRequestId?: SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -195023,6 +195079,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMaxOrderByAggregateInput = {
+    completedLifecycleRequestId?: SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -195044,6 +195101,7 @@ export namespace Prisma {
   }
 
   export type WorkspaceRuntimeMinOrderByAggregateInput = {
+    completedLifecycleRequestId?: SortOrder
     id?: SortOrder
     orgId?: SortOrder
     projectId?: SortOrder
@@ -211821,6 +211879,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -211841,6 +211900,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -212677,6 +212737,7 @@ export namespace Prisma {
     name?: StringFilter<"Workspace"> | string
     status?: EnumWorkspaceStatusFilter<"Workspace"> | $Enums.WorkspaceStatus
     runtimeMode?: StringFilter<"Workspace"> | string
+    passiveWakeFence?: StringNullableFilter<"Workspace"> | string | null
     runtimeAdmissionRequests?: StringNullableListFilter<"Workspace">
     environment?: StringFilter<"Workspace"> | string
     gitPath?: StringNullableFilter<"Workspace"> | string | null
@@ -218957,6 +219018,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -218978,6 +219040,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -219013,6 +219076,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -219034,6 +219098,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -219053,6 +219118,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -219074,6 +219140,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -219109,6 +219176,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -219130,6 +219198,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -219149,6 +219218,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -219170,6 +219240,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -219205,6 +219276,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -219226,6 +219298,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -219336,6 +219409,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -219357,6 +219431,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -219489,6 +219564,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -219510,6 +219586,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -234179,6 +234256,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -234200,6 +234278,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -234235,6 +234314,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -234256,6 +234336,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -234275,6 +234356,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -234296,6 +234378,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -234331,6 +234414,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -234352,6 +234436,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -234371,6 +234456,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -234392,6 +234478,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -234427,6 +234514,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -234448,6 +234536,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -237512,6 +237601,7 @@ export namespace Prisma {
     name: string
     status?: $Enums.WorkspaceStatus
     runtimeMode: string
+    passiveWakeFence?: string | null
     runtimeAdmissionRequests?: WorkspaceCreateruntimeAdmissionRequestsInput | string[]
     environment?: string
     gitPath?: string | null
@@ -237937,6 +238027,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -237957,6 +238048,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null
@@ -237977,6 +238069,7 @@ export namespace Prisma {
     name?: StringFieldUpdateOperationsInput | string
     status?: EnumWorkspaceStatusFieldUpdateOperationsInput | $Enums.WorkspaceStatus
     runtimeMode?: StringFieldUpdateOperationsInput | string
+    passiveWakeFence?: NullableStringFieldUpdateOperationsInput | string | null
     runtimeAdmissionRequests?: WorkspaceUpdateruntimeAdmissionRequestsInput | string[]
     environment?: StringFieldUpdateOperationsInput | string
     gitPath?: NullableStringFieldUpdateOperationsInput | string | null

@@ -15,6 +15,8 @@ vi.mock('~/lib/stores/workbench', () => ({
     configureProject: vi.fn(),
     captureRuntimeScope: () => () => true,
     workspaceLoading: atom(false),
+    stoppedWorkspace: atom(undefined),
+    deferWorkspaceStart: vi.fn(() => vi.fn()),
     workspaceStatus: atom(null),
     workspaceError: atom(undefined),
     workspaceLogs: atom([]),
@@ -165,4 +167,45 @@ it('stops a late previous-project subscription and only delivers events for the 
     localStorage.clear();
   }
   expect(stops[1]).toHaveBeenCalledOnce();
+});
+
+it('hydrates the editor on reload after Stop and defers runtime boot until explicit resume', async () => {
+  const projectId = 'quiet-project';
+  const id = 'quiet-workspace';
+  writeSeedMarker(id, 'revision', Date.now());
+  vi.stubGlobal('fetch', async () => Response.json({ revision: 'revision', data: { ports: [] } }));
+
+  const boot = vi.fn();
+  const startWorkspace = vi.fn(async () => ({ id, status: 'running', reused: true }));
+
+  const adapter = {
+    mode: 'remote-kubernetes',
+    boot,
+    startWorkspace,
+    watchLogs: async () => vi.fn(),
+  } as unknown as RuntimeAdapter;
+  workbenchStore.stoppedWorkspace.set({ projectId, id });
+
+  const hydrate = vi.spyOn(workbenchStore, 'loadProjectStorageFiles');
+  const view = render(<ProjectWorkspaceProvider projectId={projectId} workspaceId={id} adapter={adapter} />);
+
+  try {
+    expect(hydrate).toHaveBeenCalledOnce();
+    expect(boot).not.toHaveBeenCalled();
+    expect(startWorkspace).not.toHaveBeenCalled();
+    expect(workbenchStore.workspaceLoading.get()).toBe(false);
+
+    const resume = vi.mocked(workbenchStore.deferWorkspaceStart).mock.calls.at(-1)![0];
+    await act(async () => resume());
+    expect(hydrate).toHaveBeenCalledOnce();
+    expect(boot).toHaveBeenCalledOnce();
+    expect(startWorkspace).toHaveBeenCalledOnce();
+    expect(workbenchStore.workspaceStatus.get()?.id).toBe(id);
+  } finally {
+    view.unmount();
+    hydrate.mockRestore();
+    workbenchStore.stoppedWorkspace.set(undefined);
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  }
 });

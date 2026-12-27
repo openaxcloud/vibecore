@@ -1,7 +1,11 @@
 // A server-owned, isolated qualification harness. No environment key lookup or default HTTP transport.
 import { createHash, randomBytes } from 'node:crypto';
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { CATALOGUE_INTEGRE } from '@vibecore/billing/src/catalogue-integre';
+import type { QualificationChatWallet, WalletScope } from '@vibecore/billing/src/qualification-wallet';
+import { validateStream } from '@vibecore/security/src/qualification-stream.mjs';
 import { jwtVerify, type KeyLike } from 'jose';
+import { readRuntimeEnv } from '~/lib/modules/llm/runtime-env';
 
 const model = 'claude-haiku-4-5-20251001';
 const contextTokens = 200_000;
@@ -20,7 +24,8 @@ export interface Qualification {
   run: string;
   db: Sql;
 
-  dedicatedSession?: { verificationKey: KeyLike };
+  captiveWallet?: QualificationChatWallet;
+  dedicatedSession?: { verificationKey: KeyLike; boundSend?: boolean };
 
   dispatch(proof: {
     account: string;
@@ -28,6 +33,7 @@ export interface Qualification {
     project: string;
     run: string;
     slot: string;
+    permitHash?: string;
     ticket: string;
     wire: string;
   }): Promise<Response>;
@@ -46,7 +52,11 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
 
   const { payload } = await jwtVerify(match[1], q.dedicatedSession.verificationKey, {
     issuer: 'vibecore-qualification',
-    audience: 'vibecore-qualification-chat',
+    audience: q.captiveWallet
+      ? 'vibecore-qualification-captive-wallet'
+      : q.dedicatedSession.boundSend
+        ? 'vibecore-qualification-one-send'
+        : 'vibecore-qualification-chat',
     algorithms: ['EdDSA'],
     typ: 'vc-qualification+jwt',
     requiredClaims: ['exp', 'iat', 'sub'],
@@ -59,7 +69,59 @@ export async function verifyDedicatedSession(request: Request, q: Qualification)
       payload.run === q.run,
   );
 
-  return { account: q.account, organization: q.organization, project: q.project, audience: 'qualification' };
+  if (q.dedicatedSession.boundSend) {
+    check(
+      request.method === 'POST' &&
+        new URL(request.url).pathname === '/api/chat' &&
+        !new URL(request.url).search &&
+        payload.route === '/internal/qualification/chat' &&
+        typeof payload.jti === 'string' &&
+        typeof payload.sid === 'string' &&
+        /^[a-f0-9]{64}$/.test(payload.sid),
+    );
+  }
+
+  if (q.dedicatedSession.boundSend && !q.captiveWallet) {
+    check(readRuntimeEnv('BILLING_CREDITS_ENABLED') === 'false');
+  }
+
+  let walletScope: WalletScope | undefined;
+
+  if (q.captiveWallet) {
+    check(
+      process.env.NODE_ENV === 'test' &&
+        readRuntimeEnv('BILLING_CREDITS_ENABLED') === 'true' &&
+        q.dedicatedSession.boundSend &&
+        q.captiveWallet.margin === payload.margin,
+    );
+    walletScope = {
+      actor: q.account,
+      organization: q.organization,
+      project: q.project,
+      run: q.run,
+      route: '/internal/qualification/chat',
+      sessionHash: payload.sid as string,
+      permitHash: createHash('sha256').update(match[1]).digest('hex'),
+    };
+    check(await q.captiveWallet.ready(walletScope));
+
+    const linked = await q.db.query(
+      `SELECT 1 FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4
+       AND permit_hash=$5 AND permit_expires>now() AND expires>now() AND NOT canceled_unsent AND max_calls=1
+       AND tariff='haiku45-standard-usd-v1' AND committed=0 AND cardinality(calls)=0 AND pending IS NULL`,
+      [q.account, q.organization, q.project, q.run, walletScope.permitHash],
+    );
+    check(linked.rows.length === 1);
+  }
+
+  return {
+    account: q.account,
+    organization: q.organization,
+    project: q.project,
+    audience: 'qualification',
+    walletScope,
+    permitHash: q.dedicatedSession.boundSend ? createHash('sha256').update(match[1]).digest('hex') : undefined,
+  };
 }
 
 function fields(object: unknown, allowed: string[]): asserts object is Record<string, unknown> {
@@ -71,7 +133,23 @@ function fields(object: unknown, allowed: string[]): asserts object is Record<st
   );
 }
 
-export async function qualificationExecution(request: Request, q: Qualification) {
+export async function qualificationExecution(
+  request: Request,
+  q: Qualification,
+  permitHash?: string,
+  walletScope?: WalletScope,
+) {
+  const bound = q.dedicatedSession?.boundSend === true;
+
+  if (bound) {
+    check(permitHash && /^[a-f0-9]{64}$/.test(permitHash));
+  }
+
+  const price = CATALOGUE_INTEGRE.find((entry) => entry.mode === 'lite')?.modeles.find(
+    (entry) => entry.provider === 'anthropic' && entry.model === 'claude-haiku-4-5' && !entry.serviceTier,
+  );
+  check(price?.costInCentsPerM === 100 && price.costOutCentsPerM === 500);
+
   const body = (await request.clone().json()) as Record<string, unknown>;
   check(
     body.projectId === q.project &&
@@ -168,12 +246,28 @@ export async function qualificationExecution(request: Request, q: Qualification)
         digest(ticket),
         digest(init.body),
       ];
+
+      if (bound) {
+        args.push(permitHash!);
+      }
+
+      if (q.captiveWallet) {
+        check(
+          process.env.NODE_ENV === 'test' &&
+            readRuntimeEnv('BILLING_CREDITS_ENABLED') === 'true' &&
+            walletScope &&
+            (await q.captiveWallet.arm(walletScope)),
+        );
+      }
+
       const claim = await q.db.query(
-        `UPDATE qualification_envelope SET pending=$4, ticket_digest=$9, body_digest=$10, ticket_until=now()+interval '30 seconds',
+        `UPDATE qualification_envelope SET pending=$4, ticket_digest=$9, body_digest=$10, ticket_until=
+          ${bound ? "least(permit_expires, now()+interval '30 seconds')" : "now()+interval '30 seconds'"},
           committed=committed+$6::bigint, calls=array_append(calls,$4),
           turns=CASE WHEN $5=ANY(turns) THEN turns ELSE array_append(turns,$5) END
           WHERE account=$1 AND project=$2 AND run=$3 AND organization=$8 AND cardinality(calls)<max_calls AND expires>now() AND tariff='haiku45-standard-usd-v1'
           AND EXISTS (SELECT 1 FROM qualification_member WHERE account=$1 AND organization=$8 AND project=$2)
+          ${bound ? 'AND max_calls=1 AND $7::int=0 AND permit_hash=$11 AND permit_expires>now() AND NOT canceled_unsent' : "AND (to_jsonb(qualification_envelope)->>'permit_hash') IS NULL"}
           AND pending IS NULL AND NOT ($4=ANY(calls)) AND cap-committed >= $6::bigint
           AND (($7::int=0 AND NOT ($5=ANY(turns)) AND cardinality(turns)<2)
             OR ($7::int BETWEEN 1 AND 8 AND ($5 || ':' || ($7::int-1)::text)=ANY(calls)))
@@ -188,6 +282,7 @@ export async function qualificationExecution(request: Request, q: Qualification)
         project: q.project,
         run: q.run,
         slot: key,
+        ...(bound ? { permitHash } : {}),
         ticket,
         wire: init.body,
       });
@@ -198,12 +293,26 @@ export async function qualificationExecution(request: Request, q: Qualification)
       );
 
       return new Response(
-        validateStream(response.body, async () => {
+        validateStream(response.body, async (input, output) => {
           const r = await q.db.query(
-            'UPDATE qualification_envelope SET pending=NULL WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL RETURNING 1',
-            [q.account, q.project, q.run, key, q.organization],
+            bound
+              ? `SELECT 1 FROM qualification_envelope WHERE account=$1 AND project=$2 AND run=$3 AND pending IS NULL AND calls[1]=$4 AND organization=$5 AND permit_hash=$6 AND consumed_digest=ticket_digest AND ticket_digest=$9 AND usage_input=$7 AND usage_output=$8`
+              : `UPDATE qualification_envelope SET pending=NULL WHERE account=$1 AND project=$2 AND run=$3 AND pending=$4 AND organization=$5 AND ticket_digest IS NULL AND (to_jsonb(qualification_envelope)->>'permit_hash') IS NULL RETURNING 1`,
+            [
+              q.account,
+              q.project,
+              q.run,
+              key,
+              q.organization,
+              ...(bound ? [permitHash, input, output, digest(ticket)] : []),
+            ],
           );
           check(r.rows.length === 1);
+
+          if (q.captiveWallet) {
+            check(walletScope);
+            await q.captiveWallet.settle(walletScope);
+          }
         }),
         { headers: { 'content-type': 'text/event-stream' } },
       );
@@ -211,88 +320,22 @@ export async function qualificationExecution(request: Request, q: Qualification)
   });
 
   return {
+    settledByCaptiveWallet: Boolean(walletScope && q.captiveWallet),
+    checkBoundQuota: bound
+      ? async () => {
+          const result = await q.db.query(
+            'SELECT 1 FROM qualification_envelope WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4 AND permit_hash=$5 AND permit_expires>now() AND NOT canceled_unsent AND cardinality(calls)=0',
+            [q.account, q.organization, q.project, q.run, permitHash],
+          );
+          check(result.rows.length === 1);
+
+          return { ok: true } as const;
+        }
+      : undefined,
     qualificationModel: client(model),
     permit: { model, maxInputTokens: contextTokens, maxOutputTokens: outputTokens },
   };
 }
 
 // Forward complete SSE frames progressively. Hold the final frame until clean EOF and durable settlement.
-function validateStream(source: ReadableStream<Uint8Array>, settle: () => Promise<void>) {
-  let buffer = '',
-    started = false,
-    finalUsage = false,
-    stop = '';
-
-  const decoder = new TextDecoder('utf-8', { fatal: true }),
-    encoder = new TextEncoder();
-
-  function tokens(value: unknown, max: number) {
-    check(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max);
-  }
-
-  return source.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        buffer += decoder.decode(chunk, { stream: true });
-
-        let boundary;
-
-        while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
-          const frame = buffer.slice(0, boundary.index);
-          buffer = buffer.slice(boundary.index + boundary[0].length);
-          check(frame.length < 524288 && !stop);
-
-          const lines = frame.split(/\r?\n/);
-          const data = lines.filter((l) => l.startsWith('data:'));
-          check(data.length === 1);
-
-          const event = JSON.parse(data[0].slice(5));
-          check(lines.every((l) => l.startsWith('data:') || l === 'event: ' + event.type));
-
-          if (event.type === 'message_start') {
-            check(!started && event.message.model === model);
-
-            const usage = event.message.usage;
-            fields(usage, ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']);
-            tokens(usage.input_tokens, contextTokens);
-            tokens(usage.output_tokens, outputTokens);
-            check((usage.cache_read_input_tokens ?? 0) === 0 && (usage.cache_creation_input_tokens ?? 0) === 0);
-            started = true;
-          } else if (event.type === 'message_delta') {
-            check(started && !finalUsage && ['end_turn', 'max_tokens'].includes(event.delta.stop_reason));
-            fields(event.usage, ['output_tokens']);
-            tokens(event.usage.output_tokens, outputTokens);
-            finalUsage = true;
-          } else if (event.type === 'message_stop') {
-            check(finalUsage);
-            stop = frame;
-            continue;
-          } else if (event.type !== 'ping') {
-            check(
-              started &&
-                !finalUsage &&
-                ['content_block_start', 'content_block_delta', 'content_block_stop'].includes(event.type),
-            );
-
-            if (event.type === 'content_block_start') {
-              check(event.content_block.type === 'text');
-            }
-
-            if (event.type === 'content_block_delta') {
-              check(event.delta.type === 'text_delta');
-            }
-          }
-
-          controller.enqueue(encoder.encode(frame + '\n\n'));
-        }
-        check(buffer.length < 524288);
-      },
-      async flush(controller) {
-        check(!decoder.decode() && !buffer.trim() && stop);
-        await settle();
-        controller.enqueue(encoder.encode(stop + '\n\n'));
-      },
-    }),
-  );
-}
 export type QualificationExecution = Awaited<ReturnType<typeof qualificationExecution>>;

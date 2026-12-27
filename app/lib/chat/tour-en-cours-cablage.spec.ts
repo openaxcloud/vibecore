@@ -41,8 +41,12 @@ describe('le chat pose, efface et lit la marque du tour en cours', () => {
     expect(source).toMatch(
       /repriseDuCacheLocal\.current = true;\s*reprendreLeDernierTourSiInterrompu\(initialMessages\);/,
     );
+    expect(source.indexOf('useMessageParser();')).toBeGreaterThan(
+      source.indexOf('reprendreLeDernierTourSiInterrompu(initialMessages);'),
+    );
+    expect(source).toContain('workbenchStore.reprendreLeTourInterrompu(dernier.id, conversationId);');
     expect(source).toMatch(
-      /markHydratedMessages\(backendMessages\.map\(\(message\) => message\.id\)\);\s*reprendreLeDernierTourSiInterrompu\(backendMessages\);\s*setMessages\(backendMessages\);/,
+      /markHydratedMessages\(backendMessages\.map\(\(message\) => message\.id\)\);\s*reprendreLeDernierTourSiInterrompu\(backendMessages, conversationId\);\s*setMessages\(backendMessages\);/,
     );
   });
 });

@@ -3557,6 +3557,14 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
      * `api.projects.$projectId.ide-panel.terminal-env-writes.spec.ts` fails if
      * this panel ever writes env vars again.
      */
+    if (
+      (intent === 'stop-workspace' || intent === 'restart-workspace') &&
+      body.workspaceId &&
+      body.workspaceId !== workspaceId
+    ) {
+      return json({ ok: false }, { status: 409 });
+    }
+
     if (intent === 'run-script') {
       const script = body.script ?? '';
 
@@ -3581,8 +3589,10 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       await apiRequest(request, `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/restart`, {
         method: 'POST',
       });
+      return json({ ok: true, workspaceId });
     } else if (intent === 'stop-workspace') {
       await apiRequest(request, `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/stop`, { method: 'POST' });
+      return json({ ok: true, workspaceId });
     } else if (intent === 'add-ssh') {
       const id = randomUUID();
       state.sshConnections.unshift({

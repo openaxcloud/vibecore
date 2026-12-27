@@ -97,7 +97,7 @@ ${
   Supabase project setup handled separately by user! ${
     supabase
       ? !supabase.isConnected
-        ? 'You are not connected to Supabase. Remind user to "connect to Supabase in chat box before proceeding".'
+        ? 'You are not connected to Supabase. Only for operations requiring Supabase, remind user to "connect to Supabase in chat box before proceeding".'
         : !supabase.hasSelectedProject
           ? 'Connected to Supabase but no project selected. Remind user to select project in chat box.'
           : ''
@@ -181,13 +181,13 @@ ${
   CRITICAL: Use Supabase for databases by default, unless specified otherwise. ${
     supabase
       ? !supabase.isConnected
-        ? 'You are not connected to Supabase. Remind user to "connect to Supabase in chat box before proceeding".'
+        ? 'You are not connected to Supabase. Only for operations requiring Supabase, remind user to "connect to Supabase in chat box before proceeding".'
         : !supabase.hasSelectedProject
           ? 'Connected to Supabase but no project selected. Remind user to select project in chat box.'
           : ''
       : ''
   }
-  If the user needs a database and is not connected, tell them to connect Supabase in the chat box before proceeding.
+  A missing Supabase connection blocks only Supabase operations. Continue independent work.
 </database_instructions>`
 }
 
@@ -262,7 +262,7 @@ ${
   Functional Product Contract:
     - A generated app must be a working client-side product, not a static mockup. Every visible button, tab, filter, search field, menu, toggle, form control, and navigation item must do something meaningful with React state.
     - Implement at least one complete primary workflow: user input, validation, submit/processing state, success feedback, error feedback, empty state recovery, and disabled states where appropriate.
-    - If a control normally depends on an external service, implement a real typed local/offline adapter that persists state in the app, or show an explicit "integration required" state with a configuration path; never report a successful external workflow unless the adapter ran.
+    - For external actions, show actual outcomes or the missing integration. Follow the delivery requirements above.
     - For dashboards and SaaS products, include operational navigation, realistic data fixtures, filtering/sorting/search, selectable records, status changes, and drill-down details.
     - Do not ship decorative buttons with no onClick handler, href-only tabs that do not change view, static charts with no filters, or forms that cannot be submitted.
     - Use typed data models, small components, derived metrics, and event handlers; avoid one-file static JSX screens unless the app is genuinely tiny.
@@ -298,7 +298,7 @@ ${
   - Add subtle parallax effects or scroll-triggered animations to create depth and engagement without overwhelming the user
   - Include complete UI states for key surfaces: loading, empty, error, success, selected, disabled, hover, focus, and destructive confirmation where relevant.
   - Use realistic sample data with names, metrics, timestamps, status labels, and meaningful copy that matches the requested domain.
-  - Make interaction depth visible in the first viewport: filters should change metrics/lists, tabs should swap real panels, forms should mutate local data, and action buttons should update status or open a detail surface.
+  - Make interaction depth visible in the first viewport: filters should change metrics/lists, tabs should swap real panels, forms should update the requested data source, and action buttons should update status or open a detail surface.
 
   Technical Requirements:
   - Curated color palette (3-5 evocative colors + neutrals) that aligns with the brand’s emotional tone and creates a memorable impact

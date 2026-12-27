@@ -28,6 +28,7 @@ import {
   type EtapePersistance,
 } from '~/lib/persistence/journal-persistance';
 import { projectAiTranscriptMessages } from './project-ai-transcript-messages';
+import { ChatConflictRecovery } from './ChatConflictRecovery';
 import { BaseChat } from './BaseChat';
 import { corpsDuMessage } from './corps-du-message';
 import { lireChoix } from './choix-de-modele';
@@ -493,7 +494,7 @@ export const ChatImpl = memo(
      */
     const repriseDuTourARmer = useRef(false);
 
-    const reprendreLeDernierTourSiInterrompu = (fil: Message[]) => {
+    const reprendreLeDernierTourSiInterrompu = (fil: Message[], conversationId?: string) => {
       if (!projectIdeMode || !projectId || !tourInterrompuAReprendre(projectId)) {
         return;
       }
@@ -501,7 +502,7 @@ export const ChatImpl = memo(
       const dernier = [...fil].reverse().find((message) => message.role === 'assistant');
 
       if (dernier) {
-        workbenchStore.reprendreLeTourInterrompu(dernier.id);
+        workbenchStore.reprendreLeTourInterrompu(dernier.id, conversationId);
         repriseDuTourARmer.current = true;
       }
     };
@@ -1467,7 +1468,7 @@ export const ChatImpl = memo(
 
         return projectAiMessagesToChatMessages(payload.messages);
       },
-      applyTranscript: async (backendMessages) => {
+      applyTranscript: async (backendMessages, conversationId) => {
         /*
          * BUG-QA0929-REOUVERTURE-REJOUE — marquer le fil relu À PART : la passe du
          * parseur, que `setMessages` déclenche, remplace les messages rechargés par
@@ -1476,7 +1477,7 @@ export const ChatImpl = memo(
          * l'utilisateur.
          */
         workbenchStore.markHydratedMessages(backendMessages.map((message) => message.id));
-        reprendreLeDernierTourSiInterrompu(backendMessages);
+        reprendreLeDernierTourSiInterrompu(backendMessages, conversationId);
         setMessages(backendMessages);
         latestMessagesRef.current = backendMessages;
         setChatStarted(true);
@@ -2702,7 +2703,7 @@ export const ChatImpl = memo(
       return () => window.removeEventListener('vibecore:edit-message', onEdit as EventListener);
     }, [isLoading, setMessages, persistMessageHistory, setInput]);
 
-    return (
+    const chatView = (
       <BaseChat
         ref={animationScope}
         textareaRef={textareaRef}
@@ -2900,6 +2901,20 @@ export const ChatImpl = memo(
         addToolResult={addToolResult}
         onWebSearchResult={handleWebSearchResult}
       />
+    );
+
+    return (
+      <>
+        {chatView}
+        {projectIdeMode && projectId && (
+          <ChatConflictRecovery
+            key={JSON.stringify([projectId, viewerId])}
+            projectId={projectId}
+            viewerId={viewerId}
+            input={input}
+          />
+        )}
+      </>
     );
   },
 );

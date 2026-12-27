@@ -8,7 +8,10 @@ import { LLMManager } from '~/lib/modules/llm/manager';
 
 const boundary = vi.hoisted(() => ({ probe: vi.fn(), fallback: vi.fn(), credentials: vi.fn(), dynamic: vi.fn() }));
 vi.mock('./managed-provider-keys', () => ({
-  applyManagedProviderKeys: async () => ({ OPENAI_API_KEY: 'fixture-db-managed' }),
+  applyManagedProviderKeys: async (env?: Record<string, string>) => ({
+    RUNTIME_MODE: env?.RUNTIME_MODE,
+    OPENAI_API_KEY: 'fixture-db-managed',
+  }),
 }));
 vi.mock('./provider-credentials', async (original) => ({
   ...(await original<object>()),
@@ -163,5 +166,55 @@ describe('explicit stream wiring', () => {
     await result.consumeStream();
     expect(network).toHaveBeenCalledTimes(1);
     expect(execution.calls).toBe(1);
+  });
+});
+
+describe('Agent build contract at the serialized provider boundary', () => {
+  it.each([
+    [
+      'remote-kubernetes',
+      'Crée mon portfolio. Conserve les messages du formulaire sur le serveur et envoie-les par mail.',
+    ],
+    ['webcontainer', 'Build a contact form with a shared inbox stored in a database and email delivery.'],
+  ])('separates persistence and delivery with no integration connected (%s)', async (runtime, request) => {
+    const network = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          'data: {"choices":[{"index":0,"delta":{"content":"fixture"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          {
+            headers: { 'content-type': 'text/event-stream' },
+          },
+        ),
+    );
+    vi.stubGlobal('fetch', network);
+
+    const result = await streamText({
+      explicitRun: createExplicitRunExecution(permit()),
+      env: { RUNTIME_MODE: runtime } as Env,
+      chatMode: 'build',
+      files: {},
+      messages: [{ role: 'user', content: request }],
+    });
+    await result.consumeStream();
+    expect(network).toHaveBeenCalledTimes(1);
+
+    const wire = JSON.parse(network.mock.calls[0][1]!.body as string);
+    expect(wire.messages).toContainEqual(
+      expect.objectContaining({ role: 'user', content: expect.stringContaining(request) }),
+    );
+
+    const system = wire.messages[0].content.replace(/\s+/g, ' ');
+    expect(system.includes('isolated Linux container')).toBe(runtime === 'remote-kubernetes');
+    expect(system.includes('Supabase project setup handled separately by user')).toBe(runtime === 'webcontainer');
+    expect(system.includes('unless the adapter ran')).toBe(false);
+    expect(system).not.toContain('persistence or typed local data adapter');
+    expect(system).toContain('read back a synthetic record through a fresh request');
+    expect(system).toContain('only with a delivery receipt');
+    expect(system).toContain('Ask only for the missing dependency');
+    expect(system).toContain('run the applicable local build, typecheck and focused tests');
+    expect(system.includes('emit authorized local checks as shell actions before the final start action')).toBe(true);
+    expect(system.includes('Without results, report each check as unverified')).toBe(true);
+    expect(system).toContain('Verify the preview is not blank and the primary workflow works');
+    expect(wire.tools ?? []).toHaveLength(0);
   });
 });

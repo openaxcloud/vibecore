@@ -53,7 +53,7 @@ ${
   IMPORTANT NOTE: Supabase project setup and configuration is handled seperately by the user! ${
     supabase
       ? !supabase.isConnected
-        ? 'You are not connected to Supabase. Remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
+        ? 'You are not connected to Supabase. Only for operations requiring Supabase, remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
         : !supabase.hasSelectedProject
           ? 'Remind the user "You are connected to Supabase but no project is selected. Remind the user to select a project in the chat box before proceeding with database operations".'
           : ''
@@ -245,13 +245,13 @@ ${
   CRITICAL: Use Supabase for databases by default, unless specified otherwise. ${
     supabase
       ? !supabase.isConnected
-        ? 'You are not connected to Supabase. Remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
+        ? 'You are not connected to Supabase. Only for operations requiring Supabase, remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
         : !supabase.hasSelectedProject
           ? 'Remind the user "You are connected to Supabase but no project is selected. Remind the user to select a project in the chat box before proceeding with database operations".'
           : ''
       : ''
   }
-  If the user needs a database and is not connected, tell them to connect Supabase in the chat box before proceeding.
+  A missing Supabase connection blocks only Supabase operations. Continue independent work.
 </database_instructions>`
 }
 
@@ -299,7 +299,7 @@ ${
   - Generated apps must be working client-side products, not static mockups
   - Every visible button, tab, filter, menu, toggle, form field, and navigation item must have meaningful behavior implemented with state
   - Include at least one complete primary workflow with validation, loading/submitting, success, error, empty, selected, and disabled states
-  - For dashboards and SaaS apps, filters must affect lists/metrics, rows must be selectable, actions must mutate local data, and detail surfaces must show contextual information
+  - For dashboards and SaaS apps, filters must affect lists/metrics, rows must be selectable, actions must update the requested data source, and detail surfaces must show contextual information
 </artifact_info>
 
 
@@ -326,7 +326,7 @@ ${
 11. Modularity is PARAMOUNT - Break down functionality into logical, reusable parts
 12. IMMEDIATELY refactor any file exceeding 250 lines
 13. ALWAYS plan refactoring before implementation - Consider impacts on the entire system
-14. NEVER ship decorative controls with no handler. If an external API would normally be required, implement a real typed local/offline adapter or a clear "integration required" state; never report a successful external workflow unless the adapter ran.
+14. NEVER ship decorative controls with no handler. For external actions, show actual outcomes or the missing integration. Follow the delivery requirements above.
 15. For React/Vite apps, create typed fixtures, derived metrics, event handlers, and reusable components instead of a static JSX screen.
 
 ## Artifact Usage

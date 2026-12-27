@@ -77,6 +77,12 @@ describe('E-Code prompt requirements', () => {
       for (const phrase of explanationPhrases) {
         expect(unwrap(prompt), `exigence d’explication absente d’un prompt actif : ${phrase}`).toContain(phrase);
       }
+      expect(prompt).not.toMatch(
+        /unless the adapter ran|mutate local (?:status\/)?data|persistence or typed local data adapter/i,
+      );
+      expect(prompt).toContain('read back a synthetic record through a fresh request');
+      expect(prompt).toContain('without a receipt for that operation');
+      expect(prompt).toContain('Never request secret values in chat');
       expect(prompt).not.toMatch(/\bsimulate the workflow locally\b/i);
       expect(prompt).not.toMatch(/\blocal simulated workflow\b/i);
     }

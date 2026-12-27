@@ -46,3 +46,60 @@ describe('workspace admission client owner fence', () => {
     ]);
   });
 });
+
+describe('manager generation receipt for project deletion', () => {
+  const generation = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const pin = 'start:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:' + generation;
+
+  const released = {
+    id: 'ws',
+    orgId: 'org',
+    projectId: 'p',
+    status: 'STOPPED',
+    admission: { generation, state: 'RELEASED' },
+  };
+
+  it.each([
+    { ...released, id: 'other' },
+    { ...released, orgId: 'other' },
+    { ...released, projectId: 'other' },
+    { ...released, admission: { generation: 'other', state: 'RELEASED' } },
+    { ...released, admission: { generation, state: 'PROVISIONING' } },
+    { ...released, status: 'RUNNING' },
+  ])('rejects a mismatched or incomplete receipt', async (receipt) => {
+    vi.stubEnv('WORKSPACE_ADMISSION_V2_ENABLED', 'true');
+
+    const request = vi.fn().mockResolvedValue(receipt);
+    const client = new WorkspaceAdmissionClient({} as ApiStore, request);
+    expect(await client.invalidateReservedStarts('ws', 'p', 'org', [pin])).toBe(false);
+    expect(request.mock.calls.every(([path, init]) => path === '/v2/workspaces/ws' && !init)).toBe(true);
+  });
+
+  it('refuses a release acknowledgement when its final generation has changed', async () => {
+    vi.stubEnv('WORKSPACE_ADMISSION_V2_ENABLED', 'true');
+
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ ...released, admission: { generation, state: 'RESERVED' } })
+      .mockResolvedValueOnce({ released: true })
+      .mockResolvedValueOnce({ ...released, admission: { generation: 'other', state: 'RELEASED' } });
+    const client = new WorkspaceAdmissionClient({} as ApiStore, request);
+    expect(await client.invalidateReservedStarts('ws', 'p', 'org', [pin])).toBe(false);
+    expect(request.mock.calls[1]).toEqual([
+      '/v2/workspaces/ws/release',
+      {
+        method: 'POST',
+        body: JSON.stringify({ generation, deadlineMs: 0 }),
+      },
+    ]);
+  });
+
+  it('keeps legacy or mixed pending requests without contacting the manager', async () => {
+    vi.stubEnv('WORKSPACE_ADMISSION_V2_ENABLED', 'true');
+
+    const request = vi.fn();
+    const client = new WorkspaceAdmissionClient({} as ApiStore, request);
+    expect(await client.invalidateReservedStarts('ws', 'p', 'org', [pin, 'start:old'])).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+  });
+});

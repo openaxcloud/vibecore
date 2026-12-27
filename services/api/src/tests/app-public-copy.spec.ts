@@ -426,7 +426,6 @@ describe('credit-ledger persistence source guard', () => {
         'no_metered_item',
 
         // Stable persisted system reasons localized by localizeCreditLedgerReason at the HTTP boundary.
-        '{…} (overdraw reversal)',
         'agent checkpoint',
         'rollover cap exceeded',
         'prior grant expired (no rollover)',

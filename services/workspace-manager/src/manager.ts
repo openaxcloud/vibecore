@@ -51,6 +51,7 @@ export type WorkspaceStatus = 'STARTING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'D
 export const WORKSPACE_ACTIVITY_TOUCH_INTERVAL_MS = 30_000;
 
 export interface WorkspaceRecord {
+  completedLifecycleRequestId?: string;
   id: string;
   orgId: string;
   projectId: string;
@@ -326,6 +327,7 @@ export class StructuredLogEventBus implements EventBus {
 }
 
 export interface StartWorkspaceInput {
+  startRequestId?: string;
   namespace: string;
   orgId: string;
   projectId: string;
@@ -795,7 +797,7 @@ export class WorkspaceManager {
     }
   }
 
-  async stopAdmittedWorkspace(namespace: string, workspaceId: string, generation: string, guard?: AdmissionGuard) {
+  async stopAdmittedWorkspace(namespace: string, workspaceId: string, generation: string, guard?: AdmissionGuard, stopId?: string) {
     const record = await this._admissionRecord(workspaceId, generation);
 
     if (guard?.lastActiveAt !== undefined && record.lastActiveAt !== guard.lastActiveAt) {
@@ -842,7 +844,7 @@ export class WorkspaceManager {
         record.id,
         stopping,
         { ...stopping, state: 'RELEASED' },
-        { status: 'STOPPED' },
+        { status: 'STOPPED', ...(stopId ? { completedLifecycleRequestId: stopId } : {}) },
       ))
     ) {
       throw Object.assign(admissionUnavailable('WORKSPACE_ADMISSION_STALE'), { statusCode: 409 });
@@ -1170,6 +1172,7 @@ export class WorkspaceManager {
         input.workspaceId,
         {
           status: 'RUNNING',
+          ...(input.startRequestId ? { completedLifecycleRequestId: input.startRequestId } : {}),
           lastActiveAt: new Date().toISOString(),
 
           /*
@@ -1623,7 +1626,7 @@ export class WorkspaceManager {
     return slept;
   }
 
-  async stopWorkspace(namespace: string, workspaceId: string, guard?: { status?: string; lastActiveAt?: string }) {
+  async stopWorkspace(namespace: string, workspaceId: string, guard?: { status?: string; lastActiveAt?: string }, stopId?: string) {
     const workspace = await this._requireLegacyWorkspace(workspaceId);
 
     /*
@@ -1655,7 +1658,7 @@ export class WorkspaceManager {
 
     await this.k8s.delete('Pod', namespace, workspace.podName);
 
-    const stopped = await this.store.update(workspaceId, { status: 'STOPPED' });
+    const stopped = await this.store.update(workspaceId, { status: 'STOPPED', ...(stopId ? { completedLifecycleRequestId: stopId } : {}) });
 
     /*
      * Drop the throttle marker so a later reopen (same deterministic id) touches
