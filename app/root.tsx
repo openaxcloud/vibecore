@@ -133,6 +133,25 @@ export { shouldRevalidateRoot as shouldRevalidate } from './root.revalidate';
 
 export const headers: HeadersFunction = ({ loaderHeaders }) => loaderHeaders;
 
+/*
+ * The router's inline restoration script retries sessionStorage.removeItem after
+ * a failed read. On the public homepage defer it until storage is accessible.
+ */
+function HomepageScrollRestoration() {
+  const [available, setAvailable] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.getItem('react-router-scroll-positions');
+      setAvailable(true);
+    } catch {
+      // Keep native scroll restoration when the browser denies storage.
+    }
+  }, []);
+
+  return available ? <ScrollRestoration /> : null;
+}
+
 /** Fallback metadata for routes that do not publish more specific metadata. */
 export const meta: MetaFunction<typeof loader> = ({ data: loaderData, error }) => {
   if (loaderData?.suppressRootSeo) {
@@ -673,7 +692,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </head>
       <body className="h-full w-full">
         {children}
-        <ScrollRestoration />
+        {location.pathname === '/' ? <HomepageScrollRestoration /> : <ScrollRestoration />}
         <Scripts />
       </body>
     </html>
@@ -1045,14 +1064,14 @@ function clearMarketingPageServiceWorkerState() {
     return;
   }
 
-  navigator.serviceWorker
-    .getRegistrations()
+  Promise.resolve()
+    .then(() => navigator.serviceWorker.getRegistrations())
     .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
     .catch(() => undefined);
 
   if ('caches' in window) {
-    window.caches
-      .keys()
+    Promise.resolve()
+      .then(() => window.caches.keys())
       .then((keys) => Promise.all(keys.map((key) => window.caches.delete(key))))
       .catch(() => undefined);
   }

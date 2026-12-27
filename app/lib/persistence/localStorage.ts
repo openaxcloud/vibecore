@@ -1,5 +1,14 @@
 // Client-side storage utilities
-const isClient = typeof window !== 'undefined' && typeof localStorage !== 'undefined';
+const isClient = typeof window !== 'undefined';
+
+/** A denied optional browser preference has the same default as a missing one. */
+export function readLocalStorageItem(key: string): string | null {
+  try {
+    return isClient ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function getLocalStorage(key: string): any | null {
   if (!isClient) {

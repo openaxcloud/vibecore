@@ -9,7 +9,7 @@
  */
 
 import { Sparkles, CheckCircle, PlayCircle, ArrowRight, ChevronRight } from 'lucide-react';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildPromptForMode, resolveDemoScrollTarget } from './landing-build-intent';
 import { IdeaGallery, useIdeaPicker } from '~/components/IdeaGallery';
@@ -20,12 +20,7 @@ import {
   useStaticTemplatesQuery,
 } from '~/components/marketing/ecode-exact/EcodeExactLandingControls';
 import { EcodeExactPublicShell as MarketingLayout } from '~/components/marketing/ecode-exact/EcodeExactShell';
-import {
-  Badge,
-  Button,
-  usePublicAuth as useAuth,
-  useWouterLocation,
-} from '~/components/marketing/ecode-exact/EcodeExactUi';
+import { Badge, Button, useWouterLocation } from '~/components/marketing/ecode-exact/EcodeExactUi';
 import { DeferredSections } from '~/components/marketing/ecode-exact/landing/DeferredSections';
 import {
   readPersistedModelId,
@@ -56,7 +51,6 @@ export default function LandingOptimized() {
   const copy = getMarketingExactLandingForumCopy(language).exactLanding;
   const demoLabel = formatLandingDemoLabel(copy.hero.watchDemo, DEMO_DURATION_MINUTES, language);
   const [, navigate] = useWouterLocation();
-  const { user } = useAuth();
   const { toast } = useEcodeToast();
   const [appDescription, setAppDescription] = useState('');
   const ideaField = useRef<HTMLTextAreaElement>(null);
@@ -65,16 +59,6 @@ export default function LandingOptimized() {
   const [buildModeDialogOpen, setBuildModeDialogOpen] = useState(false);
   const [pendingBuildPrompt, setPendingBuildPrompt] = useState('');
   const [isBuilding, setIsBuilding] = useState(false);
-
-  useEffect(() => {
-    const triggerBuild = sessionStorage.getItem('triggerBuildOnLanding');
-    const pendingPrompt = sessionStorage.getItem('pendingAppDescription');
-
-    if (user && triggerBuild === 'true' && pendingPrompt) {
-      sessionStorage.removeItem('triggerBuildOnLanding');
-      handleStartBuilding(pendingPrompt);
-    }
-  }, [user]);
 
   const { data: templates = [], isLoading: templatesLoading } = useStaticTemplatesQuery<any[]>();
 
