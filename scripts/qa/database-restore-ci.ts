@@ -62,6 +62,40 @@ function safeTestName(value: unknown): string {
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 240);
 }
 
+const workspaceStopChecks = [
+  {
+    service: 'api',
+    file: 'src/tests/workspace-admission-transfer.spec.ts',
+    title: 'serializes a start dispatch with a Stop from another API connection',
+  },
+  {
+    service: 'workspace-manager',
+    file: 'src/prisma-store.spec.ts',
+    title: 'persists the lifecycle receipt on the same runtime row as its state',
+  },
+] as const;
+
+export function verifiedWorkspaceStopReport(value: unknown, file: string, title: string): boolean {
+  const report = record(value);
+  const results = Array.isArray(report.testResults) ? report.testResults.map(record) : [];
+  if (results.length !== 1 || results[0].name !== file || results[0].status !== 'passed') return false;
+  const assertions = results[0].assertionResults;
+  if (!Array.isArray(assertions) || !assertions.length) return false;
+  const cases = assertions.map(record);
+  return (
+    report.success === true &&
+    report.numTotalTests === cases.length &&
+    report.numPassedTests === cases.length &&
+    report.numPendingTests === 0 &&
+    report.numTodoTests === 0 &&
+    report.numFailedTests === 0 &&
+    report.numPendingTestSuites === 0 &&
+    report.numFailedTestSuites === 0 &&
+    cases.every((test) => test.status === 'passed') &&
+    cases.filter((test) => test.title === title).length === 1
+  );
+}
+
 export function summarizeCiTestReport(value: unknown) {
   const report = record(value);
   const results = Array.isArray(report.testResults) ? report.testResults.map(record) : [];
@@ -316,6 +350,38 @@ async function main() {
 
     if (!testsPassed || !report.valid) {
       throw new Error('RESTORE_CI_REGRESSIONS_INCOMPLETE');
+    }
+
+    stage = 'workspace-stop-postgresql';
+    for (const { service, file, title } of workspaceStopChecks) {
+      const serviceRoot = resolve(root, 'services', service);
+      const output = resolve(directory, 'stop-' + service + '.json');
+      const ok = await runChild(
+        [
+          resolve(root, 'node_modules/vitest/vitest.mjs'),
+          'run',
+          '--root',
+          serviceRoot,
+          '--config',
+          resolve(serviceRoot, 'vitest.config.ts'),
+          file,
+          '--maxWorkers=1',
+          '--no-file-parallelism',
+          '--reporter=json',
+          '--outputFile=' + output,
+        ],
+        root,
+        env,
+        abort.signal,
+        180_000,
+      );
+      if (
+        !ok ||
+        !verifiedWorkspaceStopReport(JSON.parse(await readFile(output, 'utf8')), resolve(serviceRoot, file), title)
+      ) {
+        throw new Error('RESTORE_CI_WORKSPACE_STOP_INCOMPLETE');
+      }
+      log(stage, { service, file, passed: true });
     }
 
     passed = true;

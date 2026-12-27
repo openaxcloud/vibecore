@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLoaderData, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
+import { chatDraftKey, readChatDraft } from './chat-conflict-draft';
 import {
   getMessages,
   getNextId,
@@ -143,7 +144,7 @@ export function useChatHistory() {
   );
 
   const navigate = useNavigate();
-  const { id: mixedId, projectId } = useLoaderData<{ id?: string; projectId?: string }>();
+  const { id: mixedId, projectId, viewerId } = useLoaderData<{ id?: string; projectId?: string; viewerId?: string }>();
   const [searchParams] = useSearchParams();
 
   const [archivedMessages, setArchivedMessages] = useState<Message[]>([]);
@@ -184,6 +185,12 @@ export function useChatHistory() {
 
           const projectChatId = memory.chat?.id ?? `project:${projectId}`;
 
+          /*
+           * After a refused edit, an explicitly empty server history wins over
+           * the pre-conflict IndexedDB snapshot and the secondary transcript.
+           */
+          const emptyAfterConflict =
+            memory.chat?.messages?.length === 0 && readChatDraft(chatDraftKey(projectId, viewerId)) !== null;
           const storedMessages = memory.chat?.messages?.length
             ? ({
                 id: projectChatId,
@@ -193,7 +200,7 @@ export function useChatHistory() {
                 timestamp: memory.updatedAt ?? new Date().toISOString(),
                 metadata: memory.chat.metadata,
               } satisfies ChatHistoryItem)
-            : db
+            : db && !emptyAfterConflict
               ? await getMessages(db, projectChatId).catch(() => undefined as unknown as ChatHistoryItem | undefined)
               : undefined;
 
@@ -217,22 +224,25 @@ export function useChatHistory() {
            * Délibérément après le rendu et non devant : un serveur lent doit
            * retarder le COMPLÉMENT du fil, jamais son affichage.
            */
-          void completerFilSiVide(
-            messages,
-            projectId,
-            (messages) => {
-              if (active) {
-                setInitialMessages(messages);
-              }
-            },
-            undefined,
-            (conversationId) => {
-              if (active) {
-                adopterLaConversationServeur(projectId, conversationId);
-              }
-            },
-            () => chatMetadata.get()?.aiConversationId,
-          );
+          if (!emptyAfterConflict) {
+            void completerFilSiVide(
+              messages,
+              projectId,
+              (messages) => {
+                if (active) {
+                  setInitialMessages(messages);
+                }
+              },
+              undefined,
+              (conversationId) => {
+                if (active) {
+                  adopterLaConversationServeur(projectId, conversationId);
+                }
+              },
+              () => chatMetadata.get()?.aiConversationId,
+            );
+          }
+
           setUrlId(storedMessages?.urlId);
           description.set(
             resolveProjectAssistantDescription(
@@ -443,7 +453,7 @@ ${value.content}
     return () => {
       active = false;
     };
-  }, [essaiDemande, mixedId, projectId, db, navigate, searchParams, copy, safeError]);
+  }, [essaiDemande, mixedId, projectId, viewerId, db, navigate, searchParams, copy, safeError]);
 
   const takeSnapshot = useCallback(
     async (chatIdx: string, files: FileMap, id?: string, chatSummary?: string) => {

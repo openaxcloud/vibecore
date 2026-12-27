@@ -20,6 +20,9 @@ for name in '.env' '.env.*' '*.env' 'gha-creds-*.json' 'application_default_cred
 done
 # Historical UI evidence only. Keep it in Git and in repository scans, outside build inputs.
 skip+=(
+  ':(exclude,top,glob)docs/bugs/user-area-tertiary-2026-10-25/**/*.png'
+  ':(exclude,top,glob)docs/bugs/user-area-secondary-2026-10-25/**/*.png'
+  ':(exclude,top,glob)docs/bugs/ui-coverage-2026-10-26/**/*.png'
   ':(exclude,top,literal)docs/bugs/ui-priority-coverage-2026-10-26/README.md'
   ':(exclude,top,literal)docs/qa/ui-ide-coverage-20261028.md'
   ':(exclude,top,literal)docs/deploy-evidence/2026-07-22-gallery-pricing-har/pricing-dom.html'

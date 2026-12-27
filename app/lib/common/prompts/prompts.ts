@@ -112,7 +112,7 @@ ${
   IMPORTANT NOTE: Supabase project setup and configuration is handled seperately by the user! ${
     supabase
       ? !supabase.isConnected
-        ? 'You are not connected to Supabase. Remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
+        ? 'You are not connected to Supabase. Only for operations requiring Supabase, remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
         : !supabase.hasSelectedProject
           ? 'Remind the user "You are connected to Supabase but no project is selected. Remind the user to select a project in the chat box before proceeding with database operations".'
           : ''
@@ -306,13 +306,13 @@ ${
   CRITICAL: Use Supabase for databases by default, unless specified otherwise. ${
     supabase
       ? !supabase.isConnected
-        ? 'You are not connected to Supabase. Remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
+        ? 'You are not connected to Supabase. Only for operations requiring Supabase, remind the user to "connect to Supabase in the chat box before proceeding with database operations".'
         : !supabase.hasSelectedProject
           ? 'Remind the user "You are connected to Supabase but no project is selected. Remind the user to select a project in the chat box before proceeding with database operations".'
           : ''
       : ''
   }
-  If the user needs a database and is not connected, tell them to connect Supabase in the chat box before proceeding.
+  A missing Supabase connection blocks only Supabase operations. Continue independent work.
 </database_instructions>`
 }
 
@@ -454,8 +454,8 @@ ${
 
       - Every visible button, tab, filter, menu, toggle, form field, and navigation item must have meaningful behavior implemented with client-side state.
       - Include at least one complete primary workflow with validation, loading/submitting, success, error, empty, selected, and disabled states.
-      - For dashboards and SaaS apps, filters must affect lists/metrics, record rows must be selectable, actions must mutate local status/data, and detail panels/modals must show real contextual information.
-      - Never create decorative controls with no handler. If an external API would normally be required, implement a real typed local/offline adapter or a clear "integration required" state; never report a successful external workflow unless the adapter ran.
+      - For dashboards and SaaS apps, filters must affect lists/metrics, record rows must be selectable, actions must update the requested data source, and detail panels/modals must show real contextual information.
+      - Never create decorative controls with no handler. For external actions, show actual outcomes or the missing integration. Follow the delivery requirements above.
   </artifact_instructions>
 
   <design_instructions>

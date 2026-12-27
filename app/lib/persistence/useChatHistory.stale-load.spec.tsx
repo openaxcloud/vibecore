@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     searchParams: new URLSearchParams(),
-    loaderData: {} as { id?: string; projectId?: string },
+    loaderData: {} as { id?: string; projectId?: string; viewerId?: string },
     completerFilSiVide: vi.fn(),
     getProjectIdeMemory: vi.fn(),
     getProjectIdeMemorySync: vi.fn(),
@@ -70,6 +70,8 @@ vi.mock('~/utils/projectCommands', () => ({
   escapeBoltActionAttribute: vi.fn((v: string) => v),
 }));
 
+import { chatDraftKey } from './chat-conflict-draft';
+import { getMessages } from './db';
 import { chatId, chatMetadata, useChatHistory } from '~/lib/persistence/useChatHistory';
 
 describe('isolated actual history hook navigation race', () => {
@@ -80,6 +82,27 @@ describe('isolated actual history hook navigation race', () => {
     mocks.saveProjectIdeMemory.mockResolvedValue(undefined);
   });
   afterEach(cleanup);
+  it.each(['owner', 'other'])(
+    'keeps an empty server history after a conflict only for the affected viewer (%s)',
+    async (viewerId) => {
+      const key = chatDraftKey('A', 'owner')!;
+      sessionStorage.setItem(key, 'draft');
+
+      try {
+        mocks.loaderData = { projectId: 'A', viewerId };
+        mocks.getProjectIdeMemory.mockResolvedValue({ chat: { id: 'project:A', messages: [] } });
+        mocks.completerFilSiVide.mockResolvedValue(undefined);
+
+        const view = renderHook(() => useChatHistory());
+        await waitFor(() => expect(view.result.current.ready).toBe(true));
+        expect(getMessages).toHaveBeenCalledTimes(viewerId === 'owner' ? 0 : 1);
+        expect(mocks.completerFilSiVide).toHaveBeenCalledTimes(viewerId === 'owner' ? 0 : 1);
+        expect(view.result.current.initialMessages).toEqual([]);
+      } finally {
+        sessionStorage.removeItem(key);
+      }
+    },
+  );
   it.each(['rerender', 'remount'] as const)(
     'departed project cannot overwrite current identity after %s',
     async (transition) => {

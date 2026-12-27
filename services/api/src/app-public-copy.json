@@ -339,6 +339,10 @@
     "en": "Workspace agent is unavailable",
     "fr": "L’agent de l’espace de travail est indisponible."
   },
+  "WORKSPACE_TRANSITION_IN_PROGRESS": {
+    "en": "The workspace is changing state. Check its status before trying again.",
+    "fr": "L’espace de travail change d’état. Vérifiez son état avant de réessayer."
+  },
   "WORKSPACE_STARTING": {
     "en": "Workspace is starting — retrying automatically.",
     "fr": "L’espace de travail démarre — nouvelle tentative automatique."

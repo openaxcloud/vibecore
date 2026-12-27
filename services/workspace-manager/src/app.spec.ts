@@ -140,6 +140,23 @@ describe('workspace-manager app', () => {
     await app.close();
   });
 
+  it('persists the completed request identity with the observed lifecycle state', async () => {
+    const app = buildWorkspaceManagerApp(manager().manager);
+    const startId = '182dd215-1d77-4566-a03b-815194179590';
+    const stopId = '037f280a-eb22-4d47-b51e-a49dc8249163';
+    const url = '/v2/workspaces/workspace_1';
+    try {
+      const started = await app.inject({ method: 'POST', url: '/workspaces/start',
+        headers: { 'x-workspace-start-id': startId },
+        payload: { orgId: 'org_1', projectId: 'project_1', workspaceId: 'workspace_1', image: 'agent:test' } });
+      expect(started.statusCode).toBe(200);
+      expect((await app.inject({ url })).json()).toMatchObject({ status: 'RUNNING', completedLifecycleRequestId: startId });
+      expect((await app.inject({ method: 'POST', url: '/workspaces/workspace_1/stop',
+        headers: { 'x-workspace-stop-id': stopId } })).statusCode).toBe(200);
+      expect((await app.inject({ url })).json()).toMatchObject({ status: 'STOPPED', completedLifecycleRequestId: stopId });
+    } finally { await app.close(); }
+  });
+
   it('returns 404 (not 500) when acting on a workspace it has no record of', async () => {
     process.env.WORKSPACE_RUNTIME_NAMESPACE = 'prod-workspaces';
     const runtime = manager();

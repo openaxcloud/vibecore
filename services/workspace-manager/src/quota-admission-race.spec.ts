@@ -447,16 +447,34 @@ integrationDescribe('quota admission across API replicas — isolated PostgreSQL
     const context = await setup();
     context.pauseStart();
 
-    const delayedStart = Promise.resolve(context.start(context.apiA, context.a));
+    const delayedStart = Promise.resolve(context.start(context.apiB, context.a));
     await context.startObserved.promise;
 
-    try {
-      const deleted = await context.apiA.inject({
+    const remove = () =>
+      context.apiA.inject({
         method: 'DELETE',
         url: `/projects/${context.a.projectId}/permanent`,
         headers: context.headers,
         payload: { confirmName: 'A' },
       });
+
+    try {
+      context.k8s.podReadError = new Error('fixture: pod observation unavailable');
+
+      const refused = await remove();
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().code).toBe('PROJECT_TRANSFER_RUNTIME_UNCONFIRMED');
+      expect(
+        (await context.dbA.project.findUniqueOrThrow({ where: { id: context.a.projectId } })).runtimeDeletionPending,
+      ).toBe(false);
+      expect(
+        (await context.dbA.workspace.findUniqueOrThrow({ where: { id: context.a.id } })).runtimeAdmissionRequests,
+      ).toHaveLength(1);
+      expect(context.k8s.deletions).toEqual([]);
+
+      context.k8s.podReadError = undefined;
+
+      const deleted = await remove();
       expect(deleted.statusCode, deleted.body).toBe(200);
       expect(await context.dbA.project.findUnique({ where: { id: context.a.projectId } })).toBeNull();
       expect((await context.dbA.workspaceRuntime.findUnique({ where: { id: context.a.id } }))?.admissionState).toBe(

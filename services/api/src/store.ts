@@ -112,6 +112,7 @@ export interface ProjectRecord {
 }
 
 export interface WorkspaceRecord {
+  passiveWakeFence?: string;
   id: string;
   projectId: string;
   name: string;
@@ -1546,7 +1547,11 @@ export interface ApiStore {
   countProjects(organizationId: string): Promise<number>;
   softDeleteProject(projectId: string): Promise<ProjectRecord>;
   restoreProject(projectId: string): Promise<ProjectRecord>;
-  prepareProjectDeletion(projectId: string, expectedOrganizationId: string): Promise<ProjectRecord>;
+  prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ): Promise<ProjectRecord>;
 
   /**
    * Permanently removes the project row (child relations cascade at the DB
@@ -1826,7 +1831,8 @@ export interface ApiStore {
     projectId: string;
     state: unknown;
     updatedByUserId?: string;
-    expectedVersion?: number;
+    // null means the writer observed no row; undefined is an unconditional write.
+    expectedVersion?: number | null;
   }): Promise<ProjectIdeStateRecord>;
 
   /*
@@ -2008,9 +2014,10 @@ export interface ApiStore {
     runtimeMode: string;
     environment?: string;
   }): Promise<WorkspaceRecord>;
+  compareWorkspaceWakeFence(id: string, expected: string | null, next: string | null): Promise<boolean>;
   getWorkspace(id: string): Promise<WorkspaceRecord | undefined>;
   listWorkspaces(projectId: string): Promise<WorkspaceRecord[]>;
-  beginWorkspaceAdmissionRequest(workspaceId: string, requestId: string, expectedOrganizationId: string): Promise<void>;
+  beginWorkspaceAdmissionRequest(workspaceId: string, requestId: string, expectedOrganizationId: string, expectedFence?: string | null): Promise<void>;
   completeWorkspaceAdmissionRequest(workspaceId: string, requestId: string): Promise<void>;
 
   /*
@@ -2730,6 +2737,7 @@ export interface ApiStore {
   listAiCosts(organizationId: string, range?: { from?: string; to?: string }): Promise<AiCostLedgerRecord[]>;
 
   // --- Replit-parity: credit wallet (dormant until BILLING_CREDITS_ENABLED) ---
+  getSpendableCreditBalance(organizationId: string): Promise<number>;
   getCreditWallet(organizationId: string): Promise<CreditWalletRecord | undefined>;
   ensureCreditWallet(organizationId: string): Promise<CreditWalletRecord>;
 
@@ -2765,6 +2773,7 @@ export interface ApiStore {
     organizationId: string;
     deltaCents: number;
     kind: CreditEntryKind;
+    allowPartialConsumption?: true;
     reason: string;
     checkpointId?: string;
     expiresAt?: Date;

@@ -2101,6 +2101,19 @@ jobs:
             --manifest release-manifest.json \
             --observed /tmp/observed.json
           cp /tmp/observed.json sbom/running-imageids.json
+      - name: Confirm previous API pods have drained
+        if: steps.tiers.outputs.runtime == 'true'
+        env:
+          TARGET_SHA: ${{ needs.resolve-target.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          EXPECTED_IMAGE="$(jq -er --arg sha "$TARGET_SHA" --arg prefix "$REG/api@" '
+            select(.phase == "manager-ready" and .targetSha == $sha)
+            | .migrationImage | select(startswith($prefix))
+            | select(ltrimstr($prefix) | test("^sha256:[0-9a-f]{64}$"))
+          ' "$RUNNER_TEMP/manager-stage.json")"
+          EXPECTED_IMAGE="$EXPECTED_IMAGE" node scripts/deploy-cache-window.mjs --pod-drain
+
       # ---- P104 / SEC-8 · phase 1 -> phase 2 barrier -------------------------
       #
       # `rollout status` above returned as soon as the NEW ReplicaSet was complete.

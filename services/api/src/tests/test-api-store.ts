@@ -927,7 +927,11 @@ export class TestApiStore implements ApiStore {
     });
   }
 
-  async prepareProjectDeletion(projectId: string, expectedOrganizationId: string) {
+  async prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ) {
     return this.withSerializedMutation(`project-owner:${projectId}`, async () => {
       const project = await this.updateProject({ projectId });
 
@@ -938,11 +942,21 @@ export class TestApiStore implements ApiStore {
         });
       }
 
-      if ((await this.listWorkspaces(projectId)).some((workspace) => workspace.runtimeAdmissionRequests?.length)) {
+      const workspaces = await this.listWorkspaces(projectId);
+      for (const workspace of workspaces) {
+        const pins = workspace.runtimeAdmissionRequests ?? [];
+        if (!pins.length || (await confirmPending?.(workspace.id, pins))) {
+          continue;
+        }
+
         throw Object.assign(new Error(appPublicEnglish('PROJECT_TRANSFER_RUNTIME_UNCONFIRMED')), {
           statusCode: 409,
           code: 'PROJECT_TRANSFER_RUNTIME_UNCONFIRMED',
         });
+      }
+
+      for (const workspace of workspaces) {
+        workspace.runtimeAdmissionRequests = [];
       }
 
       project.deletedAt = now();
@@ -1206,8 +1220,12 @@ export class TestApiStore implements ApiStore {
     return this.projectIdeStates.get(projectId);
   }
 
-  async upsertProjectIdeState(input: { projectId: string; state: unknown; updatedByUserId?: string }) {
+  async upsertProjectIdeState(input: { projectId: string; state: unknown; updatedByUserId?: string; expectedVersion?: number | null }) {
     const existing = this.projectIdeStates.get(input.projectId);
+
+    if (input.expectedVersion !== undefined && input.expectedVersion !== (existing?.version ?? null)) {
+      throw Object.assign(new Error('IDE_STATE_VERSION_CONFLICT'), { code: 'IDE_STATE_VERSION_CONFLICT' });
+    }
 
     const record: ProjectIdeStateRecord = {
       projectId: input.projectId,
@@ -4271,6 +4289,11 @@ export class TestApiStore implements ApiStore {
 
   // --- Replit-parity: credit wallet ------------------------------------------
 
+  async getSpendableCreditBalance(organizationId: string) {
+    const wallet = await this.ensureCreditWallet(organizationId);
+    return Math.max(0, wallet.balanceCents - (this.heldCents.get(organizationId) ?? 0));
+  }
+
   async getCreditWallet(organizationId: string) {
     return this.creditWallets.get(organizationId);
   }
@@ -4593,6 +4616,7 @@ export class TestApiStore implements ApiStore {
     organizationId: string;
     deltaCents: number;
     kind: CreditEntryKind;
+    allowPartialConsumption?: true;
     reason: string;
     checkpointId?: string;
     expiresAt?: Date;
@@ -4600,11 +4624,19 @@ export class TestApiStore implements ApiStore {
   }) {
     const wallet = await this.ensureCreditWallet(input.organizationId);
 
+    const held = this.heldCents.get(input.organizationId) ?? 0;
+    const available = Math.max(0, wallet.balanceCents - held);
+    let deltaCents = input.deltaCents;
+    if (deltaCents < 0 && input.kind === 'CONSUMPTION' && input.allowPartialConsumption) {
+      deltaCents = -Math.min(-deltaCents, available);
+    } else if (held > 0 && -deltaCents > available) {
+      throw Object.assign(new Error(), { code: 'CREDIT_FUNDS_RESERVED', statusCode: 409 });
+    }
     const entry: CreditLedgerRecord = {
       id: id('credit'),
       walletId: wallet.id,
       organizationId: input.organizationId,
-      deltaCents: input.deltaCents,
+      deltaCents,
       kind: input.kind,
       reason: input.reason,
       checkpointId: input.checkpointId,
@@ -4613,7 +4645,7 @@ export class TestApiStore implements ApiStore {
       createdAt: now(),
     };
     this.creditLedger.set(entry.id, entry);
-    wallet.balanceCents += input.deltaCents;
+    wallet.balanceCents += deltaCents;
     wallet.updatedAt = now();
 
     return { entry, balanceCents: wallet.balanceCents };
@@ -5532,10 +5564,24 @@ export class TestApiStore implements ApiStore {
     return [...this.aiCostLedger.values()];
   }
 
+  async compareWorkspaceWakeFence(id: string, expected: string | null, next: string | null): Promise<boolean> {
+    const workspace = this.workspaces.get(id);
+    if (
+      !workspace ||
+      (workspace.passiveWakeFence ?? null) !== expected ||
+      (next?.startsWith('stopping:') && workspace.runtimeAdmissionRequests?.length)
+    ) {
+      return false;
+    }
+    workspace.passiveWakeFence = next ?? undefined;
+    return true;
+  }
+
   async beginWorkspaceAdmissionRequest(
     workspaceId: string,
     requestId: string,
     expectedOrganizationId: string,
+    expectedFence?: string | null,
   ): Promise<void> {
     const workspace = this.workspaces.get(workspaceId);
 
@@ -5557,6 +5603,12 @@ export class TestApiStore implements ApiStore {
         throw Object.assign(new Error(appPublicEnglish('PROJECT_DELETION_PENDING')), {
           statusCode: 409,
           code: 'PROJECT_DELETION_PENDING',
+        });
+      }
+
+      if (expectedFence !== undefined && (workspace.passiveWakeFence ?? null) !== expectedFence) {
+        throw Object.assign(new Error(appPublicEnglish('WORKSPACE_TRANSITION_IN_PROGRESS')), {
+          statusCode: 409, code: 'WORKSPACE_TRANSITION_IN_PROGRESS',
         });
       }
 

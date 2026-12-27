@@ -53,6 +53,7 @@ export const accountSettingsConnectedEn = {
   'accountSettingsConnected.oauth.error.expired': 'The session expired. Start again.',
   'accountSettingsConnected.oauth.error.temporary':
     'The identity provider is temporarily unavailable. Try again shortly.',
+  'accountSettingsConnected.oauth.error.alreadyLinked': 'This account is already linked to another E-Code account.',
   'accountSettingsConnected.oauth.error.generic': 'The request could not be completed. Try again.',
   'accountSettingsConnected.load.integration.loading': 'Loading integration connections',
   'accountSettingsConnected.load.integration.title': 'Integration connections could not load',
@@ -164,6 +165,7 @@ export const accountSettingsConnectedFr: AccountSettingsConnectedCopy = {
   'accountSettingsConnected.oauth.error.expired': 'La session a expiré. Recommencez.',
   'accountSettingsConnected.oauth.error.temporary':
     'Le fournisseur d’identité est temporairement indisponible. Réessayez dans quelques instants.',
+  'accountSettingsConnected.oauth.error.alreadyLinked': 'Ce compte est déjà associé à un autre compte E-Code.',
   'accountSettingsConnected.oauth.error.generic': 'Impossible de terminer la demande. Réessayez.',
   'accountSettingsConnected.load.integration.loading': 'Chargement des connexions aux intégrations',
   'accountSettingsConnected.load.integration.title': 'Impossible de charger les connexions aux intégrations',
@@ -328,6 +330,8 @@ export function connectedAccountOauthError(code: string | null | undefined, lang
   switch (code?.trim().toLowerCase()) {
     case 'access_denied':
       return copy['accountSettingsConnected.oauth.error.cancelled'];
+    case 'already_linked':
+      return copy['accountSettingsConnected.oauth.error.alreadyLinked'];
     case 'invalid_callback':
       return copy['accountSettingsConnected.oauth.error.expired'];
     case 'temporarily_unavailable':

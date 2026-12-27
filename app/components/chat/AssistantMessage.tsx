@@ -24,13 +24,14 @@ import { ProjectActivity } from './ProjectActivity';
 import ThoughtBox from './ThoughtBox';
 import { ToolInvocations } from './ToolInvocations';
 import { extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
-import { assistantPresentation } from './assistant-presentation';
+import { assistantPresentation, simulatedContactReply } from './assistant-presentation';
 import { ConnectionFailedNote } from './connector-cards/ConnectionFailedNote';
 import { ConnectionRequestCard } from './connector-cards/ConnectionRequestCard';
 import { ConnectionResolvedNote } from './connector-cards/ConnectionResolvedNote';
 import { ReconnectionRequiredBanner } from './connector-cards/ReconnectionRequiredBanner';
 import { SecretRequestCard } from './connector-cards/SecretRequestCard';
 import { corpsDuMessage as lireCorpsDuMessage } from './corps-du-message';
+import { emptyBuildReceipt } from './project-reply';
 import { readAgentLanes, unfinishedSteps } from './project-reply';
 import Popover from '~/components/ui/Popover';
 import { extractAndStripPlanChecklist } from '~/lib/chat/plan-checklist';
@@ -542,7 +543,16 @@ export const AssistantMessage = memo(
     // A reply is not evidence of a successful write. Keep the actual verdict and recovery outside the disclosure.
     const foldUnconfirmedReply =
       projectBuild && !isStreaming && (needsAttention || (streamTerminal && streamTerminal.status !== 'complete'));
-    const replyContent = presentation.map((part) => {
+    const simulation =
+      projectBuild && !isStreaming && !foldUnconfirmedReply
+        ? simulatedContactReply(
+            presentation,
+            (streamTerminal?.fileActions ?? 0) > 0 ||
+              sourcePresentation.some((part) => part.kind === 'activity' && /<boltAction\b/.test(part.text)),
+          )
+        : undefined;
+
+    const replyContent = (simulation?.visible ?? presentation).map((part) => {
       if (part.kind === 'activity') {
         return null;
       }
@@ -570,7 +580,7 @@ export const AssistantMessage = memo(
       );
     });
 
-    const showDetails = hasTechnicalDetails || foldUnconfirmedReply;
+    const showDetails = hasTechnicalDetails || foldUnconfirmedReply || simulation;
 
     const technicalDetails = showDetails ? (
       <details
@@ -581,10 +591,16 @@ export const AssistantMessage = memo(
         <summary className="min-h-11 cursor-pointer rounded px-2 py-3 text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
           {copy['assistantMessage.activity.details']}
         </summary>
-        {foldUnconfirmedReply ? (
+        {foldUnconfirmedReply || simulation ? (
           <div>
             <p className="my-2 font-medium">{copy['assistantMessage.activity.unconfirmedReply']}</p>
-            {replyContent}
+            {simulation
+              ? simulation.secondary.map((line, index) => (
+                  <p key={index} className="whitespace-pre-wrap break-words">
+                    {line}
+                  </p>
+                ))
+              : replyContent}
           </div>
         ) : null}
         {technicalActivities.length ? (
@@ -1209,6 +1225,7 @@ export const AssistantMessage = memo(
           <span aria-hidden>⋯</span>
         </button>
         {agentPlan?.needsApproval ? planContent : null}
+        {simulation ? <p role="status">{copy['assistantMessage.activity.simulatedContact']}</p> : null}
         {!foldUnconfirmedReply ? replyContent : null}
         {messageId ? <MessagePatchReview messageId={messageId} content={content} parts={parts} /> : null}
         {connectorAnnotations.length > 0
@@ -1257,7 +1274,9 @@ export const AssistantMessage = memo(
               ? copy[
                   streamTerminal.status === 'error'
                     ? 'assistantMessage.project.error'
-                    : 'assistantMessage.project.incomplete'
+                    : emptyBuildReceipt(streamTerminal)
+                      ? 'assistantMessage.project.noFiles'
+                      : 'assistantMessage.project.incomplete'
                 ]
               : copy[`assistantMessage.streamTerminal.${streamTerminal.status}`]}
           </p>
