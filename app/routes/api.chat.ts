@@ -1,5 +1,6 @@
 /* eslint-disable import/order */
 import { type ActionFunctionArgs } from 'react-router';
+import type { WalletScope } from '@vibecore/billing/src/qualification-wallet';
 import type { ExplicitRunPermit } from '@vibecore/billing/src/explicit-run';
 import { createExplicitRunExecution, type ExplicitRunExecution } from '~/lib/.server/llm/bounded-explicit-run';
 import { createDataStream, formatDataStreamPart, generateId, type JSONValue } from 'ai';
@@ -148,10 +149,21 @@ export async function action(args: ActionFunctionArgs) {
         async () => qualificationDenied(),
         async () => {
           try {
+            const permitHash =
+              'permitHash' in scope && typeof scope.permitHash === 'string' ? scope.permitHash : undefined;
+
             const request = new Request(args.request);
             request.headers.delete('authorization');
 
-            return await chatAction({ ...args, request }, await qualificationExecution(request, qualification));
+            return await chatAction(
+              { ...args, request },
+              await qualificationExecution(
+                request,
+                qualification,
+                permitHash,
+                'walletScope' in scope ? (scope.walletScope as WalletScope) : undefined,
+              ),
+            );
           } catch {
             return Response.json({ code: 'QUALIFICATION_STOPPED' }, { status: 409 });
           }
@@ -882,7 +894,7 @@ async function chatAction(
         abandonneParLeClient: code === 'STREAM_ABORTED' || code === 'CHAIN_DEADLINE',
       });
 
-      if (factureAbandon.facturer) {
+      if (factureAbandon.facturer && !qualification?.settledByCaptiveWallet) {
         const projetFacture = factureAbandon.projectId;
 
         tourDejaFacture = true;
@@ -958,11 +970,14 @@ async function chatAction(
         let premiumModesEligible = true;
 
         if (projectId) {
-          const quota = await checkChatQuota({
-            projectId,
-            estimatedInputTokens,
-            cookieHeader: cookieHeader ?? undefined,
-          });
+          const quota: Awaited<ReturnType<typeof checkChatQuota>> = qualification?.checkBoundQuota
+            ? await qualification.checkBoundQuota()
+            : await checkChatQuota({
+                ...(qualification ? { qualification: true } : {}),
+                projectId,
+                estimatedInputTokens,
+                cookieHeader: cookieHeader ?? undefined,
+              });
 
           if (!quota.ok) {
             const quotaMessage = localizeApiChatQuotaError(language, quota.code, quota.message);
@@ -2184,7 +2199,7 @@ async function chatAction(
                */
               let factureDuTour: Awaited<ReturnType<typeof recordChatUsage>>;
 
-              if (projectId) {
+              if (projectId && !qualification?.settledByCaptiveWallet) {
                 /*
                  * Fire-and-log: a billing/quota write failure must never break the
                  * data stream or abort the rest of onFinish (cleanup still runs).

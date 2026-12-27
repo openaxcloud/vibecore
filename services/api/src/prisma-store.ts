@@ -5694,6 +5694,14 @@ export class PrismaApiStore implements ApiStore {
 
   // --- Replit-parity: credit wallet ------------------------------------------
 
+  async getSpendableCreditBalance(organizationId: string) {
+    const wallet = await this.prisma.creditWallet.findUnique({
+      where: { organizationId },
+      select: { balanceCents: true, heldCents: true },
+    });
+    return wallet ? Math.max(0, wallet.balanceCents - wallet.heldCents) : 0;
+  }
+
   async getCreditWallet(organizationId: string) {
     const wallet = await this.prisma.creditWallet.findUnique({ where: { organizationId } });
     return wallet ? mapCreditWallet(wallet) : undefined;
@@ -5884,6 +5892,7 @@ export class PrismaApiStore implements ApiStore {
     organizationId: string;
     deltaCents: number;
     kind: CreditEntryKind;
+    allowPartialConsumption?: true;
     reason: string;
     checkpointId?: string;
     expiresAt?: Date;
@@ -5901,11 +5910,23 @@ export class PrismaApiStore implements ApiStore {
         update: {},
         create: { organizationId: input.organizationId },
       });
+      let deltaCents = input.deltaCents;
+      if (deltaCents < 0) {
+        const [locked] = await tx.$queryRaw<{ balanceCents: number; heldCents: number }[]>`
+          SELECT "balanceCents", "heldCents" FROM "CreditWallet" WHERE id=${wallet.id} FOR UPDATE
+        `;
+        const available = Math.max(0, locked.balanceCents - locked.heldCents);
+        if (input.kind === 'CONSUMPTION' && input.allowPartialConsumption) {
+          deltaCents = -Math.min(-deltaCents, available);
+        } else if (locked.heldCents > 0 && -deltaCents > available) {
+          throw Object.assign(new Error(), { code: 'CREDIT_FUNDS_RESERVED', statusCode: 409 });
+        }
+      }
       const entry = await tx.creditLedger.create({
         data: {
           walletId: wallet.id,
           organizationId: input.organizationId,
-          deltaCents: input.deltaCents,
+          deltaCents,
           kind: input.kind,
           reason: input.reason,
           checkpointId: input.checkpointId,
@@ -5915,7 +5936,7 @@ export class PrismaApiStore implements ApiStore {
       });
       const updated = await tx.creditWallet.update({
         where: { id: wallet.id },
-        data: { balanceCents: { increment: input.deltaCents } },
+        data: { balanceCents: { increment: deltaCents } },
       });
       return { entry: mapCreditLedger(entry), balanceCents: updated.balanceCents };
     });

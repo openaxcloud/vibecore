@@ -47,14 +47,14 @@ export async function openCheckpoint(
 
 /** Total spendable credits = wallet balance + active (non-expired) pack remainder. */
 export async function availableCreditsCents(store: ApiStore, organizationId: string, nowMs: number): Promise<number> {
-  const wallet = await store.ensureCreditWallet(organizationId);
+  const availableBalance = await store.getSpendableCreditBalance(organizationId);
   const packs = await store.listCreditPacks(organizationId, { activeOnly: true });
 
   const packTotal = packs
     .filter((p) => new Date(p.expiresAt).getTime() > nowMs)
     .reduce((acc, p) => acc + Math.max(0, p.remainingCents), 0);
 
-  return wallet.balanceCents + packTotal;
+  return availableBalance + packTotal;
 }
 
 /**
@@ -202,46 +202,15 @@ export async function debitCredits(
      * ~always 0 — PAYG usage was never reported to Stripe and budget-cap / spend
      * alerts (which read sumPaygSpendSince) stayed permanently dead.
      */
-    const wallet = await store.getCreditWallet(input.organizationId);
-    const balanceCents = Math.max(0, wallet?.balanceCents ?? 0);
-    const drawFromBalance = Math.min(remainingFromBalance, balanceCents);
-
-    if (drawFromBalance > 0) {
-      /*
-       * The balance read above is a STALE snapshot — recordCreditEntry applies an
-       * UNCONDITIONAL atomic `increment: deltaCents` with no `balanceCents >= draw`
-       * guard. Two settlements for the same org racing here both read balance=N and
-       * both draw up to N, driving the wallet to roughly -N (over-spend). Since the
-       * debit cannot be made conditional at the store layer from here, use the
-       * post-mutation balance the entry RETURNS to detect any over-draw and
-       * immediately record a compensating reversal that clamps the wallet back to
-       * exactly 0. Net effect: the wallet never settles negative, and the part that
-       * could not actually be covered by the balance (overdraw) is excluded from
-       * fromBalance so it correctly overflows into PAYG (billed via Stripe) instead
-       * of being silently lost. Mirrors decrementCreditPack's clamp-to-0 invariant.
-       */
-      const { balanceCents: postBalance } = await store.recordCreditEntry({
-        organizationId: input.organizationId,
-        deltaCents: -drawFromBalance,
-        kind: 'CONSUMPTION',
-        reason: input.reason,
-        checkpointId: input.checkpointId,
-      });
-
-      const overdraw = postBalance < 0 ? -postBalance : 0;
-
-      if (overdraw > 0) {
-        await store.recordCreditEntry({
-          organizationId: input.organizationId,
-          deltaCents: overdraw,
-          kind: 'CONSUMPTION',
-          reason: `${input.reason} (overdraw reversal)`,
-          checkpointId: input.checkpointId,
-        });
-      }
-
-      fromBalance = Math.max(0, drawFromBalance - overdraw);
-    }
+    const { entry } = await store.recordCreditEntry({
+      organizationId: input.organizationId,
+      deltaCents: -remainingFromBalance,
+      kind: 'CONSUMPTION',
+      reason: input.reason,
+      checkpointId: input.checkpointId,
+      allowPartialConsumption: true,
+    });
+    fromBalance = Math.max(0, -entry.deltaCents);
   }
 
   return { fromPacks, fromBalance };
