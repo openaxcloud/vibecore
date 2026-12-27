@@ -36,7 +36,9 @@ const FORMATS = [390, 768, 1024, 1440] as const;
 
 const CSS = compile(join(__dirname, 'index.scss'), { style: 'expanded' }).css.replace(/\/\*[\s\S]*?\*\//g, '');
 
-type Declarations = Map<string, string>;
+type Declarations = ReadonlyMap<string, string>;
+
+const declarationsParFormat = new Map<string, Declarations>();
 
 /** Un bloc `@media`, sa condition et son corps. */
 function blocsMedia(): Array<{ condition: string; corps: string }> {
@@ -72,7 +74,14 @@ function actif(condition: string, largeur: number): boolean {
  * cascade).
  */
 function declarations(prefixe: string, largeur: number): Declarations {
-  const decls: Declarations = new Map();
+  const cle = `${largeur}:${prefixe}`;
+  const existantes = declarationsParFormat.get(cle);
+
+  if (existantes) {
+    return existantes;
+  }
+
+  const decls = new Map<string, string>();
 
   const absorber = (source: string) => {
     for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -98,6 +107,8 @@ function declarations(prefixe: string, largeur: number): Declarations {
       absorber(bloc.corps);
     }
   }
+
+  declarationsParFormat.set(cle, decls);
 
   return decls;
 }

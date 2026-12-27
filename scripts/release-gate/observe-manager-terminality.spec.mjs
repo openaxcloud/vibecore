@@ -11,10 +11,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+
+// Allow worker acknowledgements between synchronous process fixtures.
+afterEach(() => setImmediate());
 
 const helperPath = '.github/scripts/observe-manager-terminality.mjs';
 const { projectList, projectPod } = await import(pathToFileURL(resolve(helperPath)).href);
