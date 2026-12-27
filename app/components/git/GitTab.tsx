@@ -62,6 +62,7 @@ type GitData = {
     changedFiles?: string[];
     fileStatuses?: GitFileStatus[];
     conflicts?: GitFileStatus[];
+    trackingVerified?: boolean;
     ahead?: number;
     behind?: number;
   };
@@ -410,8 +411,8 @@ function GitAheadBehindBadge({
   onPush,
   onPull,
 }: {
-  ahead: number;
-  behind: number;
+  ahead: number | undefined;
+  behind: number | undefined;
   busy: boolean;
   detached: boolean;
   hasRemote: boolean;
@@ -427,6 +428,9 @@ function GitAheadBehindBadge({
       ? t('idePanels.git.detachedReason')
       : undefined;
 
+  const known = ahead !== undefined && behind !== undefined;
+  const unavailable = disabledReason ?? t('idePanels.git.syncUnknown');
+
   const actionButton =
     'inline-flex h-[32px] w-full items-center justify-center gap-1.5 rounded-[6px] border border-bolt-elements-borderColor text-[13px] font-medium text-bolt-elements-item-contentAccent hover:bg-bolt-elements-background-depth-3 disabled:opacity-60 disabled:text-bolt-elements-textSecondary';
 
@@ -436,14 +440,14 @@ function GitAheadBehindBadge({
         <button
           type="button"
           data-testid="git-ahead-behind-badge"
-          title={t('idePanels.git.syncSummary', { ahead, behind })}
-          aria-label={t('idePanels.git.syncActions', { ahead, behind })}
+          title={known ? t('idePanels.git.syncSummary', { ahead, behind }) : unavailable}
+          aria-label={known ? t('idePanels.git.syncActions', { ahead, behind }) : unavailable}
           className="inline-flex shrink-0 items-center gap-1 rounded-full border border-bolt-elements-borderColor px-2 py-0.5 text-xs text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary"
         >
           <span className="i-ph:arrow-up text-[11px]" aria-hidden />
-          {ahead}
+          {ahead ?? '—'}
           <span className="i-ph:arrow-down text-[11px]" aria-hidden />
-          {behind}
+          {behind ?? '—'}
         </button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
@@ -466,7 +470,9 @@ function GitAheadBehindBadge({
               }}
             >
               <span className="i-ph:arrow-up text-sm" aria-hidden />
-              {ahead > 0 ? t('idePanels.git.pushCount', { count: ahead }) : t('idePanels.git.push')}
+              {ahead !== undefined && ahead > 0
+                ? t('idePanels.git.pushCount', { count: ahead })
+                : t('idePanels.git.push')}
             </button>
             <button
               type="button"
@@ -479,7 +485,9 @@ function GitAheadBehindBadge({
               }}
             >
               <span className="i-ph:arrow-down text-sm" aria-hidden />
-              {behind > 0 ? t('idePanels.git.pullCount', { count: behind }) : t('idePanels.git.pull')}
+              {behind !== undefined && behind > 0
+                ? t('idePanels.git.pullCount', { count: behind })
+                : t('idePanels.git.pull')}
             </button>
             {disabledReason ? (
               <p className="px-1 text-xs leading-4 text-bolt-elements-textSecondary">{disabledReason}</p>
@@ -576,7 +584,29 @@ export function GitTab({ projectId }: GitTabProps) {
   const branches = data.branches ?? [];
   const commits = data.commits ?? [];
   const stashes = data.stashes ?? [];
-  const hasRemote = Boolean(project?.gitRepositoryUrl);
+  const hasRemote = Boolean(project?.gitRepositoryUrl?.trim());
+
+  const verified =
+    hasRemote &&
+    !detached &&
+    lastLoadedAt &&
+    !loading &&
+    !busy &&
+    !error &&
+    !data.graphUnavailable &&
+    status?.trackingVerified === true &&
+    Number.isSafeInteger(status.ahead) &&
+    status.ahead >= 0 &&
+    Number.isSafeInteger(status.behind) &&
+    status.behind >= 0;
+  const trackingLabel = !hasRemote
+    ? t('idePanels.git.noRemote')
+    : !verified
+      ? t('idePanels.git.syncUnknown')
+      : status.ahead === 0 && status.behind === 0
+        ? t('idePanels.git.upToDate')
+        : t('idePanels.git.trackingCounts', { ahead: status.ahead, behind: status.behind });
+
   const activeLanguage = i18n.resolvedLanguage ?? i18n.language;
 
   /*
@@ -646,6 +676,8 @@ export function GitTab({ projectId }: GitTabProps) {
            * workspace git endpoint can transiently 5xx/lock mid-generation.
            * Preserve the previously loaded state and try again on the next tick.
            */
+          setLastLoadedAt(undefined);
+
           if (shouldSurfaceLoadError(silent)) {
             throw new Error();
           }
@@ -693,6 +725,8 @@ export function GitTab({ projectId }: GitTabProps) {
         if (shouldAdvanceLastFetched(isErrorEnvelope, degraded)) {
           hasLoadedRef.current = true;
           setLastLoadedAt(new Date().toISOString());
+        } else {
+          setLastLoadedAt(undefined);
         }
 
         if (isErrorEnvelope) {
@@ -717,6 +751,8 @@ export function GitTab({ projectId }: GitTabProps) {
         if (requestId !== loadRequestRef.current) {
           return;
         }
+
+        setLastLoadedAt(undefined);
 
         if (shouldSurfaceLoadError(silent)) {
           setError(t('idePanels.git.loadFailed'));
@@ -1338,8 +1374,8 @@ export function GitTab({ projectId }: GitTabProps) {
                 <span className="text-red-500">{t('idePanels.git.conflicts', { count: conflicts.length })}</span>
               ) : null}
               <GitAheadBehindBadge
-                ahead={status?.ahead ?? 0}
-                behind={status?.behind ?? 0}
+                ahead={verified ? status.ahead : undefined}
+                behind={verified ? status.behind : undefined}
                 busy={busy}
                 detached={detached}
                 hasRemote={hasRemote}
@@ -1497,11 +1533,7 @@ export function GitTab({ projectId }: GitTabProps) {
               {project.gitRepositoryUrl.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '')}
             </a>
             <span className="text-xs text-bolt-elements-textTertiary">
-              {t('idePanels.git.remoteTracking', { branch })}
-              {project.gitDefaultBranch
-                ? ` · ${t('idePanels.git.defaultBranch', { branch: project.gitDefaultBranch })}`
-                : ''}{' '}
-              · {t('idePanels.git.lastFetched', { time: timeAgo(lastLoadedAt, activeLanguage, t) })}
+              {project.gitDefaultBranch && t('idePanels.git.defaultBranch', { branch: project.gitDefaultBranch })}
             </span>
           </div>
         ) : null}
@@ -1892,6 +1924,9 @@ export function GitTab({ projectId }: GitTabProps) {
             <h3 className="mb-3 text-[13px] font-semibold text-bolt-elements-textPrimary">
               {t('idePanels.git.commitGraph')}
             </h3>
+            <p data-testid="git-tracking-status" className="mb-2 text-xs text-bolt-elements-textSecondary">
+              {trackingLabel}
+            </p>
             {data.graphUnavailable && (
               <div role="alert">
                 {t('idePanels.git.graphUnavailable')}{' '}
@@ -1903,25 +1938,8 @@ export function GitTab({ projectId }: GitTabProps) {
             {commits.length ? (
               <div className="grid gap-2">
                 {commits.map((commit, index) => {
-                  /*
-                   * Split the graph by remote state using the ahead count: the first
-                   * `ahead` commits are local-only ("Not pushed to remote"), the rest are
-                   * "Up to date with remote" — matching Replit's source-control separators.
-                   */
-                  const aheadCount = status?.ahead ?? 0;
-
                   return (
                     <Fragment key={commit.sha}>
-                      {aheadCount > 0 && index === 0 ? (
-                        <div className="flex items-center gap-1.5 px-1 pt-1 text-[11px] font-medium uppercase tracking-wide text-bolt-elements-textTertiary">
-                          <span className="i-ph:arrow-down" aria-hidden /> {t('idePanels.git.notPushed')}
-                        </div>
-                      ) : null}
-                      {index === aheadCount ? (
-                        <div className="flex items-center gap-1.5 px-1 pt-1 text-[11px] font-medium uppercase tracking-wide text-bolt-elements-textTertiary">
-                          <span className="i-ph:arrow-down" aria-hidden /> {t('idePanels.git.upToDate')}
-                        </div>
-                      ) : null}
                       <button
                         type="button"
                         data-testid="git-commit-row"

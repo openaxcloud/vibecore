@@ -53,6 +53,31 @@ describe('Git panel async recovery', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [false, true, 0, 0, 'No remote connected'],
+    [true, undefined, 0, 0, 'Sync status unknown'],
+    [true, false, 0, 0, 'Sync status unknown'],
+    [true, true, undefined, 0, 'Sync status unknown'],
+    [true, true, 0, 1, 'To pull: 1'],
+    [true, true, 1, 0, 'To push: 1'],
+    [true, true, 0, 0, 'Matches the last known upstream commit'],
+  ] as const)(
+    'reports the available Git evidence (%s, %s, %s, %s)',
+    async (remote, trackingVerified, ahead, behind, label) => {
+      vi.mocked(fetch).mockImplementation(async () =>
+        Response.json({
+          ...state,
+          project: remote ? state.project : { id: 'p1' },
+          data: { ...state.data, status: { ...state.data.status, trackingVerified, ahead, behind } },
+        }),
+      );
+      render(mount());
+      await screen.findByText('Isolated test commit');
+      expect(screen.queryByText('Up to date with remote')).toBeNull();
+      expect(screen.getByTestId('git-tracking-status').textContent).toContain(label);
+    },
+  );
+
   it('retries an unavailable graph while leaving the working tree usable', async () => {
     let unavailable = false;
     vi.mocked(fetch).mockImplementation(async () =>

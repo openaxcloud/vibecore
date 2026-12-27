@@ -231,6 +231,7 @@ import { FileTree } from '~/components/workbench/FileTree';
 import { Preview } from '~/components/workbench/Preview';
 import { Search } from '~/components/workbench/Search';
 import { LockManager } from '~/components/workbench/LockManager';
+import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
 import { ProjectAgentRunStatus } from '~/components/project-ide/ProjectAgentRunStatus';
 import { FloatingPaneFrame } from '~/components/project-ide/FloatingPaneFrame';
 import { panelIcon } from '~/components/project-ide/panel-meta';
@@ -17164,14 +17165,9 @@ function ProjectSettingsPanel({
             {settingsTab === 'memory' ? memoryNotice : settingsNotice}
           </span>
         ) : null}
-        <a
-          data-testid="settings-export"
-          href={`/api/projects/${settings.id}/project-action?intent=export`}
-          target="_blank"
-          rel="noreferrer"
-        >
+        <ProjectExportButton projectId={settings.id} className="bolt-export-project" testId="settings-export">
           {t('chat.copy.exportProject_5eff3aab')}
-        </a>
+        </ProjectExportButton>
       </header>
 
       <div className="bolt-project-settings-layout">

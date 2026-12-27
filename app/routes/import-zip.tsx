@@ -176,16 +176,26 @@ export default function ImportZipPage() {
   const { source } = useLoaderData<typeof loader>();
   const navigation = useNavigation();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [dismissedResult, setDismissedResult] = useState<ImportZipActionData>();
   const [fileName, setFileName] = useState('');
   const [sizeError, setSizeError] = useState<string | null>(null);
   const sourceLabel = importSourceLabel(copy, source);
 
   const importing = navigation.state === 'submitting';
   const canImport = Boolean(fileName) && !sizeError && !importing;
-  const actionError = actionData?.errorCode ? copy[`importRoutes.zip.error.${actionData.errorCode}`] : null;
+
+  const actionError =
+    actionData !== dismissedResult && actionData?.errorCode
+      ? copy[`importRoutes.zip.error.${actionData.errorCode}`]
+      : null;
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
+
+    if (file) {
+      setDismissedResult(actionData);
+    }
+
     setFileName(file?.name ?? '');
 
     if (file && file.size > MAX_ARCHIVE_BYTES) {
