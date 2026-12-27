@@ -329,6 +329,15 @@ jobs:
           assert.deepEqual(executed.map(test => test.title), ['one-call envelope serializes two competing admissions and retains a lost response']);
           JS
 
+      - name: Qualification wallet isolation and settlement on PostgreSQL 16
+        run: |
+          verdict=$(node --import tsx scripts/qa/anthropic-qualification/wallet-isolation.ts --ci-pg16)
+          test "$verdict" = QUALIFICATION_ISOLATION_VERIFIED
+          verdict=$(node --import tsx scripts/qa/anthropic-qualification/wallet-settlement.ts --ci-pg16)
+          test "$verdict" = QUALIFICATION_SETTLEMENT_VERIFIED
+          verdict=$(node --import tsx scripts/qa/anthropic-qualification/wallet-role-boundary.ts)
+          test "$verdict" = QUALIFICATION_ROLE_MATRIX_VERIFIED
+
       - name: Build web
         timeout-minutes: 20
         run: pnpm run build
@@ -386,3 +395,12 @@ jobs:
           # dedicated Security Analysis workflow already runs audit with
           # continue-on-error; keep this consistent (run + report, don't gate).
           pnpm audit --audit-level high || echo "::warning::pnpm audit reported vulnerabilities (advisory — see Security Analysis workflow)"
+
+      - name: Select the production Node version for the SSR smoke test
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.24.0
+
+      - name: Boot the pruned web artifact
+        timeout-minutes: 5
+        run: bash scripts/qa/check-pruned-web.sh

@@ -69,6 +69,35 @@ describe('Git settings i18n', () => {
     vi.unstubAllGlobals();
   });
 
+  it('retries unavailable connections with a read and no OAuth action', async () => {
+    const fetch = vi.mocked(globalThis.fetch);
+    const normal = fetch.getMockImplementation()!;
+
+    let failed = true;
+
+    fetch.mockImplementation((input, init) =>
+      String(input) === '/api/git/connections' && failed
+        ? Promise.resolve(jsonResponse({}, false, 503))
+        : normal(input, init),
+    );
+    render(
+      <I18nextProvider i18n={createI18nInstance('fr')}>
+        <GitSettingsPanel projectId="project-1" onClose={() => undefined} />
+      </I18nextProvider>,
+    );
+
+    const retry = await screen.findByRole('button', { name: 'Réessayer' });
+    expect((screen.getByTestId('git-connect-github') as HTMLButtonElement).disabled).toBe(true);
+    failed = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(
+      fetch.mock.calls
+        .filter(([url]) => String(url) === '/api/git/connections')
+        .map(([, options]) => options?.method ?? 'GET'),
+    ).toEqual(['GET', 'GET']);
+  });
+
   it('falls back to English and masks raw errors in French', () => {
     const english = getGitSettingsCopy('de');
     const french = getGitSettingsCopy('fr-FR');

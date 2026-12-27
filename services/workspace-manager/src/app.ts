@@ -35,6 +35,7 @@ const scheduledJobSchema = z.object({
   workingDir: z.string().optional(),
 });
 
+const optionalLifecycleId = z.string().uuid().optional();
 const startSchema = z.object({
   namespace: z.string().default('workspaces'),
   orgId: z.string(),
@@ -395,6 +396,7 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
   app.post('/v2/workspaces/start', async (request) =>
     manager.startAdmittedWorkspace({
       ...admittedStartSchema.parse(request.body),
+        startRequestId: optionalLifecycleId.parse(request.headers['x-workspace-start-id']),
       namespace: runtimeNamespace(),
     }),
   );
@@ -402,6 +404,7 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
     manager.startAdmittedWorkspace(
       {
         ...admittedStartSchema.parse(request.body),
+        startRequestId: optionalLifecycleId.parse(request.headers['x-workspace-start-id']),
         workspaceId: (request.params as { workspaceId: string }).workspaceId,
         namespace: runtimeNamespace(),
       },
@@ -414,6 +417,8 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
       runtimeNamespace(),
       (request.params as { workspaceId: string }).workspaceId,
       generation,
+      undefined,
+      optionalLifecycleId.parse(request.headers['x-workspace-stop-id']),
     );
   });
 
@@ -435,7 +440,8 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
    * body namespace on every create path so all operations agree.
    */
   app.post('/workspaces/start', async (request) =>
-    manager.startWorkspace({ ...startSchema.parse(request.body), namespace: runtimeNamespace() }),
+    manager.startWorkspace({ ...startSchema.parse(request.body),
+      startRequestId: optionalLifecycleId.parse(request.headers['x-workspace-start-id']), namespace: runtimeNamespace() }),
   );
 
   /*
@@ -585,11 +591,12 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
     return { logs };
   });
   app.post('/workspaces/:workspaceId/stop', async (request) =>
-    manager.stopWorkspace(runtimeNamespace(), (request.params as any).workspaceId),
+    manager.stopWorkspace(runtimeNamespace(), (request.params as any).workspaceId, undefined, optionalLifecycleId.parse(request.headers['x-workspace-stop-id'])),
   );
   app.post('/workspaces/:workspaceId/restart', async (request) =>
     manager.restartWorkspace({
       ...startSchema.parse(request.body),
+      startRequestId: optionalLifecycleId.parse(request.headers['x-workspace-start-id']),
       workspaceId: (request.params as any).workspaceId,
       namespace: runtimeNamespace(),
     }),

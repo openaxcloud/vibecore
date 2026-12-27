@@ -1,4 +1,3 @@
-import { registerQualificationMessages, type QualificationTransport } from './qualification-messages.js';
 import Fastify from 'fastify';
 import { Redis } from 'ioredis';
 import {
@@ -16,6 +15,7 @@ import { createDefaultAgentRunPersistence, type AgentRunPersistence } from './ag
 import { surDeconnexionClient } from './client-disconnect.js';
 import { AiGateway, type AiChatRequest } from './gateway.js';
 import { aiGatewayLocaleFromHeader, aiGatewayMessage, localizedAiGatewayError } from './public-i18n.js';
+import { registerQualificationMessages, type QualificationTransport } from './qualification-messages.js';
 
 export interface AiGatewayAppOptions {
   qualification?: QualificationTransport;
@@ -66,30 +66,41 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
           windowMs: 60_000,
         }));
 
-  const agentRunPersistence =
-    options.agentRunPersistence === null
-      ? undefined
-      : (options.agentRunPersistence ?? (await createDefaultAgentRunPersistence()));
+  const ownedPersistence = options.agentRunPersistence === undefined ? await createDefaultAgentRunPersistence() : undefined;
+  const agentRunPersistence = options.agentRunPersistence ?? ownedPersistence;
 
   app.addHook('onRequest', async (request, reply) => {
-    if (request.headers.authorization?.startsWith('Bearer vqgw1.') && request.routeOptions.url !== '/internal/qualification/messages')
+    if (
+      request.headers.authorization?.startsWith('Bearer vqgw1.') &&
+      request.routeOptions.url !== '/internal/qualification/messages'
+    ) {
       return reply.code(403).send({ code: 'QUALIFICATION_ROUTE_REFUSED' });
+    }
+
     const locale = aiGatewayLocaleFromHeader(request.headers['accept-language']);
     reply.header('content-language', locale);
     reply.header('vary', 'Accept-Language');
+
+    return undefined;
   });
 
   app.addHook('onClose', async () => {
-    await agentRunRateLimiter.close?.();
+    try {
+      await agentRunRateLimiter.close?.();
+    } finally {
+      await ownedPersistence?.close();
+    }
   });
 
-  if (options.qualification)
+  if (options.qualification) {
     registerQualificationMessages(
       app,
       options.qualification,
       env.AI_GATEWAY_SHARED_SECRET,
       env.ECODE_SUBAGENT_EXECUTOR_TOKEN,
     );
+  }
+
   app.get('/health', async () => ({ status: 'ok', service: 'ai-gateway' }));
   app.get('/providers/health', async () => ({ providers: await gateway.health() }));
   app.get('/models', async (request) => {
@@ -101,6 +112,7 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
 
   app.post('/chat/completions', async (request, reply) => {
     const locale = aiGatewayLocaleFromHeader(request.headers['accept-language']);
+
     /*
      * Shared-secret auth, gated on AI_GATEWAY_REQUIRE_AUTH so the rollout never
      * 401s prod chat: the api is deployed sending the secret (and the secret is
@@ -195,9 +207,12 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
 
               reply.raw.once('drain', finish);
               reply.raw.once('close', finish);
-              // Also settle on a socket 'error' — otherwise a write error that does
-              // not immediately emit 'close' would hang this await and stall the
-              // stream loop, leaking the upstream iterator.
+
+              /*
+               * Also settle on a socket 'error' — otherwise a write error that does
+               * not immediately emit 'close' would hang this await and stall the
+               * stream loop, leaking the upstream iterator.
+               */
               reply.raw.once('error', finish);
             });
           }
@@ -213,7 +228,7 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
          * a real failure, then fall through to the finally for cleanup.
          */
         const message = localizedAiGatewayError(error, locale, 'aiStreamFailed');
-        request.log?.error?.({ err: error }, 'ai-gateway stream interrupted mid-flight');
+        request.log?.error?.('ai-gateway stream interrupted mid-flight');
 
         if (!reply.raw.writableEnded) {
           try {
@@ -265,6 +280,7 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
 
   app.post('/v1/agent-runs', async (request, reply) => {
     const locale = aiGatewayLocaleFromHeader(request.headers['accept-language']);
+
     if (
       !authorizeAgentRun({
         authorizationHeader: request.headers.authorization,
@@ -347,6 +363,7 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
    */
   app.post('/v1/agent-runs/stream', async (request, reply) => {
     const locale = aiGatewayLocaleFromHeader(request.headers['accept-language']);
+
     if (
       !authorizeAgentRun({
         authorizationHeader: request.headers.authorization,
@@ -435,8 +452,11 @@ export async function buildAiGatewayApp(options: AiGatewayAppOptions = {}) {
 
             reply.raw.once('drain', finish);
             reply.raw.once('close', finish);
-            // Settle on a socket 'error' too (matches /chat/completions) so a
-            // write error that doesn't emit 'close' can't hang the run loop.
+
+            /*
+             * Settle on a socket 'error' too (matches /chat/completions) so a
+             * write error that doesn't emit 'close' can't hang the run loop.
+             */
             reply.raw.once('error', finish);
           });
         }

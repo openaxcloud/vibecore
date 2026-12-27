@@ -274,7 +274,7 @@ it.each(['error', 'unknown', 'deleted'])(
       ),
     );
     expect((screen.getByLabelText('Value — Name') as HTMLInputElement).value).toBe('keep exact draft');
-    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
+    expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
     failRefresh = false;
     fireEvent.click(refreshControl);
     await waitFor(() => expect(schemaLoads).toBe(2));

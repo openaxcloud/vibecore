@@ -4334,7 +4334,9 @@ body :where([data-radix-tooltip-arrow], .tooltip-arrow) {
 
 .vc-user-area-shell:has(.vc-product-tour) {
   padding-bottom: var(--vc-product-tour-height, 0px);
+}
 
+.vc-user-area-shell[style*='--vc-product-tour-height'] {
   :is(button, input, textarea, select, a, [tabindex]):not(.vc-product-tour *) {
     scroll-margin-bottom: var(--vc-product-tour-height, 0px);
   }
@@ -13951,10 +13953,11 @@ body :where(.lucide, svg[data-lucide]) {
 
 .bolt-preview-not-running-card {
   display: flex;
+  max-height: 100%;
   width: min(480px, 100%);
   flex-direction: column;
   align-items: center;
-  overflow: hidden;
+  overflow: auto;
   border: 1px solid var(--vc-ide-border-visible);
   border-radius: 16px;
   background: color-mix(in srgb, var(--vc-ide-bg-card) 94%, transparent);
@@ -14088,9 +14091,22 @@ body :where(.lucide, svg[data-lucide]) {
   stroke-width: 1.8;
 }
 
+.vc-preview-diagnostics {
+  width: 100%;
+  min-width: 0;
+
+  summary {
+    min-height: 44px;
+    padding: 12px 0;
+    font-size: 13px;
+    color: var(--vc-ide-text-secondary);
+    cursor: pointer;
+  }
+}
+
 .bolt-preview-not-running-secondary {
   display: inline-flex;
-  height: 32px;
+  min-height: 44px;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -21050,6 +21066,7 @@ button.bolt-project-statusbar-pill:focus-visible,
       line-height: 1.45;
     }
 
+    .bolt-export-project,
     a {
       display: inline-flex;
       min-height: 36px;
@@ -25059,6 +25076,24 @@ body:has(.bolt-project-statusbar)
     min-width: max-content;
     flex: 0 0 auto;
     white-space: nowrap;
+  }
+
+  // Keep the Domains shortcut and the Manage action visible together on phones.
+  @container project-deploy (max-width: 375px) {
+    .bolt-responsive-ide-mobile .bolt-workbench-mobile-service .bolt-project-deploy-tool > .bolt-project-tool-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+
+      button {
+        min-width: 0;
+        max-width: none;
+        min-height: 44px;
+        height: auto;
+        padding: 4px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
   }
 
   .bolt-responsive-ide-mobile .bolt-workbench-mobile-service .bolt-project-panel-toolbar {
@@ -30999,8 +31034,9 @@ body:has(.bolt-project-statusbar)
   }
 
   .vc-new-project-title {
-    font-size: 28px !important;
-    line-height: 36px !important;
+    text-wrap: balance;
+    font-size: 24px !important;
+    line-height: 32px !important;
   }
 
   .vc-new-project-form {
@@ -31008,7 +31044,8 @@ body:has(.bolt-project-statusbar)
   }
 
   .vc-new-project-textarea {
-    min-height: 200px;
+    min-height: 112px;
+    height: 7rem;
     padding: 16px;
     font-size: 16px;
   }
@@ -32048,6 +32085,20 @@ body:has(.bolt-project-statusbar)
     color: var(--vc-ide-text-muted);
     font-size: 11px;
     font-weight: 700;
+  }
+
+  // Keep the agent name and its state readable within the existing header at 320 px.
+  @media (max-width: 389px) {
+    .bolt-mobile-ecode-header-title > span:last-child:has(> small) {
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+
+      > strong,
+      > small {
+        max-width: 100%;
+      }
+    }
   }
 
   .bolt-mobile-agent-context-bar {
@@ -33168,6 +33219,7 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
 /* Mobile reading controls live outside the transcript scrollport: no text can
  * pass behind the jump button, and the bottom navigation stays in place. */
 .bolt-agent-scroll-dock {
+  order: 3;
   display: flex;
   flex: 0 0 46px;
   align-items: center;
@@ -33243,5 +33295,357 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
     overflow-wrap: anywhere;
     line-height: 1.3;
     padding: 8px 10px;
+  }
+}
+
+.vc-agent-next {
+  color: var(--vc-ide-text-primary);
+  font-size: 13px;
+  summary {
+    cursor: pointer;
+    padding: 12px 4px;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  :is(button, summary):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
+  }
+}
+
+.vc-agent-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 6px 12px;
+    border: 1px solid var(--vc-ide-border-visible);
+    background: var(--vc-ide-bg-card);
+    border-radius: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  > button:hover,
+  summary:hover {
+    background: var(--vc-ide-bg-hover);
+  }
+  details[open] {
+    width: 100%;
+  }
+  .bolt-project-agent-suggestions {
+    flex-direction: column;
+    max-height: min(25vh, 200px);
+    overflow: auto;
+    gap: 4px;
+    button {
+      min-width: 0;
+      max-width: 100%;
+      min-height: 44px;
+      white-space: normal;
+      text-align: left;
+      border-radius: 10px;
+      span:last-child {
+        overflow-wrap: anywhere;
+      }
+    }
+  }
+}
+
+.vc-agent-guide {
+  padding: 12px 4px;
+  color: var(--vc-ide-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+
+  strong {
+    font-size: 18px;
+    line-height: 1.25;
+  }
+
+  p {
+    margin-block: 8px 16px;
+    color: var(--vc-ide-text-secondary);
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 12px;
+    background: var(--vc-ide-bg-card);
+    border: 1px solid var(--vc-ide-border-visible);
+    border-radius: 12px;
+    cursor: pointer;
+    text-align: left;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--vc-ide-bg-hover);
+    }
+  }
+}
+
+[data-ecode-public-chrome='homepage'] .vc-idea-subtitle {
+  color: var(--vc-action-primary-strong);
+  font-weight: 650;
+  font-size: clamp(18px, 3vw, 32px) !important;
+  line-height: 1.15 !important;
+}
+
+.bolt-stop-agent-label {
+  display: none;
+}
+
+/* Phone IDE. Keep the keyboard and safe-area offsets owned by the shell.
+ * Tighten the space around controls, never their hit targets. */
+@media (max-width: 480px) {
+  .bolt-responsive-ide-mobile {
+    --mobile-nav-height: 52px;
+    --vc-ide-topbar-height: 44px;
+
+    /* Keep the workbench toolbar clear of the compact header and its safe area. */
+    .bolt-workbench-mobile > div.fixed {
+      top: max(var(--vc-mobile-shell-top), calc(48px + env(safe-area-inset-top, 0px))) !important;
+    }
+
+    .bolt-mobile-ecode-header {
+      border-bottom: 0;
+      box-shadow: inset 0 -1px var(--vc-ide-border-subtle);
+    }
+    .bolt-mobile-ecode-header-inner {
+      height: 44px;
+      padding-inline: 8px;
+    }
+    .bolt-mobile-ecode-header-side {
+      gap: 0;
+      min-width: 88px;
+    }
+    .bolt-mobile-ecode-header-title {
+      gap: 4px;
+    }
+    .bolt-mobile-replit-nav {
+      padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    }
+    .bolt-mobile-replit-nav-inner {
+      height: var(--mobile-nav-height);
+      gap: 0;
+      padding-inline: 4px;
+      border: 0;
+      border-radius: 0;
+      background: var(--vc-ide-bg-panel);
+      box-shadow: inset 0 1px var(--vc-ide-border-subtle);
+    }
+    .bolt-mobile-replit-tabs {
+      padding: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .bolt-mobile-replit-divider {
+      display: none;
+    }
+    .bolt-mobile-replit-panel-scroll {
+      gap: 0;
+      justify-content: safe space-evenly;
+    }
+    .bolt-mobile-replit-run {
+      box-shadow: none;
+      border-radius: 10px;
+    }
+    .bolt-composer-send-button-toolbar {
+      &:has(.bolt-stop-agent-label) {
+        flex-direction: column;
+        gap: 1px;
+        line-height: 1;
+      }
+      > div:has(+ .bolt-stop-agent-label) {
+        line-height: 1;
+      }
+      .bolt-stop-agent-label {
+        display: block;
+        color: inherit;
+        font-size: 11px !important;
+        font-weight: 600;
+        line-height: 1 !important;
+      }
+    }
+    .bolt-mobile-more-item {
+      min-height: 44px;
+      padding: 5px 6px;
+      gap: 7px;
+      border-radius: 6px;
+    }
+    .bolt-mobile-more-item:not(:hover, :focus-visible, [aria-current='page']) {
+      background: transparent;
+      border-color: transparent;
+    }
+    .bolt-mobile-agent-start-card,
+    .bolt-mobile-agent-start-actions button:not(:hover, :focus-visible),
+    .bolt-mobile-agent-start-steps button:not(:hover, :focus-visible) {
+      background: transparent;
+      box-shadow: none;
+      border-color: transparent;
+    }
+    .bolt-mobile-agent-start-card {
+      padding: 4px;
+      gap: 4px;
+    }
+    .bolt-mobile-agent-start-actions {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .bolt-mobile-agent-start-actions button {
+      min-height: var(--vc-touch-min, 44px);
+      padding: 4px;
+    }
+    .bolt-agent-statusline {
+      padding: 2px 4px;
+      min-height: 24px;
+      background: var(--vc-ide-bg-panel);
+      border: 0;
+    }
+    .bolt-project-agent-panel .bolt-user-message-bubble {
+      padding: 4px 8px;
+      border-color: transparent !important;
+      backdrop-filter: none;
+    }
+    .bolt-project-agent-composer {
+      padding-top: 3px;
+      gap: 3px;
+    }
+    .bolt-project-chatbox {
+      padding: 2px !important;
+      border-radius: 10px;
+    }
+    .bolt-project-chatbox .bolt-chatbox-toolbar {
+      padding-inline: 0;
+      gap: 2px;
+    }
+    .bolt-project-chatbox .bolt-chatbox-toolbar-secondary {
+      gap: 0;
+    }
+    .bolt-project-chatbox .bolt-composer-send-button-toolbar {
+      width: 44px !important;
+      height: 44px !important;
+      min-width: 44px !important;
+      min-height: 44px !important;
+      flex-basis: 44px;
+      border-radius: 50% !important;
+    }
+    .bolt-project-chatbox .bolt-chatbox-mode-trigger,
+    .bolt-project-chatbox .bolt-composer-chip {
+      padding-inline: 2px;
+      gap: 1px;
+    }
+    .bolt-agent-error,
+    .bolt-project-chat-alert {
+      padding: 4px 6px !important;
+      border: 0;
+      border-inline-start: 2px solid var(--bolt-elements-button-danger-text);
+      border-radius: 0;
+      background: transparent;
+
+      .ml-3 {
+        margin-left: 5px;
+      }
+      .mt-2,
+      .mt-4 {
+        margin-top: 2px;
+      }
+      details {
+        margin-block: 0;
+      }
+      button,
+      summary,
+      a {
+        min-height: 44px;
+      }
+      button {
+        padding-inline: 6px;
+      }
+      textarea {
+        width: 100%;
+      }
+    }
+    .bolt-project-chat-alert[data-busy='true'] > div > .ml-3 {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      h3 {
+        grid-column: 1/-1;
+      }
+      > .mt-4 {
+        align-self: start;
+      }
+    }
+    .bolt-preview-not-running {
+      padding: 8px;
+      background: var(--vc-ide-bg-panel);
+    }
+    .bolt-preview-not-running-card {
+      padding: 4px;
+      border: 0;
+      box-shadow: none;
+      background: transparent;
+    }
+    .bolt-preview-not-running-orbit {
+      display: none;
+    }
+    .bolt-preview-not-running button,
+    .vc-preview-diagnostics summary {
+      min-height: 44px;
+    }
+  }
+  .bolt-project-ide-shell:has(.bolt-responsive-ide-mobile) > main {
+    padding-top: calc(44px + env(safe-area-inset-top, 0px)) !important;
+  }
+}
+
+@media (max-width: 359px) {
+  .bolt-responsive-ide-mobile .bolt-project-chatbox {
+    .bolt-composer-chip-caret,
+    .bolt-chatbox-mode-trigger-icon,
+    .bolt-composer-chip-divider {
+      display: none;
+    }
+    .bolt-chatbox-toolbar-primary {
+      gap: 0;
+    }
+    .bolt-composer-chip,
+    .bolt-chatbox-mode-trigger {
+      min-width: 44px;
+      padding-inline: 1px;
+    }
+  }
+}
+
+@media (max-width: 1199px) {
+  .bolt-workbench-mobile .bolt-project-file-tree .bolt-file-tree-node,
+  .bolt-workbench-mobile .bolt-project-file-tree button.group {
+    min-height: 44px;
+  }
+  .bolt-responsive-ide-mobile .bolt-terminal-tabs-bar {
+    min-height: 45px;
+    gap: 2px;
+    padding-inline: 2px;
+    .bolt-terminal-primary-actions {
+      gap: 0;
+      flex-shrink: 0;
+    }
+    .bolt-terminal-session-button {
+      min-width: 44px;
+      height: 44px;
+      max-width: 100%;
+    }
+    .bolt-terminal-icon-button,
+    .bolt-terminal-more-button {
+      width: 44px;
+      height: 44px;
+      flex-shrink: 0;
+    }
   }
 }

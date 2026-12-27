@@ -21,6 +21,28 @@ afterEach(() => {
   }
 });
 
+it('distinguishes an absent upstream from a measured match without fetching', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tracking-proof-'));
+  process.env.PROJECT_STORAGE_DIR = root;
+  const provider = new GitCliProvider();
+  const id = 'fixture';
+  const cwd = join(root, id);
+  await mkdir(cwd);
+  const git = (...args: string[]) => execFile('git', args, { cwd });
+  await git('init', '-b', 'main');
+  await git('-c', 'user.name=Local', '-c', 'user.email=test@localhost', 'commit', '--allow-empty', '-m', 'first');
+  expect(await provider.status(id)).toMatchObject({ trackingVerified: false });
+  await git('branch', 'local-reference');
+  await git('branch', '--set-upstream-to=local-reference', 'main');
+  expect(await provider.status(id)).toMatchObject({ trackingVerified: false });
+  await git('remote', 'add', 'origin', join(root, 'remote.git'));
+  await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  await git('branch', '--set-upstream-to=origin/main', 'main');
+  expect(await provider.status(id)).toMatchObject({ trackingVerified: true, ahead: 0, behind: 0 });
+  await git('-c', 'user.name=Local', '-c', 'user.email=test@localhost', 'commit', '--allow-empty', '-m', 'next');
+  expect(await provider.status(id)).toMatchObject({ trackingVerified: true, ahead: 1, behind: 0 });
+});
+
 describe('GitCliProvider.createPullRequest', () => {
   it('rejects with an honest NOT_SUPPORTED error instead of crashing', async () => {
     const provider = new GitCliProvider();

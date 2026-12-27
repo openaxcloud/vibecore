@@ -50,6 +50,7 @@ import { IdePaletteProvider } from '~/components/chat/IdePaletteState';
 import { MobileOverlayFocusProvider } from '~/components/chat/MobileOverlayFocus';
 import { PendingComposerShell } from '~/components/chat/PendingComposerShell';
 import { ProjectBreadcrumbSeparator } from '~/components/project-ide/ProjectBreadcrumbSeparator';
+import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { InputDialog } from '~/components/ui/InputDialog';
 import { ZoneErrorBoundary } from '~/components/ui/PanelBoundary';
@@ -640,13 +641,14 @@ function IdeProjectTopBar({
                     >
                       {copy['projectIde.menu.duplicate']}
                     </ProjectMenuAction>
-                    <ProjectMenuItem
-                      to={`/api/projects/${projectId}/project-action?intent=export`}
-                      icon={<Download className="h-3.5 w-3.5" />}
-                      download
+                    <ProjectExportButton
+                      projectId={projectId}
+                      testId="menu-export"
+                      className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-[12px] text-[var(--vc-ide-text-primary)] hover:bg-[var(--vc-ide-bg-hover)]"
                     >
-                      {copy['projectIde.menu.export']}
-                    </ProjectMenuItem>
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{copy['projectIde.menu.export']}</span>
+                    </ProjectExportButton>
                   </div>
                 )}
               </details>
@@ -953,33 +955,14 @@ function ProjectMenuItem({
   icon,
   children,
   onClick,
-  download,
 }: {
   to: string;
   icon?: ReactNode;
   children: ReactNode;
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
-
-  /*
-   * When the target is a binary/download endpoint (e.g. the project export zip)
-   * a React Router <Link> performs an in-app SPA fetch, which never turns the
-   * response into a file download and honours Content-Disposition. Render a
-   * native anchor with `download` so the browser does a real document
-   * navigation instead.
-   */
-  download?: boolean;
 }) {
   const className =
     'flex h-8 items-center gap-2 rounded-md px-2 text-[12px] text-[var(--vc-ide-text-primary)] hover:bg-[var(--vc-ide-bg-hover)]';
-
-  if (download) {
-    return (
-      <a href={to} download className={className} onClick={onClick}>
-        {icon}
-        <span>{children}</span>
-      </a>
-    );
-  }
 
   return (
     <Link to={to} className={className} onClick={onClick}>

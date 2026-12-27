@@ -127,7 +127,7 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -20 }}
         transition={{ duration: 0.3 }}
-        className="rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4 mb-2"
+        className="bolt-agent-error rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4 mb-2"
       >
         <div className="flex items-start">
           <motion.div
@@ -156,48 +156,7 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
               className="mt-2 text-sm text-bolt-elements-textSecondary"
             >
               <p className="break-words">{getErrorMessage()}</p>
-              {failedPrompt && (
-                <div>
-                  <p>{copy[failedPrompt.saved ? 'chatClient.error.savedPrompt' : 'chatClient.error.unsavedPrompt']}</p>
-                  <textarea
-                    ref={recoveryField}
-                    readOnly
-                    value={failedPrompt.text}
-                    aria-label={copy['chatClient.error.copyPrompt']}
-                  />
-                  <button
-                    type="button"
-                    className="min-h-11 px-3 underline"
-                    onClick={async () => {
-                      const attempt = ++copyAttempt.current;
-                      setCopyResult(undefined);
-                      recoveryField.current?.focus();
-                      recoveryField.current?.select();
-
-                      try {
-                        await navigator.clipboard.writeText(failedPrompt.text);
-
-                        if (attempt === copyAttempt.current) {
-                          setCopyResult({ prompt: failedPrompt, copied: true });
-                        }
-                      } catch {
-                        if (attempt === copyAttempt.current) {
-                          setCopyResult({ prompt: failedPrompt, copied: false });
-                        }
-                      }
-                    }}
-                  >
-                    {copy['chatClient.error.copyPrompt']}
-                  </button>
-                  {copyResult?.prompt?.projectId === failedPrompt.projectId &&
-                    copyResult.prompt.messageId === failedPrompt.messageId &&
-                    copyResult.prompt.text === failedPrompt.text && (
-                      <p role="status">
-                        {copy[copyResult.copied ? 'chatClient.error.copiedPrompt' : 'chatClient.error.manualCopy']}
-                      </p>
-                    )}
-                </div>
-              )}
+              {failedPrompt && !failedPrompt.saved && <p>{copy['chatClient.error.unsavedPrompt']}</p>}
             </motion.div>
 
             <motion.div
@@ -291,6 +250,48 @@ export default function LlmErrorAlert({ alert, clearAlert, alternativeModels = [
                 </button>
               </div>
             </motion.div>
+            {failedPrompt && (
+              <div className="bolt-agent-recovery text-sm">
+                {failedPrompt.saved && <p>{copy['chatClient.error.savedPrompt']}</p>}
+                <textarea
+                  ref={recoveryField}
+                  readOnly
+                  value={failedPrompt.text}
+                  aria-label={copy['chatClient.error.copyPrompt']}
+                />
+                <button
+                  type="button"
+                  className="min-h-11 px-3 underline"
+                  onClick={async () => {
+                    const attempt = ++copyAttempt.current;
+                    setCopyResult(undefined);
+                    recoveryField.current?.focus();
+                    recoveryField.current?.select();
+
+                    try {
+                      await navigator.clipboard.writeText(failedPrompt.text);
+
+                      if (attempt === copyAttempt.current) {
+                        setCopyResult({ prompt: failedPrompt, copied: true });
+                      }
+                    } catch {
+                      if (attempt === copyAttempt.current) {
+                        setCopyResult({ prompt: failedPrompt, copied: false });
+                      }
+                    }
+                  }}
+                >
+                  {copy['chatClient.error.copyPrompt']}
+                </button>
+                {copyResult?.prompt?.projectId === failedPrompt.projectId &&
+                  copyResult.prompt.messageId === failedPrompt.messageId &&
+                  copyResult.prompt.text === failedPrompt.text && (
+                    <p role="status">
+                      {copy[copyResult.copied ? 'chatClient.error.copiedPrompt' : 'chatClient.error.manualCopy']}
+                    </p>
+                  )}
+              </div>
+            )}
           </div>
         </div>
       </motion.div>

@@ -54,7 +54,7 @@ export async function loader({ request, params }: EnterpriseLoaderArgs) {
 
     const status = error instanceof Response && error.status !== 500 ? error.status : 502;
 
-    throw remainingApiErrorResponse(
+    return remainingApiErrorResponse(
       request,
       status === 401 || status === 403 ? 'DATABASE_AUTH_REQUIRED' : 'DATABASE_PANEL_FAILED',
       status,

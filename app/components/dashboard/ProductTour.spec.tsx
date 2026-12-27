@@ -29,6 +29,24 @@ afterEach(() => {
 });
 
 describe('ProductTour', () => {
+  it('leaves creation clear until Help is used and never replays a previous visit', async () => {
+    const { rerender } = render(<ProductTour manualOnly restartToken={0} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(readProductTourProgress(window.localStorage).status).toBe('new');
+
+    rerender(<ProductTour manualOnly restartToken={1} />);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(readProductTourProgress(window.localStorage)).toEqual({ status: 'dismissed', step: 1 });
+    rerender(<ProductTour manualOnly key="return" restartToken={1} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(<ProductTour manualOnly key="return" restartToken={2} />);
+    expect(await screen.findByRole('dialog', { name: 'Build from a prompt' })).toBeTruthy();
+  });
+
   it('opens on first use, preserves progress, and resumes from the help action', async () => {
     const { rerender } = render(<ProductTour restartToken={0} />);
 

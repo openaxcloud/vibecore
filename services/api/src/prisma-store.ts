@@ -290,6 +290,14 @@ function assertFound<T>(value: T | null | undefined, message: string, code: stri
   return value;
 }
 
+export interface ZipReceipt {
+  actorUserId: string;
+  provider: 'zip-direct';
+  idempotencyKey: string;
+  sourceRef: string;
+  stagedFileCount: number;
+}
+
 export class PrismaApiStore implements ApiStore {
   readonly backupProvenance: PrismaDatabaseBackupProvenanceRepository;
 
@@ -941,12 +949,32 @@ export class PrismaApiStore implements ApiStore {
       reader: Pick<ApiStore, 'getSubscription' | 'getBillingPlan' | 'getQuotaOverride' | 'countProjects'>,
     ) => Promise<void>,
     persistManifest: (writer: Pick<ApiStore, 'getProjectIdeState' | 'upsertProjectIdeState'>) => Promise<void>,
+    receipt?: ZipReceipt,
   ) {
     for (let attempt = 0; ; attempt++) {
       try {
         // Waiters share the existing advisory-lock pool with other project creators.
         return await this.lockClient.$transaction(async (tx) => {
           await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'projects:' + input.organizationId);
+
+          if (receipt) {
+            /*
+             * Claim this operation before checking quota. The receipt is invisible
+             * until both the project and the initial manifest have committed.
+             */
+            const claim = await tx.importJob.createMany({
+              data: [
+                { ...receipt, organizationId: input.organizationId, state: 'COMMITTED', targetProjectId: input.id },
+              ],
+              skipDuplicates: true,
+            });
+
+            if (!claim.count) {
+              // Exit without inserting another project. The route verifies the winner's receipt.
+              throw new Error(appPublicEnglish('IMPORT_JOB_FAILED'));
+            }
+          }
+
           await checkQuota({
             getSubscription: (org) => this.getSubscription(org, tx),
             getBillingPlan: (plan) => this.getBillingPlan(plan, tx),
@@ -1272,7 +1300,11 @@ export class PrismaApiStore implements ApiStore {
     });
   }
 
-  async prepareProjectDeletion(projectId: string, expectedOrganizationId: string) {
+  async prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const owners = await tx.$queryRaw<
         Array<{ organizationId: string }>
@@ -1288,10 +1320,21 @@ export class PrismaApiStore implements ApiStore {
       await guardProjectRestoreMutation(tx, projectId, true);
       const workspaces = await tx.workspace.findMany({
         where: { projectId },
-        select: { runtimeAdmissionRequests: true },
+        select: { id: true, runtimeAdmissionRequests: true },
       });
 
-      if (workspaces.some((workspace) => workspace.runtimeAdmissionRequests.length)) {
+      for (const workspace of workspaces) {
+        const pins = workspace.runtimeAdmissionRequests;
+        if (!pins.length) {
+          continue;
+        }
+
+        if (await confirmPending?.(workspace.id, pins)) {
+          // beginWorkspaceAdmissionRequest takes the same Project lock. Commit the
+          // verified clearance with closure, including when later teardown is retried.
+          await tx.workspace.update({ where: { id: workspace.id }, data: { runtimeAdmissionRequests: [] } });
+          continue;
+        }
         throw Object.assign(new Error(appPublicEnglish('PROJECT_TRANSFER_RUNTIME_UNCONFIRMED')), {
           statusCode: 409,
           code: 'PROJECT_TRANSFER_RUNTIME_UNCONFIRMED',
@@ -2234,20 +2277,26 @@ export class PrismaApiStore implements ApiStore {
       projectId: string;
       state: unknown;
       updatedByUserId?: string;
-      expectedVersion?: number;
+      expectedVersion?: number | null;
     },
     client: Pick<DatabaseClient, 'projectIdeState'> = this.prisma,
   ) {
     if (input.expectedVersion !== undefined) {
       // Return the row from this CAS. A later SELECT can already see the next writer.
-      const [updated] = await client.projectIdeState.updateManyAndReturn({
-        where: { projectId: input.projectId, version: input.expectedVersion },
-        data: {
-          state: input.state as any,
-          updatedByUserId: input.updatedByUserId,
-          version: { increment: 1 },
-        },
-      });
+      const [updated] =
+        input.expectedVersion === null
+          ? await client.projectIdeState.createManyAndReturn({
+              data: { projectId: input.projectId, state: input.state as any, updatedByUserId: input.updatedByUserId },
+              skipDuplicates: true,
+            })
+          : await client.projectIdeState.updateManyAndReturn({
+              where: { projectId: input.projectId, version: input.expectedVersion },
+              data: {
+                state: input.state as any,
+                updatedByUserId: input.updatedByUserId,
+                version: { increment: 1 },
+              },
+            });
 
       if (!updated) {
         throw Object.assign(new Error(appPublicEnglish('IDE_STATE_VERSION_CONFLICT')), {
@@ -5694,6 +5743,14 @@ export class PrismaApiStore implements ApiStore {
 
   // --- Replit-parity: credit wallet ------------------------------------------
 
+  async getSpendableCreditBalance(organizationId: string) {
+    const wallet = await this.prisma.creditWallet.findUnique({
+      where: { organizationId },
+      select: { balanceCents: true, heldCents: true },
+    });
+    return wallet ? Math.max(0, wallet.balanceCents - wallet.heldCents) : 0;
+  }
+
   async getCreditWallet(organizationId: string) {
     const wallet = await this.prisma.creditWallet.findUnique({ where: { organizationId } });
     return wallet ? mapCreditWallet(wallet) : undefined;
@@ -5884,6 +5941,7 @@ export class PrismaApiStore implements ApiStore {
     organizationId: string;
     deltaCents: number;
     kind: CreditEntryKind;
+    allowPartialConsumption?: true;
     reason: string;
     checkpointId?: string;
     expiresAt?: Date;
@@ -5901,11 +5959,23 @@ export class PrismaApiStore implements ApiStore {
         update: {},
         create: { organizationId: input.organizationId },
       });
+      let deltaCents = input.deltaCents;
+      if (deltaCents < 0) {
+        const [locked] = await tx.$queryRaw<{ balanceCents: number; heldCents: number }[]>`
+          SELECT "balanceCents", "heldCents" FROM "CreditWallet" WHERE id=${wallet.id} FOR UPDATE
+        `;
+        const available = Math.max(0, locked.balanceCents - locked.heldCents);
+        if (input.kind === 'CONSUMPTION' && input.allowPartialConsumption) {
+          deltaCents = -Math.min(-deltaCents, available);
+        } else if (locked.heldCents > 0 && -deltaCents > available) {
+          throw Object.assign(new Error(), { code: 'CREDIT_FUNDS_RESERVED', statusCode: 409 });
+        }
+      }
       const entry = await tx.creditLedger.create({
         data: {
           walletId: wallet.id,
           organizationId: input.organizationId,
-          deltaCents: input.deltaCents,
+          deltaCents,
           kind: input.kind,
           reason: input.reason,
           checkpointId: input.checkpointId,
@@ -5915,7 +5985,7 @@ export class PrismaApiStore implements ApiStore {
       });
       const updated = await tx.creditWallet.update({
         where: { id: wallet.id },
-        data: { balanceCents: { increment: input.deltaCents } },
+        data: { balanceCents: { increment: deltaCents } },
       });
       return { entry: mapCreditLedger(entry), balanceCents: updated.balanceCents };
     });
@@ -7221,10 +7291,18 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
+  async compareWorkspaceWakeFence(id: string, expected: string | null, next: string | null): Promise<boolean> {
+    const changed = await this.prisma.$executeRaw`UPDATE "Workspace" SET "passiveWakeFence" = ${next}
+      WHERE id = ${id} AND "passiveWakeFence" IS NOT DISTINCT FROM ${expected}::text
+      AND (${!next?.startsWith('stopping:')} OR cardinality("runtimeAdmissionRequests") = 0)`;
+    return changed === 1;
+  }
+
   async beginWorkspaceAdmissionRequest(
     workspaceId: string,
     requestId: string,
     expectedOrganizationId: string,
+    expectedFence?: string | null,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       const workspace = await tx.workspace.findUniqueOrThrow({
@@ -7247,6 +7325,18 @@ export class PrismaApiStore implements ApiStore {
           statusCode: 409,
           code: 'WORKSPACE_PROJECT_MISMATCH',
         });
+      }
+
+      if (expectedFence !== undefined) {
+        const updated = await tx.$executeRaw`UPDATE "Workspace"
+          SET "runtimeAdmissionRequests" = array_append("runtimeAdmissionRequests", ${requestId})
+          WHERE id = ${workspaceId} AND "passiveWakeFence" IS NOT DISTINCT FROM ${expectedFence}::text`;
+        if (updated !== 1) {
+          throw Object.assign(new Error(appPublicEnglish('WORKSPACE_TRANSITION_IN_PROGRESS')), {
+            statusCode: 409, code: 'WORKSPACE_TRANSITION_IN_PROGRESS',
+          });
+        }
+        return;
       }
 
       await tx.workspace.update({
@@ -7563,6 +7653,7 @@ function mapWorkspace(workspace: any): WorkspaceRecord {
     name: workspace.name,
     status: workspace.status,
     runtimeMode: workspace.runtimeMode,
+    passiveWakeFence: workspace.passiveWakeFence ?? undefined,
     runtimeAdmissionRequests: workspace.runtimeAdmissionRequests ?? [],
     gitPath: workspace.gitPath ?? undefined,
     gitRepositoryUrl: workspace.gitRepositoryUrl ?? undefined,

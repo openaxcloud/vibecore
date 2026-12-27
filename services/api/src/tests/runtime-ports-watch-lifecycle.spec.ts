@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { hashPassword } from '@vibecore/auth';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -125,8 +126,16 @@ describe('runtime ports watcher lifecycle', () => {
     const deferred = new Promise<void>((resolve) => {
       releaseAuthorization = resolve;
     });
+
+    let enterAuthorization!: () => void;
+
+    const authorizationEntered = new Promise<void>((resolve) => {
+      enterAuthorization = resolve;
+    });
     const spy = vi.spyOn(store, 'getWorkspace').mockImplementationOnce(async (id) => {
+      enterAuthorization();
       await deferred;
+
       return original(id);
     });
 
@@ -134,7 +143,10 @@ describe('runtime ports watcher lifecycle', () => {
     const connection = connect();
 
     try {
-      await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+      // Authorization can start on the server before the client receives the upgrade.
+      await Promise.all([authorizationEntered, once(connection.socket, 'open')]);
+      expect(spy).toHaveBeenCalled();
+      expect(connection.socket.readyState).toBe(WebSocket.OPEN);
 
       const closed = new Promise<void>((resolve) => connection.socket.once('close', () => resolve()));
       connection.socket.close();

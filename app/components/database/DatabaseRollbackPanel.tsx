@@ -58,6 +58,8 @@ interface Restore {
 interface PanelData {
   ok: boolean;
   enabled?: boolean;
+  error?: string;
+  code?: string;
   entitlement?: Entitlement;
   restoreCapability?: { available: boolean; reason?: string };
   instance?: DatabaseInstance | null;
@@ -92,6 +94,10 @@ export function shouldRefreshAfterRestore(prevRestoreOk: boolean, restoreOk: boo
 }
 
 export function DatabaseRollbackPanel({ projectId }: { projectId: string }) {
+  return <ProjectDatabaseRollback key={projectId} projectId={projectId} />;
+}
+
+function ProjectDatabaseRollback({ projectId }: { projectId: string }) {
   const { i18n } = useTranslation();
   const language = resolveDatabaseRollbackLanguage(i18n.resolvedLanguage ?? i18n.language);
   const copy = getDatabaseRollbackCopy(language);
@@ -126,6 +132,16 @@ export function DatabaseRollbackPanel({ projectId }: { projectId: string }) {
   }, [restoreOk, loadFetcher, loadUrl]);
 
   const data = loadFetcher.data;
+  const previousSnapshots = useRef<Snapshot[]>([]);
+
+  useEffect(() => {
+    if (data?.ok) {
+      previousSnapshots.current = data.snapshots ?? [];
+    } else if (data?.code !== 'DATABASE_PANEL_FAILED') {
+      previousSnapshots.current = [];
+    }
+  }, [data]);
+
   const dormant = useMemo(() => isDatabasePanelDormant(data), [data]);
 
   if (!data && loadFetcher.state !== 'idle') {
@@ -137,6 +153,27 @@ export function DatabaseRollbackPanel({ projectId }: { projectId: string }) {
       >
         <div className="h-5 w-32 rounded bg-bolt-elements-background-depth-3" />
         <div className="mt-3 h-4 w-full max-w-md rounded bg-bolt-elements-background-depth-3" />
+      </div>
+    );
+  }
+
+  if (data?.ok === false && data.error && data.enabled !== false) {
+    return (
+      <div role="alert">
+        {data.error}{' '}
+        {data.code === 'DATABASE_PANEL_FAILED' && previousSnapshots.current.length > 0 && (
+          <div>
+            {copy['databaseRollback.previousSnapshots']}
+            <ul>
+              {previousSnapshots.current.map((snapshot) => (
+                <li key={snapshot.id}>{snapshot.label ?? databaseSnapshotKindLabel(snapshot.kind, language)}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <button type="button" disabled={loadFetcher.state !== 'idle'} onClick={() => loadFetcher.load(loadUrl)}>
+          {copy['databaseRollback.retry']}
+        </button>
       </div>
     );
   }

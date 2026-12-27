@@ -1,6 +1,7 @@
 import { formatDataStreamPart } from 'ai';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { action } from './api.chat';
+import { projectAiMessagesToChatMessages } from '~/components/chat/projectAiTranscript';
 import { consignePremierProjet } from '~/lib/common/prompts/premier-projet';
 import { StreamingMessageParser } from '~/lib/runtime/message-parser';
 
@@ -122,15 +123,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-async function invoke(prompt: string, files: Record<string, unknown> = {}) {
+async function invoke(prompt: string, files: Record<string, unknown> = {}, conversationId?: string, language = 'fr') {
   const messages = [{ id: 'synthetic-user-message', role: 'user', content: prompt }];
 
   const response = await action({
     request: new Request('http://synthetic.local/api/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'accept-language': 'fr' },
+      headers: { 'content-type': 'application/json', 'accept-language': language },
       body: JSON.stringify({
         messages,
+        conversationId,
         files,
         projectId: 'synthetic-project',
         chatMode: 'build',
@@ -241,6 +243,8 @@ test('a model text receipt is forwarded without turning it into a completion cla
 });
 
 test('continuations publish their own model output receipt instead of retaining only the first selection', async () => {
+  modelParts = [...modelParts, formatDataStreamPart('reasoning', 'SYNTHETIC_PRIVATE')];
+
   const original = boundary.streamText.getMockImplementation()!;
 
   let calls = 0;
@@ -258,7 +262,20 @@ test('continuations publish their own model output receipt instead of retaining 
     });
   });
 
-  const { stream } = await invoke(frenchPrompt);
+  const { stream } = await invoke(frenchPrompt, {}, 'synthetic-conversation');
+
+  const rows = boundary.api.mock.calls
+    .filter(([, path, options]) => path.endsWith('/transcript') && options?.method === 'PUT')
+    .flatMap(([, , options]) => JSON.parse(options.body).messages);
+  expect(
+    rows.some(
+      (row: { role: string; content: string }) =>
+        row.role === 'assistant' && row.content.includes('RequestedPortfolio'),
+    ),
+  ).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain('SYNTHETIC_PRIVATE');
+  expect(JSON.stringify(projectAiMessagesToChatMessages(rows))).not.toContain('SYNTHETIC_PRIVATE');
+  expect(stream).not.toContain('SYNTHETIC_PRIVATE');
   expect(calls).toBe(2);
   expect(stream).toContain('"model":"synthetic-segment-1"');
   expect(stream).toContain('"model":"synthetic-segment-2"');
@@ -310,11 +327,17 @@ test.each([false, true])('preserves file text across SDK channels (interleaved=%
   const middle = source.indexOf(' after');
 
   const parts = [
+    formatDataStreamPart('tool_call', { toolCallId: 'public-tool', toolName: 'test', args: {} }),
     formatDataStreamPart('text', '<boltArtifact id="a" title="Fixture"><boltAct'),
     formatDataStreamPart('text', 'ion type="file" filePath="Home.tsx">' + source.slice(0, middle)),
-    ...(interleaved ? [formatDataStreamPart('reasoning', 'place'), formatDataStreamPart('reasoning', 'holder')] : []),
+    ...(interleaved
+      ? [
+          formatDataStreamPart('reasoning', 'SYNTHETIC_PRIVATE'),
+          formatDataStreamPart('reasoning_signature', { signature: 'SYNTHETIC_PRIVATE' }),
+        ]
+      : []),
     formatDataStreamPart('text', source.slice(middle) + '</boltAction></boltArtifact>'),
-    ...(interleaved ? [formatDataStreamPart('reasoning', 'placeholder')] : []),
+    ...(interleaved ? [formatDataStreamPart('redacted_reasoning', { data: 'SYNTHETIC_PRIVATE' })] : []),
   ];
   modelParts = parts;
 
@@ -337,13 +360,30 @@ test.each([false, true])('preserves file text across SDK channels (interleaved=%
     }
   }
   expect(writes).toEqual([source + '\n']);
-  expect(stream.split('\n').filter((line) => line.startsWith('g:'))).toEqual(
-    parts.filter((part) => part.startsWith('g:')).map((part) => part.trimEnd()),
-  );
+  expect(stream).toContain('public-tool');
+  expect(stream).not.toMatch(/^[gij]:/mu);
+  expect(stream).not.toContain('SYNTHETIC_PRIVATE');
+  expect(JSON.stringify(boundary.api.mock.calls)).not.toContain('SYNTHETIC_PRIVATE');
   expect(content).toBe(
     parts
       .filter((part) => part.startsWith('0:'))
       .map((part) => JSON.parse(part.slice(2)))
       .join(''),
   );
+});
+
+test('keeps provider failure diagnostics out of English wire and handler logs', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+  try {
+    boundary.streamText.mockRejectedValueOnce(new Error('SYNTHETIC_PRIVATE'));
+
+    const { stream } = await invoke(englishPrompt, {}, 'synthetic-conversation', 'en');
+    expect(stream).toContain('UNKNOWN');
+    expect(stream).not.toContain('SYNTHETIC_PRIVATE');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('SYNTHETIC_PRIVATE');
+    expect(JSON.stringify(boundary.api.mock.calls)).not.toContain('SYNTHETIC_PRIVATE');
+  } finally {
+    log.mockRestore();
+  }
 });

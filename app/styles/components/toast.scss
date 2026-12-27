@@ -69,14 +69,6 @@ body:has(.bolt-project-ide-shell, .bolt-responsive-ide) .Toastify__toast-contain
     pointer-events: none;
   }
 
-  .Toastify__toast :is(button, a[href], summary, input, select, textarea, [role='button'], details[open]) {
-    pointer-events: auto;
-  }
-
-  .Toastify__toast[data-collapsed] > :not(.Toastify__progress-bar--wrp) {
-    opacity: 1;
-  }
-
   .Toastify__toast::before,
   .Toastify__toast::after {
     display: none;
@@ -107,5 +99,17 @@ body:has(.bolt-project-ide-shell, .bolt-responsive-ide) .Toastify__toast-contain
     top: var(--vc-ide-toast-top, 60px);
     width: var(--vc-ide-toast-width, 380px);
     max-width: calc(100vw - 16px);
+  }
+}
+
+// The toast host already tracks IDE presence. A body :has() above a universal
+// child selector invalidates unrelated nodes on every xterm glyph measurement.
+body .Toastify__toast-container.vc-ide-compact-toasts {
+  .Toastify__toast :is(button, a[href], summary, input, select, textarea, [role='button'], details[open]) {
+    pointer-events: auto;
+  }
+
+  .Toastify__toast[data-collapsed] > :not(.Toastify__progress-bar--wrp) {
+    opacity: 1;
   }
 }

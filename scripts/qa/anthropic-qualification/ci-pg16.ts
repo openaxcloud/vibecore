@@ -40,6 +40,8 @@ export async function openQualificationCiPostgres() {
     return {
       db: { exec: (sql: string) => clients[0].query(sql), query: clients[0].query.bind(clients[0]), close },
       gatewayDb: clients[1],
+      fixture: clients[0],
+      schema,
     };
   } catch (error) {
     await close();

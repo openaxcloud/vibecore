@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { FormEventHandler, ReactNode } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +89,54 @@ afterEach(() => {
 });
 
 describe('localized import routes', () => {
+  it.each(['fr', 'en'])('clears only the previous ZIP refusal on selection (%s)', (language) => {
+    routeState.actionData = { errorCode: 'importFailed' };
+
+    const i18n = createI18nInstance(language);
+
+    const form = () => (
+      <I18nextProvider i18n={i18n}>
+        <ImportZipPage />
+      </I18nextProvider>
+    );
+
+    const view = render(form());
+    const message = screen.getByRole('alert').textContent;
+    const input = view.container.querySelector('input[name="archive"]')!;
+    fireEvent.change(input, { target: { files: [new File(['a'], 'draft.zip')] } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    routeState.actionData = { errorCode: 'importFailed' };
+    view.rerender(form());
+    expect(screen.getByRole('alert').textContent).toBe(message);
+    fireEvent.change(input, { target: { files: [{ name: 'big.zip', size: 19000000 }] } });
+    expect(screen.getByRole('alert').textContent).not.toBe(message);
+    expect(view.container.querySelector('button[type="submit"]')?.hasAttribute('disabled')).toBe(true);
+  });
+
+  it.each(['fr', 'en'])('keeps the ZIP attempt on timeout until a new selection (%s)', (language) => {
+    const form = () => (
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <ImportZipPage />
+      </I18nextProvider>
+    );
+
+    const view = render(form());
+    const file = view.container.querySelector('input[name="archive"]')!;
+    const attempt = () => view.container.querySelector<HTMLInputElement>('input[name="attemptId"]')?.value;
+    const select = () => fireEvent.change(file, { target: { files: [new File(['a'], 'draft.zip')] } });
+
+    select();
+
+    const id = attempt();
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    routeState.actionData = { errorCode: 'timeout' };
+    view.rerender(form());
+    expect(attempt()).toBe(id);
+    expect(screen.getByRole('alert').textContent).toMatch(/same file|même fichier/i);
+    select();
+    expect(attempt()).not.toBe(id);
+  });
+
   it('switches the zip import surface live and formats French archive sizes', async () => {
     routeState.actionData = { errorCode: 'archiveRequired' };
 

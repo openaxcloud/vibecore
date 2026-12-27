@@ -8,28 +8,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import ThoughtBox from './ThoughtBox';
 
 /*
- * LE RAISONNEMENT EST AFFICHÉ, MAIS REPLIÉ.
- *
- * Avi tranche le 2026-09-10 : « affiché mais replié — un bandeau présent pendant
- * et après la génération, fermé par défaut, qu'on ouvre d'un geste ». Le contenu
- * utile — les fichiers, l'artefact — reste au premier plan.
- *
- * CE LOT N'ÉCRIT PAS DE RENDU, PARCE QU'IL EXISTE DÉJÀ. Mesuré avant d'écrire :
- * `AssistantMessage.tsx:963` rend les parts `reasoning` dans un `ThoughtBox`,
- * `ThoughtBox` démarre à `useState(false)`, et son contenu porte
- * `hidden={!isExpanded}`. Les quatre exigences d'Avi sont donc déjà satisfaites
- * par le code en place — ce qui manquait, c'est la GARDE.
- *
- * Elle devient portante avec la montée à `@ai-sdk/anthropic@1.2.12` : jusqu'ici
- * le SDK ne remontait aucune part `reasoning`, donc personne n'aurait vu une
- * régression du repli. À partir de maintenant, Anthropic en émet à chaque tour
- * opus — un `useState(true)` posé par mégarde repousserait le contenu utile hors
- * d'un écran de 390 px, et rien ne le dirait.
+ * Le bandeau ne reçoit que les rapports publics de vérification.
+ * Les parties privées sont exclues en amont et ne doivent jamais atteindre le DOM.
  */
 
 afterEach(() => cleanup());
 
-describe('le bandeau de réflexion est REPLIÉ au premier rendu', () => {
+describe('le bandeau de vérification est REPLIÉ au premier rendu', () => {
   it('AU PREMIER RENDU — pas après interaction : le contenu est masqué', () => {
     /*
      * L'exigence porte sur le PREMIER rendu. Un bandeau qui s'ouvrirait puis se
@@ -37,8 +22,8 @@ describe('le bandeau de réflexion est REPLIÉ au premier rendu', () => {
      * vu sauter.
      */
     render(
-      <ThoughtBox title="Réflexion">
-        <p>raisonnement du modèle</p>
+      <ThoughtBox title="Vérifications">
+        <p>rapport public</p>
       </ThoughtBox>,
     );
 
@@ -55,7 +40,7 @@ describe('le bandeau de réflexion est REPLIÉ au premier rendu', () => {
   it('le contenu masqué ne coûte aucune place — `hidden`, pas une opacité', () => {
     /*
      * `opacity: 0` ou une hauteur nulle laisseraient le nœud dans le flux. Sur
-     * 390 px, plusieurs paragraphes de réflexion repousseraient l'artefact hors
+     * 390 px, plusieurs paragraphes de rapport repousseraient l'artefact hors
      * de l'écran sans qu'on voie pourquoi.
      */
     const source = readFileSync('app/components/chat/ThoughtBox.tsx', 'utf8');
@@ -74,13 +59,13 @@ describe('le bandeau de réflexion est REPLIÉ au premier rendu', () => {
 
   it('TÉMOIN — le composant rend bien quelque chose, et son titre', () => {
     render(
-      <ThoughtBox title="Réflexion">
-        <p>raisonnement</p>
+      <ThoughtBox title="Vérifications">
+        <p>rapport public</p>
       </ThoughtBox>,
     );
 
     // Le titre apparaît dans le libellé du bouton ET dans son aria-label : les deux comptent.
-    expect(screen.getAllByText('Réflexion').length).toBeGreaterThan(0);
-    expect(screen.getByRole('button').getAttribute('aria-label')).toContain('Réflexion');
+    expect(screen.getAllByText('Vérifications').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button').getAttribute('aria-label')).toContain('Vérifications');
   });
 });

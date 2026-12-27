@@ -11,6 +11,7 @@ import Cookies from 'js-cookie';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
+import { ConfirmationDialog } from '~/components/ui/Dialog';
 import {
   classifySend,
   countResponseCompletions,
@@ -28,7 +29,9 @@ import {
   type EtapePersistance,
 } from '~/lib/persistence/journal-persistance';
 import { projectAiTranscriptMessages } from './project-ai-transcript-messages';
+import { ChatConflictRecovery } from './ChatConflictRecovery';
 import { BaseChat } from './BaseChat';
+import { publicMessage } from './public-message';
 import { corpsDuMessage } from './corps-du-message';
 import { lireChoix } from './choix-de-modele';
 import { canAutomaticallyReplayPrompt } from '~/lib/chat/pending-prompt-budget';
@@ -325,9 +328,17 @@ export const ChatImpl = memo(
     const [imageDataList, setImageDataList] = useState<string[]>([]);
     const [searchParams, setSearchParams] = useSearchParams();
     const [fakeLoading, setFakeLoading] = useState(false);
-    const stopNoticeId = `chat-generation-stopped:${projectId ?? 'local'}`;
+    const preparation = useRef<AbortController | null>(null);
 
-    useEffect(() => () => toast.dismiss(stopNoticeId), [stopNoticeId]);
+    useEffect(() => () => preparation.current?.abort(), [projectId]);
+
+    const [stopRequested, setStopRequested] = useState(false);
+    const [pendingEdit, setPendingEdit] = useState<{ messageId: string; text: string }>();
+
+    useEffect(() => {
+      setStopRequested(false);
+      setPendingEdit(undefined);
+    }, [projectId, viewerId]);
 
     /*
      * Souscrit, pas lu au vol : `chatMetadata.get()` ne déclenche aucun rendu,
@@ -493,7 +504,7 @@ export const ChatImpl = memo(
      */
     const repriseDuTourARmer = useRef(false);
 
-    const reprendreLeDernierTourSiInterrompu = (fil: Message[]) => {
+    const reprendreLeDernierTourSiInterrompu = (fil: Message[], conversationId?: string) => {
       if (!projectIdeMode || !projectId || !tourInterrompuAReprendre(projectId)) {
         return;
       }
@@ -501,7 +512,7 @@ export const ChatImpl = memo(
       const dernier = [...fil].reverse().find((message) => message.role === 'assistant');
 
       if (dernier) {
-        workbenchStore.reprendreLeTourInterrompu(dernier.id);
+        workbenchStore.reprendreLeTourInterrompu(dernier.id, conversationId);
         repriseDuTourARmer.current = true;
       }
     };
@@ -781,7 +792,7 @@ export const ChatImpl = memo(
       );
 
       if (turn.length) {
-        void saveProjectIdeMemory(projectId, { chat: { messages: turn } }).catch((error) => {
+        void saveProjectIdeMemory(projectId, { chat: { messages: turn.map(publicMessage) } }).catch((error) => {
           logger.warn('Failed to persist project turn', { projectId, error });
         });
 
@@ -794,7 +805,7 @@ export const ChatImpl = memo(
 
     const persistMessageHistory = useCallback(
       (nextMessages: Message[]) => {
-        pendingPersistRef.current = nextMessages;
+        pendingPersistRef.current = nextMessages.map(publicMessage);
 
         if (persistInFlightRef.current) {
           return persistInFlightRef.current;
@@ -1018,12 +1029,12 @@ export const ChatImpl = memo(
             id,
             messages: requestMessages.map((message: Message & { firstIdeaProvenance?: FirstIdeaProvenance }) => {
               if (message.firstIdeaProvenance === undefined) {
-                return message;
+                return publicMessage(message);
               }
 
               const { firstIdeaProvenance: _provenance, ...agentMessage } = message;
 
-              return agentMessage;
+              return publicMessage(agentMessage);
             }),
             data: requestData,
             ...chatRequestBodyBase,
@@ -1345,6 +1356,11 @@ export const ChatImpl = memo(
     const submittedProjectPromptRef = useRef<string | undefined>(undefined);
 
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
+
+    useEffect(() => {
+      resetEnhancer();
+    }, [projectId, viewerId, resetEnhancer]);
+
     const [transcriptError, setTranscriptError] = useState<{ retry: () => void } | undefined>(undefined);
     const { parsedMessages, parseMessages } = useMessageParser();
 
@@ -1467,7 +1483,7 @@ export const ChatImpl = memo(
 
         return projectAiMessagesToChatMessages(payload.messages);
       },
-      applyTranscript: async (backendMessages) => {
+      applyTranscript: async (backendMessages, conversationId) => {
         /*
          * BUG-QA0929-REOUVERTURE-REJOUE — marquer le fil relu À PART : la passe du
          * parseur, que `setMessages` déclenche, remplace les messages rechargés par
@@ -1476,7 +1492,7 @@ export const ChatImpl = memo(
          * l'utilisateur.
          */
         workbenchStore.markHydratedMessages(backendMessages.map((message) => message.id));
-        reprendreLeDernierTourSiInterrompu(backendMessages);
+        reprendreLeDernierTourSiInterrompu(backendMessages, conversationId);
         setMessages(backendMessages);
         latestMessagesRef.current = backendMessages;
         setChatStarted(true);
@@ -1565,6 +1581,8 @@ export const ChatImpl = memo(
     };
 
     const abort = () => {
+      preparation.current?.abort();
+
       const pending = pendingGenerationRef.current;
       annulerRattrapage();
       terminalRecovery.cancel();
@@ -2302,7 +2320,10 @@ export const ChatImpl = memo(
         return;
       }
 
-      toast.dismiss(stopNoticeId);
+      setStopRequested(false);
+      setPendingEdit(undefined);
+
+      resetEnhancer();
 
       if (sendDecision === 'reset-and-send') {
         stop();
@@ -2312,6 +2333,17 @@ export const ChatImpl = memo(
         // fall through — post the new message instead of losing it to a stuck flag.
       }
 
+      /*
+       * A later turn can clear the shared aborted flag. Never let a stale
+       * selection, download or file read launch a request for that turn.
+       */
+      preparation.current?.abort();
+
+      const operation = new AbortController();
+      preparation.current = operation;
+
+      const { signal } = operation;
+
       let finalMessageContent = messageContent;
 
       if (selectedElement) {
@@ -2319,31 +2351,6 @@ export const ChatImpl = memo(
 
         const elementInfo = `<div class=\"__boltSelectedElement__\" data-element='${JSON.stringify(selectedElement)}'>${JSON.stringify(`${selectedElement.displayText}`)}</div>`;
         finalMessageContent = messageContent + elementInfo;
-      }
-
-      /*
-       * AGM nudge: a user looping in Economy on the same project (several sends
-       * in a row) probably has a task Power would handle better. Suggest it AT
-       * MOST ONCE PER PROJECT (localStorage marker), as a dismissible toast —
-       * never a blocking dialog, never a model name.
-       */
-      if (projectId && agentPower?.buildTier !== 'max') {
-        try {
-          const nudgeKey = `vibecore:agent-mode-nudge:${projectId}`;
-          const countKey = `vibecore:agent-mode-economy-sends:${projectId}`;
-
-          if (!window.localStorage.getItem(nudgeKey)) {
-            const sends = Number(window.localStorage.getItem(countKey) ?? '0') + 1;
-            window.localStorage.setItem(countKey, String(sends));
-
-            if (sends >= 4) {
-              window.localStorage.setItem(nudgeKey, new Date().toISOString());
-              toast.info(copy['chatClient.generation.powerNudge'], { autoClose: 8000 });
-            }
-          }
-        } catch {
-          // storage unavailable — the nudge is best-effort
-        }
       }
 
       runAnimation();
@@ -2373,24 +2380,35 @@ export const ChatImpl = memo(
         console.info('[send] branch=starter-template/new-chat (reload, no append)');
         setFakeLoading(true);
 
-        /*
-         * Clear any stale aborted flag so a Stop pressed DURING the upcoming
-         * template-selection LLM calls is observable below. abort() sets it true
-         * and clears fakeLoading; we re-check it after each await and bail before
-         * kicking off a generation the user already cancelled.
-         */
         chatStore.setKey('aborted', false);
 
         if (autoSelectTemplate) {
-          const { template, title } = await selectStarterTemplate({
+          const selection = await selectStarterTemplate({
             message: finalMessageContent,
             model,
             provider,
+            signal,
             explicitModelSelected: Boolean(lireChoix()[agentPower?.buildTier ?? 'power']),
+          }).catch(() => {
+            if (!signal.aborted) {
+              toast.warning(copy['chatClient.starter.importFailed']);
+            }
+
+            return { template: 'blank', title: '' };
           });
 
+          if (signal.aborted || chatStore.get().aborted) {
+            return;
+          }
+
+          const { template, title } = selection;
+
           if (template !== 'blank') {
-            const temResp = await getTemplates(template, title).catch((e) => {
+            const temResp = await getTemplates(template, title, signal).catch((e) => {
+              if (signal.aborted) {
+                return null;
+              }
+
               if (e.message.includes('rate limit')) {
                 toast.warning(copy['chatClient.starter.rateLimited']);
               } else {
@@ -2401,12 +2419,12 @@ export const ChatImpl = memo(
             });
 
             if (temResp) {
-              /*
-               * The user may have pressed Stop while selectStarterTemplate()/
-               * getTemplates() were resolving. abort() set `aborted` and released
-               * the composer; honor it instead of force-starting a generation.
-               */
-              if (chatStore.get().aborted) {
+              const reloadOptions =
+                uploadedFiles.length > 0
+                  ? { experimental_attachments: await filesToAttachments(uploadedFiles) }
+                  : undefined;
+
+              if (signal.aborted || chatStore.get().aborted) {
                 return;
               }
 
@@ -2433,11 +2451,6 @@ export const ChatImpl = memo(
                 },
               ]);
 
-              const reloadOptions =
-                uploadedFiles.length > 0
-                  ? { experimental_attachments: await filesToAttachments(uploadedFiles) }
-                  : undefined;
-
               reload(reloadOptions);
               setInput('');
               Cookies.remove(PROMPT_COOKIE_KEY);
@@ -2455,6 +2468,10 @@ export const ChatImpl = memo(
           }
         }
 
+        if (signal.aborted) {
+          return;
+        }
+
         // If autoSelectTemplate is disabled or template selection failed, proceed with normal message
         const userMessageText = finalMessageContent;
         const attachments = uploadedFiles.length > 0 ? await filesToAttachments(uploadedFiles) : undefined;
@@ -2463,9 +2480,7 @@ export const ChatImpl = memo(
          * Stop pressed during the (possibly slow) template selection / attachment
          * read above must cancel the generation rather than fire it after the fact.
          */
-        if (chatStore.get().aborted) {
-          setFakeLoading(false);
-
+        if (signal.aborted || chatStore.get().aborted) {
           return;
         }
 
@@ -2528,6 +2543,10 @@ export const ChatImpl = memo(
 
       const attachmentOptions = pendingAttachments ? { experimental_attachments: await pendingAttachments } : undefined;
 
+      if (signal.aborted) {
+        return;
+      }
+
       if (modifiedFiles !== undefined) {
         console.info(
           `[send] branch=append (with modified-files artifact) → POST /api/chat, messages=${messages.length}`,
@@ -2542,7 +2561,9 @@ export const ChatImpl = memo(
           attachmentOptions,
         );
 
-        workbenchStore.resetAllFileModifications();
+        if (!signal.aborted) {
+          workbenchStore.resetAllFileModifications();
+        }
       } else {
         console.info(`[send] branch=append (plain) → POST /api/chat, messages=${messages.length}`);
         await envoyer(
@@ -2557,7 +2578,7 @@ export const ChatImpl = memo(
       }
 
       // append settles at the end of the stream. The user may already be drafting another message.
-      if (composerRevision.current === sentRevision) {
+      if (!signal.aborted && composerRevision.current === sentRevision) {
         setInput('');
 
         if (!projectId) {
@@ -2574,6 +2595,7 @@ export const ChatImpl = memo(
      */
     const onTextareaChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
       composerRevision.current += 1;
+      resetEnhancer();
       handleInputChange(event);
     };
 
@@ -2655,54 +2677,57 @@ export const ChatImpl = memo(
       [isLoading, messages, setMessages, persistMessageHistory, reload],
     );
 
-    /*
-     * Edit a previous USER message and resubmit (Cursor/Replit parity). We reuse
-     * the proven flow rather than inventing a new submit path: drop that user
-     * message and everything after it, then prefill the composer with its text so
-     * the user edits and sends through the normal handler. UserMessage dispatches
-     * the event (already metadata-stripped) so no callback threads through the
-     * volatile BaseChat.
-     */
+    // Editing is a draft operation. Only an explicit send adds a new turn.
+    const focusComposer = useCallback(() => {
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+
+        if (textarea) {
+          textarea.focus();
+          textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+        }
+      });
+    }, []);
+
+    const draftFromHistory = useCallback(
+      (text: string) => {
+        composerRevision.current += 1;
+        resetEnhancer();
+        setInput(text);
+        focusComposer();
+      },
+      [setInput, focusComposer, resetEnhancer],
+    );
+
     useEffect(() => {
       const onEdit = (event: Event) => {
-        if (isLoading) {
+        if (isLoading || fakeLoading) {
           return;
         }
 
         const detail = (event as CustomEvent<{ messageId?: string; text?: string }>).detail;
         const messageId = detail?.messageId;
+        const text = detail?.text;
 
-        if (!messageId) {
+        if (!messageId || !text || !latestMessagesRef.current.some((m) => m.role === 'user' && m.id === messageId)) {
           return;
         }
 
-        const index = latestMessagesRef.current.findIndex((message) => message.id === messageId);
+        if (input && input !== text) {
+          setPendingEdit({ messageId, text });
 
-        if (index < 0) {
           return;
         }
 
-        const truncated = latestMessagesRef.current.slice(0, index);
-        setMessages(truncated);
-        void persistMessageHistory(truncated);
-        setInput(detail?.text ?? '');
-
-        requestAnimationFrame(() => {
-          const textarea = textareaRef.current;
-
-          if (textarea) {
-            textarea.focus();
-            textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-          }
-        });
+        draftFromHistory(text);
       };
 
-      window.addEventListener('vibecore:edit-message', onEdit as EventListener);
+      window.addEventListener('vibecore:edit-message', onEdit);
 
-      return () => window.removeEventListener('vibecore:edit-message', onEdit as EventListener);
-    }, [isLoading, setMessages, persistMessageHistory, setInput]);
+      return () => window.removeEventListener('vibecore:edit-message', onEdit);
+    }, [isLoading, fakeLoading, input, draftFromHistory]);
 
-    return (
+    const chatView = (
       <BaseChat
         ref={animationScope}
         textareaRef={textareaRef}
@@ -2714,6 +2739,7 @@ export const ChatImpl = memo(
         projectId={projectId}
         projectUrl={projectUrl}
         initialIdePanels={initialIdePanels}
+        stopNotice={stopRequested && !isLoading && !fakeLoading ? copy['chatClient.generation.userStopped'] : undefined}
         preparingFirstRequest={fakeLoading && !isLoading}
         isStreaming={isLoading || fakeLoading}
         onStreamingChange={(streaming) => {
@@ -2736,7 +2762,7 @@ export const ChatImpl = memo(
         }}
         handleStop={() => {
           abort();
-          toast.info(copy['chatClient.generation.userStopped'], { toastId: stopNoticeId });
+          setStopRequested(true);
         }}
         description={description}
         importChat={importChat}
@@ -2748,7 +2774,7 @@ export const ChatImpl = memo(
           }
 
           return {
-            ...message,
+            ...publicMessage(message),
             content: parsedMessages[message.id] ?? message.content,
             contentIsParsed: parsedMessages[message.id] !== undefined,
             originalSource: corpsDuMessage(message.content, message.parts),
@@ -2817,7 +2843,7 @@ export const ChatImpl = memo(
                           0,
                           96,
                         ),
-                        messages: currentMessages,
+                        messages: currentMessages.map(publicMessage),
                         createdAt: now,
                         updatedAt: now,
                       },
@@ -2890,6 +2916,9 @@ export const ChatImpl = memo(
             });
           }
 
+          setStopRequested(false);
+          setPendingEdit(undefined);
+          resetEnhancer();
           setInput('');
           setData(undefined);
         }}
@@ -2900,6 +2929,37 @@ export const ChatImpl = memo(
         addToolResult={addToolResult}
         onWebSearchResult={handleWebSearchResult}
       />
+    );
+
+    return (
+      <>
+        {chatView}
+        {pendingEdit &&
+          !isLoading &&
+          !fakeLoading &&
+          messages.some((m) => m.role === 'user' && m.id === pendingEdit.messageId) && (
+            <ConfirmationDialog
+              isOpen
+              returnFocusRef={textareaRef}
+              title={copy['chatClient.edit.title']}
+              description={copy['chatClient.edit.body']}
+              confirmLabel={copy['chatClient.edit.append']}
+              onClose={() => setPendingEdit(undefined)}
+              onConfirm={() => {
+                setPendingEdit(undefined);
+                draftFromHistory(input ? input + '\n\n' + pendingEdit.text : pendingEdit.text);
+              }}
+            />
+          )}
+        {projectIdeMode && projectId && (
+          <ChatConflictRecovery
+            key={JSON.stringify([projectId, viewerId])}
+            projectId={projectId}
+            viewerId={viewerId}
+            input={input}
+          />
+        )}
+      </>
     );
   },
 );

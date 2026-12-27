@@ -60,3 +60,79 @@ Le mode ordinaire s'applique lorsque `VIBECORE_QUALIFICATION_ROLE` est absent. P
 Le point d'entrée du gateway accepte le rôle `gateway` et écoute sur 127.0.0.1:3190 derrière la terminaison TLS privée à vérifier. Ses fichiers propres sont le feu vert de son image, le DSN, `gateway-token` et `provider-token`. L'identité web → gateway commence par `vqgw1.` suivi de 32 octets aléatoires en hexadécimal. Elle est réservée à la route interne et au quadruplet compte, organisation, projet et enveloppe. Une configuration contenant aussi les identifiants de service ordinaires ferme le démarrage dédié. Le registre doit confirmer le ticket unique avant l'envoi. Le transport n'effectue aucune reprise après une réponse perdue. Le retrait ou changement du feu vert arrête les prochaines admissions et transmissions. Pendant une rotation, fermer et drainer les appels en vol avant de changer les montages.
 
 Lancer `node scripts/qa/anthropic-qualification/services-rehearsal.mjs` après construction du web. Pour tester le rollback du gateway historique, fournir `QUALIFICATION_OLD_GATEWAY` pointant vers son server.ts dans un checkout avec dépendances locales. La recette lance les trois points d'entrée Node, utilise TestApiStore pour les sessions synthétiques, PGlite pour le registre partagé, une redirection de test strictement loopback pour la liaison web → gateway et une interception avant tout trafic fournisseur. Aucun résultat de ce test n'atteste le TLS, les ACL ou les endpoints d'un cluster.
+
+### Recette locale d’un envoi lié à une session
+
+La migration additive `002-bound-send.sql` concerne uniquement le registre dédié. L’option du constructeur API `qualificationBoundSend` et l’option du lecteur `dedicatedSession.boundSend` sont absentes du démarrage déployé. La réservation exige une enveloppe mono-appel préinscrite, une décision de quota sur la session authentifiée et l’empreinte du permis de cette session. Une réponse perdue après émission consomme le droit d’émission. Une réponse transport incertaine laisse la réservation maximale immobilisée. La mesure du flux terminé est conservée à part. Le portefeuille commercial actif provoque un refus jusqu’à qualification d’un règlement sur la réservation commerciale exacte.
+
+Avant toute activation, qualifier PostgreSQL 16 avec deux connexions indépendantes et les rôles réels, y compris les droits de colonnes et l’impossibilité de réarmer un permis. Exiger l’attestation indépendante de l’isolement des anciennes répliques et du transport physique. Pour revenir en arrière, fermer l’entrée dédiée, retirer les émetteurs et consommateurs de cette génération et vérifier les réservations en attente. Conserver les lignes et les colonnes pour investigation. Une réservation indéterminée interdit de rouvrir son enveloppe.
+
+### Portefeuille commercial et reprise — activation bloquée
+
+Le montant maximal du fournisseur et le prix en crédits du client sont distincts. Le registre conserve désormais les compteurs d’entrée et de sortie acceptés à la fin du flux, dans la transaction qui atteste son règlement technique. Un ancien agrégat seul ne permet pas de reconstituer ces compteurs. Le débit commercial doit utiliser les règles existantes de prix, de marge et de priorité des packs. La seule réponse admise avec portefeuille commercial actif reste 402.
+
+Le témoin isolé ci-dessous appelle le véritable service de débit. Avec 100 cents disponibles et 100 cents retenus par le premier appel, le deuxième checkpoint peut encore débiter 100 cents. De plus, le balayage de CreditReservation expire les lignes HELD sans connaître le ticket de transport, et completeAgentCheckpoint puis debitCredits sont deux transactions distinctes. Réappeler settleCheckpoint sur une réponse perdue ne constitue pas une réconciliation.
+
+| Rôle | Preuve et opérations requises avant activation |
+| --- | --- |
+| API authentifiée | Vérifier acteur, session, organisation, projet, quota et enveloppe. Demander une seule retenue au portefeuille avec une clé d’opération stable. |
+| Propriétaire du portefeuille | En une transaction, protéger les fonds de tous les autres débits, enregistrer réservation et opération unique. Répondre aux répétitions par relecture de la même opération. Appliquer la tarification existante et les priorités des packs. |
+| Registre dédié | Enregistrer la référence immuable du hold avant de rendre le permis consommable. Distinguer jamais envoyé, envoyé sans résultat et usage complet. Ne jamais effacer les compteurs d’envoi. |
+| Gateway | Consommer une fois le ticket lié au corps exact et au permis. Aucun accès au portefeuille. |
+| Réconciliateur | Après crash, lire les deux autorités sur leurs primaires. Une preuve durable de fermeture avant envoi peut justifier une libération de la retenue exacte. Un appel consommé sans usage terminal reste immobilisé. Une mesure complète autorise un règlement unique lié au checkpoint et au débit de ledger dans la même transaction commerciale. |
+
+Ordre de qualification : corriger ou isoler la garde commerciale au point de débit, tester le balayage avec une ancienne réplique, puis prouver réservation, liaison et règlement en interrompant chaque frontière SQL. Rollback : fermer l’émission et la consommation avant retour d’une ancienne version, réconcilier les deux registres, conserver les lignes incertaines. Aucune expiration temporelle seule ne vaut preuve de non-envoi.
+
+Sur service CI PG16 jetable migré, avec la cible exacte admise par validateCiDatabaseTarget, le contrôle commercial distinct s’exécute par `node --import tsx scripts/qa/anthropic-qualification/wallet-isolation.ts --ci-pg16`. Sur le parent 93a44f7f, ce témoin échoue avec 100 cents dépensés. Le candidat qualification/wallet-atomic exige zéro. Son mode `--memory` utilise TestApiStore. Pour les transitions de registre et le vrai handler, utiliser `VIBECORE_QUALIFICATION_CI_PG16=1 pnpm exec vitest run anthropic-qualification.integration.spec.ts --maxWorkers=1` dans ce même environnement. Aucun de ces contrôles ne nécessite de clé fournisseur.
+
+Pour plusieurs tours : une enveloppe parent par session consentie, un enfant idempotent par envoi physique, et une réservation pessimiste atomique du solde restant avant chaque continuation, sous-agent ou outil payant. L’usage attesté rend disponible l’excédent uniquement après règlement. Un enfant incertain conserve son maximum. Un outil sans coût maximal attesté est refusé. Ce modèle reste une proposition.
+
+### Candidat local — protection des retenues au débit
+
+Le débit indépendant verrouille la ligne CreditWallet, calcule le montant disponible après les retenues, puis enregistre le delta exact du ledger et celui du solde dans une seule transaction. Un ajustement ou une expiration qui entamerait une retenue échoue intégralement. L’ordonnanceur doit réconcilier ces refus avant de considérer un renouvellement de crédits terminé.
+
+L’adaptateur de qualification réserve sur le solde du portefeuille, avec un identifiant dérivé du permis et une empreinte de son périmètre complet. Avant envoi, une seule transition vers IN_FLIGHT est autorisée. Un crash après cette transition immobilise la retenue même après l’expiration ; la date ne permet aucune déduction sur l’envoi. Le réconciliateur lit les compteurs terminaux sur le primaire du registre. Le débit du montant exact, la libération du maximum réservé et le reçu de ledger sont atomiques. Une nouvelle lecture du même reçu est idempotente. Ces fonctions internes ne sont pas branchées sur un endpoint actif.
+
+Qualification native sur le service CI jetable migré : exécuter wallet-isolation.ts --ci-pg16 (deux clients Prisma), puis wallet-settlement.ts --ci-pg16 (deux sessions dans un nouveau schéma). La variante locale du deuxième test utilise PGlite. Avant tout raccord commercial, vérifier aussi les droits des trois rôles, la priorité des packs/quotas et du checkpoint, et la réconciliation de chaque frontière entre registres. Ne pas activer pendant un déploiement mixte : un ancien écrivain ignore heldCents au débit. Pour un rollback, fermer les nouvelles admissions et drainer les écrivains. Avec une réservation IN_FLIGHT sans reçu, conserver le nouveau débit protégé, garder la retenue et bloquer le retour des anciens écrivains. Aucune migration destructive ni remise à zéro.
+
+### Règlement avec packs et checkpoint (local, OFF)
+
+La retenue mono-appel doit être entièrement couverte par le portefeuille à l'admission. À la réception d’un usage terminal, le règlement réutilise le catalogue et la règle de marge existants. Il verrouille les packs utilisables, applique leur ordre d’expiration, puis débite uniquement le reste du solde. Le checkpoint Lite et son ledger lié, le détail des prélèvements sur les packs et la libération de la retenue sont engagés ensemble. Un checkpoint préexistant sans règlement correspondant provoque un refus et un rollback. Un permis dont le registre primaire atteste durablement la fermeture avant envoi peut libérer la retenue sans mouvement de consommation. Une réponse manquante seule ne la libère jamais.
+
+Avant toute PR de livraison : les deux recettes du nouveau contrôle PG16 doivent réussir sur deux connexions distinctes. Maintenir le refus commercial du handler tant que l’autorité d’émission, la coexistence avec les écrivains de packs et la réconciliation entre les deux bases ne sont pas qualifiées. Préserver les retenues incertaines pendant un rollback.
+
+### Émission et chat commercial sur transport captif uniquement
+
+Les constructeurs du test injectent le portefeuille captif dans l'émetteur et dans le handler. Aucun bootstrap déployé ne le fournit. L'audience dédiée et la marge signée lient le permis à ce mode. L'émetteur vérifie la session, les droits, les quotas et l'enveloppe avant de renvoyer le permis dont la retenue commerciale a réussi. Un manque de fonds renvoie 402 ; une preuve ou un mode indisponible renvoie 503. Une panne après affectation de l'empreinte au registre peut consommer le droit d'émission sans rendre le permis au client. Ne jamais réinitialiser ce droit pour réessayer.
+
+Le handler vérifie la retenue exacte avant le flux et l'arme avant la réservation du ticket physique. Seul le reçu terminal complet débite le portefeuille ; le chemin ordinaire de comptabilisation du chat ne reçoit pas ce tour captif. Après une réponse perdue, le maximum reste retenu. L'opérateur du banc ne libère une retenue armée qu'après lecture de l'attestation durable de non-envoi sur le registre primaire. Une terminaison technique acquise avec règlement commercial indisponible exige une réconciliation sur le même reçu, sans renvoyer le prompt.
+
+Recettes locales : `pnpm exec vitest run --maxWorkers=1 anthropic-qualification.integration.spec.ts packages/billing/src`, puis `node --import tsx scripts/qa/anthropic-qualification/wallet-isolation.ts --memory` et `node --import tsx scripts/qa/anthropic-qualification/wallet-settlement.ts --pglite`. Pour la prochaine PR, exiger les deux contrôles PG16 sur connexions distinctes déjà déclarés dans ci.yml, puis la matrice de privilèges avec les rôles effectivement prévus. Les tests de chat utilisent un portefeuille PGlite distinct et un fournisseur captif. Garder le pilote OFF dans l'attente de la qualification native, du transport TLS et de l'identité fournisseur.
+
+### Native SQL role gate (qualification only, HOLD)
+
+The disposable PG16 CI job runs wallet-isolation.ts, wallet-settlement.ts, and
+wallet-role-boundary.ts in that order. Each must exit zero and emit its exact
+success receipt. Only fixture setup connects as the CI owner. Separate random
+LOGINs run the business operations. The fixture roles last until the disposable
+CI database service is destroyed. Never run this recipe against a shared server.
+
+Keep admissions closed. Apply 004-gateway-receipt.sql after 001–003 to a fresh
+dedicated registry. It aborts if any bound permit already exists. Preserve the
+old registry and holds for reconciliation. No receipt is backfilled.
+Install the exact column grants exercised by wallet-role-boundary.ts using five
+distinct non-owner identities without inherited/table-wide grants. Keep enrollment
+and schema ownership outside all five. The web freezes the dispatch digest at
+issuance. The gateway alone can set consumed_digest; its separate confirmation
+connection writes the checked terminal counters. The settlement reader can only
+read the registry. Refuse any dropped, replaced or old permit; a lost provider
+reply leaves consumption recorded and the commercial hold in place.
+
+The normal gateway bootstrap supplies no confirmation connection. A bound request
+therefore stops before ticket consumption or provider dispatch. Do not enable it.
+Require native PG16 LOGIN/PID and privilege checks, identity/TLS qualification
+and removal of every old writer before any separate activation decision.
+For rollback close admissions, drain and reconcile; preserve uncertain holds
+and all rows, constraints, triggers and grants. Never return a live bound registry
+to a gateway that clears ticket_digest. The PGlite role test uses SET ROLE on one
+backend and cannot emit the native CI receipt.

@@ -12,7 +12,6 @@ const toastMocks = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock('react-toastify', () => ({ toast: toastMocks }));
 vi.mock('./MessagePatchReview', () => ({ MessagePatchReview: () => null }));
 vi.mock('./PlanChecklist', () => ({ PlanChecklistView: () => null }));
-vi.mock('./ThoughtBox', () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./ToolInvocations', () => ({ ToolInvocations: () => null }));
 vi.mock('./connector-cards/ConnectionFailedNote', () => ({ ConnectionFailedNote: () => null }));
 vi.mock('./connector-cards/ConnectionRequestCard', () => ({ ConnectionRequestCard: () => null }));
@@ -82,10 +81,10 @@ const terminalError: JSONValue = {
   openArtifacts: 0,
 };
 
-function view(props: Partial<AssistantMessageProps> = {}) {
+function view(props: Partial<AssistantMessageProps> = {}, language: 'fr' | 'en' = 'fr') {
   return (
     <MemoryRouter>
-      <I18nextProvider i18n={createI18nInstance('fr')}>
+      <I18nextProvider i18n={createI18nInstance(language)}>
         <AssistantMessage
           content=""
           parts={undefined}
@@ -100,6 +99,19 @@ function view(props: Partial<AssistantMessageProps> = {}) {
 }
 afterEach(cleanup);
 describe('assistant readable conversation with real Markdown (synthetic Aster fixtures)', () => {
+  it('keeps public text visible when reopening historical SDK reasoning parts', () => {
+    const { container } = render(
+      view({
+        parts: [
+          { type: 'reasoning', reasoning: 'SYNTHETIC_PRIVATE', details: [] },
+          { type: 'text', text: 'Public reply' },
+        ],
+      }),
+    );
+    expect(container.textContent).toContain('Public reply');
+    expect(container.textContent).not.toContain('SYNTHETIC_PRIVATE');
+  });
+
   it.each([true, false])('separates prose and escaped raw file source, parts-only=%s', (partsOnly) => {
     const body =
       'Je prépare votre site Aster.\n\n' + completeFile + '\n\nLe formulaire nécessite encore une vérification.';
@@ -171,6 +183,28 @@ describe('assistant readable conversation with real Markdown (synthetic Aster fi
     expect(details.open).toBe(false);
     expect(details.textContent).toContain(code.trim());
     expect(screen.getByText('Je dois encore vérifier le résultat.').closest('details')).toBeNull();
+  });
+  it.each(['fr', 'en'] as const)('keeps partial specialist updates provisional (%s)', (locale) => {
+    const message = {
+      content: 'Aulne',
+      annotations: [
+        { type: 'agentLaneStream', kind: 'start', roleId: 'architect', title: 'Architect' },
+        { type: 'agentLaneStream', kind: 'start', roleId: 'frontend', title: 'Frontend' },
+        { type: 'agentLaneStream', kind: 'done', roleId: 'frontend', status: 'partial', summary: 'Silex' },
+      ],
+    };
+
+    const { rerender } = render(view({ ...message, isStreaming: true }, locale));
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.queryByTestId('agent-attention')).toBeNull();
+    expect(screen.getByTestId('agent-active-issue').closest('details')).toBeNull();
+    expect(screen.getByTestId('agent-lane-architect').querySelector('details')).toBeNull();
+    expect(screen.getByTestId('agent-lane-frontend').getAttribute('data-state')).toBe('partial');
+    expect(screen.getByTestId('agent-write-evidence').textContent).not.toMatch(/QA/);
+    rerender(view({ ...message, isStreaming: false }, locale));
+    expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+    expect(screen.getByTestId('agent-lane-frontend').textContent).toContain('Silex');
   });
   it('groups agent progress in one closed disclosure while keeping a failed activity visible', () => {
     render(
@@ -369,4 +403,114 @@ it('keeps a refused write primary when the transport completes and the agent cla
   rerender(view({ ...props, messageId: 'unrelated' }));
   expect(screen.getByText(claim).closest('details')).toBeNull();
   expect(screen.queryByTestId('agent-attention')).toBeNull();
+});
+
+describe('contact delivery in generated projects', () => {
+  const marker = '<div class="__boltArtifact__" data-message-id="aster" data-artifact-id="aster-0"></div>';
+
+  const build = {
+    projectIdeMode: true,
+    chatMode: 'build' as const,
+    annotations: [{ ...terminalError, status: 'complete', finishReason: 'stop', reason: 'finished' }],
+  };
+
+  it.each([
+    [
+      'fr',
+      'Formulaire de contact fonctionnel. Envoi simulé en local.',
+      'Si tu veux, je peux lancer le build.',
+      'Aucun envoi réel n’est confirmé.',
+    ],
+    [
+      'en',
+      'The contact form works. Submission is simulated locally.',
+      'If you want, I can run the build.',
+      'Real message delivery is unconfirmed.',
+    ],
+  ] as const)('keeps the simulation explicit and preserves the activity in %s', (language, claim, offer, warning) => {
+    const prose = '\n\n' + claim + '\n\n' + offer + '\n\nAster';
+
+    const { rerender } = render(
+      view(
+        { ...build, content: marker + prose, contentIsParsed: true, originalSource: completeFile + prose },
+        language,
+      ),
+    );
+
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getByText(offer).closest('details')).toBe(details);
+    expect(screen.getByText(warning, { exact: false }).closest('details')).toBeNull();
+    expect(screen.getByTestId('parsed-artifact').closest('details')).toBeNull();
+    expect(screen.getByText('Aster').closest('details')).toBeNull();
+    rerender(view({ ...build, content: completeFile + prose }, language));
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getByText(warning, { exact: false }).closest('details')).toBeNull();
+    rerender(view({ ...build, content: completeFile + prose, writeRefused: true }, language));
+    expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+    expect(screen.queryByText(warning, { exact: false })).toBeNull();
+  });
+});
+
+it.each([
+  [
+    'fr',
+    'Formulaire de contact fonctionnel. Envoi simulé en local.',
+    'Si tu veux, je peux lancer le build.',
+    'Aucun envoi réel',
+  ],
+  [
+    'en',
+    'The contact form works. Submission is simulated locally.',
+    'If you want, I can run the build.',
+    'Real message delivery',
+  ],
+] as const)(
+  'does not certify a simulated form when verification was deferred without file actions (%s)',
+  (language, claim, offer, warning) => {
+    const props = { projectIdeMode: true, chatMode: 'build' as const, content: claim + '\n\n' + offer };
+    const { rerender } = render(view(props, language));
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.getByText(claim).closest('details')).toBe(details);
+    expect(screen.getByText(offer).closest('details')).toBe(details);
+    expect(screen.getByText(warning, { exact: false }).closest('details')).toBeNull();
+    rerender(view({ ...props, chatMode: 'discuss' }, language));
+    expect(screen.getByText(claim).closest('details')).toBeNull();
+  },
+);
+
+it('preserves actionable errors and avoids treating examples or negations as simulated delivery', () => {
+  const props = { projectIdeMode: true, chatMode: 'build' as const };
+  const message = 'Formulaire de contact fonctionnel. Envoi simulé. Adresse du destinataire manquante.';
+  const { rerender } = render(view({ ...props, content: completeFile + '\n' + message }));
+  expect(screen.getByText('Adresse du destinataire manquante.').closest('details')).toBeNull();
+
+  for (const text of [
+    'Contact form submission is not simulated.',
+    'Formulaire de contact. Simulation de prêt.',
+    'Contact form. The order failed.',
+  ]) {
+    rerender(view({ ...props, content: completeFile + '\n' + text }));
+    expect(screen.getByText(text).closest('details')).toBeNull();
+    expect(screen.queryByText(/Aucun envoi réel/)).toBeNull();
+  }
+
+  rerender(view({ ...props, content: message, chatMode: 'discuss' }));
+  expect(screen.getByText(message).closest('details')).toBeNull();
+  rerender(view({ ...props, content: message }));
+  expect(screen.getByText(message).closest('details')).toBeNull();
+});
+
+it.each([
+  ['en', 'No app files'],
+  ['fr', 'Aucun fichier'],
+] as const)('explains an empty build without endorsing the reply (%s)', (language, notice) => {
+  const receipt = { ...terminalError, status: 'incomplete', finishReason: 'stop', reason: 'no-files', fileActions: 0 };
+  render(
+    view({ projectIdeMode: true, chatMode: 'build', content: 'Portfolio ready', annotations: [receipt] }, language),
+  );
+  expect(screen.getByTestId('agent-stream-terminal').textContent).toContain(notice);
+  expect(screen.getByText('Portfolio ready').closest('details')).not.toBeNull();
 });

@@ -104,6 +104,21 @@ afterEach(() => {
 });
 
 describe('DatabaseRollbackPanel i18n', () => {
+  it('offers a read retry without an empty list or restore action on catalog failure', () => {
+    fetcherState.load.data = { ok: false, error: 'Catalogue indisponible' };
+    render(
+      <I18nextProvider i18n={createI18nInstance('fr')}>
+        <DatabaseRollbackPanel projectId="project-1" />
+      </I18nextProvider>,
+    );
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('Aucun instantané pour le moment.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restaurer' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(fetcherState.load.load).toHaveBeenCalledWith('/api/projects/project-1/database');
+    expect(fetcherState.restore.submit).not.toHaveBeenCalled();
+  });
+
   it('does not label a historical COMPLETED record as verified', () => {
     fetcherState.load.data = {
       ...enabledPanelData(),

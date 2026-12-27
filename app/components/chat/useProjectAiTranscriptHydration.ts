@@ -30,7 +30,7 @@ export interface ProjectAiTranscriptHydrationOptions {
   loadTranscript: (projectId: string, conversationId: string) => Promise<Message[]>;
 
   /** Push the loaded transcript into chat state. */
-  applyTranscript: (messages: Message[]) => void | Promise<void>;
+  applyTranscript: (messages: Message[], conversationId: string) => void | Promise<void>;
 
   /**
    * La GÉNÉRATION du fil — lue au DÉPART de la lecture, relue à l'ARRIVÉE.
@@ -125,7 +125,7 @@ export function useProjectAiTranscriptHydration(options: ProjectAiTranscriptHydr
       }
 
       retryAttemptRef.current = 0;
-      await optionsRef.current.applyTranscript(messages);
+      await optionsRef.current.applyTranscript(messages, conversationId);
     };
 
     void hydrate().catch((error) => {

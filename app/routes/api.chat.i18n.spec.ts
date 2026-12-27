@@ -89,6 +89,12 @@ describe('api.chat server i18n', () => {
     expect(localizeApiChatStreamError('fr', 'UNKNOWN', rawTechnicalError)).not.toContain('provider-key');
     expect(localizeApiChatStreamError('en', 'UNKNOWN', rawTechnicalError)).toBe(rawTechnicalError);
     expect(localizeApiChatModeError('fr', rawTechnicalError)).toBe(apiChatCatalog.fr.modeUnavailable);
+    expect(localizeApiChatQuotaError('fr', 'QUALIFICATION_UNAVAILABLE', rawTechnicalError)).toBe(
+      'Le quota de cette demande n’a pas pu être vérifié.',
+    );
+    expect(localizeApiChatQuotaError('en', 'QUALIFICATION_UNAVAILABLE', rawTechnicalError)).toBe(
+      'The quota for this run could not be verified.',
+    );
     expect(localizeApiChatQuotaError('fr', 'USER_SPEND_LIMIT_REACHED', rawTechnicalError)).toBe(
       apiChatCatalog.fr.spendLimitReached,
     );

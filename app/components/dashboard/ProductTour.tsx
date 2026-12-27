@@ -265,13 +265,22 @@ function findVisibleTarget(target: string, fallbackTarget?: string): HTMLElement
  * EN/FR rejette toute erreur de console. Sans session : localStorage seul,
  * AUCUNE requête — ni au montage, ni à la sortie du tour.
  */
-export function ProductTour({ restartToken, serverSync = false }: { restartToken: number; serverSync?: boolean }) {
+export function ProductTour({
+  restartToken,
+  serverSync = false,
+  manualOnly = false,
+}: {
+  restartToken: number;
+  serverSync?: boolean;
+  manualOnly?: boolean;
+}) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const copy = getProductTourCopy(language);
   const [ready, setReady] = useState(false);
   const [open, setOpen] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
+  const initialToken = useRef(restartToken);
   const tourRef = useRef<HTMLDivElement>(null);
   const step = PRODUCT_TOUR_STEPS[stepIndex];
   const stepTitle = copy[step.titleKey];
@@ -282,6 +291,14 @@ export function ProductTour({ restartToken, serverSync = false }: { restartToken
 
     setStepIndex(progress.step);
     setReady(true);
+
+    /*
+     * The creation form is a writing surface. Starting from Help is the only
+     * way to open the tour here, including when returning mid-tour.
+     */
+    if (manualOnly) {
+      return undefined;
+    }
 
     // A local verdict is definitive: never auto-reopen a dismissed/completed tour.
     if (progress.status === 'dismissed' || progress.status === 'completed') {
@@ -324,10 +341,10 @@ export function ProductTour({ restartToken, serverSync = false }: { restartToken
     return () => {
       cancelled = true;
     };
-  }, [serverSync]);
+  }, [serverSync, manualOnly]);
 
   useEffect(() => {
-    if (!ready || restartToken === 0) {
+    if (!ready || restartToken === initialToken.current) {
       return;
     }
 
@@ -367,6 +384,20 @@ export function ProductTour({ restartToken, serverSync = false }: { restartToken
     };
   }, [open, ready, step]);
 
+  useEffect(() => {
+    if (manualOnly && open) {
+      tourRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    }
+  }, [manualOnly, open]);
+
+  const closeTour = useCallback(() => {
+    if (manualOnly && tourRef.current?.contains(document.activeElement)) {
+      document.querySelector<HTMLElement>('[data-vc-tour-target="help"]')?.focus({ preventScroll: true });
+    }
+
+    setOpen(false);
+  }, [manualOnly]);
+
   const dismiss = useCallback(() => {
     const progress = { status: 'dismissed', step: stepIndex } as const;
 
@@ -376,8 +407,8 @@ export function ProductTour({ restartToken, serverSync = false }: { restartToken
       pushProductTourProgressToServer(progress);
     }
 
-    setOpen(false);
-  }, [serverSync, stepIndex]);
+    closeTour();
+  }, [serverSync, stepIndex, closeTour]);
 
   useEffect(() => {
     if (!open) {
@@ -459,7 +490,7 @@ export function ProductTour({ restartToken, serverSync = false }: { restartToken
       pushProductTourProgressToServer(progress);
     }
 
-    setOpen(false);
+    closeTour();
   };
 
   return (

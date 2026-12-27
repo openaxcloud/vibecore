@@ -176,6 +176,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
   if (streamOutput) {
     try {
       const result = await streamText({
+        abortSignal: request.signal,
         options: {
           system,
         },
@@ -292,6 +293,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
       };
 
       const finalParams = {
+        abortSignal: request.signal,
         ...baseParams,
         ...temperatureOptionsForModel(modelDetails.name, modelDetails.provider),
       };

@@ -79,7 +79,7 @@ describe('useProjectAiTranscriptHydration', () => {
     });
 
     expect(applyTranscript).toHaveBeenCalledTimes(1);
-    expect(applyTranscript).toHaveBeenCalledWith(transcript);
+    expect(applyTranscript).toHaveBeenCalledWith(transcript, 'conv_1');
   });
 
   it('fetches the transcript only once across re-renders', async () => {
@@ -197,7 +197,7 @@ describe('useProjectAiTranscriptHydration', () => {
       await Promise.resolve();
     });
 
-    expect(applyTranscript).toHaveBeenCalledWith(transcript);
+    expect(applyTranscript).toHaveBeenCalledWith(transcript, 'conv_1');
   });
 
   it('retries a failed load and reports once the bounded retries are exhausted', async () => {
@@ -285,6 +285,6 @@ describe('useProjectAiTranscriptHydration', () => {
       'proj_1',
       'conv_1',
     );
-    expect(applyTranscript, 'la transcription n’est jamais appliquée').toHaveBeenCalledWith(transcript);
+    expect(applyTranscript, 'la transcription n’est jamais appliquée').toHaveBeenCalledWith(transcript, 'conv_1');
   });
 });

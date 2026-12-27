@@ -12,6 +12,18 @@ export const baseChatAstEn = {
   'baseChatAst.patch.regenerateSafely':
     'This change cannot be retried safely. Ask the agent to generate a complete change from your current files. Your edits are preserved.',
   'baseChatAst.patch.decisionRequired': 'Changes need your review',
+  'baseChatAst.agent.openPreview': 'Open preview',
+  'baseChatAst.agent.ideas': 'Ideas to edit',
+  'baseChatAst.agent.change': 'What would you like to change?',
+  'baseChatAst.agent.create': 'What would you like to build?',
+  'baseChatAst.agent.guide':
+    'Describe one goal below. Try the result in Preview, then ask for changes before publishing.',
+  'baseChatAst.agent.improve': 'Make it easier to use on a phone',
+  'baseChatAst.agent.starter': 'Try a portfolio idea',
+  'baseChatAst.agent.improveIdea':
+    'Adapt this project for phones. Check that the main actions are easy to reach, text stays readable and nothing scrolls sideways. Keep the current features.',
+  'baseChatAst.agent.starterIdea':
+    'Build a photography portfolio with a filterable gallery, a full-screen view and a short introduction. Make it easy to use on phones.',
   'baseChatAst.patch.resume': 'Resume',
   'baseChatAst.patch.notApplied_one': '1 change was not applied.',
   'baseChatAst.patch.notApplied_other': '{count} changes were not applied.',
@@ -586,6 +598,7 @@ export const baseChatAstEn = {
   'baseChatAst.agentStudio.archivedThreads': 'Archived agent threads',
   'baseChatAst.agentStudio.noBranches': 'No branches yet',
   'baseChatAst.agentStudio.memories': 'Agent memories',
+  'baseChatAst.agentStudio.partial': 'Some history is unavailable. Refresh to try again.',
   'baseChatAst.agentStudio.memoryEnabled': 'Memory enabled',
   'baseChatAst.agentStudio.memoryDisabled': 'Memory disabled',
   'baseChatAst.workflows.removeTask': 'Remove task',
@@ -772,6 +785,18 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.patch.regenerateSafely':
     'Cette modification ne peut pas être réessayée sans risque. Demandez à l’agent une modification complète à partir des fichiers actuels. Vos éditions sont conservées.',
   'baseChatAst.patch.decisionRequired': 'Des modifications attendent votre avis',
+  'baseChatAst.agent.openPreview': 'Voir l’aperçu',
+  'baseChatAst.agent.ideas': 'Idées à adapter',
+  'baseChatAst.agent.change': 'Que voulez-vous modifier ?',
+  'baseChatAst.agent.create': 'Que voulez-vous créer ?',
+  'baseChatAst.agent.guide':
+    'Décrivez votre objectif ci-dessous. Testez le résultat dans l’aperçu et demandez des retouches avant de publier.',
+  'baseChatAst.agent.improve': 'Adapter au téléphone',
+  'baseChatAst.agent.starter': 'Essayer un portfolio',
+  'baseChatAst.agent.improveIdea':
+    'Adapte ce projet au téléphone. Vérifie que les actions principales sont faciles à atteindre, que le texte reste lisible et que rien ne déborde. Garde les fonctionnalités actuelles.',
+  'baseChatAst.agent.starterIdea':
+    'Crée un portfolio photo avec une galerie filtrable, une vue plein écran et une courte présentation. Facilite la navigation au téléphone.',
   'baseChatAst.patch.resume': 'Reprendre',
   'baseChatAst.patch.notApplied_one': '1 modification non appliquée.',
   'baseChatAst.patch.notApplied_other': '{count} modifications non appliquées.',
@@ -1360,6 +1385,7 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.agentStudio.archivedThreads': 'Fils de l’agent archivés',
   'baseChatAst.agentStudio.noBranches': 'Aucune branche',
   'baseChatAst.agentStudio.memories': 'Mémoires de l’agent',
+  'baseChatAst.agentStudio.partial': 'Une partie de l’historique est indisponible. Actualisez pour réessayer.',
   'baseChatAst.agentStudio.memoryEnabled': 'Mémoire activée',
   'baseChatAst.agentStudio.memoryDisabled': 'Mémoire désactivée',
   'baseChatAst.workflows.removeTask': 'Supprimer la tâche',

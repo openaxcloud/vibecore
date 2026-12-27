@@ -899,7 +899,7 @@ describe('ActionRunner self-repair retry loop', () => {
     await runPromise;
 
     expect(writeFile).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(runner.actions.get()[fileAction.actionId].status).toBe('failed');
     expect(progressEvents.some((event) => event.status === null)).toBe(true);
   });

@@ -24,6 +24,28 @@ function withLocale(language: 'en' | 'fr', node: React.ReactNode) {
 afterEach(cleanup);
 
 describe('chat controls i18n', () => {
+  it.each([
+    ['fr', 'Plusieurs changements liés ?'],
+    ['en', 'Several related changes?'],
+  ] as const)('keeps Power guidance in the mode sheet on demand (%s)', (locale, advice) => {
+    const onChange = vi.fn();
+    render(
+      withLocale(
+        locale,
+        <AgentPowerControls variant="compact" value={{ ...powerValue, buildTier: 'power' }} onChange={onChange} />,
+      ),
+    );
+
+    const trigger = screen.getByTestId('agent-mode-advanced');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger.getAttribute('aria-describedby')).toBe(screen.getByTestId('agent-mode-hint').id);
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog').textContent).toContain(advice);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('renders agent power controls, long hints, and costs in French', () => {
     render(withLocale('fr', <AgentPowerControls value={powerValue} onChange={vi.fn()} estimatedCents={125} />));
 

@@ -1,5 +1,6 @@
 import { AnimatePresence, cubicBezier, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
+import { keepComposerFocus } from './composer-pointer';
 import { getClientAstResidualCopy } from '~/lib/i18n/catalogs/client-ast-residual';
 
 interface SendButtonProps {
@@ -45,6 +46,7 @@ export const SendButton = ({ show, isStreaming, disabled, variant = 'overlay', o
                 }
           }
           disabled={disabled}
+          onMouseDown={isToolbarVariant ? keepComposerFocus : undefined}
           onClick={(event) => {
             event.preventDefault();
 
@@ -56,6 +58,11 @@ export const SendButton = ({ show, isStreaming, disabled, variant = 'overlay', o
           <div className="text-lg">
             {!isStreaming ? <div className="i-ph:arrow-right"></div> : <div className="i-ph:stop-circle-bold"></div>}
           </div>
+          {isToolbarVariant && isStreaming && (
+            <span className="bolt-stop-agent-label" aria-hidden>
+              {copy['clientAst.chat.send.agent']}
+            </span>
+          )}
         </motion.button>
       ) : null}
     </AnimatePresence>

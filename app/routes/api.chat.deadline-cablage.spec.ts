@@ -72,23 +72,30 @@ describe('borne de génération : câblage et sorties terminales', () => {
     assert.equal(continued, 1);
   });
 
-  it('deadline, erreur puis fin tardive : une facture connue, persistance conservée', async () => {
-    const start = CHAT.indexOf('const solderUsageConnu = (code: string) => {');
-    assert.ok(start > 0);
+  it.each([
+    { qualification: undefined, expectedWrites: 1 },
+    { qualification: { settledByCaptiveWallet: false }, expectedWrites: 1 },
+    { qualification: { settledByCaptiveWallet: true }, expectedWrites: 0 },
+  ])(
+    'deadline puis fin tardive avec $qualification : $expectedWrites écriture(s) ordinaire(s)',
+    async ({ qualification, expectedWrites }) => {
+      const start = CHAT.indexOf('const solderUsageConnu = (code: string) => {');
+      assert.ok(start > 0);
 
-    const end = CHAT.indexOf('const dataStream = createDataStream({', start);
-    const settlement = CHAT.slice(start, end).replace('(code: string)', '(code)');
-    const fenceStart = CHAT.indexOf('if (suiviDeChaine.signal.aborted) {');
-    const fence = CHAT.slice(fenceStart, CHAT.indexOf("if (finishReason !== 'length'", fenceStart));
-    const writes: unknown[] = [];
+      const end = CHAT.indexOf('const dataStream = createDataStream({', start);
+      const settlement = CHAT.slice(start, end).replace('(code: string)', '(code)');
+      const fenceStart = CHAT.indexOf('if (suiviDeChaine.signal.aborted) {');
+      const fence = CHAT.slice(fenceStart, CHAT.indexOf("if (finishReason !== 'length'", fenceStart));
+      const writes: unknown[] = [];
 
-    let saved = 0;
+      let saved = 0;
 
-    const run = new Function(
-      'decisionDeFacturationSurAbandon',
-      'recordChatUsage',
-      'persisterLaReponseDuServeur',
-      `
+      const run = new Function(
+        'qualification',
+        'decisionDeFacturationSurAbandon',
+        'recordChatUsage',
+        'persisterLaReponseDuServeur',
+        `
       let tourDejaFacture = false;
       const explicitPermit = undefined;
       const projectId = 'project', chatMode = 'build', routedTurnProvider = 'provider', routedTurnModel = 'model';
@@ -103,29 +110,36 @@ describe('borne de génération : câblage et sorties terminales', () => {
         ${fence}
       })();
     `,
-    );
-    await run(
-      decisionDeFacturationSurAbandon,
-      async (write: unknown) => {
-        writes.push(write);
-      },
-      async () => {
-        saved++;
-      },
-    );
-    assert.equal(writes.length, 1);
-    assert.equal(saved, 1);
-    assert.deepEqual(writes[0], {
-      projectId: 'project',
-      provider: 'provider',
-      model: 'model',
-      inputTokens: 12,
-      outputTokens: 3,
-      finishReason: 'chain-deadline',
-      cookieHeader: undefined,
-      source: 'chat',
-    });
-  });
+      );
+      await run(
+        qualification,
+        decisionDeFacturationSurAbandon,
+        async (write: unknown) => {
+          writes.push(write);
+        },
+        async () => {
+          saved++;
+        },
+      );
+      assert.equal(writes.length, expectedWrites);
+      assert.equal(saved, 1);
+
+      if (expectedWrites === 0) {
+        return;
+      }
+
+      assert.deepEqual(writes[0], {
+        projectId: 'project',
+        provider: 'provider',
+        model: 'model',
+        inputTokens: 12,
+        outputTokens: 3,
+        finishReason: 'chain-deadline',
+        cookieHeader: undefined,
+        source: 'chat',
+      });
+    },
+  );
 });
 
 it('aucun nouveau PUT partiel au délai ou à Stop : persistance réservée aux fins de segment', () => {

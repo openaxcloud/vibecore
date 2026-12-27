@@ -148,8 +148,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
    */
   const showSendButton = hasComposerPayload || props.isStreaming || props.isListening;
 
-  const isSendButtonDisabled =
-    !props.providerList || props.providerList.length === 0 || (!props.isStreaming && !hasComposerPayload);
+  const isSendButtonDisabled = props.isStreaming
+    ? !props.handleStop
+    : !props.providerList?.length || !hasComposerPayload;
 
   const settingsToggleTitle = props.projectIdeMode
     ? props.isModelSettingsCollapsed

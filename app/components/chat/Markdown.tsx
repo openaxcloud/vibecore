@@ -1,15 +1,12 @@
 import 'katex/dist/katex.min.css';
 import type { Message } from 'ai';
-import { memo, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import type { BundledLanguage } from 'shiki';
 import { Artifact, openArtifactInWorkbench } from './Artifact';
 import { CodeBlock } from './CodeBlock';
 import styles from './Markdown.module.scss';
 import { MermaidBlock } from './MermaidBlock';
-import ThoughtBox from './ThoughtBox';
-import { getChatResidualsCopy } from '~/lib/i18n/catalogs/chat-residuals';
 import type { ProviderInfo } from '~/types/model';
 import { createScopedLogger } from '~/utils/logger';
 import { rehypePlugins, remarkPlugins, allowedHTMLElements } from '~/utils/markdown';
@@ -34,13 +31,6 @@ function quickActionIconClass(type: string): string {
   }
 
   return 'i-ph:question';
-}
-
-function LocalizedThoughtBox({ children }: { children: ReactNode }) {
-  const { i18n } = useTranslation();
-  const copy = getChatResidualsCopy(i18n.resolvedLanguage ?? i18n.language);
-
-  return <ThoughtBox title={copy['chatResiduals.markdown.thoughtProcess']}>{children}</ThoughtBox>;
 }
 
 interface MarkdownProps {
@@ -151,7 +141,7 @@ export const Markdown = memo(
           }
 
           if (className?.includes('__boltThought__')) {
-            return <LocalizedThoughtBox>{children}</LocalizedThoughtBox>;
+            return null;
           }
 
           if (className?.includes('__boltQuickAction__') || dataProps?.dataBoltQuickAction) {

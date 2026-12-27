@@ -96,7 +96,7 @@ describe('<GitBranchSyncControls />', () => {
 
     expect(screen.getByRole('heading', { name: 'Mises à jour distantes' })).toBeTruthy();
     expect(screen.getByText('origin/feature/i18n • upstream')).toBeTruthy();
-    expect(screen.getByText('dernière récupération il y a 2 minutes')).toBeTruthy();
+    expect(screen.getByText('état vérifié il y a 2 minutes')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Récupérer par pull.*origin\/feature\/i18n/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Envoyer les commits locaux.*origin\/feature\/i18n/ })).toBeTruthy();
     expect(screen.getByText('Synchroniser les modifications')).toBeTruthy();

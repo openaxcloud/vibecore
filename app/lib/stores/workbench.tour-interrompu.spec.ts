@@ -398,6 +398,66 @@ describe('à la réouverture, le tour que CE navigateur n’a pas vu finir', () 
     expect(recovered.agentPatchProposals.get()[id]).toBeUndefined();
   });
 
+  it.each([
+    ['confirmed', 'conv_1', true],
+    ['other conversation', 'conv_2', false],
+    ['missing conversation', undefined, false],
+    ['failed write', 'conv_1', false],
+    ['legacy receipt without file evidence', 'conv_1', false],
+    ['changed bytes', 'conv_1', false],
+    ['changed path', 'conv_1', false],
+    ['other tab without a receipt', 'conv_1', false],
+    ['new message', 'conv_1', false],
+    ['missing message id', 'conv_1', false],
+  ] as const)('recovers a server transcript after a manual edit (%s)', async (scenario, conversation, processed) => {
+    const source = { type: 'file' as const, filePath: 'src/App.tsx', content: DE_L_AGENT };
+    const live = await rouvrir();
+    const id = action(live, 'finished-turn', '0', source);
+    await live.attendreLaFinDesTaches();
+
+    if (scenario === 'failed write') {
+      runtimeAdapterMock.writeFile.mockRejectedValueOnce(new Error('Disk full'));
+      await expect(live.acceptAgentPatchProposal(id)).resolves.toBe('failed');
+      expect(live.agentPatchProposals.get()[id]?.status).toBe('failed');
+    } else {
+      await expect(live.acceptAgentPatchProposal(id)).resolves.toBe('accepted');
+    }
+
+    if (scenario === 'legacy receipt without file evidence') {
+      sessionStorage.setItem('vibecore.processed-proposal:' + JSON.stringify(['projet-1', 'finished-turn', id]), '1');
+    }
+
+    if (scenario === 'other tab without a receipt') {
+      sessionStorage.clear();
+    }
+
+    const recovered = await rouvrir();
+    runtimeFiles.set(source.filePath, 'Later user revision.\n');
+    await recovered.loadRuntimeFiles();
+
+    // API aiTranscriptMessageId('conv_1', 'finished-turn', new Set())
+    const canonical = 'aimsg_3828a6ad8fe87724f0fb4c4a47754e6d';
+    const messageId = scenario === 'new message' ? canonical + 'b' : scenario === 'missing message id' ? '' : canonical;
+    recovered.markHydratedMessages([messageId]);
+    recovered.reprendreLeTourInterrompu(messageId, conversation);
+    vi.mocked(putAgentPatchProposal).mockClear();
+
+    const proposal = action(recovered, messageId, '0', {
+      ...source,
+      content: scenario === 'changed bytes' ? DE_L_AGENT + '// new' : source.content,
+      filePath: scenario === 'changed path' ? 'src/Other.tsx' : source.filePath,
+    });
+    await recovered.attendreLaFinDesTaches();
+    expect(runtimeFiles.get(source.filePath)).toBe('Later user revision.\n');
+
+    if (processed) {
+      expect(putAgentPatchProposal).not.toHaveBeenCalled();
+      expect(recovered.agentPatchProposals.get()[proposal]).toBeUndefined();
+    } else {
+      expect(recovered.agentPatchProposals.get()[proposal]).toMatchObject({ status: 'pending', relueDeLaBase: true });
+    }
+  });
+
   it.each([true, false])('reconciles recovery after proposal hydration (same contents: %s)', async (sameContents) => {
     let hydrate!: (proposals: AgentPatchProposal[]) => void;
     vi.mocked(fetchOpenAgentPatchProposals).mockImplementationOnce(

@@ -530,6 +530,8 @@ export function GitSettingsPanel({
   const { state, launch, reset } = useConnectorPopup();
   const [pendingProvider, setPendingProvider] = useState<OAuthProviderId | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
+  const [connectionsError, setConnectionsError] = useState(false);
+  const connectionsRead = useRef(0);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [revoking, setRevoking] = useState<string | null>(null);
   const handledConnectionRef = useRef<string | null>(null);
@@ -659,16 +661,32 @@ export function GitSettingsPanel({
   );
 
   const loadConnections = useCallback(async () => {
+    const read = ++connectionsRead.current;
     setConnectionsLoading(true);
 
     try {
       const response = await fetch('/api/git/connections', { headers: { accept: 'application/json' } });
       const payload = (await response.json().catch(() => ({}))) as { connections?: Connection[] };
-      setConnections(Array.isArray(payload.connections) ? payload.connections : []);
+
+      if (read !== connectionsRead.current) {
+        return;
+      }
+
+      if (!response.ok || !Array.isArray(payload.connections)) {
+        setConnectionsError(true);
+        return;
+      }
+
+      setConnections(payload.connections);
+      setConnectionsError(false);
     } catch {
-      setConnections([]);
+      if (read === connectionsRead.current) {
+        setConnectionsError(true);
+      }
     } finally {
-      setConnectionsLoading(false);
+      if (read === connectionsRead.current) {
+        setConnectionsLoading(false);
+      }
     }
   }, []);
 
@@ -1002,6 +1020,14 @@ export function GitSettingsPanel({
           {copy['gitSettings.connections.title']}
         </h4>
         <div className="grid gap-2">
+          {connectionsError && (
+            <div role="alert">
+              {copy['gitSettings.connections.unavailable']}{' '}
+              <button type="button" disabled={connectionsLoading} onClick={() => void loadConnections()}>
+                {copy['gitSettings.connections.retry']}
+              </button>
+            </div>
+          )}
           {PROVIDERS.map((provider) => {
             const connection = activeByProvider.get(provider.id);
             const connected = Boolean(connection);
@@ -1039,7 +1065,9 @@ export function GitSettingsPanel({
                         ? text(copy['gitSettings.connections.active'], {
                             account: connection!.externalAccountLabel,
                           })
-                        : copy['gitSettings.connections.disconnected']}
+                        : connectionsError
+                          ? '—'
+                          : copy['gitSettings.connections.disconnected']}
                   </span>
                 </div>
                 {connected ? (
@@ -1047,7 +1075,7 @@ export function GitSettingsPanel({
                     type="button"
                     data-testid={`git-disconnect-${provider.id}`}
                     onClick={() => void disconnect(connection!)}
-                    disabled={revoking === connection!.id || busy}
+                    disabled={connectionsError || connectionsLoading || revoking === connection!.id || busy}
                     className="inline-flex h-8 items-center rounded-md border border-red-500/40 px-3 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-60"
                   >
                     {revoking === connection!.id
@@ -1059,7 +1087,13 @@ export function GitSettingsPanel({
                     type="button"
                     data-testid={`git-connect-${provider.id}`}
                     onClick={() => void startOAuth(provider.id)}
-                    disabled={launchingThis || (isLaunching && pendingProvider !== null) || busy}
+                    disabled={
+                      connectionsError ||
+                      connectionsLoading ||
+                      launchingThis ||
+                      (isLaunching && pendingProvider !== null) ||
+                      busy
+                    }
                     className="inline-flex h-8 items-center gap-1 rounded-md border border-bolt-elements-borderColor px-3 text-xs font-medium text-bolt-elements-item-contentAccent hover:bg-bolt-elements-background-depth-3 disabled:opacity-60"
                   >
                     {launchingThis ? (

@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { I18nextProvider } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,6 +12,7 @@ import {
   ecodeSurfacePages,
   type EcodeSurfacePageDefinition,
 } from './EcodeSurfacePages';
+import { chargerCoquillePublique } from '~/components/dashboard/SaaSLayout';
 import { marketingSurfaceCategoryEn, marketingSurfaceCategoryFr } from '~/lib/i18n/catalogs/marketing-surface';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 import { loader } from '~/routes/$slug';
@@ -75,6 +76,7 @@ async function rendre(page: EcodeSurfacePageDefinition, langue: 'fr' | 'en') {
     </I18nextProvider>,
   );
 
+  await act(chargerCoquillePublique);
   await screen.findByRole('heading', { level: 1 });
 
   return vue.container;

@@ -1,7 +1,11 @@
 import { resolveMarketingLanguage } from './marketing';
 
 export const actionRunnerEn = {
+  'actionRunner.error.selfRepairUnconfirmed':
+    'The repair result could not be confirmed. Review the file before retrying.',
   'actionRunner.error.selfRepairEmpty': 'self-repair endpoint returned empty content',
+  'actionRunner.error.selfRepairRefused':
+    'Automatic repair was refused ({status}). Review the file before trying again.',
   'actionRunner.error.selfRepairStatus': 'self-repair endpoint returned status {status}',
   'actionRunner.error.shellExecutionFailed': 'Failed To Execute Shell Command: {message}\n\nOutput:\n{output}',
   'actionRunner.error.timeout': '{actionType} action timed out after {seconds} seconds',
@@ -83,7 +87,11 @@ export type ActionRunnerKey = keyof typeof actionRunnerEn;
 export type ActionRunnerCopy = Readonly<Record<ActionRunnerKey, string>>;
 
 export const actionRunnerFr: ActionRunnerCopy = {
+  'actionRunner.error.selfRepairUnconfirmed':
+    'Le résultat de la correction est inconnu. Vérifiez le fichier avant de réessayer.',
   'actionRunner.error.selfRepairEmpty': 'Le service d’auto-réparation a renvoyé un contenu vide',
+  'actionRunner.error.selfRepairRefused':
+    'La correction automatique a été refusée ({status}). Vérifiez le fichier avant de réessayer.',
   'actionRunner.error.selfRepairStatus': 'Le service d’auto-réparation a renvoyé le statut {status}',
   'actionRunner.error.shellExecutionFailed':
     'Échec de l’exécution de la commande shell : {message}\n\nSortie :\n{output}',

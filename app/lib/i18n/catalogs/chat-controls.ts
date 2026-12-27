@@ -88,7 +88,7 @@ export const chatControlsEn = {
   'chatControls.power.tier.lite': 'Lite',
   'chatControls.power.tier.liteHint': 'Fast and economical. Visual tweaks, bug fixes, and targeted changes.',
   'chatControls.power.tier.power': 'Power',
-  'chatControls.power.tier.powerHint': 'The right balance.',
+  'chatControls.power.tier.powerHint': 'Several related changes? Use Power to work on them together.',
   'chatControls.power.tier.max': 'Max',
   'chatControls.power.tier.maxHint': 'For complex tasks.',
   'chatControls.power.liteGuardrail':
@@ -217,7 +217,7 @@ export const chatControlsFr: ChatControlsCopy = {
   'chatControls.power.tier.liteHint':
     'Rapide et économique. Ajustements visuels, corrections de bugs et modifications ciblées.',
   'chatControls.power.tier.power': 'Power',
-  'chatControls.power.tier.powerHint': 'Le juste équilibre.',
+  'chatControls.power.tier.powerHint': 'Plusieurs changements liés ? Regroupez-les dans une demande avec Power.',
   'chatControls.power.tier.max': 'Max',
   'chatControls.power.tier.maxHint': 'Pour les tâches complexes.',
   'chatControls.power.liteGuardrail':

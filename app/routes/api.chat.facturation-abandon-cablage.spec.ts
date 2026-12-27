@@ -35,7 +35,10 @@ describe('api.chat.ts — un tour abandonné est porté au registre', () => {
 
     const branche = CHAT.slice(debut, debut + 2200);
 
-    expect(branche).toContain('if (factureAbandon.facturer) {');
+    expect(branche).toContain('if (factureAbandon.facturer && !qualification?.settledByCaptiveWallet) {');
+    expect(CHAT).toMatch(
+      /if \(projectId && !qualification\?\.settledByCaptiveWallet\) \{[^}]*factureDuTour = await recordChatUsage\(/,
+    );
     expect(branche).toContain('recordChatUsage({');
     expect(branche).toContain(
       "finishReason: code === 'CHAIN_DEADLINE' ? 'chain-deadline' : factureAbandon.finishReason",

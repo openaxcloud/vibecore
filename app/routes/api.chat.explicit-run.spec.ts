@@ -641,3 +641,14 @@ test('an unresolved terminal 409 is logged without an HTTP retry or a persistenc
   );
   expect(finalSuccesses).toEqual([]);
 });
+
+test.each([
+  '<boltAction type="file" filePath="src/Home.tsx">orphan</boltAction>',
+  '<boltArtifact id="p" title="Project"><boltAction type="file">no destination</boltAction></boltArtifact>',
+])('a closed but unusable file instruction cannot confirm a build turn', async (text) => {
+  terminalFixture('stop', text);
+
+  const { body } = await invoke({ conversationId: 'synthetic-conversation' });
+  expect(terminalAnnotations(body)).toMatchObject([{ status: 'incomplete', reason: 'no-files', fileActions: 0 }]);
+  expect(boundary.streamText).toHaveBeenCalledTimes(1);
+});

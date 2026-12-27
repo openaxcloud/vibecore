@@ -19,6 +19,7 @@ vi.mock('./MermaidBlock', () => ({
 }));
 
 import { Markdown } from './Markdown';
+import VerificationDetails from './ThoughtBox';
 
 function createTestI18n() {
   const i18n = createInstance();
@@ -36,26 +37,34 @@ function createTestI18n() {
 afterEach(cleanup);
 
 describe('<Markdown /> residual i18n', () => {
-  it('localizes thought chrome live without translating assistant-authored markdown', async () => {
+  it('localizes public verification controls live and never mounts historical private HTML', async () => {
     const i18n = createTestI18n();
 
     render(
       <I18nextProvider i18n={i18n}>
-        <Markdown html>{'<div class="__boltThought__">Détail du raisonnement SQL</div>'}</Markdown>
+        <VerificationDetails title="SQL">
+          <Markdown html>
+            {'Résultat SQL public\n\n<div class="__boltThought__">Détail du raisonnement SQL</div>'}
+          </Markdown>
+        </VerificationDetails>
       </I18nextProvider>,
     );
 
-    const toggle = screen.getByRole('button', { name: 'Développer Raisonnement' });
+    const toggle = screen.getByRole('button', { name: 'Développer SQL' });
 
     expect(toggle.className).toContain('min-h-11');
+    expect(document.body.textContent).not.toContain('Détail du raisonnement SQL');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
-    expect(screen.getByText('Détail du raisonnement SQL')).toBeTruthy();
+    expect(screen.getByText('Résultat SQL public')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Détail du raisonnement SQL');
 
     await act(async () => {
       await i18n.changeLanguage('en');
     });
 
-    expect(screen.getByRole('button', { name: 'Collapse Thought process' })).toBeTruthy();
-    expect(screen.getByText('Détail du raisonnement SQL')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Collapse SQL' })).toBeTruthy();
+    expect(screen.getByText('Résultat SQL public')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Détail du raisonnement SQL');
   });
 });

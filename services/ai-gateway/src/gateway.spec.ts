@@ -135,6 +135,41 @@ afterEach(async () => {
 });
 
 describe('AiGateway', () => {
+  it.each([1, 2])('discards buffered output and completion when stopped after %i delta(s)', async (count) => {
+    let calls = 0;
+
+    const provider = await startProvider((_body, response) => {
+      calls++;
+
+      const frame = 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"token"}}';
+
+      response.writeHead(200, { 'content-type': 'text/event-stream' }).end([frame, frame, ''].join('\n'));
+    });
+    servers.push(provider.server);
+    process.env.ANTHROPIC_API_KEY = 'synthetic';
+    process.env.ANTHROPIC_BASE_URL = provider.url.replace(/\/v1$/, '');
+
+    const controller = new AbortController();
+
+    const iterator = new AiGateway().stream(
+      {
+        provider: 'anthropic',
+        model: 'claude-3-5-sonnet-latest',
+        plan: 'enterprise',
+        messages: [{ role: 'user', content: 'test' }],
+      },
+      controller.signal,
+    );
+
+    for (let i = 0; i < count; i++) {
+      expect((await iterator.next()).value).toMatchObject({ type: 'delta' });
+    }
+
+    controller.abort();
+    expect((await iterator.next()).done).toBe(true);
+    expect(calls).toBe(1);
+  });
+
   it('counts tokens with the BPE tokenizer before falling back to character estimates', async () => {
     await ensureGptTokenizer();
 

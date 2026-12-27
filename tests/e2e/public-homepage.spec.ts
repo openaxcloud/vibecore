@@ -251,3 +251,59 @@ test.describe('public homepage', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 });
+
+for (const locale of ['en', 'fr']) {
+  test(`homepage examples stay editable and do not start work (${locale})`, async ({ page, isMobile }) => {
+    const submissions: string[] = [];
+    await page.route('**/*', (request) => {
+      const { pathname } = new URL(request.request().url());
+
+      if (request.request().method() === 'POST' && /chat|enhancer|build|project|generation/.test(pathname)) {
+        submissions.push(pathname);
+        return request.abort();
+      }
+
+      return request.continue();
+    });
+    await page.goto('/?lang=' + locale);
+
+    const field = page.getByTestId('input-app-description');
+    const heading = page.getByTestId('heading-hero');
+    const firstExample = page.getByTestId('button-example-workshop');
+
+    // A global IDE heading override once shrank the public title to 13px.
+    expect(await heading.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(44);
+    await expect(firstExample).toBeVisible();
+    expect((await firstExample.boundingBox())!.y).toBeGreaterThan((await field.boundingBox())!.y);
+    expect((await firstExample.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await field.fill('A draft worth keeping');
+
+    const prompts = new Set<string>();
+
+    for (const id of ['workshop', 'sites', 'solar', 'website', 'insights', 'portfolio', 'shop', 'tracker', 'team']) {
+      const example = page.getByTestId('button-example-' + id);
+      await expect(example).toBeVisible();
+
+      if (isMobile) {
+        await example.tap();
+      } else {
+        await example.focus();
+        await example.press('Enter');
+      }
+
+      await expect(field).toBeFocused();
+
+      const prompt = await field.inputValue();
+      expect(prompt).toMatch(locale === 'fr' ? /^Crée / : /^(Build|Create|Make) /);
+      prompts.add(prompt);
+    }
+    expect(prompts.size).toBe(9);
+    await page.getByTestId('restore-idea').click();
+    await expect(field).toHaveValue('A draft worth keeping');
+    await expect(field).toBeFocused();
+    await field.press('Shift+Enter');
+    await expect(field).toHaveValue('A draft worth keeping\n');
+    await expect(page.getByTestId('build-option-full-app')).toBeHidden();
+    expect(submissions).toEqual([]);
+  });
+}

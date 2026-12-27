@@ -575,7 +575,9 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
           branches: [],
           selected: 'main',
         })),
-        apiRequest(request, withWorkspace(`/projects/${projectId}/git/graph`)).catch(() => ({ commits: [] })),
+        apiRequest(request, withWorkspace(`/projects/${projectId}/git/graph`)).catch(() => ({
+          graphUnavailable: true,
+        })),
         apiRequest(request, withWorkspace(`/projects/${projectId}/git/stashes`)).catch(() => ({ stashes: [] })),
       ]);
       const [blame, diff] = await Promise.all([
@@ -756,7 +758,9 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
          * corps du panneau Instantanés lui-même. Avec `fields=summary`, la même
          * interface est servie par ~127 Ko (−90,1 %).
          */
-        apiRequest(request, `/projects/${projectId}/snapshots?fields=summary`).catch(() => ({ snapshots: [] })),
+        apiRequest(request, `/projects/${projectId}/snapshots?fields=summary`).catch(() => ({
+          snapshotsUnavailable: true,
+        })),
       ]);
       const schema = schemaKey
         ? await apiRequest(
@@ -1414,33 +1418,28 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
   if (panel === 'studio') {
     /*
      * Agent Studio supervisor — a read-only oversight surface that aggregates
-     * the project's existing agent signals into one envelope. Both reads are
-     * project-read gated server-side (requireProject 'projects:read'), so this
-     * never leaks another tenant's agent data. Each enrichment is best-effort:
-     * a missing signal degrades to an empty list rather than failing the panel.
-     * Conversation branches + agent-memory are layered on client-side by the
-     * panel component (they live in client persistence / are fetched directly).
+     * the project's existing agent signals into one envelope. Each read is project-scoped.
+     * Null means that source could not be read. An empty array is an observed zero.
+     * Branches and memory are independent client-side reads.
      */
     try {
       const [proposals, repairEvents, consensus] = await Promise.all([
-        apiRequest<{ proposals?: unknown[] }>(request, `/projects/${projectId}/agent-patch-proposals`).catch(() => ({
-          proposals: [],
-        })),
-        apiRequest<{ events?: unknown[] }>(request, `/projects/${projectId}/agent-repair-events?limit=50`).catch(
-          () => ({
-            events: [],
-          }),
+        apiRequest<{ proposals?: unknown[] }>(request, `/projects/${projectId}/agent-patch-proposals`).catch(
+          () => null,
         ),
-        apiRequest<{ records?: unknown[] }>(request, `/projects/${projectId}/agent-consensus?limit=50`).catch(() => ({
-          records: [],
-        })),
+        apiRequest<{ events?: unknown[] }>(request, `/projects/${projectId}/agent-repair-events?limit=50`).catch(
+          () => null,
+        ),
+        apiRequest<{ records?: unknown[] }>(request, `/projects/${projectId}/agent-consensus?limit=50`).catch(
+          () => null,
+        ),
       ]);
 
       return json(
         panelEnvelope(panel, project.project, {
-          patchProposals: Array.isArray(proposals.proposals) ? proposals.proposals : [],
-          repairEvents: Array.isArray(repairEvents.events) ? repairEvents.events : [],
-          consensusRecords: Array.isArray(consensus.records) ? consensus.records : [],
+          patchProposals: Array.isArray(proposals?.proposals) ? proposals.proposals : null,
+          repairEvents: Array.isArray(repairEvents?.events) ? repairEvents.events : null,
+          consensusRecords: Array.isArray(consensus?.records) ? consensus.records : null,
         }),
       );
     } catch (error) {
@@ -3234,13 +3233,8 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       const enabled = scheduleEnabled && Boolean(validation.valid);
       const workflow = state.workflows.find((candidate: any) => candidate.id === workflowId);
 
-      const existing = await apiRequest<{ tasks?: any[] }>(request, `/projects/${projectId}/scheduled-tasks`)
-        .then((response) =>
-          (response.tasks ?? []).find(
-            (task: any) => task.kind === 'WORKFLOW' && Number(task.workflowId) === Number(workflowId),
-          ),
-        )
-        .catch(() => undefined);
+      const { tasks } = await apiRequest<{ tasks: any[] }>(request, `/projects/${projectId}/scheduled-tasks`);
+      const existing = tasks.find((task) => task.kind === 'WORKFLOW' && Number(task.workflowId) === workflowId);
 
       let scheduled: any;
 
@@ -3557,6 +3551,14 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
      * `api.projects.$projectId.ide-panel.terminal-env-writes.spec.ts` fails if
      * this panel ever writes env vars again.
      */
+    if (
+      (intent === 'stop-workspace' || intent === 'restart-workspace') &&
+      body.workspaceId &&
+      body.workspaceId !== workspaceId
+    ) {
+      return json({ ok: false }, { status: 409 });
+    }
+
     if (intent === 'run-script') {
       const script = body.script ?? '';
 
@@ -3581,8 +3583,10 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       await apiRequest(request, `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/restart`, {
         method: 'POST',
       });
+      return json({ ok: true, workspaceId });
     } else if (intent === 'stop-workspace') {
       await apiRequest(request, `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/stop`, { method: 'POST' });
+      return json({ ok: true, workspaceId });
     } else if (intent === 'add-ssh') {
       const id = randomUUID();
       state.sshConnections.unshift({

@@ -1,6 +1,22 @@
 import { resolveMarketingLanguage } from './marketing';
 
-export type LandingExampleId = 'ecommerce' | 'chat' | 'chatbot' | 'dashboard' | 'saas' | 'project';
+export const PRIMARY_IDEA_COUNT = 9;
+export type LandingExampleId =
+  | 'workshop'
+  | 'sites'
+  | 'solar'
+  | 'website'
+  | 'insights'
+  | 'portfolio'
+  | 'shop'
+  | 'tracker'
+  | 'team'
+  | 'ecommerce'
+  | 'chat'
+  | 'chatbot'
+  | 'dashboard'
+  | 'saas'
+  | 'project';
 export type LandingAssuranceId = 'payment' | 'deploy' | 'scale';
 export type ForumCategoryId = 'announcements' | 'support' | 'showcase' | 'features';
 export type ForumGuidelineId = 'kindness' | 'topic' | 'search' | 'share';
@@ -34,6 +50,8 @@ interface MarketingExactLandingForumCopy {
       watchDemo: string;
       viewPricing: string;
       examplesTitle: string;
+      moreIdeas: string;
+      restoreIdea: string;
       examples: readonly { id: LandingExampleId; label: string; prompt: string }[];
       assurances: readonly { id: LandingAssuranceId; text: string }[];
     };
@@ -81,60 +99,115 @@ export const marketingExactLandingForumEn = {
         'It has {characters} characters; the limit is {maximum}. Shorten it so nothing gets cut off, then try again.',
     },
     hero: {
-      badge: 'AI-powered enterprise development platform',
+      badge: 'From idea to preview',
       titleLineOne: 'Build and deploy',
       titleLineTwo: 'production apps',
-      titleLineThree: 'in minutes',
-      description:
-        'Describe your app idea. Follow the agent’s progress, try your app in the preview, and publish it when it’s ready.',
+      titleLineThree: 'at your pace',
+      description: 'Describe your idea, try it in Preview and refine it with the agent.',
       placeholder: 'Describe your app idea in any language…',
       buildNow: 'Build now',
       building: 'Opening the builder…',
       watchDemo: 'Watch demo ({duration})',
       viewPricing: 'View pricing',
-      examplesTitle: 'Try these popular examples:',
+      examplesTitle: 'Pick an idea to customize',
+      moreIdeas: 'More examples',
+      restoreIdea: 'Restore my text',
       examples: [
         {
-          id: 'ecommerce',
-          label: 'E-commerce platform',
+          id: 'workshop',
+          label: 'Workshop signup',
           prompt:
-            'Build a full-stack e-commerce marketplace with Stripe payments, a product catalog with search and filters, a shopping cart and checkout flow, user authentication, and an order management dashboard',
+            'Create a workshop signup page with three sample sessions, available seats and a booking summary. Update capacity, prevent overbooking and keep bookings locally. No payments or email.',
+        },
+        {
+          id: 'sites',
+          label: 'Job site dashboard',
+          prompt:
+            'Build a dashboard for six fictional job sites. Filter by status, edit progress and the next visit date, and update the totals. Store changes locally so they survive reload.',
+        },
+        {
+          id: 'solar',
+          label: 'Solar estimator',
+          prompt:
+            'Build an illustrative solar calculator with sliders for panel area, sunlight and electricity price. Show the annual estimate, units, formula and assumptions. No customer data or external services.',
+        },
+        {
+          id: 'website',
+          label: 'Café website',
+          prompt:
+            'Make a neighborhood café website with a filterable menu, opening hours and directions. Use sample items and a warm, mobile-friendly design.',
+        },
+        {
+          id: 'insights',
+          label: 'Sales dashboard',
+          prompt:
+            'Build a sales dashboard for a small shop with weekly sales and product filters. Use sample orders and update both the chart and total on every filter change.',
+        },
+        {
+          id: 'portfolio',
+          label: 'Photo portfolio',
+          prompt:
+            'Build my photography portfolio with a themed gallery, keyboard-friendly full-screen viewing and a contact email link I can customize.',
+        },
+        {
+          id: 'shop',
+          label: 'Home decor shop',
+          prompt:
+            'Create a pottery store with a catalog, price filters and an editable cart. Keep quantities after reload and stop before any real payment.',
+        },
+        {
+          id: 'tracker',
+          label: 'Visit tracker',
+          prompt:
+            'Build a mobile visit tracker with three sample sites, Alder, Flint and Maple. Add a To visit filter and a Visited button that updates the count and keeps visits after reload.',
+        },
+        {
+          id: 'team',
+          label: 'Team planner',
+          prompt:
+            'Create an internal task planner for a sample team. Let me create, edit, assign and archive tasks and keep all changes after reload.',
+        },
+        {
+          id: 'ecommerce',
+          label: 'Market stalls',
+          prompt:
+            'Build a market of fictitious vendors with a searchable catalog and an order summary. Keep the cart locally. Do not connect Stripe or take payments.',
         },
         {
           id: 'chat',
-          label: 'Real-time chat',
+          label: 'Team notebook',
           prompt:
-            'Create a Slack-like real-time messaging platform with WebSocket connections, public and private channels, direct messages, file sharing, and typing indicators',
+            'Build a local team notebook with topics, sample notes, search and pinned messages. Store edits in this browser, without Slack or WebSocket integration.',
         },
         {
           id: 'chatbot',
-          label: 'AI assistant',
+          label: 'Help center',
           prompt:
-            'Build an intelligent AI chatbot with OpenAI GPT-5 integration, conversation memory, document uploads for a RAG knowledge base, and streaming responses',
+            'Build a searchable local help center with ten sample questions and editable answers. Show only matching answers. No AI service, OpenAI GPT-5 or RAG required.',
         },
         {
           id: 'dashboard',
           label: 'Analytics dashboard',
           prompt:
-            'Design a Fortune 500-grade analytics dashboard with real-time interactive charts, KPI widgets, filterable data tables, and a date range picker',
+            'Build an analytics dashboard for a sample Fortune 500 company. Use six months of fictional sales, a chart and KPI totals that change with the selected period.',
         },
         {
           id: 'saas',
-          label: 'SaaS starter',
+          label: 'SaaS plans',
           prompt:
-            'Create a complete SaaS starter kit with a landing page, pricing tiers, Stripe subscription billing, user authentication, and team management',
+            'Create a comparison of three fictional SaaS plans with a seat slider, monthly and annual totals and a printable estimate. No signup or payment.',
         },
         {
           id: 'project',
-          label: 'Project management',
+          label: 'Project board',
           prompt:
-            'Build a Jira-like project management tool with drag-and-drop Kanban boards, sprint planning, task assignments, and time tracking',
+            'Create a local Kanban board for a sample team. Add, assign and move tasks by keyboard or drag and drop. Save changes locally without connecting to Jira.',
         },
       ],
       assurances: [
         { id: 'payment', text: 'No credit card required' },
-        { id: 'deploy', text: 'Deploy instantly' },
-        { id: 'scale', text: 'Scale to millions' },
+        { id: 'deploy', text: 'Preview before publishing' },
+        { id: 'scale', text: 'Publish when you choose' },
       ],
     },
   },
@@ -245,60 +318,115 @@ export const marketingExactLandingForumFr = {
         'Elle fait {characters} caractères, pour une limite de {maximum}. Raccourcissez-la pour que rien ne soit coupé, puis réessayez.',
     },
     hero: {
-      badge: 'Plateforme de développement d’entreprise propulsée par l’IA',
+      badge: 'De l’idée à l’aperçu',
       titleLineOne: 'Créez et déployez',
       titleLineTwo: 'des applications de production',
-      titleLineThree: 'en quelques minutes',
-      description:
-        'Décrivez votre idée d’application. Suivez le travail de l’agent, essayez votre application dans l’aperçu et publiez-la quand elle est prête.',
-      placeholder: 'Décrivez votre idée d’application dans la langue de votre choix…',
+      titleLineThree: 'à votre rythme',
+      description: 'Décrivez votre idée, testez l’aperçu et affinez le résultat avec l’agent.',
+      placeholder: 'Décrivez votre idée d’application…',
       buildNow: 'Créer maintenant',
       building: 'Ouverture de l’outil de création…',
       watchDemo: 'Voir la démo ({duration})',
       viewPricing: 'Voir les tarifs',
-      examplesTitle: 'Essayez l’un de ces exemples :',
+      examplesTitle: 'Choisissez une idée à personnaliser',
+      moreIdeas: 'Plus d’exemples',
+      restoreIdea: 'Retrouver mon texte',
       examples: [
         {
-          id: 'ecommerce',
-          label: 'Plateforme e-commerce',
+          id: 'workshop',
+          label: 'Atelier',
           prompt:
-            'Créez une place de marché e-commerce complète avec paiements Stripe, catalogue de produits avec recherche et filtres, panier et parcours de paiement, authentification des utilisateurs et tableau de bord de gestion des commandes',
+            'Crée une page d’inscription à un atelier avec trois créneaux fictifs, les places restantes et un récapitulatif. Empêche de dépasser la capacité et conserve les réservations localement. Aucun paiement ni envoi de mail.',
+        },
+        {
+          id: 'sites',
+          label: 'Chantiers',
+          prompt:
+            'Crée un tableau de bord pour six chantiers fictifs. Filtre les chantiers par état, permets de modifier l’avancement et la prochaine visite, puis recalcule les totaux. Conserve les changements localement après rechargement.',
+        },
+        {
+          id: 'solar',
+          label: 'Solaire',
+          prompt:
+            'Crée un simulateur solaire indicatif avec des curseurs pour la surface, l’ensoleillement et le tarif électrique. Affiche la production annuelle estimée, les unités, la formule et les hypothèses. Aucune donnée client ni service externe.',
+        },
+        {
+          id: 'website',
+          label: 'Site de café',
+          prompt:
+            'Crée le site d’un café de quartier avec menu filtrable, horaires et itinéraire. Utilise des produits fictifs et un design chaleureux adapté au téléphone.',
+        },
+        {
+          id: 'insights',
+          label: 'Suivi des ventes',
+          prompt:
+            'Crée un tableau de bord pour une petite boutique. Affiche les ventes par semaine et par produit avec des données fictives. Chaque filtre doit actualiser le graphique et le total.',
+        },
+        {
+          id: 'portfolio',
+          label: 'Portfolio photo',
+          prompt:
+            'Crée mon portfolio de photographe avec une galerie par thème, une vue plein écran au clavier et un lien de contact par e-mail à personnaliser.',
+        },
+        {
+          id: 'shop',
+          label: 'Boutique déco',
+          prompt:
+            'Crée une boutique de céramiques avec catalogue, filtre de prix et panier modifiable qui conserve les quantités après rechargement. Arrête le parcours avant tout paiement réel.',
+        },
+        {
+          id: 'tracker',
+          label: 'Carnet de visites',
+          prompt:
+            'Crée une application mobile de suivi des visites avec trois sites fictifs, Aulne, Silex et Érable. Ajoute un filtre « À visiter » et un bouton « Visité » qui actualise le compteur et conserve les visites après rechargement.',
+        },
+        {
+          id: 'team',
+          label: 'Outil d’équipe',
+          prompt:
+            'Crée un outil interne pour répartir les tâches d’une équipe fictive. Permets de créer, modifier, attribuer et archiver une tâche, puis de retrouver les changements après rechargement.',
+        },
+        {
+          id: 'ecommerce',
+          label: 'Marché local',
+          prompt:
+            'Crée un marché de vendeurs fictifs avec catalogue, recherche et récapitulatif de commande. Conserve le panier localement. Ne connecte pas Stripe et ne prélève aucun paiement.',
         },
         {
           id: 'chat',
-          label: 'Chat en temps réel',
+          label: 'Carnet d’équipe',
           prompt:
-            'Créez une plateforme de messagerie en temps réel inspirée de Slack avec connexions WebSocket, canaux publics et privés, messages directs, partage de fichiers et indicateurs de saisie',
+            'Crée un carnet d’équipe local avec thèmes, notes fictives, recherche et épingles. Conserve les modifications dans ce navigateur, sans connexion à Slack ni WebSocket.',
         },
         {
           id: 'chatbot',
-          label: 'Assistant IA',
+          label: 'Centre d’aide',
           prompt:
-            'Créez un agent conversationnel IA intelligent intégrant OpenAI GPT-5, avec mémoire des conversations, import de documents pour une base de connaissances RAG et réponses diffusées en continu',
+            'Crée un centre d’aide local avec dix questions fictives et des réponses modifiables. Affiche uniquement les résultats correspondants, sans appel à une IA, à OpenAI GPT-5 ni à un service RAG.',
         },
         {
           id: 'dashboard',
           label: 'Tableau de bord analytique',
           prompt:
-            'Concevez un tableau de bord analytique de niveau Fortune 500 avec graphiques interactifs en temps réel, widgets KPI, tableaux de données filtrables et sélecteur de plage de dates',
+            'Crée un tableau de bord analytique pour une entreprise fictive du Fortune 500, avec six mois de ventes inventées, un graphique et des totaux KPI qui suivent la période choisie.',
         },
         {
           id: 'saas',
-          label: 'Kit de démarrage SaaS',
+          label: 'Offres SaaS',
           prompt:
-            'Créez un kit de démarrage SaaS complet avec page d’accueil, formules tarifaires, facturation des abonnements Stripe, authentification des utilisateurs et gestion des équipes',
+            'Crée un comparateur de trois offres SaaS fictives avec curseur du nombre de places, totaux mensuels et annuels et devis imprimable. Aucune inscription ni aucun paiement.',
         },
         {
           id: 'project',
           label: 'Gestion de projet',
           prompt:
-            'Créez un outil de gestion de projet inspiré de Jira avec tableaux Kanban par glisser-déposer, planification des sprints, attribution des tâches et suivi du temps',
+            'Crée un tableau Kanban local avec ajout et attribution de tâches, déplacement au clavier ou par glisser-déposer et sauvegarde locale sans connexion à Jira.',
         },
       ],
       assurances: [
         { id: 'payment', text: 'Aucune carte bancaire requise' },
-        { id: 'deploy', text: 'Déploiement instantané' },
-        { id: 'scale', text: 'Évolutif jusqu’à des millions d’utilisateurs' },
+        { id: 'deploy', text: 'Aperçu avant publication' },
+        { id: 'scale', text: 'Vous choisissez quand publier' },
       ],
     },
   },

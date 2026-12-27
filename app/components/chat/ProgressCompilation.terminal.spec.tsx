@@ -21,6 +21,24 @@ describe('terminal response progress', () => {
     );
     expect(screen.getByRole('status').getAttribute('data-progress-state')).toBe('interrupted');
   });
+  it.each(['error', 'incomplete'] as const)('preserves %s on replay until the input is replaced', (outcome) => {
+    const common = { type: 'progress', label: 'response', status: 'complete' } as const;
+    const failure = { ...common, outcome, order: 2, message: 'Synthetic failure' };
+    const success = { ...common, outcome: 'complete', order: 1, message: 'Portfolio ready' } as const;
+    const i18n = createI18nInstance('en');
+
+    const view = (data: Array<typeof failure | typeof success>) => (
+      <I18nextProvider i18n={i18n}>
+        <ProgressCompilation streaming={false} data={data} />
+      </I18nextProvider>
+    );
+
+    const { rerender } = render(view([failure]));
+    rerender(view([failure, failure, success]));
+    expect(screen.getByRole('status').getAttribute('data-progress-state')).toBe('interrupted');
+    rerender(view([success]));
+    expect(screen.getByRole('status').getAttribute('data-progress-state')).toBe('done');
+  });
 });
 
 describe.each(['en', 'fr'] as const)('progress presentation (%s)', (language) => {
@@ -75,5 +93,46 @@ describe.each(['en', 'fr'] as const)('progress presentation (%s)', (language) =>
       expect(label).not.toContain('%');
       expect(bar).toBeNull();
     }
+  });
+});
+
+describe.each(['fr', 'en'])('IDE text status (%s)', (language) => {
+  afterEach(cleanup);
+  it.each(['working', 'done', 'interrupted'] as const)('reports %s without a percentage or bar', (state) => {
+    render(
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <ProgressCompilation
+          phaseOnly
+          streaming={state === 'working'}
+          failed={state === 'interrupted'}
+          data={[
+            {
+              type: 'progress',
+              label: 'response',
+              order: 1,
+              message: 'Phase A',
+              status: state === 'working' ? 'in-progress' : 'complete',
+            },
+          ]}
+        />
+      </I18nextProvider>,
+    );
+
+    const region = screen.getByRole('status');
+    expect(region.getAttribute('data-progress-state')).toBe(state);
+    expect(region.getAttribute('aria-label')).not.toContain('%');
+    expect(region.textContent).not.toContain('%');
+    expect(region.querySelector('[style*="width"]')).toBeNull();
+    expect(region.textContent).toContain(
+      state === 'working'
+        ? 'Phase A'
+        : state === 'done'
+          ? language === 'fr'
+            ? 'Terminé'
+            : 'Done'
+          : language === 'fr'
+            ? 'Interrompu'
+            : 'Interrupted',
+    );
   });
 });

@@ -185,7 +185,19 @@ async function callSelfRepairEndpoint(prompt: string, signal?: AbortSignal, proj
   });
 
   if (!response.ok) {
-    throw new Error(actionRunnerText('actionRunner.error.selfRepairStatus', { status: response.status }));
+    const message = actionRunnerText('actionRunner.error.selfRepairStatus', { status: response.status });
+    const refusal: unknown = await response.json().catch(() => null);
+
+    if (
+      [401, 402, 403].includes(response.status) ||
+      (refusal && typeof refusal === 'object' && 'isRetryable' in refusal && refusal.isRetryable === false)
+    ) {
+      throw new FileValidationError(
+        actionRunnerText('actionRunner.error.selfRepairRefused', { status: response.status }),
+      );
+    }
+
+    throw new Error(message);
   }
 
   const payload = (await response.json()) as { content?: unknown; error?: unknown };
@@ -582,14 +594,36 @@ export class ActionRunner {
     return true;
   }
 
-  skipAction(actionId: string) {
+  deferStart(actionId: string) {
+    const action = this.actions.get()[actionId];
+
+    if (action?.type === 'start') {
+      // Consume the parser delivery. Only the workbench owns the queued launch.
+      this.#updateAction(actionId, { status: 'pending', executed: true });
+    }
+  }
+
+  observeDeferredStart(actionId: string) {
+    const action = this.actions.get()[actionId];
+
+    if (action?.type === 'start' && action.status === 'pending' && !action.abortSignal.aborted) {
+      this.#updateAction(actionId, { status: 'running' });
+    }
+  }
+
+  skipAction(actionId: string, failure?: string) {
     const action = this.actions.get()[actionId];
 
     if (!action) {
       return;
     }
 
-    this.#updateAction(actionId, { status: 'complete', executed: true });
+    this.#updateAction(
+      actionId,
+      failure === undefined
+        ? { status: 'complete', executed: true }
+        : { status: 'failed', executed: true, error: failure },
+    );
   }
 
   /**
@@ -1796,17 +1830,21 @@ export class ActionRunner {
           throw error;
         }
 
-        logger.warn(`Self-repair attempt ${attempt}/${SELF_REPAIR_MAX_ATTEMPTS} for ${relativePath} failed:`, error);
+        workspaceEvents.emit('agent:self-repair:progress', { filePath: relativePath, status: null });
+
+        if (signal?.aborted) {
+          return initialPayload;
+        }
+
+        // A missing or unreadable reply cannot authorize another provider request.
+        const message = actionRunnerText('actionRunner.error.selfRepairUnconfirmed');
         workspaceEvents.emit('agent:self-repair:event', {
           filePath: relativePath,
           outcome: 'failed',
           attempt,
-          repairError: error instanceof Error ? error.message : String(error),
+          repairError: message,
         });
-
-        if (attempt === SELF_REPAIR_MAX_ATTEMPTS) {
-          break;
-        }
+        throw new FileValidationError(message);
       }
     }
 

@@ -164,6 +164,20 @@ describe('oauth callback success-path response parsing', () => {
     expect(result.headers.get('referrer-policy')).toBe('no-referrer');
   });
 
+  it('explains an existing GitHub account link without returning provider details', async () => {
+    stubFetch(
+      new Response(JSON.stringify({ code: 'OAUTH_ALREADY_LINKED', error: 'fixture-internal' }), { status: 409 }),
+    );
+
+    const response = await runLoader(
+      '/auth/oauth/github/callback?code=fixture&state=tok',
+      { provider: 'github' },
+      'vc_oauth_state=github%3Atok; vc_oauth_link=1',
+    );
+    expect(response.headers.get('location')).toBe('/account-settings/connected?linkError=github&detail=already_linked');
+    expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith('vc_session='))).toBe(false);
+  });
+
   function stubFetch(response: Response) {
     vi.stubGlobal(
       'fetch',

@@ -19,7 +19,12 @@ vi.mock('./ComposerSlashOverlay', () => ({ ComposerSlashOverlay: () => null }));
 vi.mock('./FilePreview', () => ({ default: () => null }));
 vi.mock('./ScreenshotStateManager', () => ({ ScreenshotStateManager: () => null }));
 vi.mock('./SendButton.client', () => ({
-  SendButton: ({ show }: { show: boolean }) => (show ? <button type="button">Send message</button> : null),
+  SendButton: ({ show, disabled, onClick }: React.ButtonHTMLAttributes<HTMLButtonElement> & { show: boolean }) =>
+    show ? (
+      <button type="button" disabled={disabled} onClick={onClick}>
+        Send message
+      </button>
+    ) : null,
 }));
 vi.mock('./MCPTools', () => ({
   McpTools: ({ triggerLabel = 'MCP tools' }: { triggerLabel?: string }) => (
@@ -109,6 +114,16 @@ describe('<ChatBox /> toolbar', () => {
     cleanup();
     vi.clearAllMocks();
     window.localStorage.clear();
+  });
+
+  it('can stop an active request even when no providers are available for new requests', () => {
+    const handleStop = vi.fn();
+    const { unmount } = renderChatBox({ isStreaming: true, providerList: [], input: '', handleStop });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(handleStop).toHaveBeenCalledTimes(1);
+    unmount();
+    renderChatBox({ providerList: [], input: 'Next turn' });
+    expect(screen.getByRole('button', { name: 'Send message' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('keeps the IDE composer to a single control row — selectors left, actions right', () => {

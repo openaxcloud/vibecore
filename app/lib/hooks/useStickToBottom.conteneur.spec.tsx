@@ -277,6 +277,42 @@ describe('useStickToBottom — le conteneur contraint APRÈS le premier calcul (
       expect(getByTestId('retour-en-bas')).toBeTruthy();
     });
   }
+  it.each([0, 24])('composer resize leaves the reader %i px from the new bottom', async (offset) => {
+    const hookRef: { current?: ReturnType<typeof useStickToBottom> } = {};
+    const { getByTestId, queryByTestId } = render(<Fil hookRef={hookRef} />);
+    const container = getByTestId('conteneur');
+    const content = getByTestId('contenu');
+    const dims = poserLesDimensions(container, { scrollHeight: 1123, clientHeight: 547 });
+
+    await act(async () => observations.get(content)!([{ contentRect: { height: 1123 } }]));
+    await laisserLesImagesPasser();
+    await act(async () => {
+      container.dispatchEvent(new Event('scroll'));
+    });
+    await laisserLesImagesPasser();
+
+    // The composer shrinks. Only the viewport grows, the transcript is unchanged.
+    await act(async () => {
+      dims.clientHeight = 584;
+      container.scrollTop = 539;
+      observations.get(container)!([{ contentRect: { height: 584 } }]);
+
+      // A real upward scroll after layout must still cancel following, even within the pill tolerance.
+      container.scrollTop -= offset;
+      container.dispatchEvent(new Event('scroll'));
+    });
+    await laisserLesImagesPasser();
+    expect(hookRef.current!.escapedFromLock).toBe(offset > 0);
+
+    await act(async () => {
+      dims.scrollHeight = 2197;
+      observations.get(content)!([{ contentRect: { height: 2197 } }]);
+    });
+    await laisserLesImagesPasser();
+    expect(Boolean(queryByTestId('retour-en-bas'))).toBe(offset > 0);
+    expect(container.scrollTop).toBe(offset ? 539 - offset : 2197 - 584 - 1);
+  });
+
   it('garde le collage après un clamp au nouveau bas puis une croissance', async () => {
     const { getByTestId, queryByTestId } = render(<Fil />);
     const conteneur = getByTestId('conteneur');

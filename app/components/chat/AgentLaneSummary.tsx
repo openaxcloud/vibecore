@@ -22,6 +22,10 @@ export function AgentLaneSummary({
     ? formatAssistantMessageCopy(copy['assistantMessage.lanes.emittedFiles'], { count: emittedFiles.length })
     : undefined;
 
+  if (!value.trim() && !result) {
+    return null;
+  }
+
   let summary = value;
 
   try {

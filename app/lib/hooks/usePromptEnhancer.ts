@@ -1,11 +1,8 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '~/components/ui/use-toast';
 import { getClientRuntimeResidualCopy } from '~/lib/i18n/catalogs/client-runtime-residual';
 import type { ProviderInfo } from '~/types/model';
-import { createScopedLogger } from '~/utils/logger';
-
-const logger = createScopedLogger('usePromptEnhancement');
 
 export function usePromptEnhancer() {
   const { i18n } = useTranslation();
@@ -14,21 +11,16 @@ export function usePromptEnhancer() {
   const [enhancingPrompt, setEnhancingPrompt] = useState(false);
   const [promptEnhanced, setPromptEnhanced] = useState(false);
 
-  /*
-   * Pending deferred flush of the enhanced text; cleared on reset / re-enhance so
-   * a late setInput can't clobber the user's freshly-typed input.
-   */
-  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pending = useRef<AbortController | undefined>(undefined);
 
-  const resetEnhancer = () => {
-    if (flushTimerRef.current) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = undefined;
-    }
+  useEffect(() => () => pending.current?.abort(), []);
 
+  const resetEnhancer = useCallback(() => {
+    pending.current?.abort();
+    pending.current = undefined;
     setEnhancingPrompt(false);
     setPromptEnhanced(false);
-  };
+  }, []);
 
   const enhancePrompt = async (
     input: string,
@@ -37,114 +29,45 @@ export function usePromptEnhancer() {
     provider: ProviderInfo,
     apiKeys?: Record<string, string>,
   ) => {
-    if (flushTimerRef.current) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = undefined;
-    }
+    pending.current?.abort();
 
+    const operation = new AbortController();
+    pending.current = operation;
     setEnhancingPrompt(true);
     setPromptEnhanced(false);
 
-    const requestBody: any = {
-      message: input,
-      model,
-      provider,
-    };
-
-    if (apiKeys) {
-      requestBody.apiKeys = apiKeys;
-    }
-
-    const originalInput = input;
-
-    let response: Response;
-
     try {
-      response = await fetch('/api/enhancer', {
+      const response = await fetch('/api/enhancer', {
         method: 'POST',
-        body: JSON.stringify(requestBody),
+        signal: operation.signal,
+        body: JSON.stringify({ message: input, model, provider, apiKeys }),
       });
-    } catch (error) {
-      logger.error(error);
-      setEnhancingPrompt(false);
-      setPromptEnhanced(false);
-      toast.error(copy['clientRuntime.promptEnhancer.failed']);
 
-      return;
-    }
+      // Until the whole stream succeeds, the original editable draft is authoritative.
+      const enhanced = response.ok ? await response.text() : '';
 
-    /*
-     * A non-OK response body is an error message, not enhanced prompt text —
-     * streaming it into the input would clobber the user's prompt.
-     */
-    if (!response.ok) {
-      logger.error(`Prompt enhancer failed: ${response.status} ${response.statusText}`);
-      setEnhancingPrompt(false);
-      setPromptEnhanced(false);
-      toast.error(copy['clientRuntime.promptEnhancer.failed']);
-
-      return;
-    }
-
-    const reader = response.body?.getReader();
-
-    if (reader) {
-      const decoder = new TextDecoder();
-
-      let _input = '';
-      let _error;
-
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-
-          if (done) {
-            break;
-          }
-
-          /*
-           * `{ stream: true }` so multi-byte UTF-8 chars split across chunk
-           * boundaries don't decode to replacement characters.
-           */
-          _input += decoder.decode(value, { stream: true });
-
-          logger.trace('Set input', _input);
-
-          if (_input.trimStart()) {
-            setInput(_input);
-          }
-        }
-
-        // Flush any bytes buffered from an incomplete final multi-byte sequence.
-        _input += decoder.decode();
-
-        if (!_input.trim()) {
-          throw new Error(copy['clientRuntime.promptEnhancer.failed']);
-        }
-      } catch (error) {
-        _error = error;
-        setInput(originalInput);
-      } finally {
-        if (_error) {
-          logger.error(_error);
-          setEnhancingPrompt(false);
-          setPromptEnhanced(false);
-          toast.error(copy['clientRuntime.promptEnhancer.failed']);
-        } else {
-          setEnhancingPrompt(false);
-          setPromptEnhanced(true);
-          toast.success(copy['clientRuntime.promptEnhancer.success']);
-
-          flushTimerRef.current = setTimeout(() => {
-            flushTimerRef.current = undefined;
-            setInput(_input);
-          });
-        }
+      if (operation.signal.aborted) {
+        return;
       }
-    } else {
-      // No readable body (e.g. empty 200) — don't leave the spinner stuck on.
-      setEnhancingPrompt(false);
-      setPromptEnhanced(false);
+
+      if (!enhanced.trim()) {
+        toast.error(copy['clientRuntime.promptEnhancer.failed']);
+
+        return;
+      }
+
+      setInput(enhanced);
+      setPromptEnhanced(true);
+      toast.success(copy['clientRuntime.promptEnhancer.success']);
+    } catch {
+      if (!operation.signal.aborted) {
+        toast.error(copy['clientRuntime.promptEnhancer.failed']);
+      }
+    } finally {
+      if (pending.current === operation) {
+        pending.current = undefined;
+        setEnhancingPrompt(false);
+      }
     }
   };
 

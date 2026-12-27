@@ -75,6 +75,7 @@ export const DEFAULT_SAFETY_MARGIN_SECONDS = 30;
  * @param {string}   o.expectedImage        Post-cutover image; any other image is "old".
  * @param {(ms: number) => Promise<void>} o.sleep
  * @param {() => number} o.now              Epoch ms.
+ * @param {boolean}  [o.podDrainOnly] Verify only the current pod inventory without a cache aging period.
  * @param {number}   [o.legacyMaxAgeSeconds]
  * @param {number}   [o.safetyMarginSeconds]
  * @param {number}   [o.pollIntervalSeconds]
@@ -91,13 +92,14 @@ export async function waitForCacheWindowDrain({
   safetyMarginSeconds = DEFAULT_SAFETY_MARGIN_SECONDS,
   pollIntervalSeconds = 5,
   maxWaitSeconds = 900,
+  podDrainOnly = false,
   log = () => {},
 }) {
   if (!expectedImage) {
     throw new Error('waitForCacheWindowDrain: expectedImage is required');
   }
 
-  const requiredQuietMs = (legacyMaxAgeSeconds + safetyMarginSeconds) * 1000;
+  const requiredQuietMs = podDrainOnly ? 0 : (legacyMaxAgeSeconds + safetyMarginSeconds) * 1000;
   const startedAtMs = now();
   const deadlineMs = startedAtMs + maxWaitSeconds * 1000;
 
@@ -116,7 +118,10 @@ export async function waitForCacheWindowDrain({
     polls += 1;
 
     const old = pods.filter((p) => p.image !== expectedImage);
-    const current = pods.filter((p) => p.image === expectedImage);
+
+    const current = pods.filter(
+      (p) => p.image === expectedImage && (!podDrainOnly || (p.phase === 'Running' && !p.deletionTimestamp)),
+    );
 
     if (old.length > 0) {
       /*
@@ -148,7 +153,9 @@ export async function waitForCacheWindowDrain({
       drainedAtMs = null;
     } else if (drainedAtMs === null) {
       drainedAtMs = now();
-      log(`barrier: all ${current.length} api pod(s) are post-cutover — starting the ${requiredQuietMs / 1000}s quiet period`);
+      log(
+        `barrier: all ${current.length} api pod(s) are post-cutover — starting the ${requiredQuietMs / 1000}s quiet period`,
+      );
     }
 
     if (drainedAtMs !== null) {
@@ -165,6 +172,10 @@ export async function waitForCacheWindowDrain({
     }
 
     if (now() >= deadlineMs) {
+      if (podDrainOnly) {
+        throw new Error('Previous API pods could not be confirmed drained before the deadline.');
+      }
+
       throw new Error(
         `Cache-window barrier timed out after ${maxWaitSeconds}s without a clean ${requiredQuietMs / 1000}s quiet period ` +
           `(re-arms: ${rearmCount}). Password protection was NOT activated; the release stays at ` +
@@ -215,7 +226,10 @@ async function main() {
     return value;
   };
 
+  const podDrainOnly = process.argv.includes('--pod-drain');
+
   const result = await waitForCacheWindowDrain({
+    podDrainOnly,
     expectedImage,
     legacyMaxAgeSeconds: num('LEGACY_MAX_AGE_SECONDS', LEGACY_PUBLIC_MAX_AGE_SECONDS),
     safetyMarginSeconds: num('SAFETY_MARGIN_SECONDS', DEFAULT_SAFETY_MARGIN_SECONDS),
@@ -242,7 +256,7 @@ async function main() {
 
   console.log(
     `Barrier cleared after ${Math.round(result.waitedMs / 1000)}s ` +
-      `(${result.polls} polls, ${result.rearmCount} re-arm(s)). Safe to activate password protection.`,
+      `(${result.polls} polls, ${result.rearmCount} re-arm(s)). ${podDrainOnly ? 'Previous API pods drained.' : 'Safe to activate password protection.'}`,
   );
 }
 

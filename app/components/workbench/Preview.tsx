@@ -33,7 +33,7 @@ import { toast } from 'react-toastify';
 import { Inspector, type ElementInfo } from './Inspector';
 import { PortDropdown } from './PortDropdown';
 import styles from './Preview.module.scss';
-import { PreviousPreviewFailure } from './PreviewRecovery';
+import { LocalPreviewFrame, PreviousPreviewFailure } from './PreviewRecovery';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { decisionDeRepointage } from './cadre-apercu-repointage';
 import { evaluatePreviewReadyEdge, resolvePreviewAddress, type PreviewReadyEdgeState } from './preview-address';
@@ -883,6 +883,7 @@ export const Preview = memo(
     const [isRefreshingPorts, setIsRefreshingPorts] = useState(false);
     const [isStartingPreview, setIsStartingPreview] = useState(false);
     const [previewStatus, setPreviewStatus] = useState<string | undefined>();
+    const [hasAppliedChanges, setHasAppliedChanges] = useState(false);
     const lastContentAt = useRef<Date>();
     const previewDocumentErrorRef = useRef<string | undefined>();
 
@@ -1507,6 +1508,9 @@ export const Preview = memo(
 
     useEffect(() => {
       const unsubscribe = workspaceEvents.on('file:applied', ({ filePath }) => {
+        // A reload or visible DOM cannot attest which revision the serving process has picked up.
+        setHasAppliedChanges(true);
+
         if (workbenchStore.previewStoppedByUser.get()) {
           return;
         }
@@ -3134,7 +3138,7 @@ export const Preview = memo(
           </div>
         </div>
 
-        {projectId && activePreview && !showPreviewWarning ? (
+        {(projectId || hasAppliedChanges) && activePreview && !showPreviewWarning ? (
           <p data-testid="preview-version-note" className="shrink-0 px-3 py-1 text-xs text-bolt-elements-textSecondary">
             {t('idePanels.preview.checkVersion')}
           </p>
@@ -3220,6 +3224,7 @@ export const Preview = memo(
                  * same-origin APIs (stored XSS / session theft). Without it the iframe
                  * runs at an opaque (null) origin — scripts still work, fully isolated.
                  */}
+                {staticPreviewHtml && !activePreview ? <LocalPreviewFrame /> : null}
                 {staticPreviewHtml && !activePreview ? (
                   <iframe
                     key={staticDocumentKey}
@@ -3370,6 +3375,7 @@ export const Preview = memo(
               <>
                 {previewStoppedByUser || previewServerState.status === 'error' || previewRunFailed || workspaceError ? (
                   <PreviewNotRunningState
+                    onViewLogs={openPreviewLogs}
                     detail={
                       previewServerState.status === 'error'
                         ? previewServerState.error
@@ -4061,6 +4067,7 @@ export function PreviewNotRunningState({
   logs,
   onRun,
   onReinstall,
+  onViewLogs,
   runLabel,
 }: {
   detail?: string;
@@ -4068,6 +4075,7 @@ export function PreviewNotRunningState({
   logs: string[];
   onRun: () => void;
   onReinstall?: () => void;
+  onViewLogs?: MouseEventHandler<HTMLButtonElement>;
   runLabel?: string;
 }) {
   const { t } = useTranslation();
@@ -4085,7 +4093,6 @@ export function PreviewNotRunningState({
           <span>{t('idePanels.preview.status')}</span>
           <h3>{t('idePanels.preview.notRunningTitle')}</h3>
           <p>{detail ?? t('idePanels.preview.notRunningBody')}</p>
-          {logs.length > 0 ? <pre className="bolt-preview-not-running-log">{journalLisible(logs)}</pre> : null}
         </div>
         <button type="button" onClick={onRun} disabled={isRunning} className="bolt-preview-not-running-run">
           {isRunning ? <span className="i-ph:circle-notch animate-spin" aria-hidden /> : <Zap aria-hidden />}
@@ -4093,18 +4100,29 @@ export function PreviewNotRunningState({
             {runLabel ?? (isRunning ? t('idePanels.preview.startingPreview') : t('idePanels.preview.runPreview'))}
           </span>
         </button>
-        {onReinstall ? (
-          <button
-            type="button"
-            onClick={onReinstall}
-            disabled={isRunning}
-            className="bolt-preview-not-running-secondary"
-            title={t('idePanels.preview.reinstallHelp')}
-          >
-            <span className="i-ph:arrows-clockwise" aria-hidden />
-            <span>{t('idePanels.preview.reinstallDependencies')}</span>
+        {onViewLogs && (
+          <button type="button" className="bolt-preview-not-running-secondary" onClick={onViewLogs}>
+            {t('idePanels.preview.viewLogs')}
           </button>
-        ) : null}
+        )}
+        {(logs.length > 0 || onReinstall) && (
+          <details className="vc-preview-diagnostics">
+            <summary>{t('idePanels.preview.troubleshooting')}</summary>
+            {logs.length > 0 ? <pre className="bolt-preview-not-running-log">{journalLisible(logs)}</pre> : null}
+            {onReinstall ? (
+              <button
+                type="button"
+                onClick={onReinstall}
+                disabled={isRunning}
+                className="bolt-preview-not-running-secondary"
+                title={t('idePanels.preview.reinstallHelp')}
+              >
+                <span className="i-ph:arrows-clockwise" aria-hidden />
+                <span>{t('idePanels.preview.reinstallDependencies')}</span>
+              </button>
+            ) : null}
+          </details>
+        )}
       </div>
     </div>
   );

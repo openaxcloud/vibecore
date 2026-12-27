@@ -131,6 +131,7 @@ export interface GitProvider {
     changedFiles: string[];
     fileStatuses?: Array<{ path: string; status: string }>;
     conflicts?: Array<{ path: string; status: string }>;
+    trackingVerified?: boolean;
     ahead: number;
     behind: number;
   }>;
@@ -445,6 +446,22 @@ export async function supprimerFichiersDuProjet(projectId: string): Promise<void
 
   await rm(join(racine, projectId), { recursive: true, force: true });
   await rm(join(racine, '_objects', 'snapshots', projectId), { recursive: true, force: true });
+}
+
+/*
+ * Only the caller that acquired this new directory can discard its staged files.
+ * Do not use project teardown here: an import never owns snapshots or other trees.
+ */
+export async function reserveZipDirectory(projectId: string) {
+  if (!SAFE_PROJECT_ID.test(projectId)) {
+    throw new Error(appPublicEnglish('INVALID_PROJECT_PATH'));
+  }
+
+  const directory = safeProjectPath(projectId);
+  await mkdir(storageRoot(), { recursive: true });
+  await mkdir(directory);
+
+  return () => rm(directory, { recursive: true, force: true });
 }
 
 function safeProjectPath(projectId: string, filePath = '') {
@@ -1520,15 +1537,30 @@ export class GitCliProvider implements GitProvider {
       .filter((line) => ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(line.slice(0, 2)))
       .map((line) => ({ path: statusPath(line), status: line.slice(0, 2) }));
 
-    const aheadBehind = await this._gitInPreparedRepository(
+    // An upstream can be another local branch. Only a remote-tracking ref
+    // provides evidence about the last known remote commit.
+    const upstream = await this._gitInPreparedRepository(
       projectId,
-      ['rev-list', '--left-right', '--count', '@{upstream}...HEAD'],
+      ['rev-parse', '--symbolic-full-name', '@{upstream}'],
       workspaceId,
-    ).catch(() => '0\t0');
+    ).catch(() => '');
+    const ref = upstream.trim();
+    const aheadBehind = ref.startsWith('refs/remotes/')
+      ? await this._gitInPreparedRepository(
+          projectId,
+          ['rev-list', '--left-right', '--count', ref + '...HEAD'],
+          workspaceId,
+        ).catch(() => '')
+      : '';
 
-    const [behind, ahead] = aheadBehind.split(/\s+/).map((value) => Number(value) || 0);
+    // Zeroes on their own are ambiguous for clients that predate trackingVerified.
+    const comparison = /^(\d+)\s+(\d+)$/.exec(aheadBehind.trim());
+    const behind = Number(comparison?.[1] ?? 0);
+    const ahead = Number(comparison?.[2] ?? 0);
+    const trackingVerified =
+      !detached && Boolean(comparison) && Number.isSafeInteger(behind) && Number.isSafeInteger(ahead);
 
-    return { branch, detached, changedFiles, fileStatuses, conflicts, ahead, behind };
+    return { branch, detached, changedFiles, fileStatuses, conflicts, ahead, behind, trackingVerified };
   }
 
   async commit(input: {

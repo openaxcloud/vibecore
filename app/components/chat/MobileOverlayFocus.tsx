@@ -21,7 +21,9 @@ const regions = [
   'mobile-more-menu-sheet',
   'mobile-agent-menu-sheet',
 ] as const;
-type Control = { region: (typeof regions)[number]; testId: string };
+type Control =
+  | { region: (typeof regions)[number]; testId: string }
+  | { region: 'ide-service-panel'; panel: string; testId: 'ide-service-panel' | 'settings-export' };
 type FocusState = { tab?: TabFocus; opener: Control | null; pending: Control | null };
 
 const Context = createContext<RefObject<FocusState> | null>(null);
@@ -74,12 +76,35 @@ function describe(root: HTMLElement, element: Element | null): Control | null {
     return null;
   }
 
+  const service = element.closest<HTMLElement>('.bolt-workbench-mobile-service [data-testid="ide-service-panel"]');
+  const testId = element.dataset.testid;
+
+  if (service?.dataset.panel && (service === element || testId === 'settings-export')) {
+    return {
+      region: 'ide-service-panel',
+      panel: service.dataset.panel,
+      testId: service === element ? 'ide-service-panel' : 'settings-export',
+    };
+  }
+
   const region = regions.find((id) => element.closest(`[data-testid="${id}"]`));
 
   return region ? { region, testId: element.dataset.testid } : null;
 }
 
 function find(root: HTMLElement, control: Control): HTMLElement | undefined {
+  if (control.region === 'ide-service-panel') {
+    const service = root.querySelector<HTMLElement>('.bolt-workbench-mobile-service [data-testid="ide-service-panel"]');
+
+    if (service?.dataset.panel !== control.panel) {
+      return undefined;
+    }
+
+    return control.testId === 'ide-service-panel'
+      ? service
+      : (service.querySelector<HTMLElement>('[data-testid="settings-export"]') ?? undefined);
+  }
+
   return Array.from(root.querySelectorAll<HTMLElement>(`[data-testid="${control.region}"] [data-testid]`)).find(
     (element) => element.dataset.testid === control.testId,
   );
@@ -127,6 +152,15 @@ export function useMobileOverlayFocus(ready: boolean, mobile: boolean) {
     const active = document.activeElement;
 
     if (active && active !== document.body && active.isConnected) {
+      state.current!.pending = null;
+      return;
+    }
+
+    // Never replay a service handoff after Back or a different panel selection.
+    if (
+      pending.region === 'ide-service-panel' &&
+      new URLSearchParams(window.location.search).get('panel') !== pending.panel
+    ) {
       state.current!.pending = null;
       return;
     }

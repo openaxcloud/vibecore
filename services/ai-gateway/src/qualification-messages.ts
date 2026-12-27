@@ -1,8 +1,10 @@
+import { validateStream } from '@vibecore/security/src/qualification-stream.mjs';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { authorizeAgentRun } from './agent-executor.js';
 
 export interface QualificationTransport {
+  confirmationDb?: QualificationTransport['db'];
   dedicatedPeer?: string;
   scope?: Readonly<{ account: string; organization: string; project: string; run: string }>;
   db: { query(sql: string, args: unknown[]): Promise<{ rows: unknown[] }> };
@@ -10,6 +12,7 @@ export interface QualificationTransport {
 }
 
 interface QualificationProof {
+  permitHash?: string;
   ticket: string;
   wire: string;
   account: string;
@@ -21,13 +24,48 @@ interface QualificationProof {
 export async function consumeQualificationTicket(db: QualificationTransport['db'], proof: QualificationProof) {
   const digest = (v: string) => createHash('sha256').update(v).digest('hex');
   const consumed = await db.query(
-    `UPDATE qualification_envelope e SET ticket_digest=NULL
+    `UPDATE qualification_envelope e SET ${proof.permitHash ? 'consumed_digest=e.ticket_digest' : 'ticket_digest=NULL'}
         FROM qualification_member m WHERE e.account=m.account AND e.organization=m.organization AND e.project=m.project
         AND e.account=$1 AND e.organization=$2 AND e.project=$3 AND e.run=$4 AND e.pending=$5
-        AND e.ticket_digest=$6 AND e.body_digest=$7 AND e.ticket_until>now() AND e.expires>now() RETURNING e.run`,
-    [proof.account, proof.organization, proof.project, proof.run, proof.slot, digest(proof.ticket), digest(proof.wire)],
+        AND ${proof.permitHash ? 'e.permit_hash=$8 AND e.consumed_digest IS NULL AND NOT e.canceled_unsent AND e.permit_expires>now()' : "(to_jsonb(e)->>'permit_hash') IS NULL"} AND e.ticket_digest=$6 AND e.body_digest=$7 AND e.ticket_until>now() AND e.expires>now() RETURNING e.run`,
+    [
+      proof.account,
+      proof.organization,
+      proof.project,
+      proof.run,
+      proof.slot,
+      digest(proof.ticket),
+      digest(proof.wire),
+      ...(proof.permitHash ? [proof.permitHash] : []),
+    ],
   );
   return consumed.rows.length === 1;
+}
+
+export function confirmedQualificationStream(
+  db: QualificationTransport['db'],
+  proof: QualificationProof,
+  body: ReadableStream<Uint8Array>,
+) {
+  return validateStream(body, async (input, output) => {
+    const result = await db.query(
+      `UPDATE qualification_envelope SET pending=NULL,usage_input=$9,usage_output=$10,measured_microusd=$9::int+5*$10::int
+      WHERE account=$1 AND organization=$2 AND project=$3 AND run=$4 AND pending=$5 AND permit_hash=$6 AND ticket_digest=$7 AND consumed_digest=$7 AND body_digest=$8 AND measured_microusd IS NULL RETURNING 1`,
+      [
+        proof.account,
+        proof.organization,
+        proof.project,
+        proof.run,
+        proof.slot,
+        proof.permitHash,
+        createHash('sha256').update(proof.ticket).digest('hex'),
+        createHash('sha256').update(proof.wire).digest('hex'),
+        input,
+        output,
+      ],
+    );
+    if (result.rows.length !== 1) throw Error('QUALIFICATION_TERMINAL_REFUSED');
+  });
 }
 
 export function registerQualificationMessages(
@@ -99,6 +137,11 @@ export function registerQualificationMessages(
     )
       return deny();
     try {
+      if (
+        proof.permitHash !== undefined &&
+        (typeof proof.permitHash !== 'string' || !/^[a-f0-9]{64}$/.test(proof.permitHash) || !transport.confirmationDb)
+      )
+        return deny();
       if (!(await consumeQualificationTicket(transport.db, proof as unknown as QualificationProof))) return deny();
       const upstream = await transport.send(proof.wire);
       if (
@@ -108,7 +151,17 @@ export function registerQualificationMessages(
         upstream.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'text/event-stream'
       )
         return deny();
-      return reply.type('text/event-stream').send(upstream.body);
+      return reply
+        .type('text/event-stream')
+        .send(
+          proof.permitHash
+            ? confirmedQualificationStream(
+                transport.confirmationDb!,
+                proof as unknown as QualificationProof,
+                upstream.body,
+              )
+            : upstream.body,
+        );
     } catch {
       return reply.code(503).send({ code: 'QUALIFICATION_UNAVAILABLE' });
     }

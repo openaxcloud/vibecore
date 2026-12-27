@@ -1,5 +1,8 @@
 const en = {
+  local: 'Local preview',
+  localHint: 'This preview uses a project file. It does not confirm the published version.',
   heading: 'Project preview',
+  awaitingFiles: 'No app to preview yet. Review your request in the chat to continue.',
   idle: 'No preview is available yet. Start it to see your project here.',
   stopping: 'Stopping the preview.',
   starting: 'Starting the preview. You can keep chatting while you wait.',
@@ -13,7 +16,10 @@ const en = {
 };
 
 const fr: typeof en = {
+  local: 'Aperçu local',
+  localHint: 'Cet aperçu utilise un fichier du projet. Il ne confirme pas la version publiée.',
   heading: 'Aperçu du projet',
+  awaitingFiles: 'Pas encore d’application à prévisualiser. Relisez votre demande dans la conversation pour continuer.',
   idle: 'Aucun aperçu pour le moment. Lancez-le pour voir votre projet ici.',
   stopping: 'Arrêt de l’aperçu en cours.',
   starting: 'Démarrage de l’aperçu. Vous pouvez poursuivre la conversation.',

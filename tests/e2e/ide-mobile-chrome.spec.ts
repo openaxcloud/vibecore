@@ -317,35 +317,44 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
    * dépasse le bord droit de la bande (268) et elle reste à `scrollLeft: 0`. On
    * ne voit qu'un demi-disque coincé contre « + ».
    */
-  test('barre du bas : l’onglet actif est entièrement visible dans sa bande', async ({ page, request }) => {
-    test.setTimeout(150_000);
-    await ouvrirIde(page, request, { fil: false });
-    await ouvrirOutil(page, 'activity');
-    await page.waitForTimeout(1_500);
+  for (const largeur of [390, 320]) {
+    test(`barre du bas : l’onglet actif est entièrement visible dans sa bande — ${largeur}`, async ({
+      page,
+      request,
+    }) => {
+      test.setTimeout(150_000);
+      await page.setViewportSize({ width: largeur, height: 844 });
+      await ouvrirIde(page, request, { fil: false });
+      await ouvrirOutil(page, 'activity');
 
-    const m = await page.evaluate(() => {
-      const bande = document.querySelector<HTMLElement>('.bolt-mobile-replit-panel-scroll')!;
-      const actif = bande.querySelector<HTMLElement>('[aria-current="page"]');
-      const b = bande.getBoundingClientRect();
-      const a = actif?.getBoundingClientRect();
+      const bandeau = page.locator('.bolt-mobile-replit-panel-scroll');
+      await expect(bandeau.getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page');
+      await expect(bandeau.locator('.bolt-mobile-replit-panel-tab')).toHaveCount(4);
 
-      return {
-        deborde: bande.scrollWidth > bande.clientWidth,
-        bande: [Math.round(b.left), Math.round(b.right)],
-        actif: a ? [Math.round(a.left), Math.round(a.right)] : null,
-      };
+      const m = await page.evaluate(() => {
+        const bande = document.querySelector<HTMLElement>('.bolt-mobile-replit-panel-scroll')!;
+        const actif = bande.querySelector<HTMLElement>('[aria-current="page"]');
+        const b = bande.getBoundingClientRect();
+        const a = actif?.getBoundingClientRect();
+
+        return {
+          deborde: bande.scrollWidth > bande.clientWidth,
+          bande: [Math.round(b.left), Math.round(b.right)],
+          actif: a ? [Math.round(a.left), Math.round(a.right)] : null,
+        };
+      });
+
+      // La barre compacte tient à 390 px. À 320 px le quatrième onglet exige toujours un vrai défilement.
+      expect(m.deborde, `débordement des quatre onglets à ${largeur} px`).toBe(largeur === 320);
+      expect(m.actif, 'aucun onglet actif dans la bande').not.toBeNull();
+      expect(m.actif![0], `onglet actif ${m.actif} coupé à gauche de la bande ${m.bande}`).toBeGreaterThanOrEqual(
+        m.bande[0] - 1,
+      );
+      expect(m.actif![1], `onglet actif ${m.actif} coupé à droite de la bande ${m.bande}`).toBeLessThanOrEqual(
+        m.bande[1] + 1,
+      );
     });
-
-    // Contrôle positif : sans débordement, l'assertion ne mesurerait rien.
-    expect(m.deborde, 'la bande doit déborder (4 places à 390) — sinon ce test ne mesure rien').toBe(true);
-    expect(m.actif, 'aucun onglet actif dans la bande').not.toBeNull();
-    expect(m.actif![0], `onglet actif ${m.actif} coupé à gauche de la bande ${m.bande}`).toBeGreaterThanOrEqual(
-      m.bande[0] - 1,
-    );
-    expect(m.actif![1], `onglet actif ${m.actif} coupé à droite de la bande ${m.bande}`).toBeLessThanOrEqual(
-      m.bande[1] + 1,
-    );
-  });
+  }
 
   test('état de départ de l’Agent : chaque action entière, la puce du composeur entière', async ({ page, request }) => {
     test.setTimeout(150_000);
@@ -1239,7 +1248,8 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
         const derniere = rows[rows.length - 1];
         const transcript = document.querySelector('.bolt-project-agent-transcript')?.getBoundingClientRect();
         const pastille = document.querySelector('.bolt-agent-scroll-to-bottom')?.getBoundingClientRect();
-        const composeur = document.querySelector('.bolt-project-agent-composer')?.getBoundingClientRect();
+        // Le conteneur englobe aussi la pastille ; mesurer le bord visible du champ de saisie.
+        const composeur = document.querySelector('[data-testid="ide-agent-composer"]')?.getBoundingClientRect();
 
         return {
           rangeeDroite: Math.round(derniere.getBoundingClientRect().right),
@@ -3734,5 +3744,116 @@ test.describe('base de données — « Mes données » à la Replit', () => {
       types.some((type) => type.length > 0),
       `types relevés : ${JSON.stringify(types)}`,
     ).toBe(true);
+  });
+});
+
+test.describe('outils sur petit écran', () => {
+  test.use({ viewport: { width: 320, height: 680 }, isMobile: true, hasTouch: true });
+
+  test('le clavier entre dans les paramètres et les quatre vues de publication sont accessibles', async ({
+    page,
+    request,
+  }) => {
+    await ouvrirIde(page, request, { fil: false });
+
+    // Comme pour l’appui long, viser la feuille montée après l’hydratation du projet.
+    await page.waitForLoadState('load');
+    await page.getByTestId('button-add-tab').click();
+    await page.getByTestId('tool-item-settings').press('Enter');
+
+    const settings = page.getByTestId('settings-hub-panel');
+    await expect(settings).toBeVisible();
+    await expect(page.getByTestId('ide-service-panel').filter({ visible: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect.poll(() => settings.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await expect(settings).not.toContainText('/projects/:id/settings');
+
+    await ouvrirOutil(page, 'domains');
+
+    const tabs = page.locator('.bolt-project-deploy-tool > .bolt-project-tool-tabs');
+    await expect(tabs.locator('button')).toHaveCount(4);
+    await expect(tabs.locator('button').nth(2)).toHaveAttribute('aria-current', 'page');
+
+    for (const button of await tabs.locator('button').all()) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      expect(await button.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      expect(await button.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
+  });
+
+  test('les paramètres gardent le focus quand le projet finit de charger', async ({ page, request }) => {
+    let release!: () => void;
+
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    let loading = false;
+    await page.route('**/api/projects/*/ide-state', async (route) => {
+      if (route.request().method() === 'GET') {
+        loading = true;
+        await gate;
+      }
+
+      await route.continue();
+    });
+
+    try {
+      await ouvrirIde(page, request, { fil: false });
+      await expect.poll(() => loading).toBe(true);
+      await page.getByTestId('button-add-tab').click();
+      await page.getByTestId('tool-item-settings').press('Enter');
+
+      const region = page.locator('[data-testid="ide-service-panel"][data-panel="settings"]').filter({ visible: true });
+      await expect(region).toBeFocused();
+
+      const original = await region.elementHandle();
+      expect(original).not.toBeNull();
+      release();
+      await expect.poll(() => original!.evaluate((el) => !el.isConnected)).toBe(true);
+      await expect(region).toBeFocused();
+      await expect(page.getByTestId('settings-hub-panel')).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect.poll(() => region.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
+  test('le studio consulte sa mémoire même sans historique et permet de réessayer', async ({ page, request }) => {
+    await ouvrirIde(page, request, { fil: false });
+
+    // Comme pour l’appui long, viser la feuille montée après l’hydratation du projet.
+    await page.waitForLoadState('load');
+
+    let unavailable = true;
+    await page.route('**/ide-panel/studio*', (route) =>
+      route.fulfill({
+        json: {
+          panel: 'studio',
+          status: 'empty',
+          data: { patchProposals: [], repairEvents: [], consensusRecords: [] },
+        },
+      }),
+    );
+    await page.route('**/api/agent-memory?*', (route) =>
+      route.fulfill({ json: { memories: [{ id: 'sample', content: 'Lilas témoin' }] } }),
+    );
+    await page.route('**/api/agent-memory/preferences?*', (route) =>
+      route.fulfill(
+        unavailable
+          ? { status: 503, json: { error: 'PRIVATE_FIXTURE' } }
+          : { json: { preference: { enabled: false } } },
+      ),
+    );
+    await ouvrirOutil(page, 'studio');
+
+    const studio = page.locator('.bolt-project-agent-studio');
+    await expect(studio.getByRole('alert').first()).toBeVisible();
+    await expect(studio).not.toContainText(/PRIVATE_FIXTURE|Memory enabled|Mémoire activée|Lilas témoin/);
+    unavailable = false;
+    await studio.getByRole('button', { name: /Réessayer|Retry/i }).tap();
+    await expect(studio.getByText('Lilas témoin')).toBeVisible();
+    await expect(studio.getByText(/Memory disabled|Mémoire désactivée/)).toBeVisible();
   });
 });

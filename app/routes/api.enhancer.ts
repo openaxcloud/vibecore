@@ -179,28 +179,41 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
       },
     });
 
-    // Handle streaming errors in a non-blocking way
-    (async () => {
-      try {
-        for await (const part of result.fullStream) {
-          if (part.type === 'error') {
-            const error: any = part.error;
-            logger.error('Streaming error:', error);
-            break;
-          }
-        }
-      } catch (error) {
-        logger.error('Error processing stream:', error);
-      }
-    })();
+    // The editor consumes UTF-8 bytes and restores the draft on a failed read.
+    const incomplete = () =>
+      Object.assign(new Error(copy['apiRuntime.enhancer.incomplete']), { code: 'PROMPT_ENHANCEMENT_INCOMPLETE' });
 
-    // Return the text stream directly since it's already text data
-    return new Response(result.textStream, {
+    let finished = false;
+
+    const body = result.fullStream
+      .pipeThrough(
+        new TransformStream({
+          transform(part, controller) {
+            if (part.type === 'error' || (part.type === 'finish' && part.finishReason !== 'stop')) {
+              throw incomplete();
+            }
+
+            if (part.type === 'text-delta') {
+              controller.enqueue(part.textDelta);
+            } else if (part.type === 'finish') {
+              finished = true;
+            }
+          },
+          flush() {
+            if (!finished) {
+              throw incomplete();
+            }
+          },
+        }),
+      )
+      .pipeThrough(new TextEncoderStream());
+
+    return new Response(body, {
       status: 200,
       headers: {
         ...Object.fromEntries(
           responseHeaders({
-            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Content-Type': 'text/plain; charset=utf-8',
             Connection: 'keep-alive',
             'Cache-Control': 'no-cache',
           }),
@@ -208,7 +221,7 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
       },
     });
   } catch (error: unknown) {
-    logger.error('Prompt enhancer request failed', error);
+    logger.error('Prompt enhancer request failed');
 
     if (error instanceof Error && error.message?.includes('API key')) {
       throw new Response(copy['apiRuntime.generic.invalidApiKey'], {

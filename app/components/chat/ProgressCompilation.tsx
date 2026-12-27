@@ -113,7 +113,9 @@ export default function ProgressCompilation({
   streaming,
   failed,
   degraded,
+  phaseOnly = false,
 }: {
+  phaseOnly?: boolean;
   data?: ProgressAnnotation[];
   streaming?: boolean;
   failed?: boolean;
@@ -132,6 +134,14 @@ export default function ProgressCompilation({
 
     for (const item of data) {
       const existing = progressMap.get(item.label);
+
+      /*
+       * A replay cannot revoke a terminal failure. order restarts for each request,
+       * so a new attempt must supply its own annotation list.
+       */
+      if (existing?.outcome === 'error' || existing?.outcome === 'incomplete') {
+        continue;
+      }
 
       if (existing && existing.status === 'complete' && !item.outcome) {
         continue;
@@ -181,7 +191,7 @@ export default function ProgressCompilation({
             ? copy['chatResiduals.progress.notStarted']
             : copy['chatResiduals.progress.interrupted'];
 
-  const showProgress = state === 'working' || state === 'done';
+  const showProgress = !phaseOnly && (state === 'working' || state === 'done');
   const formattedPercent = formatChatResidualsNumber(progressPercent, language);
 
   return (
@@ -196,7 +206,9 @@ export default function ProgressCompilation({
             ? copy['chatResiduals.progress.ariaInterrupted']
             : state === 'done-with-issues'
               ? copy['chatResiduals.progress.ariaDoneWithIssues']
-              : formatChatResidualsCopy(copy['chatResiduals.progress.aria'], { phase, percent: formattedPercent })
+              : phaseOnly
+                ? `${copy['chatResiduals.progress.agent']}, ${phase}`
+                : formatChatResidualsCopy(copy['chatResiduals.progress.aria'], { phase, percent: formattedPercent })
       }
       data-active-work={state === 'working' ? 'true' : 'false'}
       data-progress-state={state}

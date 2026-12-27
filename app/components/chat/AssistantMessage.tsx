@@ -21,16 +21,17 @@ import { MessagePatchReview } from './MessagePatchReview';
 import { MessageTechnicalActivity } from './MessageTechnicalActivity';
 import { PlanChecklistView } from './PlanChecklist';
 import { ProjectActivity } from './ProjectActivity';
-import ThoughtBox from './ThoughtBox';
+import VerificationDetails from './ThoughtBox';
 import { ToolInvocations } from './ToolInvocations';
 import { extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
-import { assistantPresentation } from './assistant-presentation';
+import { assistantPresentation, simulatedContactReply } from './assistant-presentation';
 import { ConnectionFailedNote } from './connector-cards/ConnectionFailedNote';
 import { ConnectionRequestCard } from './connector-cards/ConnectionRequestCard';
 import { ConnectionResolvedNote } from './connector-cards/ConnectionResolvedNote';
 import { ReconnectionRequiredBanner } from './connector-cards/ReconnectionRequiredBanner';
 import { SecretRequestCard } from './connector-cards/SecretRequestCard';
 import { corpsDuMessage as lireCorpsDuMessage } from './corps-du-message';
+import { emptyBuildReceipt } from './project-reply';
 import { readAgentLanes, unfinishedSteps } from './project-reply';
 import Popover from '~/components/ui/Popover';
 import { extractAndStripPlanChecklist } from '~/lib/chat/plan-checklist';
@@ -228,7 +229,7 @@ export const AssistantMessage = memo(
       agentLaneStreams?.map((lane) => ({
         id: lane.roleId,
         title: lane.title ?? lane.roleId,
-        responsibility: copy['assistantMessage.defaultLaneResponsibility'],
+        responsibility: '',
       })) ??
       [];
 
@@ -298,32 +299,6 @@ export const AssistantMessage = memo(
 
     const toolInvocations = parts?.filter((part) => part.type === 'tool-invocation');
 
-    /*
-     * AI-SDK reasoning parts (extended thinking from reasoning-capable models)
-     * were parsed but never rendered — only the legacy `__boltThought__` HTML
-     * path showed thoughts. Surface them as collapsible "Reasoning" boxes so the
-     * agent's thinking is visible (Replit/Cursor parity). `reasoning` is the
-     * primary field; fall back to joining the structured `details` text parts.
-     */
-    const reasoningParts = (parts?.filter((part) => part.type === 'reasoning') ?? []) as ReasoningUIPart[];
-
-    const reasoningTexts = reasoningParts
-      .map((part) => {
-        if (typeof part.reasoning === 'string' && part.reasoning.trim()) {
-          return part.reasoning;
-        }
-
-        const details = (part as { details?: Array<{ type?: string; text?: string }> }).details;
-
-        return Array.isArray(details)
-          ? details
-              .map((d) => (d?.type === 'text' && typeof d.text === 'string' ? d.text : ''))
-              .join('')
-              .trim()
-          : '';
-      })
-      .filter((text) => text.length > 0);
-
     const toolCallAnnotations = filteredAnnotations.filter(
       (annotation) => annotation.type === 'toolCall',
     ) as ToolCallAnnotation[];
@@ -384,7 +359,6 @@ export const AssistantMessage = memo(
       (!isStreaming && sourceIncomplete) ||
       (toolInvocations?.length ?? 0) > 0 ||
       connectorAnnotations.length > 0 ||
-      reasoningTexts.length > 0 ||
       Boolean(codeContext || chatSummary || agentOrchestration || agentExecution || agentMemory || agentRules) ||
       Boolean(agentPlan) ||
       Boolean(basculeTexte) ||
@@ -525,16 +499,18 @@ export const AssistantMessage = memo(
         agentRules ||
         agentPlan ||
         agentLaneStreams?.length ||
-        reasoningTexts.length ||
         observedModel ||
         streamTerminal ||
         basculeTexte ||
         (!masquerLesPuces && (agentModeChipText || usageChipText)),
     );
+    const activeLaneIssue =
+      isStreaming && (unfinishedSteps(agentExecution?.results) || unfinishedSteps(agentLaneStreams));
     const needsAttention =
-      (!streamTerminal || streamTerminal.status === 'complete' || isStreaming) &&
-      ((projectBuild && writeRefused && !isStreaming) ||
-        (!isStreaming && sourceIncomplete) ||
+      !isStreaming &&
+      (!streamTerminal || streamTerminal.status === 'complete') &&
+      ((projectBuild && writeRefused) ||
+        sourceIncomplete ||
         ecartsIncomplets.length > 0 ||
         unfinishedSteps(agentExecution?.results) ||
         unfinishedSteps(agentLaneStreams));
@@ -542,7 +518,16 @@ export const AssistantMessage = memo(
     // A reply is not evidence of a successful write. Keep the actual verdict and recovery outside the disclosure.
     const foldUnconfirmedReply =
       projectBuild && !isStreaming && (needsAttention || (streamTerminal && streamTerminal.status !== 'complete'));
-    const replyContent = presentation.map((part) => {
+    const simulation =
+      projectBuild && !isStreaming && !foldUnconfirmedReply
+        ? simulatedContactReply(
+            presentation,
+            (streamTerminal?.fileActions ?? 0) > 0 ||
+              sourcePresentation.some((part) => part.kind === 'activity' && /<boltAction\b/.test(part.text)),
+          )
+        : undefined;
+
+    const replyContent = (simulation?.visible ?? presentation).map((part) => {
       if (part.kind === 'activity') {
         return null;
       }
@@ -570,7 +555,7 @@ export const AssistantMessage = memo(
       );
     });
 
-    const showDetails = hasTechnicalDetails || foldUnconfirmedReply;
+    const showDetails = hasTechnicalDetails || foldUnconfirmedReply || simulation;
 
     const technicalDetails = showDetails ? (
       <details
@@ -579,12 +564,20 @@ export const AssistantMessage = memo(
         data-testid="agent-technical-details"
       >
         <summary className="min-h-11 cursor-pointer rounded px-2 py-3 text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-          {copy['assistantMessage.activity.details']}
+          {isStreaming && lanePanelRoles.length > 0
+            ? `${copy['assistantMessage.lanes.title']} (${lanePanelRoles.length})`
+            : copy['assistantMessage.activity.details']}
         </summary>
-        {foldUnconfirmedReply ? (
+        {foldUnconfirmedReply || simulation ? (
           <div>
             <p className="my-2 font-medium">{copy['assistantMessage.activity.unconfirmedReply']}</p>
-            {replyContent}
+            {simulation
+              ? simulation.secondary.map((line, index) => (
+                  <p key={index} className="whitespace-pre-wrap break-words">
+                    {line}
+                  </p>
+                ))
+              : replyContent}
           </div>
         ) : null}
         {technicalActivities.length ? (
@@ -797,23 +790,20 @@ export const AssistantMessage = memo(
                           </p>
                           <AgentVerificationClaims consensus={agentExecution.consensus} copy={copy} />
                           {agentExecution.consensus.claimVotes.length > 0 && (
-                            <details className="text-xs">
-                              <summary className="cursor-pointer text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary">
-                                {text(
-                                  selectAssistantMessagePlural(
-                                    copy,
-                                    'assistantMessage.context.claimsVoted',
+                            <VerificationDetails
+                              title={text(
+                                selectAssistantMessagePlural(
+                                  copy,
+                                  'assistantMessage.context.claimsVoted',
+                                  agentExecution.consensus.claimVotes.length,
+                                ),
+                                {
+                                  count:
+                                    formatAssistantUsageNumber(agentExecution.consensus.claimVotes.length, language) ??
                                     agentExecution.consensus.claimVotes.length,
-                                  ),
-                                  {
-                                    count:
-                                      formatAssistantUsageNumber(
-                                        agentExecution.consensus.claimVotes.length,
-                                        language,
-                                      ) ?? agentExecution.consensus.claimVotes.length,
-                                  },
-                                )}
-                              </summary>
+                                },
+                              )}
+                            >
                               <ul className="mt-2 space-y-1 pl-3">
                                 {agentExecution.consensus.claimVotes.map((vote, idx) => (
                                   <li
@@ -840,24 +830,23 @@ export const AssistantMessage = memo(
                                   </li>
                                 ))}
                               </ul>
-                            </details>
+                            </VerificationDetails>
                           )}
                           {agentExecution.consensus.conflicts.length > 0 && (
-                            <details className="text-xs mt-2">
-                              <summary className="cursor-pointer text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary">
-                                {text(
-                                  selectAssistantMessagePlural(
-                                    copy,
-                                    'assistantMessage.context.conflictsDetected',
+                            <VerificationDetails
+                              title={text(
+                                selectAssistantMessagePlural(
+                                  copy,
+                                  'assistantMessage.context.conflictsDetected',
+                                  agentExecution.consensus.conflicts.length,
+                                ),
+                                {
+                                  count:
+                                    formatAssistantUsageNumber(agentExecution.consensus.conflicts.length, language) ??
                                     agentExecution.consensus.conflicts.length,
-                                  ),
-                                  {
-                                    count:
-                                      formatAssistantUsageNumber(agentExecution.consensus.conflicts.length, language) ??
-                                      agentExecution.consensus.conflicts.length,
-                                  },
-                                )}
-                              </summary>
+                                },
+                              )}
+                            >
                               <ul className="mt-2 space-y-1 pl-3">
                                 {agentExecution.consensus.conflicts.map((conflict, idx) => (
                                   <li key={`conflict-${idx}`} className="text-[11px] text-bolt-elements-textSecondary">
@@ -880,7 +869,7 @@ export const AssistantMessage = memo(
                                   </li>
                                 ))}
                               </ul>
-                            </details>
+                            </VerificationDetails>
                           )}
                         </div>
                       )}
@@ -962,10 +951,7 @@ export const AssistantMessage = memo(
         {((agentOrchestration?.mode === 'parallel-subagents' && agentOrchestration.roles.length > 0) ||
           agentLaneStreams?.length) &&
           lanePanelRoles.length > 0 && (
-            <div
-              className="bolt-agent-lanes my-2 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-3"
-              data-testid="agent-lanes-panel"
-            >
+            <div className="bolt-agent-lanes my-1" data-testid="agent-lanes-panel">
               <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-bolt-elements-textPrimary">
                 <span className="i-ph:users-three text-bolt-elements-item-contentAccent" aria-hidden />
                 <span>{copy['assistantMessage.lanes.title']}</span>
@@ -989,7 +975,12 @@ export const AssistantMessage = memo(
               >
                 {confirmedPaths === undefined
                   ? copy['assistantMessage.lanes.writeUnknown']
-                  : text(copy['assistantMessage.lanes.writeConfirmed'], { count: confirmedPaths.length })}
+                  : text(
+                      copy[
+                        isStreaming ? 'assistantMessage.lanes.pendingCount' : 'assistantMessage.lanes.writeConfirmed'
+                      ],
+                      { count: confirmedPaths.length },
+                    )}
                 {isStreaming ? ` ${copy['assistantMessage.lanes.writePending']}` : ''}
               </p>
               {ecartsIncomplets.length > 0 && (
@@ -1054,7 +1045,7 @@ export const AssistantMessage = memo(
                   return (
                     <div
                       key={role.id}
-                      className="min-w-0 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-2"
+                      className="bolt-specialist-row min-w-0 border-t border-bolt-elements-borderColor py-1"
                       data-testid={`agent-lane-${role.id}`}
                       data-state={state}
                     >
@@ -1093,9 +1084,11 @@ export const AssistantMessage = memo(
                   );
                 })}
               </AgentLaneList>
-              <p className="mt-2 text-[11px] text-bolt-elements-textSecondary">
-                {copy['assistantMessage.lanes.notValidated']}
-              </p>
+              {!isStreaming && (
+                <p className="mt-2 text-[11px] text-bolt-elements-textSecondary">
+                  {copy['assistantMessage.lanes.notValidated']}
+                </p>
+              )}
               {agentExecution?.consensus && (
                 <div className="mt-2 text-[11px] text-bolt-elements-textSecondary">
                   {text(copy['assistantMessage.lanes.consensusSummary'], {
@@ -1109,17 +1102,6 @@ export const AssistantMessage = memo(
               )}
             </div>
           )}
-        {reasoningTexts.length > 0 && (
-          <div className="bolt-assistant-reasoning my-2 space-y-2">
-            {reasoningTexts.map((text, i) => (
-              <ThoughtBox key={`reasoning-${i}`} title={copy['assistantMessage.reasoning']}>
-                <div className="whitespace-pre-wrap text-sm leading-relaxed text-bolt-elements-textSecondary">
-                  {text}
-                </div>
-              </ThoughtBox>
-            ))}
-          </div>
-        )}
         {observedModel ? (
           <p className="my-2 break-words text-xs text-bolt-elements-textSecondary" data-testid="agent-model-output">
             {text(
@@ -1209,6 +1191,7 @@ export const AssistantMessage = memo(
           <span aria-hidden>⋯</span>
         </button>
         {agentPlan?.needsApproval ? planContent : null}
+        {simulation ? <p role="status">{copy['assistantMessage.activity.simulatedContact']}</p> : null}
         {!foldUnconfirmedReply ? replyContent : null}
         {messageId ? <MessagePatchReview messageId={messageId} content={content} parts={parts} /> : null}
         {connectorAnnotations.length > 0
@@ -1257,11 +1240,18 @@ export const AssistantMessage = memo(
               ? copy[
                   streamTerminal.status === 'error'
                     ? 'assistantMessage.project.error'
-                    : 'assistantMessage.project.incomplete'
+                    : emptyBuildReceipt(streamTerminal)
+                      ? 'assistantMessage.project.noFiles'
+                      : 'assistantMessage.project.incomplete'
                 ]
               : copy[`assistantMessage.streamTerminal.${streamTerminal.status}`]}
           </p>
         ) : null}
+        {activeLaneIssue && (
+          <p role="status" className="text-sm" data-testid="agent-active-issue">
+            {copy['assistantMessage.lanes.issue']}
+          </p>
+        )}
         {needsAttention ? (
           <p className="my-2 text-sm" role="status" data-testid="agent-attention">
             {

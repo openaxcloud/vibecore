@@ -1,4 +1,6 @@
 /* eslint-disable import/order */
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
 import { PublicationSaveError } from '~/lib/publication-save-error';
 import { importedWebCommand } from './imported-web-command';
 import { requireMaterializedPreviewManifest } from './preview-manifest-materialization';
@@ -299,7 +301,12 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return Buffer.from(binary, 'binary').toString('base64');
 }
 
-type PreviewStartOptions = { forceInstall?: boolean; forceRestart?: boolean; intent?: 'user' };
+type PreviewStartOptions = {
+  forceInstall?: boolean;
+  forceRestart?: boolean;
+  intent?: 'user';
+  onDevCommandEvent?: (event: CommandEvent, command: string) => void;
+};
 
 class PreviewStartCancelled extends Error {}
 
@@ -347,7 +354,7 @@ export class WorkbenchStore {
   #messagesRattrapes = new Set<string>();
 
   /** Voir `reprendreLeTourInterrompu`. */
-  #toursInterrompusARevoir = new Set<string>();
+  #toursInterrompusARevoir = new Map<string, string | undefined>();
   #proposalHydration?: { controller: AbortController; result: Promise<boolean> };
   #previewStartPromise: Promise<string> | undefined;
 
@@ -362,6 +369,9 @@ export class WorkbenchStore {
   #stoppedPreviewProjects = new Set<string>();
   #previewStopPromise: Promise<number> | undefined;
   previewStoppedByUser = atom(false);
+  stoppedWorkspace = atom<{ projectId: string; id: string } | undefined>(undefined);
+  #workspaceStopKey = '';
+  #workspaceResume?: () => Promise<void>;
   #previewStarting = false;
   #previewCommandRunning = false;
   #projectId: string | undefined;
@@ -489,7 +499,7 @@ export class WorkbenchStore {
    * artifact's review queue drains — before this, the skipped start was marked
    * "complete" ("Start application — Done") while `npm run dev` never ran.
    */
-  #deferredStartArtifacts = new Set<string>();
+  #deferredStartArtifacts = new Map<string, Set<string>>();
   #deferredRefreshArtifacts = new Set<string>();
   #runtimeFilesLoadedProjectId: string | undefined;
   #globalExecutionQueue = Promise.resolve();
@@ -626,11 +636,33 @@ export class WorkbenchStore {
     return () => binding === this.#projectStorageBinding && runtime === this.#runtime && projectId === this.#projectId;
   }
 
-  configureRuntime(runtime: RuntimeAdapter, projectId?: string) {
+  configureRuntime(runtime: RuntimeAdapter, projectId?: string, workspaceId?: string) {
     // Restore before binding: a reload must not open a watcher for a stopped preview.
     if (projectId && projectId !== this.#previewIntentProject) {
       this.#previewsStore.setObservationEnabled(false);
       this.#restorePreviewStopIntent(projectId);
+    }
+
+    const key = JSON.stringify([projectId, workspaceId]);
+
+    if (projectId && key !== this.#workspaceStopKey) {
+      this.#workspaceResume = undefined;
+      this.#workspaceStopKey = key;
+
+      let stoppedId: string | null = null;
+
+      try {
+        stoppedId = sessionStorage.getItem('vibecore.workspace-stop:' + key);
+      } catch {
+        // Session storage can be disabled.
+      }
+
+      const previouslyStopped = this.stoppedWorkspace.get();
+      this.stoppedWorkspace.set(stoppedId ? { projectId, id: stoppedId } : undefined);
+
+      if (stoppedId || previouslyStopped?.projectId === projectId) {
+        this.previewStoppedByUser.set(Boolean(stoppedId) || this.#stoppedPreviewProjects.has(projectId));
+      }
     }
 
     if (runtime !== this.#runtime) {
@@ -891,6 +923,63 @@ export class WorkbenchStore {
     return 'vibecore.processed-proposal:' + JSON.stringify([this.#projectId, messageId, proposalId]);
   }
 
+  #proposalDigest(path: string, content: string) {
+    return bytesToHex(sha256(JSON.stringify([path, content])));
+  }
+
+  #wasProcessed(data: ActionCallbackData) {
+    if (!this.#projectId || !data.messageId || data.action.type !== 'file') {
+      return false;
+    }
+
+    const proposalId = data.artifactId + ':' + data.actionId;
+    const digest = this.#proposalDigest(data.action.filePath, data.action.content);
+
+    if (sessionStorage.getItem(this.#processedProposalKey(data.messageId, proposalId)) === digest) {
+      return true;
+    }
+
+    /*
+     * Restored transcripts carry the API's conversation-scoped aiTranscriptMessageId.
+     * Only translate the message prefix. Keep the lane, artifact and action indices exact.
+     */
+    const parent = decoderLane(data.messageId)?.messageId ?? data.messageId;
+    const conversation = this.#toursInterrompusARevoir.get(parent);
+
+    if (!conversation || !/^aimsg_[0-9a-f]{32}$/.test(parent) || !data.artifactId.startsWith(data.messageId + '-')) {
+      return false;
+    }
+
+    const suffix = proposalId.slice(parent.length);
+    const lane = data.messageId.slice(parent.length);
+
+    for (const key of Object.keys(sessionStorage)) {
+      const prefix = 'vibecore.processed-proposal:';
+
+      if (!key.startsWith(prefix) || sessionStorage.getItem(key) !== digest) {
+        continue;
+      }
+
+      const tuple: unknown = JSON.parse(key.slice(prefix.length));
+
+      if (!Array.isArray(tuple) || tuple[0] !== this.#projectId || typeof tuple[1] !== 'string') {
+        continue;
+      }
+
+      const clientId = decoderLane(tuple[1])?.messageId ?? tuple[1];
+
+      if (
+        clientId &&
+        key === this.#processedProposalKey(clientId + lane, clientId + suffix) &&
+        'aimsg_' + bytesToHex(sha256(conversation + ':' + clientId)).slice(0, 32) === parent
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   #syncAgentPatchProposalToServer(proposalId: string) {
     const projectId = this.#projectId;
 
@@ -907,7 +996,10 @@ export class WorkbenchStore {
 
     if (isTerminalAgentPatchStatus(proposal.status)) {
       try {
-        sessionStorage.setItem(this.#processedProposalKey(proposal.messageId, proposalId), '1');
+        sessionStorage.setItem(
+          this.#processedProposalKey(proposal.messageId, proposalId),
+          this.#proposalDigest(proposal.relativePath, proposal.proposedContent),
+        );
       } catch {
         // Session storage can be unavailable for this browser.
       }
@@ -1286,6 +1378,122 @@ export class WorkbenchStore {
     this.#previewsStore.refreshAllPreviews();
   }
 
+  /*
+   * The terminal endpoint has already stopped the pod. A second process
+   * listing or kill would contact the missing agent and could provision it.
+   */
+  recordWorkspaceStop(projectId: string, id: string) {
+    if (this.#projectId !== projectId) {
+      return;
+    }
+
+    const session = this.workspaceStatus.get();
+
+    if (session && session.id !== id) {
+      return;
+    }
+
+    this.#previewRunEpoch++;
+    this.#previewStarting = false;
+    this.#previewCommandRunning = false;
+    this.#previewStartPromise = undefined;
+    this.previewStoppedByUser.set(true);
+    this.#previewsStore.setObservationEnabled(false);
+    this.previewServerState.set({ status: 'idle' });
+
+    if (session) {
+      this.workspaceStatus.set({ ...session, status: 'stopped' });
+    }
+
+    this.stoppedWorkspace.set({ projectId, id });
+
+    try {
+      sessionStorage.setItem('vibecore.workspace-stop:' + this.#workspaceStopKey, id);
+    } catch {
+      // Keep the in-memory stop.
+    }
+  }
+
+  deferWorkspaceStart(resume: () => Promise<void>) {
+    this.#workspaceResume = resume;
+
+    return () => {
+      if (this.#workspaceResume === resume) {
+        this.#workspaceResume = undefined;
+      }
+    };
+  }
+
+  #pendingResume?: { stop: object; promise: Promise<void> };
+
+  async resumeStoppedWorkspace(projectId: string, restarted = false) {
+    const stop = this.stoppedWorkspace.get();
+
+    if (!stop || stop.projectId !== projectId || this.#projectId !== projectId) {
+      return;
+    }
+
+    if (this.#pendingResume?.stop === stop) {
+      await this.#pendingResume.promise;
+      return;
+    }
+
+    const promise = this.#resumeWorkspace(restarted);
+    this.#pendingResume = { stop, promise };
+
+    try {
+      await promise;
+    } finally {
+      if (this.#pendingResume?.promise === promise) {
+        this.#pendingResume = undefined;
+      }
+    }
+  }
+
+  async #resumeWorkspace(restarted: boolean) {
+    const stop = this.stoppedWorkspace.get()!;
+
+    const current = this.captureRuntimeScope();
+
+    if (this.#workspaceResume) {
+      await this.#workspaceResume();
+    } else if (!restarted) {
+      const session = await this.#runtime.startWorkspace({ id: stop.id });
+
+      if (session.id !== stop.id || session.status === 'stopped' || session.status === 'error') {
+        throw new Error(workbenchText('workbenchRuntime.preview.workspaceReprovisionFailed'));
+      }
+
+      if (current() && this.stoppedWorkspace.get() === stop) {
+        this.workspaceStatus.set(session);
+      }
+    }
+
+    if (!current() || this.stoppedWorkspace.get() !== stop) {
+      return;
+    }
+
+    if (this.workspaceError.get() && this.#workspaceResume) {
+      throw new Error(this.workspaceError.get());
+    }
+
+    const previous = this.workspaceStatus.get();
+
+    if (restarted && previous?.id === stop.id && previous.status === 'stopped') {
+      this.workspaceStatus.set({ ...previous, status: 'starting' });
+    }
+
+    this.#workspaceResume = undefined;
+    this.stoppedWorkspace.set(undefined);
+
+    try {
+      sessionStorage.removeItem('vibecore.workspace-stop:' + this.#workspaceStopKey);
+    } catch {
+      // Session storage can be disabled.
+    }
+    this.#setPreviewStoppedByUser(false);
+  }
+
   async refreshRuntimePorts() {
     if (this.previewStoppedByUser.get()) {
       return;
@@ -1347,6 +1555,15 @@ export class WorkbenchStore {
 
   async startPreviewServer(options: PreviewStartOptions = {}) {
     if (options.intent === 'user') {
+      if (this.#projectId && this.stoppedWorkspace.get()?.projectId === this.#projectId) {
+        const current = this.captureRuntimeScope();
+        await this.resumeStoppedWorkspace(this.#projectId);
+
+        if (!current() || this.stoppedWorkspace.get()) {
+          return workbenchText('workbenchRuntime.preview.stoppedByUser');
+        }
+      }
+
       this.#setPreviewStoppedByUser(false);
     }
 
@@ -1671,6 +1888,7 @@ export class WorkbenchStore {
           exitMessage: workbenchText('workbenchRuntime.preview.commandExited'),
           refreshPortsOnOutput: true,
           lifecycle: 'preview-service',
+          onEvent: options.onDevCommandEvent,
           epoch,
         });
 
@@ -1911,7 +2129,7 @@ export class WorkbenchStore {
     return previewProcesses.length;
   }
 
-  async restartPreviewServer(options: Pick<PreviewStartOptions, 'intent'> = {}) {
+  async restartPreviewServer(options: Pick<PreviewStartOptions, 'intent' | 'onDevCommandEvent'> = {}) {
     return this.startPreviewServer({ forceRestart: true, ...options });
   }
 
@@ -1988,6 +2206,7 @@ export class WorkbenchStore {
     command: CommandRequest & { label: string },
     options: {
       exitMessage: string;
+      onEvent?: (event: CommandEvent, command: string) => void;
       refreshPortsOnOutput?: boolean;
       lifecycle?: CommandRequest['lifecycle'];
       epoch?: number;
@@ -2042,6 +2261,7 @@ export class WorkbenchStore {
           this.#assertPreviewRunCurrent(options.epoch);
         }
 
+        options.onEvent?.(event, command.label);
         this.appendWorkspaceLog(event);
 
         if (options.refreshPortsOnOutput && (event.type === 'stdout' || event.type === 'stderr')) {
@@ -4246,8 +4466,8 @@ export class WorkbenchStore {
    * appliquées automatiquement, l'utilisateur a pu travailler ailleurs
    * entre-temps), et les commandes ne sont pas relancées.
    */
-  reprendreLeTourInterrompu(messageId: string) {
-    this.#toursInterrompusARevoir.add(messageId);
+  reprendreLeTourInterrompu(messageId: string, conversationId?: string) {
+    this.#toursInterrompusARevoir.set(messageId, conversationId);
   }
 
   markHydratedMessages(messages: string[]) {
@@ -4800,10 +5020,14 @@ export class WorkbenchStore {
          * incident 24/08 — see BUG-SELFREPAIR-RUNAWAY-LOOP-001).
          */
         if (data.action.type === 'start') {
-          this.#deferredStartArtifacts.add(artifactId);
+          const actions = this.#deferredStartArtifacts.get(artifactId) ?? new Set<string>();
+          actions.add(data.actionId);
+          this.#deferredStartArtifacts.set(artifactId, actions);
+          artifact.runner.deferStart(data.actionId);
+        } else {
+          artifact.runner.skipAction(data.actionId, workbenchText('workbenchRuntime.write.commandReviewPending'));
         }
 
-        artifact.runner.skipAction(data.actionId);
         this.appendWorkspaceLog(workbenchText('workbenchRuntime.write.commandReviewPending'));
 
         return;
@@ -4975,7 +5199,7 @@ export class WorkbenchStore {
     /* Le tour repris ne propose que sa fermeture, et rien pour un fichier déjà identique. */
     if (aRevoir) {
       try {
-        if (sessionStorage.getItem(this.#processedProposalKey(data.messageId, data.artifactId + ':' + data.actionId))) {
+        if (this.#wasProcessed(data)) {
           return;
         }
       } catch {
@@ -5181,12 +5405,46 @@ export class WorkbenchStore {
       return;
     }
 
+    const deferred = this.#deferredStartArtifacts.get(artifactId);
+    const runner = this.#getArtifact(artifactId)?.runner;
+    const current = this.captureRuntimeScope();
+
+    const onDevCommandEvent = (event: CommandEvent, command: string) => {
+      if (deferred?.size !== 1 || !runner || !current()) {
+        return;
+      }
+
+      for (const id of deferred) {
+        const action = runner.actions.get()[id];
+
+        if (
+          !action ||
+          action.abortSignal.aborted ||
+          !['pending', 'running'].includes(action.status) ||
+          action.content.trim() !== command
+        ) {
+          return;
+        }
+
+        if (event.type === 'stdout' || event.type === 'stderr') {
+          runner.observeDeferredStart(id);
+        } else if (event.type === 'error' || (event.type === 'exit' && event.exitCode !== 0)) {
+          runner.failAction(id, workbenchText('workbenchRuntime.preview.startFailed'));
+        } else if (event.type === 'exit') {
+          // A launcher can exit cleanly without establishing a serving process.
+          runner.deferStart(id);
+        }
+      }
+    };
+
     this.#deferredStartArtifacts.delete(artifactId);
     this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.deferredStartLog'));
 
     const refresh = this.#deferredRefreshArtifacts.delete(artifactId);
     void (
-      refresh ? this.#refreshPreviewAfterArtifactClose(artifactId, { enregistrer: false }) : this.startPreviewServer()
+      refresh
+        ? this.#refreshPreviewAfterArtifactClose(artifactId, { enregistrer: false, onDevCommandEvent })
+        : this.startPreviewServer({ onDevCommandEvent })
     ).catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.preview.startFailed'));
     });
@@ -5194,7 +5452,15 @@ export class WorkbenchStore {
 
   async #refreshPreviewAfterArtifactClose(
     artifactId: string,
-    { enregistrer, interrupted }: { enregistrer: boolean; interrupted?: boolean },
+    {
+      enregistrer,
+      interrupted,
+      onDevCommandEvent,
+    }: {
+      enregistrer: boolean;
+      interrupted?: boolean;
+      onDevCommandEvent?: PreviewStartOptions['onDevCommandEvent'];
+    },
   ) {
     const current = this.captureRuntimeScope();
 
@@ -5264,7 +5530,7 @@ export class WorkbenchStore {
       return;
     }
 
-    await this.restartPreviewServer().catch(() => {
+    await this.restartPreviewServer(onDevCommandEvent ? { onDevCommandEvent } : undefined).catch(() => {
       this.appendWorkspaceLog(
         workbenchText('workbenchRuntime.validation.previewRestartSkipped', { artifact: artifactId }),
       );

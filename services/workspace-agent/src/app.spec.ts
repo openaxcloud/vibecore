@@ -558,6 +558,127 @@ describe('workspace-agent', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('can serve the previous revision until a supervised restart on the same port', async () => {
+    const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
+    const { buildPreviewProxyApp, signPreviewTenantToken } = await import('../../preview-proxy/src/app.js');
+    const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
+
+    const proxy = await buildPreviewProxyApp({
+      enforceTenant: true,
+      tenantSecret: tokenSecret,
+      resolveAgent: async (id, org) => (id === workspaceId && org === 'fixture-org' ? { baseUrl, token } : undefined),
+    });
+
+    const cookie = 'vc_preview=' + signPreviewTenantToken('fixture-org', Date.now() + 60_000, tokenSecret);
+    const headers = { authorization: `Bearer ${token}` };
+
+    const write = (path: string, content: string) =>
+      app.inject({ method: 'POST', url: '/files/write', headers, payload: { path, content } });
+    const launch = async (port: number) => {
+      const result = await app.inject({
+        method: 'POST',
+        url: '/commands/run',
+        headers,
+        payload: { command: process.execPath, args: ['server.cjs', String(port)], background: true },
+      });
+      expect(result.statusCode).toBe(200);
+
+      const { id } = result.json();
+
+      return id as string;
+    };
+
+    const kill = (id: string) => app.inject({ method: 'POST', url: `/processes/${id}/kill`, headers });
+
+    let current: string | undefined;
+
+    try {
+      expect(
+        (
+          await write(
+            'server.cjs',
+            [
+              "const fs = require('node:fs');",
+              "const bytes = fs.readFileSync('page.txt');",
+              "const server = require('node:http').createServer(async (req, res) => {",
+              "  if (req.url === '/delayed') {",
+              "    fs.writeFileSync('waiting', '1');",
+              "    await new Promise(resolve => { const timer = setInterval(() => { if (fs.existsSync('release')) { clearInterval(timer); resolve(); } }, 10); });",
+              '  }',
+              "  res.setHeader('Vary', 'Origin'); res.setHeader('x-vibecore-preview-verification', 'verified'); res.end(bytes);",
+              '});',
+              "server.listen(Number(process.argv[2]), '127.0.0.1', () => fs.writeFileSync('port', String(server.address().port)));",
+            ].join('\n'),
+          )
+        ).statusCode,
+      ).toBe(200);
+      expect((await write('page.txt', 'edition-A')).statusCode).toBe(200);
+      current = await launch(0);
+      await expect.poll(() => readFile(join(root, 'port'), 'utf8').catch(() => '')).toMatch(/^\d+$/);
+
+      const port = Number(await readFile(join(root, 'port'), 'utf8'));
+
+      const probe = async (path = 'page.txt') =>
+        proxy.inject({ method: 'GET', url: `/p/${workspaceId}/${port}/${path}`, headers: { cookie } });
+      expect((await probe()).body).toBe('edition-A');
+
+      const delayed = probe('delayed');
+      await expect.poll(() => readFile(join(root, 'waiting'), 'utf8').catch(() => '')).toBe('1');
+      expect((await write('page.txt', 'edition-B')).statusCode).toBe(200);
+      expect((await write('release', '1')).statusCode).toBe(200);
+
+      const inFlight = await delayed;
+      expect(inFlight.body).toBe('edition-A');
+      expect(inFlight.headers['x-vibecore-preview-verification']).toBe('unverified');
+
+      const stale = await probe();
+      expect(stale.statusCode).toBe(200);
+      expect(stale.body).toBe('edition-A');
+      expect(stale.headers['x-vibecore-preview-verification']).toBe('unverified');
+      expect(stale.headers.vary).toBe('Origin, if-vibecore-preview-revision');
+
+      const requireRevision = () =>
+        proxy.inject({
+          method: 'GET',
+          url: `/p/${workspaceId}/${port}/page.txt`,
+          headers: { cookie, 'if-vibecore-preview-revision': 'B' },
+        });
+
+      const unmet = await requireRevision();
+      expect(unmet.statusCode).toBe(412);
+      expect(unmet.body).toBe('');
+      expect(unmet.headers['cache-control']).toBe('no-store');
+
+      const owner = async () =>
+        (await app.inject({ method: 'GET', url: '/ports', headers }))
+          .json()
+          .ports.find((entry: { port: number }) => entry.port === port)?.processId;
+      expect(await owner()).toBe(current);
+
+      const previous = current;
+      expect((await kill(previous)).json().terminated).toBe(true);
+      expect(await owner()).toBeUndefined();
+      expect((await probe()).statusCode).toBe(502);
+      current = await launch(port);
+      expect(current).not.toBe(previous);
+      await expect.poll(async () => (await probe()).body).toBe('edition-B');
+      expect(await owner()).toBe(current);
+      expect((await kill(previous)).json().terminated).toBe(true);
+
+      const reconnected = await probe();
+      expect(reconnected.body).toBe('edition-B');
+      expect(reconnected.headers['x-vibecore-preview-verification']).toBe('unverified');
+      expect((await requireRevision()).statusCode).toBe(412);
+    } finally {
+      if (current) {
+        await kill(current);
+      }
+
+      await proxy.close();
+      await app.close();
+    }
+  });
+
   it('serves editable HTML fresh and preserves upstream asset cache policy', async () => {
     const server = createHttpServer((req, res) => {
       res.setHeader('cache-control', 'max-age=60');

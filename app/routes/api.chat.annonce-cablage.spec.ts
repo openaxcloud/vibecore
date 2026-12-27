@@ -95,6 +95,8 @@ describe('la décision « annonce sans artefact » est réellement branchée', (
     expect(code).toMatch(/const fichiersRefuses = refusExpliciteDeFichiers\(skillUserPrompt\);/u);
     expect(code).toMatch(/fichierEmis: fichiersEmis > 0,\s*fichiersRefuses,/u);
     expect(code).toMatch(/modeConstruction: chatMode === 'build' && !fichiersRefuses,/u);
-    expect(code).toMatch(/if \(chatMode !== 'build' \|\| fichiersEmis > 0 \|\| fichiersRefuses\)/u);
+    expect(code).toMatch(/fichiersEmis = compterActionsDeFichier\(contenuDuTour\);/u);
+    expect(code).toMatch(/fileActions: fichiersEmis > 0 \? countClosedFileInstructions\(contenuDuTour\) : 0,/u);
+    expect(code).toMatch(/if \(chatMode !== 'build' \|\| terminal\.fileActions > 0 \|\| fichiersRefuses\)/u);
   });
 });

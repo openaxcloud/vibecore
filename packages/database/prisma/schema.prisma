@@ -665,6 +665,8 @@ model Workspace {
   name             String
   status           WorkspaceStatus    @default(PENDING)
   runtimeMode      String
+  // API intent for read-triggered starts; a null value permits wake after natural idle.
+  passiveWakeFence String?
   // Durable fence for manager reserve requests whose HTTP response is pending.
   runtimeAdmissionRequests String[] @default([])
   // P2d dev/prod split: 'development' (the editable workspace) or 'production'
@@ -1729,6 +1731,7 @@ model ConsensusRecord {
 /// is effectively the canonical state shared between workspace-manager
 /// replicas — replacing the file-backed JsonWorkspaceStore.
 model WorkspaceRuntime {
+  completedLifecycleRequestId String?
   id                   String    @id
   orgId                String
   projectId            String

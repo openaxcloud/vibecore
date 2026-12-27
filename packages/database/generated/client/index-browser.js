@@ -462,6 +462,7 @@ exports.Prisma.WorkspaceScalarFieldEnum = {
   name: 'name',
   status: 'status',
   runtimeMode: 'runtimeMode',
+  passiveWakeFence: 'passiveWakeFence',
   runtimeAdmissionRequests: 'runtimeAdmissionRequests',
   environment: 'environment',
   gitPath: 'gitPath',
@@ -1093,6 +1094,7 @@ exports.Prisma.ConsensusRecordScalarFieldEnum = {
 };
 
 exports.Prisma.WorkspaceRuntimeScalarFieldEnum = {
+  completedLifecycleRequestId: 'completedLifecycleRequestId',
   id: 'id',
   orgId: 'orgId',
   projectId: 'projectId',

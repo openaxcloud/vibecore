@@ -98,6 +98,7 @@ it('prepares once per status while reading real changed files and revalidates on
     const status = await provider.status('project');
     expect(status.branch).toBe('main');
     expect(status.detached).toBe(false);
+    expect(status.trackingVerified).toBe(false);
     expect(status.fileStatuses).toEqual([{ path: 'README.md', status: 'M' }]);
   }
 
@@ -107,7 +108,16 @@ it('prepares once per status while reading real changed files and revalidates on
     .map((line) => JSON.parse(line) as { event: string; argv?: string[] })
     .filter((entry) => entry.event === 'start')
     .map((entry) => entry.argv!);
-  expect(starts.filter((argv) => argv.includes('rev-parse'))).toHaveLength(2);
+  const revisionReads = starts
+    .filter((argv) => argv.includes('rev-parse'))
+    .map((argv) => argv.slice(argv.indexOf('rev-parse') + 1));
+
+  expect(revisionReads).toEqual([
+    ['--git-dir'],
+    ['--symbolic-full-name', '@{upstream}'],
+    ['--git-dir'],
+    ['--symbolic-full-name', '@{upstream}'],
+  ]);
   expect(starts.filter((argv) => argv.includes('config'))).toHaveLength(4);
   expect(starts).toHaveLength(12);
 });

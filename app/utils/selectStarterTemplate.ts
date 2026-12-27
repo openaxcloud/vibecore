@@ -93,6 +93,7 @@ export const selectStarterTemplate = async (options: {
   model: string;
   provider: ProviderInfo;
   explicitModelSelected?: boolean;
+  signal?: AbortSignal;
 }) => {
   // Template selection is an auxiliary LLM call outside the explicit run permit.
   if (options.explicitModelSelected) {
@@ -109,6 +110,7 @@ export const selectStarterTemplate = async (options: {
   };
   const response = await fetch('/api/llmcall', {
     method: 'POST',
+    signal: options.signal,
     body: JSON.stringify(requestBody),
   });
 
@@ -139,10 +141,13 @@ export const selectStarterTemplate = async (options: {
   }
 };
 
-const getGitHubRepoContent = async (repoName: string): Promise<{ name: string; path: string; content: string }[]> => {
+const getGitHubRepoContent = async (
+  repoName: string,
+  signal?: AbortSignal,
+): Promise<{ name: string; path: string; content: string }[]> => {
   try {
     // Instead of directly fetching from GitHub, use our own API endpoint as a proxy
-    const response = await fetch(`/api/github-template?repo=${encodeURIComponent(repoName)}`);
+    const response = await fetch(`/api/github-template?repo=${encodeURIComponent(repoName)}`, { signal });
 
     if (!response.ok) {
       throw new Error(
@@ -155,12 +160,15 @@ const getGitHubRepoContent = async (repoName: string): Promise<{ name: string; p
 
     return files;
   } catch (error) {
-    console.error('Error fetching release contents:', error);
+    if (!signal?.aborted) {
+      console.error('Error fetching release contents:', error);
+    }
+
     throw error;
   }
 };
 
-export async function getTemplates(templateName: string, title?: string) {
+export async function getTemplates(templateName: string, title?: string, signal?: AbortSignal) {
   const template = STARTER_TEMPLATES.find((t) => t.name == templateName);
 
   if (!template) {
@@ -168,7 +176,7 @@ export async function getTemplates(templateName: string, title?: string) {
   }
 
   const githubRepo = template.githubRepo;
-  const files = await getGitHubRepoContent(githubRepo);
+  const files = await getGitHubRepoContent(githubRepo, signal);
 
   let filteredFiles = files;
 
