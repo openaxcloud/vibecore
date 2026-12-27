@@ -310,9 +310,42 @@ test.describe('desktop 1280px', () => {
 test.describe('desktop IDE tab close button', () => {
   test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false });
 
-  for (const key of ['Enter', 'Space'] as const) {
-    test(`${key} closes only the focused close button's tab and restores tab focus`, async ({ page, baseURL }) => {
+  for (const [key, delayedState] of [
+    ['Enter', false],
+    ['Space', false],
+    ['Space', true],
+  ] as const) {
+    const suffix = delayedState ? ' with IDE state pending' : '';
+    test(`${key} closes only the focused close button's tab and restores tab focus${suffix}`, async ({
+      page,
+      baseURL,
+    }) => {
       const projectId = await createProject(page, baseURL!);
+
+      let releaseState!: () => void;
+
+      const stateGate = new Promise<void>((resolve) => {
+        releaseState = resolve;
+      });
+
+      let heldResponse = false;
+
+      if (delayedState) {
+        page.once('close', releaseState);
+        await page.route(`**/api/projects/${projectId}/ide-state`, async (route) => {
+          if (route.request().method() !== 'GET') {
+            await route.continue();
+
+            return;
+          }
+
+          const response = await route.fetch();
+          heldResponse = true;
+          await stateGate;
+          await route.fulfill({ response });
+        });
+      }
+
       await page.goto(`/projects/${projectId}/ide?panel=deployments`);
       await expect(page.getByTestId('publication-republier')).toBeVisible();
 
@@ -346,6 +379,12 @@ test.describe('desktop IDE tab close button', () => {
 
       await expect(close).toBeFocused();
       await page.keyboard.press(key);
+      releaseState();
+
+      if (delayedState) {
+        expect(heldResponse).toBe(true);
+      }
+
       await expect(publish).toHaveCount(0);
       await expect.poll(ids).toEqual(remaining);
       await expect(pane.getByRole('tab', { selected: true })).toBeFocused();

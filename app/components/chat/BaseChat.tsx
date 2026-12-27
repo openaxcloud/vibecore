@@ -6647,7 +6647,15 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       (panel: IdeWorkspacePanel, paneId = activePaneId, tabId?: string) => {
         const nextTabs = workspaceTabs.filter((tab) => tab !== panel);
         const safeTabs: IdeWorkspacePanel[] = nextTabs.length ? nextTabs : ['editor'];
-        const destination = activeWorkspacePanel === panel ? safeTabs[safeTabs.length - 1] : undefined;
+        const leaf = findLeaf(paneTreeRef.current, paneId);
+        const selected = leaf?.tabs.find((tab) => tab.id === leaf.activeTabId);
+        const closesSelected = tabId ? selected?.id === tabId : selected?.panel === panel;
+
+        // During IDE-state hydration the visible selection can precede activeWorkspacePanel.
+        const destination =
+          activeWorkspacePanel === panel || (paneId === activePaneId && closesSelected)
+            ? safeTabs[safeTabs.length - 1]
+            : undefined;
 
         setWorkspaceTabs(safeTabs);
 
