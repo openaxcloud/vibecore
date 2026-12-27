@@ -9,7 +9,7 @@
  */
 
 import { Sparkles, CheckCircle, PlayCircle, ArrowRight, ChevronRight } from 'lucide-react';
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildPromptForMode, resolveDemoScrollTarget } from './landing-build-intent';
 import { IdeaGallery, useIdeaPicker } from '~/components/IdeaGallery';
@@ -44,6 +44,7 @@ import { PROMPT_MAX_CHARS } from '~/utils/prompt-validation';
 const DEMO_SCROLL_MAX_ATTEMPTS = 10;
 const DEMO_SCROLL_RETRY_MS = 120;
 const DEMO_DURATION_MINUTES = 2;
+const LANDING_DRAFT_KEY = 'ecode.landing.idea-draft';
 
 export default function LandingOptimized() {
   const { i18n } = useTranslation();
@@ -54,7 +55,33 @@ export default function LandingOptimized() {
   const { toast } = useEcodeToast();
   const [appDescription, setAppDescription] = useState('');
   const ideaField = useRef<HTMLTextAreaElement>(null);
-  const picker = useIdeaPicker(appDescription, setAppDescription, ideaField);
+  useEffect(() => {
+    try {
+      const draft = sessionStorage.getItem(LANDING_DRAFT_KEY);
+
+      if (draft) {
+        setAppDescription(draft);
+      }
+    } catch {
+      // Browser storage may be unavailable on the anonymous homepage.
+    }
+  }, []);
+
+  function editDraft(value: string) {
+    setAppDescription(value);
+
+    try {
+      if (value) {
+        sessionStorage.setItem(LANDING_DRAFT_KEY, value);
+      } else {
+        sessionStorage.removeItem(LANDING_DRAFT_KEY);
+      }
+    } catch {
+      // Keep editing in React state when this tab cannot store a draft.
+    }
+  }
+
+  const picker = useIdeaPicker(appDescription, editDraft, ideaField);
 
   const [buildModeDialogOpen, setBuildModeDialogOpen] = useState(false);
   const [pendingBuildPrompt, setPendingBuildPrompt] = useState('');
@@ -180,6 +207,7 @@ export default function LandingOptimized() {
        */
     }
 
+    editDraft('');
     setPendingBuildPrompt('');
 
     const setupDescription =
@@ -322,7 +350,7 @@ export default function LandingOptimized() {
                         aria-label={copy.hero.placeholder}
                         className="block w-full resize-y rounded-xl bg-transparent border-none outline-none focus-visible:ring-2 focus-visible:ring-ecode-accent text-base sm:text-[15px] placeholder:text-[var(--ecode-text-muted)] text-[var(--ecode-text)] px-4 sm:px-6 py-3 sm:py-4"
                         value={appDescription}
-                        onChange={(e) => setAppDescription(e.target.value)}
+                        onChange={(e) => editDraft(e.target.value)}
                         onKeyDown={(e) => {
                           if (
                             e.key === 'Enter' &&
