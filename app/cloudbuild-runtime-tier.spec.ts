@@ -60,6 +60,7 @@ describe('runtime-tier Cloud Build resource safety', () => {
     expect(gate).toBeGreaterThan(finalStage.indexOf('USER node'));
     expect(finalStage).toContain('RUN --network=none --mount=type=bind,source=scripts/qa/check-api-entry.mjs');
     expect(finalStage).toContain('if [ "${PACKAGE_FILTER}" = "@vibecore/api" ]; then node');
+
     const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
     const steps = ci.jobs.ci.steps as { name: string; run?: string; 'continue-on-error'?: boolean }[];
     const build = steps.findIndex((step) => step.name === 'Build services');
