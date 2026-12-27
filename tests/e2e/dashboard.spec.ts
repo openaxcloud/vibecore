@@ -541,9 +541,10 @@ test('public homepage light theme keeps the media section readable', async ({ pa
   await seedLightTheme(page);
 
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: /Build and deploy production apps/ })).toBeVisible({
+  await expect(page.getByRole('heading', { level: 1, name: 'Build and deploy', exact: true })).toBeVisible({
     timeout: 30_000,
   });
+  await expect(page.getByText('production apps at your pace', { exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
   /*
@@ -624,8 +625,18 @@ test('opens preserved Bolt IDE route for a project', async ({ page }) => {
   const agentPanel = page.getByRole('region', { name: 'AI agent' });
   await expect(agentPanel).toBeVisible();
   await expect(page.getByLabel('Resize AI agent panel')).toBeVisible();
-  await expect(page.getByLabel('Agent prompt')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add a feature' })).toBeVisible();
+
+  const prompt = page.getByLabel('Agent prompt');
+  await expect(prompt).toBeVisible();
+
+  // Project state hydration remounts the suggestions. Open them on the loaded project.
+  await expect(agentPanel.getByText('What would you like to change?', { exact: true })).toBeVisible();
+
+  const ideas = agentPanel.getByText('Ideas to edit', { exact: true });
+  await ideas.click();
+  await agentPanel.getByRole('button', { name: 'Add a feature', exact: true }).click();
+  await expect(prompt).toHaveValue(/Inspect the current project and add one useful, coherent feature/);
+  await prompt.fill('');
 
   /*
    * Measuring through a cached locator handle returned `position: ""` in CI —

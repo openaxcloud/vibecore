@@ -126,15 +126,16 @@ test('ZIP form and IDE project menu preserve file paths and exact bytes', async 
   const submit = page.getByRole('button', { name: 'Import the zip archive' });
   await expect(submit).toBeEnabled();
   await submit.press('Enter');
+  await page.waitForURL((url) => /^\/@[^/]+\/zip-round-trip$/.test(url.pathname));
 
   const menu = page.getByLabel(/^Project menu for ZIP round trip/);
   await expect(menu).toBeVisible();
   await menu.press('Enter');
 
-  const exportLink = page.getByRole('link', { name: 'Export', exact: true });
-  await expect(exportLink).toBeVisible();
+  const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+  await expect(exportButton).toBeVisible();
 
-  const [download] = await Promise.all([page.waitForEvent('download'), exportLink.press('Enter')]);
+  const [download] = await Promise.all([page.waitForEvent('download'), exportButton.press('Enter')]);
   const destination = testInfo.outputPath('project.zip');
   await download.saveAs(destination);
 
