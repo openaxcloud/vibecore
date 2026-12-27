@@ -39,7 +39,7 @@ import {
   pointsDeRestaurationParMessage,
   type PointDeRestauration,
 } from '~/components/chat/fin-de-tour';
-import { PreviewLanding, PreviewRecoveryProvider } from '~/components/workbench/PreviewRecovery';
+import { PreviewLanding, PreviewRecoveryProvider, PreviewStatusButton } from '~/components/workbench/PreviewRecovery';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { getFinDeTourCopy } from '~/lib/i18n/catalogs/fin-de-tour';
 import {
@@ -263,6 +263,7 @@ import { classNames } from '~/utils/classNames';
 import { PROVIDER_LIST, WORK_DIR } from '~/utils/constants';
 import { buildGitStatusMap } from '~/utils/fileExplorerMetadata';
 import { ExamplePrompts } from '~/components/chat/ExamplePrompts';
+import { isUngeneratedProject } from '~/lib/runtime/pending-generation';
 import { GenerateAppCta } from '~/components/chat/GenerateAppCta';
 import { GitTab } from '~/components/git/GitTab';
 import StarterTemplates from './StarterTemplates';
@@ -6268,7 +6269,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         /(?:^|\/)README\.md$/i.test(selectedFile) ||
         (standalone && selectedFile === projectFilePaths[0]));
 
-    const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && hasWebEntry;
+    const awaitingFiles = Boolean(
+      requestToEdit && promptDeSecours && !hasWebEntry && isUngeneratedProject(projectFiles),
+    );
+
+    const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && (hasWebEntry || awaitingFiles);
 
     // The default README is a fallback. Respect saved splits, code tabs and explicit URLs.
     useProjectPreviewEntry(
@@ -9040,6 +9045,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               language={language}
               status={previewServerStatus}
               available={liveWebPreview}
+              awaitingFiles={awaitingFiles}
               onCode={() => openWorkspacePanel('editor', { paneId })}
               onPreview={() => {
                 openWorkspacePanel('preview', { paneId });
@@ -9247,6 +9253,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         openWorkspacePanel,
         previewServerStatus,
         showPreviewLanding,
+        awaitingFiles,
         editorDocuments,
         editorMinimapEnabled,
         editorProjectFiles,
@@ -11670,7 +11677,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   <span className="bolt-project-statusbar-count">{workspaceLogs.length}</span>
                 </button>
               ) : null}
-              <button
+              <PreviewStatusButton
+                language={language}
                 type="button"
                 className="bolt-project-statusbar-pill bolt-project-statusbar-runtime"
                 aria-label={
@@ -11703,7 +11711,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 <span className="bolt-project-statusbar-muted bolt-project-statusbar-optional">
                   {runtimeDevServerSummary}
                 </span>
-              </button>
+              </PreviewStatusButton>
             </div>
             <div className="bolt-project-statusbar-secondary" aria-label={t('chat.copy.editorStatus_93f582c4')}>
               {(() => {
@@ -13362,6 +13370,8 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
   const [showScriptForm, setShowScriptForm] = useState(false);
   const [customScript, setCustomScript] = useState('');
   const [message, setMessage] = useState('');
+  const stopped = useStore(workbenchStore.stoppedWorkspace);
+  const paused = stopped && stopped.projectId === projectId ? stopped : undefined;
   const data = payload?.data ?? {};
   const envVars = data.envVars ?? [];
   const secrets = data.secrets ?? [];
@@ -13383,11 +13393,11 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
     ? runtimePortsFromPayload(data.runtimePorts)
     : runtimePortsFromPayload(data.ports);
 
-  const workspace = runtimeWorkspaceFromPanelData(data);
+  const workspace = paused ? { id: paused.id, status: 'stopped' } : runtimeWorkspaceFromPanelData(data);
   const workspaceId = data.workspaceId ?? workspace?.id ?? projectId;
 
   const loadPanel = useCallback(async () => {
-    if (!projectId) {
+    if (!projectId || paused || workbenchStore.stoppedWorkspace.get()?.projectId === projectId) {
       return;
     }
 
@@ -13418,14 +13428,16 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         setError(`${code}${t('baseChatAst.terminal.loadFailed')}`);
       }
 
-      setPayload(result);
+      if (workbenchStore.stoppedWorkspace.get()?.projectId !== projectId) {
+        setPayload(result);
+      }
     } catch (requestError) {
       console.error('Terminal panel request failed', requestError);
       setError(t('baseChatAst.terminal.loadFailed'));
     } finally {
       setBusy(false);
     }
-  }, [projectId, t]);
+  }, [projectId, t, paused]);
 
   useEffect(() => {
     void loadPanel();
@@ -13503,6 +13515,15 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
     }
 
     const form = event.currentTarget;
+    const body = donneesDuFormulaire(event);
+    const intent = body.get('intent');
+    const lifecycle = intent === 'stop-workspace' || intent === 'restart-workspace';
+
+    if (lifecycle && workspaceId) {
+      body.set('workspaceId', workspaceId);
+    }
+
+    const current = workbenchStore.captureRuntimeScope();
     setBusy(true);
     setError(undefined);
     setMessage('');
@@ -13510,12 +13531,16 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
     try {
       const response = await fetch(`/api/projects/${projectId}/ide-panel/terminal`, {
         method: 'POST',
-        body: donneesDuFormulaire(event),
+        body,
       });
 
       const result = (await response.json().catch(() => ({}))) as any;
 
-      if (!response.ok) {
+      if (!current()) {
+        return;
+      }
+
+      if (!response.ok || (lifecycle && (result?.ok !== true || result.workspaceId !== workspaceId))) {
         console.warn('Terminal action request failed', {
           status: response.status,
           serverError: result.error,
@@ -13528,6 +13553,20 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
         setError(t('baseChatAst.terminal.actionFailedHttp', { status: response.status }));
 
+        return;
+      }
+
+      if (intent === 'stop-workspace') {
+        // The panel GET reads files, ports and processes, which can wake a stopped pod.
+        workbenchStore.recordWorkspaceStop(projectId, workspaceId);
+        setPayload(undefined);
+
+        return;
+      }
+
+      if (intent === 'restart-workspace' && paused) {
+        // Clearing the stop triggers exactly one refresh via the effect.
+        await workbenchStore.resumeStoppedWorkspace(projectId, true);
         return;
       }
 
@@ -13607,7 +13646,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           </p>
         </div>
         <div>
-          <button type="button" onClick={() => void loadPanel()} disabled={busy}>
+          <button type="button" onClick={() => void loadPanel()} disabled={busy || Boolean(paused)}>
             <span className="i-ph:arrows-clockwise" aria-hidden />
             {busy ? t('chat.copy.refreshing_505dddc9') : t('chat.copy.refresh_56e3badc')}
           </button>
@@ -13619,7 +13658,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           </form>
           <form onSubmit={submit}>
             <input type="hidden" name="intent" value="stop-workspace" />
-            <PanelButton disabled={busy} variant="outline">
+            <PanelButton disabled={busy || Boolean(paused)} variant="outline">
               {t('chat.copy.stop_9e253470')}
             </PanelButton>
           </form>
@@ -13629,6 +13668,12 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
       {error ? <div className="bolt-project-empty-panel terminal-error">{error}</div> : null}
       {message ? <div className="bolt-project-empty-panel terminal-message">{message}</div> : null}
 
+      {paused ? <p role="status">{t('baseChatAst.runtime.stopped')}</p> : renderRuntimePanels()}
+    </div>
+  );
+
+  function renderRuntimePanels() {
+    return (
       <div className="bolt-terminal-hub-grid">
         <aside className="bolt-terminal-sidebar">
           <section data-testid="card-file-navigator">
@@ -14001,8 +14046,8 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           )}
         </main>
       </div>
-    </div>
-  );
+    );
+  }
 }
 
 function ProjectFilesTool({

@@ -60,3 +60,30 @@ it('binds refusal to its own message and recovers only the preceding visible req
   expect(refusedRequest([ask, { ...reply, id: 'other' }], failed)).toBeUndefined();
   expect(refusedRequest([reply], failed)).toBeUndefined();
 });
+
+it('recovers the whole original request only for a matching no-files build receipt', () => {
+  const ask: Message = {
+    role: 'user',
+    id: 'ask',
+    content: 'Describe my gallery. '.repeat(12) + 'Keep the final requirement.',
+  };
+  const receipt = {
+    type: 'streamTerminal',
+    messageId: 'answer',
+    status: 'incomplete',
+    reason: 'no-files',
+    finishReason: 'stop',
+    fileActions: 0,
+    segments: 1,
+    openActions: 0,
+    openArtifacts: 0,
+  };
+
+  const reply: Message = { role: 'assistant', id: 'answer', content: 'Done', annotations: [receipt] };
+  expect(refusedRequest([ask, reply], new Set())).toBe(ask);
+  expect(refusedRequest([ask, reply, ask], new Set())).toBeUndefined();
+
+  for (const mismatch of [{ messageId: 'old' }, { fileActions: 1 }, { reason: 'output-limit' }, { status: 'error' }]) {
+    expect(refusedRequest([ask, { ...reply, annotations: [{ ...receipt, ...mismatch }] }], new Set())).toBeUndefined();
+  }
+});

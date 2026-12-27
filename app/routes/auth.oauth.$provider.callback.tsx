@@ -24,6 +24,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
   function failure(
     reason:
       | 'access_denied'
+      | 'already_linked'
       | 'invalid_callback'
       | 'temporarily_unavailable'
       | 'not_configured'
@@ -96,6 +97,10 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const apiCode = body && typeof body === 'object' && 'code' in body ? body.code : null;
+
+    if (isLink && response.status === 409 && apiCode === 'OAUTH_ALREADY_LINKED') {
+      throw failure('already_linked');
+    }
 
     switch (apiCode) {
       case 'OAUTH_STATE_INVALID':

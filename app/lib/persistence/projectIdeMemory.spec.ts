@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearProjectIdeMemoryCacheForTest,
   flushProjectIdeMemorySaves,
+  observeChatConflict,
   getProjectIdeMemory,
   getProjectIdeMemoryStorageKey,
   getProjectIdeMemoryVersionForTest,
@@ -924,6 +925,189 @@ describe('project IDE memory ETag / If-Match', () => {
     const restored = await getProjectIdeMemory(projectId);
     expect(restored.ui?.agentWidth).toBe(800);
   });
+
+  it.each([false, true])(
+    'keeps a concurrent follow-up on an old autosave but honors a real rewind (rewind=%s)',
+    async (rewind) => {
+      const id = 'project:concurrent-follow-up';
+      const prefix = [{ id: 'u1', role: 'user' as const, content: 'original idea' }];
+      const longer = [...prefix, { id: 'u2', role: 'user' as const, content: 'second tab' }];
+      const writes: Array<{ chat?: { messages?: unknown[]; clearMessages?: boolean }; ui?: unknown }> = [];
+      const versions: Array<string | null> = [];
+
+      let messages = rewind ? longer : prefix;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+          if (init?.method === 'PUT') {
+            versions.push(new Headers(init.headers).get('if-match'));
+
+            const patch = JSON.parse(String(init.body)).state;
+            writes.push(patch);
+
+            if (writes.length === 1) {
+              messages = longer;
+            } else if (patch.chat?.clearMessages) {
+              messages = patch.chat.messages;
+            }
+          }
+
+          const version = 7 + writes.length;
+
+          return Response.json(
+            { ideState: { version, state: { chat: { id, messages } } } },
+            {
+              status: writes.length === 1 ? 412 : 200,
+              headers: { etag: '"' + version + '"' },
+            },
+          );
+        }),
+      );
+
+      await getProjectIdeMemory(id);
+      await saveProjectIdeMemory(id, { ui: { agentWidth: 640 }, chat: { id, messages: prefix, clearMessages: true } });
+
+      expect(versions).toEqual(['"7"', '"8"']);
+      expect(writes[1].ui).toEqual({ agentWidth: 640 });
+      expect(messages).toEqual(rewind ? prefix : longer);
+      expect((await getProjectIdeMemory(id)).chat?.messages).toEqual(messages);
+
+      if (!rewind) {
+        expect(writes[1].chat?.clearMessages).toBeUndefined();
+        expect(writes[1].chat?.messages).toBeUndefined();
+      }
+    },
+  );
+
+  it('retains both concurrent turns on the 412 retry and the following assistant save', async () => {
+    const id = 'project:two-tabs';
+    const base = [{ id: 'initial', role: 'user' as const, content: 'initial' }];
+    const remote = [...base, { id: 'B', role: 'user' as const, content: 'other tab' }];
+    const local = [...base, { id: 'A', role: 'user' as const, content: 'this tab' }];
+    const answer = { id: 'reply', role: 'assistant' as const, content: 'answer' };
+    const versions: Array<string | null> = [];
+
+    let messages: Array<(typeof base)[number] | typeof answer> = base;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          versions.push(new Headers(init.headers).get('if-match'));
+
+          const patch = JSON.parse(String(init.body)).state.chat;
+
+          if (versions.length === 1) {
+            messages = remote;
+          } else if (patch?.clearMessages) {
+            messages = patch.messages;
+          }
+        }
+
+        const version = 8 + versions.length;
+
+        return Response.json(
+          { ideState: { version, state: { chat: { id, messages } } } },
+          {
+            status: versions.length === 1 ? 412 : 200,
+            headers: { etag: '"' + version + '"' },
+          },
+        );
+      }),
+    );
+    await getProjectIdeMemory(id);
+    await saveProjectIdeMemory(id, { chat: { id, messages: local, clearMessages: true } });
+    expect(messages).toEqual([...remote, local[1]]);
+    await saveProjectIdeMemory(id, { chat: { id, messages: [...local, answer], clearMessages: true } });
+    expect(versions).toEqual(['"8"', '"9"', '"10"']);
+    expect(messages).toEqual([...remote, local[1], answer]);
+    expect((await getProjectIdeMemory(id)).chat?.messages).toEqual(messages);
+  });
+
+  it('never drops If-Match on a 412 without a usable revision and state', async () => {
+    const versions: Array<string | null> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          versions.push(new Headers(init.headers).get('if-match'));
+
+          if (versions.length === 1) {
+            return Response.json({}, { status: 412 });
+          }
+
+          if (versions.length === 2) {
+            return Response.json({}, { status: 412, headers: { etag: '"4"' } });
+          }
+        }
+
+        return Response.json({ ideState: { version: 3, state: { ui: {} } } });
+      }),
+    );
+    await getProjectIdeMemory('bad-receipt');
+    vi.useFakeTimers();
+
+    try {
+      const saved = saveProjectIdeMemory('bad-receipt', { ui: { agentWidth: 500 } });
+      await vi.runAllTimersAsync();
+      await saved;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(versions).toEqual(['"3"', '"3"', '"3"']);
+  });
+
+  it.each(['edit', 'delete', 'remote-delete'].flatMap((action) => [false, true].map((panel) => ({ action, panel }))))(
+    'refuses incompatible $action and keeps the draft (panel saved first=$panel)',
+    async ({ action, panel }) => {
+      const id = 'project:same-message';
+      const message = (content: string) => ({ id: 'same', role: 'user' as const, content });
+      const original = [message('base')];
+      const local = action === 'delete' ? [] : [message('local')];
+
+      const remote = [
+        ...(action === 'remote-delete' ? [] : [message('server')]),
+        { ...message('follow up'), id: 'later' },
+      ];
+
+      const writes: Array<string | null> = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+          if (init?.method === 'PUT') {
+            writes.push(new Headers(init.headers).get('if-match'));
+          }
+
+          const version = 2 + writes.length;
+
+          return Response.json(
+            { ideState: { version, state: { chat: { id, messages: writes.length ? remote : original } } } },
+            {
+              status: writes.length === 1 ? 412 : 200,
+              headers: { etag: '"' + version + '"' },
+            },
+          );
+        }),
+      );
+      await getProjectIdeMemory(id);
+
+      if (panel) {
+        await saveProjectIdeMemory(id, { ui: { agentWidth: 610 } });
+      }
+
+      const recovery = vi.fn();
+      const stop = observeChatConflict(id, recovery);
+      const save = () => saveProjectIdeMemory(id, { chat: { id, messages: local, clearMessages: true } });
+      await expect(save()).rejects.toMatchObject({ status: 412 });
+      await expect(save()).rejects.toMatchObject({ status: 412 });
+      expect(recovery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ messages: local }));
+      stop();
+      expect(writes).toEqual(panel ? ['"2"', '"3"'] : ['"2"']);
+      expect((await getProjectIdeMemory(id)).chat?.messages).toEqual(remote);
+      expect(getProjectIdeMemoryVersionForTest(id)).toBe(panel ? 4 : 3);
+    },
+  );
 
   it('carries the chat REPLACE flag onto the re-PUT after a 412 conflict', async () => {
     /*

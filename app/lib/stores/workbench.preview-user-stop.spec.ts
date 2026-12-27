@@ -640,3 +640,57 @@ describe('durable user preview Stop', () => {
     }
   });
 });
+
+it('a terminal Stop cancels observation without reading processes and only explicit Run resumes', async () => {
+  const store = await readyStore();
+  store.configureProject('quiet');
+
+  const session = await runtimeAdapterMock.startWorkspace();
+  store.workspaceStatus.set(session);
+  vi.clearAllMocks();
+
+  store.recordWorkspaceStop('quiet', session.id);
+  expect(store.workspaceStatus.get()?.status).toBe('stopped');
+  await store.refreshRuntimePorts();
+  await store.startPreviewServer();
+  expect(previewObservation.refresh).not.toHaveBeenCalled();
+  expect(runtimeAdapterMock.startWorkspace).not.toHaveBeenCalled();
+  expect(runtimeAdapterMock.listProcesses).not.toHaveBeenCalled();
+  expect(runtimeAdapterMock.killProcess).not.toHaveBeenCalled();
+  expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+  await userRun(store);
+  expect(runtimeAdapterMock.startWorkspace).toHaveBeenCalledTimes(1);
+  expect(store.workspaceStatus.get()?.status).toBe('running');
+  expect(stopFlag(store)).toBe(false);
+  expect(previewObservation.refresh).toHaveBeenCalled();
+});
+
+it('ignores a stale stop receipt after switching projects', async () => {
+  const store = await readyStore();
+  store.configureProject('another');
+  store.recordWorkspaceStop('old', 'ws-old');
+  expect(stopFlag(store)).toBe(false);
+});
+
+it('retains the stop on failed Run and scopes a reload to the selected workspace', async () => {
+  const store = await readyStore();
+  const runtime = { ...runtimeAdapterMock } as never;
+  store.configureRuntime(runtime, 'quiet', 'ws-2');
+  store.configureProject('quiet');
+  store.recordWorkspaceStop('quiet', 'ws-2');
+  runtimeAdapterMock.startWorkspace.mockRejectedValueOnce(new Error('offline'));
+  await expect(userRun(store)).rejects.toThrow('offline');
+  expect(stopFlag(store)).toBe(true);
+
+  const reload = new WorkbenchStore();
+  stores.push(reload);
+  reload.configureRuntime(runtime, 'quiet', 'ws-2');
+  expect(stopFlag(reload)).toBe(true);
+  reload.configureRuntime(runtime, 'quiet', 'ws-3');
+  expect(stopFlag(reload)).toBe(false);
+  expect(reload.stoppedWorkspace.get()).toBeUndefined();
+  vi.clearAllMocks();
+  await Promise.all([userRun(store), userRun(store)]);
+  expect(runtimeAdapterMock.startWorkspace).toHaveBeenCalledOnce();
+  expect(stopFlag(store)).toBe(false);
+});

@@ -2,7 +2,13 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { atom } from 'nanostores';
 import { afterEach, expect, it, vi } from 'vitest';
-import { PreviewRecoveryProvider, PreviousPreviewFailure, PreviewLanding } from './PreviewRecovery';
+import {
+  PreviewRecoveryProvider,
+  PreviousPreviewFailure,
+  PreviewLanding,
+  LocalPreviewFrame,
+  PreviewStatusButton,
+} from './PreviewRecovery';
 
 afterEach(cleanup);
 
@@ -68,4 +74,58 @@ it('distinguishes stopping, starting and failed attempts without starting a seco
   expect(screen.getByRole('alert').textContent).toContain('unverified');
   fireEvent.click(screen.getByRole('button', { name: 'Restart preview' }));
   expect(retry).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['en', 'No app to preview yet', 'View code'],
+  ['fr', 'Pas encore d’application à prévisualiser', 'Voir le code'],
+] as const)('keeps code available without offering to run a missing app (%s)', (language, message, codeLabel) => {
+  const start = vi.fn();
+  const code = vi.fn();
+  render(
+    <PreviewLanding
+      language={language}
+      status="idle"
+      available={false}
+      awaitingFiles
+      onPreview={start}
+      onCode={code}
+    />,
+  );
+  expect(screen.getByRole('status').textContent).toContain(message);
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: codeLabel }));
+  expect(start).not.toHaveBeenCalled();
+  expect(code).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['en', 'Local preview'],
+  ['fr', 'Aperçu local'],
+] as const)('identifies mounted local previews separately from server errors in %s', (language, label) => {
+  const state = atom({ status: 'error' });
+  const open = vi.fn();
+
+  const controls = (count: number) => (
+    <PreviewRecoveryProvider scope="trial" state={state}>
+      {count > 0 && <LocalPreviewFrame />}
+      {count > 1 && <LocalPreviewFrame />}
+      <PreviewStatusButton language={language} aria-label="Crashed runtime" title="No server" onClick={open}>
+        Unavailable
+      </PreviewStatusButton>
+    </PreviewRecoveryProvider>
+  );
+
+  const { rerender } = render(controls(2));
+  const button = screen.getByRole('button', { name: label });
+  expect(button.textContent).toContain(label);
+  expect(button.title).not.toContain('No server');
+  expect(button.textContent).not.toContain('Unavailable');
+  fireEvent.click(button);
+  expect(open).toHaveBeenCalledOnce();
+  rerender(controls(1));
+  expect(screen.getByRole('button', { name: label })).toBe(button);
+  rerender(controls(0));
+  expect(screen.getByRole('button', { name: 'Crashed runtime' }).textContent).toBe('Unavailable');
+  expect(state.get().status).toBe('error');
 });

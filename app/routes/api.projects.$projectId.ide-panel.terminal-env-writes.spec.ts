@@ -80,6 +80,21 @@ describe('ide-panel env writes belong to the env panel, not the terminal', () =>
     apiRequest.mockReset();
   });
 
+  it.each(['stop', 'restart'])('returns the scoped %s receipt without a second state write', async (operation) => {
+    apiRequest
+      .mockResolvedValue({})
+      .mockImplementation(async (_, url) => (url.endsWith('/dashboard') ? { workspace: { id: 'ws-42' } } : {}));
+
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+    const response = await action(actionArgs('terminal', { intent: operation + '-workspace', workspaceId: 'ws-42' }));
+    expect(response).toMatchObject({ data: { ok: true, workspaceId: 'ws-42' } });
+    expect(writes()).toEqual([{ method: 'POST', url: '/api/runtime/workspaces/ws-42/' + operation }]);
+
+    const stale = await action(actionArgs('terminal', { intent: operation + '-workspace', workspaceId: 'old' }));
+    expect(stale).toMatchObject({ init: { status: 409 } });
+    expect(writes()).toHaveLength(1);
+  });
+
   it('writes the env var WITH its scope when the env panel asks', async () => {
     apiRequest.mockResolvedValue({});
 
