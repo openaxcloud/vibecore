@@ -8460,7 +8460,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             {!useMobileIde && <ScrollToBottom />}
           </StickToBottom.Content>
           {projectIdeMode && <AppliedFilesNoticeDock />}
-          {useMobileIde && <ScrollToBottom docked />}
           {shouldRenderAgentComposer && (
             <div
               ref={agentComposerRef}
@@ -8651,6 +8650,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   onGenerate={(prompt) => handleProjectAgentSendMessage({} as React.UIEvent, prompt)}
                 />
               )}
+              {/* Keep the jump button below preview and recovery actions, next to the input. */}
+              {useMobileIde && <ScrollToBottom docked />}
               <ChatBox
                 runShortcutHint={composerRunHint}
                 isModelSettingsCollapsed={isModelSettingsCollapsed}

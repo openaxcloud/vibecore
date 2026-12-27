@@ -317,35 +317,44 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
    * dépasse le bord droit de la bande (268) et elle reste à `scrollLeft: 0`. On
    * ne voit qu'un demi-disque coincé contre « + ».
    */
-  test('barre du bas : l’onglet actif est entièrement visible dans sa bande', async ({ page, request }) => {
-    test.setTimeout(150_000);
-    await ouvrirIde(page, request, { fil: false });
-    await ouvrirOutil(page, 'activity');
-    await page.waitForTimeout(1_500);
+  for (const largeur of [390, 320]) {
+    test(`barre du bas : l’onglet actif est entièrement visible dans sa bande — ${largeur}`, async ({
+      page,
+      request,
+    }) => {
+      test.setTimeout(150_000);
+      await page.setViewportSize({ width: largeur, height: 844 });
+      await ouvrirIde(page, request, { fil: false });
+      await ouvrirOutil(page, 'activity');
 
-    const m = await page.evaluate(() => {
-      const bande = document.querySelector<HTMLElement>('.bolt-mobile-replit-panel-scroll')!;
-      const actif = bande.querySelector<HTMLElement>('[aria-current="page"]');
-      const b = bande.getBoundingClientRect();
-      const a = actif?.getBoundingClientRect();
+      const bandeau = page.locator('.bolt-mobile-replit-panel-scroll');
+      await expect(bandeau.getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page');
+      await expect(bandeau.locator('.bolt-mobile-replit-panel-tab')).toHaveCount(4);
 
-      return {
-        deborde: bande.scrollWidth > bande.clientWidth,
-        bande: [Math.round(b.left), Math.round(b.right)],
-        actif: a ? [Math.round(a.left), Math.round(a.right)] : null,
-      };
+      const m = await page.evaluate(() => {
+        const bande = document.querySelector<HTMLElement>('.bolt-mobile-replit-panel-scroll')!;
+        const actif = bande.querySelector<HTMLElement>('[aria-current="page"]');
+        const b = bande.getBoundingClientRect();
+        const a = actif?.getBoundingClientRect();
+
+        return {
+          deborde: bande.scrollWidth > bande.clientWidth,
+          bande: [Math.round(b.left), Math.round(b.right)],
+          actif: a ? [Math.round(a.left), Math.round(a.right)] : null,
+        };
+      });
+
+      // La barre compacte tient à 390 px. À 320 px le quatrième onglet exige toujours un vrai défilement.
+      expect(m.deborde, `débordement des quatre onglets à ${largeur} px`).toBe(largeur === 320);
+      expect(m.actif, 'aucun onglet actif dans la bande').not.toBeNull();
+      expect(m.actif![0], `onglet actif ${m.actif} coupé à gauche de la bande ${m.bande}`).toBeGreaterThanOrEqual(
+        m.bande[0] - 1,
+      );
+      expect(m.actif![1], `onglet actif ${m.actif} coupé à droite de la bande ${m.bande}`).toBeLessThanOrEqual(
+        m.bande[1] + 1,
+      );
     });
-
-    // Contrôle positif : sans débordement, l'assertion ne mesurerait rien.
-    expect(m.deborde, 'la bande doit déborder (4 places à 390) — sinon ce test ne mesure rien').toBe(true);
-    expect(m.actif, 'aucun onglet actif dans la bande').not.toBeNull();
-    expect(m.actif![0], `onglet actif ${m.actif} coupé à gauche de la bande ${m.bande}`).toBeGreaterThanOrEqual(
-      m.bande[0] - 1,
-    );
-    expect(m.actif![1], `onglet actif ${m.actif} coupé à droite de la bande ${m.bande}`).toBeLessThanOrEqual(
-      m.bande[1] + 1,
-    );
-  });
+  }
 
   test('état de départ de l’Agent : chaque action entière, la puce du composeur entière', async ({ page, request }) => {
     test.setTimeout(150_000);

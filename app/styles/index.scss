@@ -33217,6 +33217,7 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
 /* Mobile reading controls live outside the transcript scrollport: no text can
  * pass behind the jump button, and the bottom navigation stays in place. */
 .bolt-agent-scroll-dock {
+  order: 3;
   display: flex;
   flex: 0 0 46px;
   align-items: center;
@@ -33405,6 +33406,11 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   .bolt-responsive-ide-mobile {
     --mobile-nav-height: 52px;
     --vc-ide-topbar-height: 44px;
+
+    /* Keep the workbench toolbar clear of the compact header and its safe area. */
+    .bolt-workbench-mobile > div.fixed {
+      top: max(var(--vc-mobile-shell-top), calc(48px + env(safe-area-inset-top, 0px))) !important;
+    }
 
     .bolt-mobile-ecode-header {
       border-bottom: 0;
