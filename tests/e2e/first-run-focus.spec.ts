@@ -1,10 +1,12 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './helpers/ide-failure-receipt';
 
 for (const width of [1440, 768]) {
   for (const language of ['en', 'fr']) {
     test(`first Run preserves keyboard editing through the preview — ${language}, ${width}px`, async ({
       page,
       baseURL,
+      recordIdeState,
     }) => {
       test.setTimeout(150_000);
       await page.setViewportSize({ width, height: width === 768 ? 1024 : 900 });
@@ -56,6 +58,7 @@ for (const width of [1440, 768]) {
         await page.clock.install();
       }
 
+      await recordIdeState('before-run-key', project.id);
       await run.press('Enter');
 
       if (width === 768) {
