@@ -492,6 +492,10 @@ export async function action({ request }: ActionFunctionArgs) {
 
     const deployData = (await deployResponse.json()) as any;
 
+    if (typeof deployData?.id !== 'string' || !deployData.id.trim()) {
+      return webApiErrorResponse(request, 'VERCEL_DEPLOYMENT_FETCH_FAILED', 502);
+    }
+
     // Poll for deployment status
     let retryCount = 0;
 
@@ -525,6 +529,11 @@ export async function action({ request }: ActionFunctionArgs) {
         consecutiveFailures = 0;
 
         const status = (await statusResponse.json()) as any;
+
+        if (status?.id !== deployData.id) {
+          return webApiErrorResponse(request, 'VERCEL_DEPLOYMENT_FETCH_FAILED', 502);
+        }
+
         deploymentState = status.readyState;
         deploymentUrl = status.url ? `https://${status.url}` : '';
 

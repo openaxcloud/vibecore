@@ -575,7 +575,9 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
           branches: [],
           selected: 'main',
         })),
-        apiRequest(request, withWorkspace(`/projects/${projectId}/git/graph`)).catch(() => ({ commits: [] })),
+        apiRequest(request, withWorkspace(`/projects/${projectId}/git/graph`)).catch(() => ({
+          graphUnavailable: true,
+        })),
         apiRequest(request, withWorkspace(`/projects/${projectId}/git/stashes`)).catch(() => ({ stashes: [] })),
       ]);
       const [blame, diff] = await Promise.all([
@@ -756,7 +758,9 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
          * corps du panneau Instantanés lui-même. Avec `fields=summary`, la même
          * interface est servie par ~127 Ko (−90,1 %).
          */
-        apiRequest(request, `/projects/${projectId}/snapshots?fields=summary`).catch(() => ({ snapshots: [] })),
+        apiRequest(request, `/projects/${projectId}/snapshots?fields=summary`).catch(() => ({
+          snapshotsUnavailable: true,
+        })),
       ]);
       const schema = schemaKey
         ? await apiRequest(
@@ -3234,13 +3238,8 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       const enabled = scheduleEnabled && Boolean(validation.valid);
       const workflow = state.workflows.find((candidate: any) => candidate.id === workflowId);
 
-      const existing = await apiRequest<{ tasks?: any[] }>(request, `/projects/${projectId}/scheduled-tasks`)
-        .then((response) =>
-          (response.tasks ?? []).find(
-            (task: any) => task.kind === 'WORKFLOW' && Number(task.workflowId) === Number(workflowId),
-          ),
-        )
-        .catch(() => undefined);
+      const { tasks } = await apiRequest<{ tasks: any[] }>(request, `/projects/${projectId}/scheduled-tasks`);
+      const existing = tasks.find((task) => task.kind === 'WORKFLOW' && Number(task.workflowId) === workflowId);
 
       let scheduled: any;
 

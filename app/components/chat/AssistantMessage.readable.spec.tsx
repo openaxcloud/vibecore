@@ -12,7 +12,6 @@ const toastMocks = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock('react-toastify', () => ({ toast: toastMocks }));
 vi.mock('./MessagePatchReview', () => ({ MessagePatchReview: () => null }));
 vi.mock('./PlanChecklist', () => ({ PlanChecklistView: () => null }));
-vi.mock('./ThoughtBox', () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./ToolInvocations', () => ({ ToolInvocations: () => null }));
 vi.mock('./connector-cards/ConnectionFailedNote', () => ({ ConnectionFailedNote: () => null }));
 vi.mock('./connector-cards/ConnectionRequestCard', () => ({ ConnectionRequestCard: () => null }));
@@ -100,6 +99,19 @@ function view(props: Partial<AssistantMessageProps> = {}, language: 'fr' | 'en' 
 }
 afterEach(cleanup);
 describe('assistant readable conversation with real Markdown (synthetic Aster fixtures)', () => {
+  it('keeps public text visible when reopening historical SDK reasoning parts', () => {
+    const { container } = render(
+      view({
+        parts: [
+          { type: 'reasoning', reasoning: 'SYNTHETIC_PRIVATE', details: [] },
+          { type: 'text', text: 'Public reply' },
+        ],
+      }),
+    );
+    expect(container.textContent).toContain('Public reply');
+    expect(container.textContent).not.toContain('SYNTHETIC_PRIVATE');
+  });
+
   it.each([true, false])('separates prose and escaped raw file source, parts-only=%s', (partsOnly) => {
     const body =
       'Je prépare votre site Aster.\n\n' + completeFile + '\n\nLe formulaire nécessite encore une vérification.';

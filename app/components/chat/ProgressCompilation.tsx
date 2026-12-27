@@ -133,6 +133,14 @@ export default function ProgressCompilation({
     for (const item of data) {
       const existing = progressMap.get(item.label);
 
+      /*
+       * A replay cannot revoke a terminal failure. order restarts for each request,
+       * so a new attempt must supply its own annotation list.
+       */
+      if (existing?.outcome === 'error' || existing?.outcome === 'incomplete') {
+        continue;
+      }
+
       if (existing && existing.status === 'complete' && !item.outcome) {
         continue;
       }

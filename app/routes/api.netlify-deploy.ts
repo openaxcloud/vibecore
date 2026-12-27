@@ -180,6 +180,10 @@ export async function action({ request }: ActionFunctionArgs) {
 
     const deploy = (await deployResponse.json()) as any;
 
+    if (typeof deploy?.id !== 'string' || !deploy.id.trim()) {
+      return webApiErrorResponse(request, 'NETLIFY_DEPLOYMENT_STATUS_FAILED', 502);
+    }
+
     let retryCount = 0;
 
     const maxRetries = 60;
@@ -234,6 +238,10 @@ export async function action({ request }: ActionFunctionArgs) {
         retryCount++;
         await new Promise((resolve) => setTimeout(resolve, 1000));
         continue;
+      }
+
+      if (status?.id !== deploy.id) {
+        return webApiErrorResponse(request, 'NETLIFY_DEPLOYMENT_STATUS_FAILED', 502);
       }
 
       if (!filesUploaded && (status.state === 'prepared' || status.state === 'uploaded')) {
@@ -318,22 +326,7 @@ export async function action({ request }: ActionFunctionArgs) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
 
-    if (retryCount >= maxRetries) {
-      return webApiErrorResponse(request, 'NETLIFY_DEPLOY_PREPARATION_TIMED_OUT', 504);
-    }
-
-    // Make sure we're returning the deploy ID and site info
-    return json(
-      {
-        success: true,
-        deploy: {
-          id: deploy.id,
-          state: deploy.state,
-        },
-        site: siteInfo,
-      },
-      { headers: webApiLocaleHeaders(request) },
-    );
+    return webApiErrorResponse(request, 'NETLIFY_DEPLOY_PREPARATION_TIMED_OUT', 504);
   } catch (error) {
     console.error('Deploy error:', error);
     return webApiErrorResponse(request, 'DEPLOYMENT_FAILED', 500);

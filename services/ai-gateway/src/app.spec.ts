@@ -32,6 +32,35 @@ function fakeGateway() {
 }
 
 describe('AI gateway app', () => {
+  it('keeps a mid-stream provider diagnostic out of the gateway log and public error', async () => {
+    const gateway = fakeGateway();
+
+    gateway.stream = async function* () {
+      yield { type: 'delta', content: 'public-token', model: 'fixture', provider: 'anthropic' };
+      throw new Error('SYNTHETIC_PRIVATE');
+    };
+
+    const app = await buildAiGatewayApp({ gateway, logger: false, env: {}, agentRunPersistence: null });
+    const logged = vi.fn();
+    app.addHook('onRequest', async (request) => {
+      request.log.error = logged;
+    });
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/chat/completions',
+        payload: { stream: true, messages: validPayload.messages },
+      });
+      expect(response.body).toContain('public-token');
+      expect(response.body).toContain('AI_STREAM_INTERRUPTED');
+      expect(response.body).not.toContain('SYNTHETIC_PRIVATE');
+      expect(logged.mock.calls).toEqual([['ai-gateway stream interrupted mid-flight']]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('serves health checks', async () => {
     const app = await buildAiGatewayApp({ gateway: fakeGateway(), logger: false, env: {}, agentRunPersistence: null });
     const response = await app.inject({ method: 'GET', url: '/health' });

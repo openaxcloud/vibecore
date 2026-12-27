@@ -20,6 +20,7 @@
  * La directive reste une ligne `//` et non un bloc : en bloc, tsc l'ignore
  * silencieusement.
  */
+import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import { totalAiUsage } from '~/lib/ai-usage-totals';
 import { latestTurnModelOutput } from '~/lib/model-output-evidence';
@@ -2343,6 +2344,7 @@ interface BaseChatProps {
   showChat?: boolean;
   chatStarted?: boolean;
   isStreaming?: boolean;
+  stopNotice?: string;
   preparingFirstRequest?: boolean;
   onStreamingChange?: (streaming: boolean) => void;
   messages?: Message[];
@@ -2405,6 +2407,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       showChat = true,
       chatStarted = false,
       isStreaming = false,
+      stopNotice,
       preparingFirstRequest = false,
       onStreamingChange,
       model,
@@ -4978,6 +4981,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const visibleSuggestions = recoverReply
       ? projectAgentSuggestions.filter(({ id }) => id === 'continue-last-request')
       : projectAgentSuggestions;
+
+    const hasPreviewSource = useMemo(
+      () => hasProjectFile(projectFiles, (path) => /\.(html?|jsx|tsx|vue|svelte)$/i.test(path)),
+      [projectFiles],
+    );
 
     const mobileAgentFileCount = useMemo(() => Object.keys(projectFiles ?? {}).length, [projectFiles]);
 
@@ -8215,7 +8223,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             selectedFileLabel={mobileAgentSelectedFileLabel}
             isRunning={isAgentRunning}
             suggestions={projectAgentSuggestions.slice(0, 3)}
-            onSuggestion={(prompt) => handleProjectAgentSendMessage({} as React.UIEvent, prompt)}
+            onSuggestion={(prompt) => insertIntoComposer(input ? '\n' + prompt : prompt)}
           />
         ) : !chatStarted ? (
           <div id="intro" className="mt-[16vh] max-w-2xl mx-auto text-center px-4 lg:px-0">
@@ -8336,6 +8344,33 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 </button>
               </div>
             ) : null}
+            {projectIdeMode &&
+              projectStateReady &&
+              chatStarted &&
+              !useMobileIde &&
+              !visibleProjectMessageCount &&
+              !isAgentRunning &&
+              !projectHistoryLoadFailed &&
+              !llmErrorAlert &&
+              !actionAlert && (
+                <section className="vc-agent-guide">
+                  <strong>{t(hasPreviewSource ? 'baseChatAst.agent.change' : 'baseChatAst.agent.create')}</strong>
+                  <p>{t('baseChatAst.agent.guide')}</p>
+                  {!input && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        insertIntoComposer(
+                          t(hasPreviewSource ? 'baseChatAst.agent.improveIdea' : 'baseChatAst.agent.starterIdea'),
+                        )
+                      }
+                    >
+                      <span className="i-ph:pencil-simple" aria-hidden />
+                      {t(hasPreviewSource ? 'baseChatAst.agent.improve' : 'baseChatAst.agent.starter')}
+                    </button>
+                  )}
+                </section>
+              )}
             <ClientOnly>
               {() => {
                 return chatStarted ? (
@@ -8377,6 +8412,15 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 ) : null;
               }}
             </ClientOnly>
+            {stopNotice && (
+              <div
+                data-testid="agent-stop-notice"
+                className="flex items-start gap-2 w-full max-w-chat mx-auto px-2 py-1 text-sm text-bolt-elements-textPrimary"
+              >
+                <span className="i-ph:stop-circle shrink-0 mt-1" aria-hidden />
+                <span>{stopNotice}</span>
+              </div>
+            )}
             {!useMobileIde && <ScrollToBottom />}
           </StickToBottom.Content>
           {projectIdeMode && <AppliedFilesNoticeDock />}
@@ -8506,24 +8550,60 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 !llmErrorAlert &&
                 !actionAlert &&
                 !projectHistoryLoadFailed &&
-                visibleSuggestions.length > 0 &&
-                (recoverReply || !useMobileIde || visibleProjectMessageCount === 0) && (
-                  <div className="bolt-project-agent-suggestions" aria-label={t('chat.copy.agentSuggestions_1622dc2b')}>
-                    {visibleSuggestions.map((suggestion) => (
+                !isAgentRunning &&
+                !input &&
+                (recoverReply ? (
+                  visibleSuggestions.length > 0 && (
+                    <div className="bolt-project-agent-suggestions">
+                      {visibleSuggestions.map((suggestion) => (
+                        <button
+                          key={suggestion.id}
+                          type="button"
+                          disabled={isStreaming}
+                          onClick={(event) => handleProjectAgentSendMessage(event, suggestion.prompt)}
+                        >
+                          <span className={suggestion.icon} aria-hidden />
+                          <span>{suggestion.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="vc-agent-next">
+                    {hasPreviewSource && (useMobileIde || activeWorkspacePanel !== 'preview') && (
                       <button
-                        key={suggestion.id}
                         type="button"
-                        title={`${suggestion.label}: ${suggestion.reason}`}
-                        aria-label={`${suggestion.label}. ${suggestion.reason}`}
-                        onClick={(event) => handleProjectAgentSendMessage(event, suggestion.prompt)}
-                        disabled={isStreaming}
+                        data-testid="agent-open-preview"
+                        onClick={() => (useMobileIde ? activateMobileTool('preview') : openWorkspacePanel('preview'))}
                       >
-                        <span className={suggestion.icon} aria-hidden />
-                        <span>{suggestion.label}</span>
+                        <span className="i-ph:monitor" aria-hidden />
+                        {t('baseChatAst.agent.openPreview')}
                       </button>
-                    ))}
+                    )}
+                    {!useMobileIde && visibleSuggestions.length > 0 && (
+                      <details>
+                        <summary>{t('baseChatAst.agent.ideas')}</summary>
+                        <div
+                          className="bolt-project-agent-suggestions"
+                          aria-label={t('chat.copy.agentSuggestions_1622dc2b')}
+                        >
+                          {visibleSuggestions.map((suggestion) => (
+                            <button
+                              key={suggestion.id}
+                              type="button"
+                              title={suggestion.reason}
+                              disabled={isStreaming}
+                              onClick={() => insertIntoComposer(suggestion.prompt)}
+                            >
+                              <span className={suggestion.icon} aria-hidden />
+                              <span>{suggestion.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                   </div>
-                )}
+                ))}
               {projectIdeMode && <AvisEcrituresEnAttente />}
               {projectIdeMode && (
                 <GenerateAppCta
@@ -9984,7 +10064,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       className="bolt-project-agent-title"
                       title={description?.trim() || t('chat.copy.newChat_009bf6b9')}
                     >
-                      {description?.trim() || t('chat.copy.newChat_009bf6b9')}
+                      {t('chat.copy.agent_5ce2e6f4')}
+                      {description?.trim() && <span className="sr-only"> · {description.trim()}</span>}
                     </span>
                     <div className="ml-auto flex min-w-max items-center gap-1">
                       <HeaderTip label={headerPresenceTooltip}>
@@ -25216,6 +25297,7 @@ function ScrollToBottom({ docked = false }: { docked?: boolean }) {
       className="bolt-agent-scroll-to-bottom"
       aria-label={t('chat.copy.scrollToTheLatestMessage_705d9356')}
       title={t('chat.copy.goToLastMessage_2d23b856')}
+      onMouseDown={keepComposerFocus}
       onClick={() => scrollToBottom()}
     >
       <span className="i-ph:arrow-down" aria-hidden />

@@ -10,7 +10,6 @@ import {
   retrieveMemoryForAgentContext,
 } from '~/lib/.server/llm/agent-memory';
 import {
-  AgentExecutorError,
   areParallelSubagentsAvailable,
   buildAgentExecutionAnnotation,
   buildAgentOrchestrationPlan,
@@ -83,6 +82,7 @@ import {
   type AgentRouteResolution,
 } from '~/lib/.server/llm/agent-mode';
 import { WORK_DIR } from '~/utils/constants';
+import { countClosedFileInstructions } from '~/lib/.server/llm/emitted-file-count';
 import { compterActionsDeFichier } from '~/utils/response-file-actions';
 import {
   API_CHAT_PROGRESS_LABELS,
@@ -258,7 +258,7 @@ async function chatAction(
 
     return JSON.stringify({
       ...payload,
-      message: localizeApiChatStreamError(language, classifyStreamError(error), payload.message),
+      message: localizeApiChatStreamError(language, classifyStreamError(error), ''),
     });
   };
 
@@ -446,7 +446,7 @@ async function chatAction(
           event: 'chat.demande.non-persistee',
           projectId,
           conversationId: demande.conversationId,
-          raison: String((error as Error)?.message ?? error).slice(0, 200),
+          raison: classifyStreamError(error),
         }),
       );
     }
@@ -859,7 +859,7 @@ async function chatAction(
         }
       }
     } catch (error) {
-      logger.warn('Failed to load MCP config for chat request', error);
+      logger.warn('Failed to load MCP config for chat request', classifyStreamError(error));
     }
 
     /*
@@ -1158,7 +1158,10 @@ async function chatAction(
               JSON.stringify({
                 event: 'chat.reponse.non-persistee',
                 projectId,
-                erreur: error instanceof Error ? error.message : String(error),
+                erreur:
+                  error && typeof error === 'object' && 'code' in error && error.code === 'TRANSCRIPT_CONFLICT'
+                    ? 'TRANSCRIPT_CONFLICT'
+                    : classifyStreamError(error),
               }),
             );
           }
@@ -1600,12 +1603,8 @@ async function chatAction(
                     }
                   },
                 });
-              } catch (streamError) {
-                logger.warn(
-                  streamError instanceof AgentExecutorError
-                    ? `${streamError.message} Falling back to aggregate sub-agent execution.`
-                    : 'Streaming sub-agent executor failed. Falling back to aggregate sub-agent execution.',
-                );
+              } catch {
+                logger.warn('Streaming sub-agent executor failed. Falling back to aggregate sub-agent execution.');
                 execution = await executeAgentOrchestration({
                   env: context.cloudflare?.env as unknown as Record<string, string | undefined> | undefined,
                   plan: orchestrationPlan,
@@ -1649,11 +1648,8 @@ async function chatAction(
               } satisfies ContextAnnotation;
 
               dataStream.writeMessageAnnotation(localizedExecutionAnnotation as unknown as JSONValue);
-            } catch (error) {
-              const diagnostic =
-                error instanceof AgentExecutorError
-                  ? `${error.message} ${ORCHESTRATION_FALLBACK_SUFFIX}`
-                  : ORCHESTRATION_FALLBACK_DIAGNOSTIC;
+            } catch {
+              const diagnostic = ORCHESTRATION_FALLBACK_DIAGNOSTIC;
               logger.warn(diagnostic);
               orchestrationPlan = {
                 ...orchestrationPlan,
@@ -1781,7 +1777,7 @@ async function chatAction(
                   abortSignal: request.signal,
                   onFinish(resp) {
                     if (resp.usage) {
-                      logger.debug('createSummary token usage', JSON.stringify(resp.usage));
+                      logger.debug('createSummary token usage', resp.usage.totalTokens);
                       cumulativeUsage.completionTokens += resp.usage.completionTokens || 0;
                       cumulativeUsage.promptTokens += resp.usage.promptTokens || 0;
                       cumulativeUsage.totalTokens += resp.usage.totalTokens || 0;
@@ -1878,7 +1874,7 @@ async function chatAction(
                 abortSignal: request.signal,
                 onFinish(resp) {
                   if (resp.usage) {
-                    logger.debug('selectContext token usage', JSON.stringify(resp.usage));
+                    logger.debug('selectContext token usage', resp.usage.totalTokens);
                     cumulativeUsage.completionTokens += resp.usage.completionTokens || 0;
                     cumulativeUsage.promptTokens += resp.usage.promptTokens || 0;
                     cumulativeUsage.totalTokens += resp.usage.totalTokens || 0;
@@ -1916,7 +1912,10 @@ async function chatAction(
               message: copy.codeFilesSelected,
             } satisfies ProgressAnnotation);
           } catch (contextError) {
-            logger.warn('Context optimization failed; continuing without selected context', contextError);
+            logger.warn(
+              'Context optimization failed; continuing without selected context',
+              classifyStreamError(contextError),
+            );
             filteredFiles = undefined;
             summary = undefined;
 
@@ -1978,7 +1977,6 @@ async function chatAction(
           },
           onFinish: async ({ text: content, finishReason, usage, ...rest }) => {
             jalonOnFinish('entree', { finishReason, caracteres: (content ?? '').length });
-            logger.debug('usage', JSON.stringify(usage));
 
             if (usage) {
               cumulativeUsage.completionTokens += usage.completionTokens || 0;
@@ -1987,46 +1985,6 @@ async function chatAction(
             }
 
             accumulateCacheUsage(cumulativeUsage, (rest as Record<string, unknown>).providerMetadata);
-
-            /*
-             * DIAG (cache): dump the SHAPE of the per-segment usage + providerMetadata
-             * (numeric fields + keys only, never content/PII) so we can see, live, the
-             * exact native cache-token fields each provider returns — and disambiguate
-             * "provider isn't caching" from "SDK doesn't surface the cache metadata".
-             * Safe/read-only; never throws out of onFinish.
-             */
-            try {
-              const pm = (rest as Record<string, unknown>).providerMetadata;
-              const shape: Record<string, unknown> = {};
-
-              if (pm && typeof pm === 'object') {
-                for (const [k, v] of Object.entries(pm as Record<string, unknown>)) {
-                  if (v && typeof v === 'object') {
-                    const nums: Record<string, number> = {};
-
-                    for (const [nk, nv] of Object.entries(v as Record<string, unknown>)) {
-                      if (typeof nv === 'number') {
-                        nums[nk] = nv;
-                      }
-                    }
-                    shape[k] = { keys: Object.keys(v as Record<string, unknown>), nums };
-                  }
-                }
-              }
-
-              logger.info(
-                JSON.stringify({
-                  event: 'cache.metadata.shape',
-                  projectId,
-                  usageKeys: usage ? Object.keys(usage as Record<string, unknown>) : [],
-                  usagePrompt: usage?.promptTokens ?? null,
-                  providerMetadataKeys: pm && typeof pm === 'object' ? Object.keys(pm as Record<string, unknown>) : [],
-                  shape,
-                }),
-              );
-            } catch {
-              // diagnostics must never break the stream
-            }
 
             // Count emitted protocol across segment boundaries, not applied workspace writes.
             contenuDuTour += content ?? '';
@@ -2039,7 +1997,9 @@ async function chatAction(
                 modeConstruction: chatMode === 'build',
                 fichiersRefuses,
                 segments: continuationSegments + 1,
-                fileActions: fichiersEmis,
+
+                // Retry admission is unchanged. A receipt counts only instructions the parser actually closed.
+                fileActions: fichiersEmis > 0 ? countClosedFileInstructions(contenuDuTour) : 0,
                 messageId: identifiantDuMessageDeReponse,
               }),
               contentSha256: empreinteReponse(contenuDuTour),
@@ -2081,7 +2041,7 @@ async function chatAction(
              */
             const warnIfNoFilesGenerated = () => {
               // Un refus explicite de l'utilisateur n'est pas une génération ratée.
-              if (chatMode !== 'build' || fichiersEmis > 0 || fichiersRefuses) {
+              if (chatMode !== 'build' || terminal.fileActions > 0 || fichiersRefuses) {
                 return;
               }
 
@@ -2109,7 +2069,7 @@ async function chatAction(
                     `projectId=${projectId ?? 'n/a'} finishReason=${finishReason} segments=${continuationSegments}`,
                 );
               } catch (error) {
-                logger.warn(`failed to write no-files annotation: ${error instanceof Error ? error.message : error}`);
+                logger.warn(`failed to write no-files annotation: ${classifyStreamError(error)}`);
               }
             };
 
@@ -2239,7 +2199,7 @@ async function chatAction(
                       : {}),
                   });
                 } catch (error) {
-                  logger.error(`failed to record chat usage: ${error instanceof Error ? error.message : error}`);
+                  logger.error(`failed to record chat usage: ${classifyStreamError(error)}`);
                 }
 
                 /*
@@ -2270,7 +2230,7 @@ async function chatAction(
                   },
                 });
               } catch (error) {
-                logger.warn(`failed to write usage annotation: ${error instanceof Error ? error.message : error}`);
+                logger.warn(`failed to write usage annotation: ${classifyStreamError(error)}`);
               }
             };
 
@@ -2279,7 +2239,7 @@ async function chatAction(
               try {
                 await mcpService.close();
               } catch (error) {
-                logger.warn(`failed to close MCP clients: ${error instanceof Error ? error.message : error}`);
+                logger.warn(`failed to close MCP clients: ${classifyStreamError(error)}`);
               }
             };
 
@@ -2571,10 +2531,9 @@ async function chatAction(
                   },
                 });
 
-                // Le raisonnement part au client : `ai@4.3.16` ne l'envoie pas par défaut.
                 result.mergeIntoDataStream(
                   { ...dataStream, merge: (source) => dataStream.merge(suiviDeChaine.bornerFlux(source)) },
-                  { sendReasoning: true },
+                  { sendReasoning: false },
                 );
               } catch (error) {
                 if (error instanceof Error && error.name === 'AbortError') {
@@ -2586,7 +2545,7 @@ async function chatAction(
                 }
 
                 await reportTerminal('continuation-error');
-                logger.error(`continuation streamText failed: ${error instanceof Error ? error.message : error}`);
+                logger.error(`continuation streamText failed: ${classifyStreamError(error)}`);
 
                 /*
                  * `streamText` a levé : SON `onFinish` ne se déclenchera jamais, donc
@@ -2612,7 +2571,7 @@ async function chatAction(
                * here tear down the data stream or leak resources.
                */
               await reportTerminal('continuation-error');
-              logger.error(`onFinish failed: ${error instanceof Error ? error.message : error}`);
+              logger.error(`onFinish failed: ${classifyStreamError(error)}`);
               await safeCloseMcp();
             } finally {
               /*
@@ -2796,15 +2755,9 @@ async function chatAction(
           },
         });
 
-        /*
-         * `sendReasoning: true` — `ai@4.3.16` déclare `sendReasoning = false` par
-         * défaut : mesuré le 2026-09-28, un tour opus avec la réflexion active sur
-         * le fil rendait encore ZÉRO ligne `g:` au navigateur. Épinglé par
-         * `reflexion-envoyee-au-client.spec.ts`.
-         */
         result.mergeIntoDataStream(
           { ...dataStream, merge: (source) => dataStream.merge(suiviDeChaine.bornerFlux(source)) },
-          { sendReasoning: true },
+          { sendReasoning: false },
         );
 
         /*
@@ -2969,9 +2922,7 @@ async function chatAction(
             ? 'STREAM_ABORTED'
             : classifyStreamError(error);
 
-        const detail = error?.message ? ` (${error.message})` : '';
-
-        logger.info(`stream onError code=${code}${detail}`);
+        logger.info(`stream onError code=${code}`);
 
         /*
          * PORTER AU REGISTRE CE QUI A ÉTÉ RÉELLEMENT CONSOMMÉ AVANT L'ABANDON.
@@ -3043,16 +2994,27 @@ async function chatAction(
 
         /*
          * Serialise as a structured JSON error part carrying the stable code and
-         * retryability. English retains the provider diagnostic; French maps the
-         * code to reviewed copy so SDK details and secrets never reach the UI.
+         * retryability. The UI receives reviewed copy for the
+         * classified code in both locales.
          */
         return serializeLocalizedStreamError(error);
       },
     }).pipeThrough(
       new TransformStream({
         transform: (chunk, controller) => {
-          // Preserve SDK frame types: only text frames may contribute bytes to file actions.
-          const str = typeof chunk === 'string' ? chunk : JSON.stringify(chunk);
+          /*
+           * Preserve SDK frame types: only text frames may contribute bytes to file actions.
+           * SDK merge writes complete protocol records (including batched records).
+           */
+          const str = (typeof chunk === 'string' ? chunk : JSON.stringify(chunk)).replace(
+            /^[gij]:[^\n]*(?:\n|$)/gm,
+            '',
+          );
+
+          if (!str) {
+            return;
+          }
+
           const octets = encoder.encode(str);
 
           /*
@@ -3106,7 +3068,7 @@ async function chatAction(
       }),
     });
   } catch (error: any) {
-    logger.error(error);
+    logger.error(`chat request failed: ${classifyStreamError(error)}`);
 
     const explicitFailure = explicitRunFailure(error);
 
@@ -3118,21 +3080,16 @@ async function chatAction(
     }
 
     const errorCode = classifyStreamError(error);
-    const rawMessage = typeof error?.message === 'string' ? error.message : '';
 
     const classified = buildChatStreamErrorPayload(error);
     const creditExhausted = classified.code === 'PROVIDER_CREDITS_EXHAUSTED';
 
     const errorResponse = {
       ...classified,
-      message: localizeApiChatStreamError(
-        language,
-        errorCode,
-        creditExhausted ? classified.message : rawMessage || copy.unexpectedError,
-      ),
+      message: localizeApiChatStreamError(language, errorCode, creditExhausted ? classified.message : ''),
       statusCode: creditExhausted ? classified.statusCode : error.statusCode || classified.statusCode,
       isRetryable: classified.isRetryable && error.isRetryable !== false,
-      provider: error.provider || 'unknown',
+      provider: 'unknown',
     };
 
     if (!creditExhausted && error.message?.includes('API key')) {

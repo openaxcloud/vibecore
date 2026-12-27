@@ -71,6 +71,7 @@ describe('annulation sur déconnexion du client', () => {
   it('1. décide sur la RÉPONSE, pas sur la consommation de la requête', () => {
     // Réponse déjà écrite en entier : la fermeture est normale, pas un départ.
     expect(estUneDeconnexionReelle({ writableEnded: true })).toBe(false);
+
     // Fermeture avant la fin de l'écriture : le client est réellement parti.
     expect(estUneDeconnexionReelle({ writableEnded: false })).toBe(true);
   });
@@ -104,6 +105,7 @@ describe('annulation sur déconnexion du client', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ stream: true, messages: [{ role: 'user', content: 'x' }] }),
     });
+
     const corps = await reponse.text();
 
     expect(reponse.status).toBe(200);
@@ -123,6 +125,7 @@ describe('annulation sur déconnexion du client', () => {
     const { app, url } = await serveur(vu);
 
     const controleur = new AbortController();
+
     const envoi = fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -142,4 +145,55 @@ describe('annulation sur déconnexion du client', () => {
 
     await app.close();
   }, 20_000);
+});
+
+it('propage la coupure SSE pendant les tokens même si le transport termine plus tard', async () => {
+  const aborted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+
+  let calls = 0;
+
+  const gateway = {
+    async *stream(_body: unknown, signal: AbortSignal) {
+      calls++;
+      signal.addEventListener('abort', () => aborted.resolve(), { once: true });
+
+      try {
+        yield { type: 'delta', content: 'first' };
+        await release.promise;
+        yield { type: 'delta', content: 'late' };
+      } finally {
+        finished.resolve();
+      }
+    },
+  } as unknown as AiGateway;
+
+  const app = await buildAiGatewayApp({ gateway, logger: false, env: {}, agentRunPersistence: null });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+
+  const { port } = app.server.address() as { port: number };
+  const client = new AbortController();
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ stream: true, messages: [{ role: 'user', content: 'test' }] }),
+      signal: client.signal,
+    });
+
+    const reader = response.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('first');
+    client.abort();
+    await aborted.promise;
+    release.resolve();
+    await finished.promise;
+    await expect(reader.read()).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toBe(1);
+  } finally {
+    release.resolve();
+    client.abort();
+    await app.close();
+  }
 });

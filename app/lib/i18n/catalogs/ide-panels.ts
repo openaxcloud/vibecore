@@ -224,6 +224,7 @@ export const idePanelsEn = {
   'idePanels.git.commitChanges': 'Commit changes',
   'idePanels.git.commitPushHelp': 'Commit the staged files and push to origin in one step',
   'idePanels.git.commitPush': 'Commit & push',
+  'idePanels.git.graphUnavailable': 'Could not refresh commit history.',
   'idePanels.git.commitGraph': 'Commit graph',
   'idePanels.git.notPushed': 'Not pushed to remote',
   'idePanels.git.upToDate': 'Up to date with remote',
@@ -449,6 +450,7 @@ export const idePanelsEn = {
   'idePanels.preview.noElementBody': 'Enable Inspect to code, then click an element in the preview.',
   'idePanels.preview.preparing': 'Preparing preview',
   'idePanels.preview.viewLogs': 'View logs',
+  'idePanels.preview.troubleshooting': 'Advanced troubleshooting',
   'idePanels.preview.stalledTitle': 'Startup is not progressing',
   'idePanels.preview.stalledBody':
     'Nothing has moved for several minutes. The logs say what the app is waiting on — you can also restart the startup.',
@@ -725,6 +727,7 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.git.commitChanges': 'Committer les modifications',
   'idePanels.git.commitPushHelp': 'Créer le commit et effectuer un push vers origin en une seule étape',
   'idePanels.git.commitPush': 'Committer et pousser',
+  'idePanels.git.graphUnavailable': 'Impossible d’actualiser l’historique des commits.',
   'idePanels.git.commitGraph': 'Graphe des commits',
   'idePanels.git.notPushed': 'Non envoyé vers le dépôt distant',
   'idePanels.git.upToDate': 'À jour avec le dépôt distant',
@@ -962,6 +965,7 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.noElementBody': 'Activez l’inspection du code, puis sélectionnez un élément dans l’aperçu.',
   'idePanels.preview.preparing': 'Préparation de l’aperçu',
   'idePanels.preview.viewLogs': 'Afficher les journaux',
+  'idePanels.preview.troubleshooting': 'Dépannage avancé',
   'idePanels.preview.stalledTitle': 'Le démarrage n’avance plus',
   'idePanels.preview.stalledBody':
     'Rien n’a bougé depuis plusieurs minutes. Les journaux disent ce que l’application attend — vous pouvez aussi relancer le démarrage.',

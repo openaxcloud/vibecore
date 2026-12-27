@@ -5,8 +5,7 @@ export const assistantMessageEn = {
   'assistantMessage.project.building': 'Building your changes…',
   'assistantMessage.project.checking': 'Checking your changes…',
   'assistantMessage.project.preview': 'Starting the preview. The result is not yet verified.',
-  'assistantMessage.project.unverified':
-    'Preview not verified in this reply. Open Preview to check which version is shown.',
+  'assistantMessage.project.unverified': 'Preview not verified for these changes.',
   'assistantMessage.project.failed': 'A step failed. Ask the agent to fix it before publishing.',
   'assistantMessage.project.stopped': 'Work stopped. Ask the agent to continue when you’re ready.',
   'assistantMessage.project.details': 'Project details',
@@ -178,8 +177,7 @@ export const assistantMessageFr: AssistantMessageCopy = {
   'assistantMessage.project.building': 'Modification du projet…',
   'assistantMessage.project.checking': 'Vérification des modifications…',
   'assistantMessage.project.preview': 'Démarrage de l’aperçu. Le résultat reste à vérifier.',
-  'assistantMessage.project.unverified':
-    'Aperçu non vérifié dans cette réponse. Ouvrez l’aperçu pour vérifier la version affichée.',
+  'assistantMessage.project.unverified': 'Aperçu non vérifié pour ces modifications.',
   'assistantMessage.project.failed': 'Une étape a échoué. Demandez à l’agent de la corriger avant de publier.',
   'assistantMessage.project.stopped': 'Travail interrompu. Demandez à l’agent de reprendre quand vous le souhaitez.',
   'assistantMessage.project.details': 'Détails du projet',

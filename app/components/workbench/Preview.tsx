@@ -3375,6 +3375,7 @@ export const Preview = memo(
               <>
                 {previewStoppedByUser || previewServerState.status === 'error' || previewRunFailed || workspaceError ? (
                   <PreviewNotRunningState
+                    onViewLogs={openPreviewLogs}
                     detail={
                       previewServerState.status === 'error'
                         ? previewServerState.error
@@ -4066,6 +4067,7 @@ export function PreviewNotRunningState({
   logs,
   onRun,
   onReinstall,
+  onViewLogs,
   runLabel,
 }: {
   detail?: string;
@@ -4073,6 +4075,7 @@ export function PreviewNotRunningState({
   logs: string[];
   onRun: () => void;
   onReinstall?: () => void;
+  onViewLogs?: MouseEventHandler<HTMLButtonElement>;
   runLabel?: string;
 }) {
   const { t } = useTranslation();
@@ -4090,7 +4093,6 @@ export function PreviewNotRunningState({
           <span>{t('idePanels.preview.status')}</span>
           <h3>{t('idePanels.preview.notRunningTitle')}</h3>
           <p>{detail ?? t('idePanels.preview.notRunningBody')}</p>
-          {logs.length > 0 ? <pre className="bolt-preview-not-running-log">{journalLisible(logs)}</pre> : null}
         </div>
         <button type="button" onClick={onRun} disabled={isRunning} className="bolt-preview-not-running-run">
           {isRunning ? <span className="i-ph:circle-notch animate-spin" aria-hidden /> : <Zap aria-hidden />}
@@ -4098,18 +4100,29 @@ export function PreviewNotRunningState({
             {runLabel ?? (isRunning ? t('idePanels.preview.startingPreview') : t('idePanels.preview.runPreview'))}
           </span>
         </button>
-        {onReinstall ? (
-          <button
-            type="button"
-            onClick={onReinstall}
-            disabled={isRunning}
-            className="bolt-preview-not-running-secondary"
-            title={t('idePanels.preview.reinstallHelp')}
-          >
-            <span className="i-ph:arrows-clockwise" aria-hidden />
-            <span>{t('idePanels.preview.reinstallDependencies')}</span>
+        {onViewLogs && (
+          <button type="button" className="bolt-preview-not-running-secondary" onClick={onViewLogs}>
+            {t('idePanels.preview.viewLogs')}
           </button>
-        ) : null}
+        )}
+        {(logs.length > 0 || onReinstall) && (
+          <details className="vc-preview-diagnostics">
+            <summary>{t('idePanels.preview.troubleshooting')}</summary>
+            {logs.length > 0 ? <pre className="bolt-preview-not-running-log">{journalLisible(logs)}</pre> : null}
+            {onReinstall ? (
+              <button
+                type="button"
+                onClick={onReinstall}
+                disabled={isRunning}
+                className="bolt-preview-not-running-secondary"
+                title={t('idePanels.preview.reinstallHelp')}
+              >
+                <span className="i-ph:arrows-clockwise" aria-hidden />
+                <span>{t('idePanels.preview.reinstallDependencies')}</span>
+              </button>
+            ) : null}
+          </details>
+        )}
       </div>
     </div>
   );

@@ -808,3 +808,69 @@ test('an image added during local file preparation survives Stop and the next se
   await finish(2);
   await expect(box.getByRole('img', { name: 'second.png', exact: true })).toHaveCount(0);
 });
+
+test('editing a past request preserves the conversation and lets me keep my draft', async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const { input, requests } = await openAttachmentComposer(request, page, baseURL!);
+  const row = page.locator('.bolt-chat-message-row-user:visible').first();
+  const answer = page.getByText('Synthetic reply 0', { exact: true }).first();
+
+  const edit = async () => {
+    await row.press('Shift+F10');
+    await page.getByRole('button', { name: 'Edit and resend this message', exact: true }).click();
+  };
+
+  await input.fill('Érable 🌿');
+  await edit();
+
+  const dialog = page.getByRole('dialog', { name: 'Add to your draft?' });
+  await expect(dialog).toBeVisible();
+  await dialog.press('Escape');
+  await expect(input).toHaveValue('Érable 🌿');
+  await expect(input).toBeFocused();
+  await expect(answer).toBeVisible();
+  await edit();
+  await dialog.getByRole('button', { name: 'Add to draft' }).click();
+  await expect(input).toHaveValue('Érable 🌿\n\nBuild the synthetic reopen fixture');
+  await expect(answer).toBeVisible();
+  await input.fill('');
+  await edit();
+  await expect(input).toHaveValue('Build the synthetic reopen fixture');
+  await expect(answer).toBeVisible();
+  expect(requests).toHaveLength(1);
+});
+
+test('the narrow Agent header and Stop notice leave the response readable', async ({ page, request, baseURL }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+
+  const { project } = await createQueuedProject(request, page, baseURL!);
+
+  let turns = 0;
+
+  await page.route('**/api/models**', (route) => route.fulfill({ status: 503, body: 'Offline fixture' }));
+  await page.route('**/api/chat', () => {
+    turns += 1;
+  });
+  await page.goto(`/projects/${project.id}/ide?panel=agent`, { waitUntil: 'domcontentloaded' });
+
+  const stop = page.getByRole('button', { name: 'Stop generation', exact: true }).filter({ visible: true }).first();
+  await expect.poll(() => turns, { timeout: 60_000 }).toBe(1);
+  await expect(stop).toBeEnabled();
+
+  const title = page.getByTestId('mobile-header-title-search');
+  await expect(title.locator('small')).toBeVisible();
+
+  for (const selector of ['small', 'strong']) {
+    expect(await title.locator(selector).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+  await stop.click();
+  await expect(
+    page
+      .locator('.bolt-project-agent-transcript:visible')
+      .getByText('Stop requested. You can send a new message.', { exact: true }),
+  ).toBeVisible();
+  expect(turns).toBe(1);
+});

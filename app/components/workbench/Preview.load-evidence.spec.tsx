@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { atom } from 'nanostores';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Preview } from './Preview';
+import { Preview, PreviewNotRunningState } from './Preview';
 import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
 import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -328,4 +328,34 @@ it('isolates automatic HTML without relying on the browser popup preference', ()
   ]) {
     expect(permissions).not.toContain(grant);
   }
+});
+
+it('offers logs after a failed launch without running or reinstalling anything', () => {
+  const viewLogs = vi.fn();
+  const run = vi.fn();
+  const reinstall = vi.fn();
+
+  const view = render(
+    <PreviewNotRunningState
+      isRunning={false}
+      detail="Launch failed"
+      logs={['server stopped']}
+      onViewLogs={viewLogs}
+      onRun={run}
+      onReinstall={reinstall}
+    />,
+  );
+
+  const advanced = view.getByText('idePanels.preview.troubleshooting').closest('details')!;
+
+  expect(view.getByText('Launch failed').closest('details')).toBeNull();
+  expect(advanced.open).toBe(false);
+  expect(advanced.textContent).toContain('server stopped');
+  fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.viewLogs' }));
+  expect(viewLogs).toHaveBeenCalledOnce();
+  expect(reinstall).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.click(view.getByText('idePanels.preview.troubleshooting'));
+  fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.reinstallDependencies' }));
+  expect(reinstall).toHaveBeenCalledOnce();
 });

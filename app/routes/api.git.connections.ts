@@ -20,11 +20,13 @@ type IntegrationConnection = {
 };
 
 export async function loader({ request }: EnterpriseLoaderArgs) {
-  const result = await apiRequest<{ connections: IntegrationConnection[] }>(request, '/api/account/connections').catch(
-    () => ({ connections: [] as IntegrationConnection[] }),
-  );
+  try {
+    const result = await apiRequest<{ connections: IntegrationConnection[] }>(request, '/api/account/connections');
 
-  return Response.json({ connections: result.connections });
+    return Response.json({ connections: result.connections });
+  } catch (error) {
+    return remainingApiErrorResponse(request, 'CONNECTION_LIST_FAILED', error instanceof Response ? error.status : 502);
+  }
 }
 
 export async function action({ request }: EnterpriseActionArgs) {

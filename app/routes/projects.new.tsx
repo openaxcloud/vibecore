@@ -36,6 +36,7 @@ import {
   useRouteError,
   useSubmit,
 } from 'react-router';
+import { IdeaGallery, useIdeaPicker } from '~/components/IdeaGallery';
 import { AppShell, TemplateGallery } from '~/components/dashboard/SaaSLayout';
 import { readPersistedModelId } from '~/components/marketing/ecode-exact/resolve-preferred-model';
 import { ToggleGroup, ToggleGroupItem } from '~/components/ui';
@@ -856,6 +857,7 @@ function NewProjectForm({ entry }: { entry: string }) {
   );
 
   const promptInput = useRef<HTMLTextAreaElement>(null);
+  const picker = useIdeaPicker(prompt, editPrompt, promptInput);
 
   function editPrompt(value: string) {
     if (owner) {
@@ -1444,13 +1446,13 @@ function NewProjectForm({ entry }: { entry: string }) {
             ))}
           </p>
 
+          <IdeaGallery language={language} picker={picker} disabled={isSubmitting} />
           {!prompt && !advancedOpen && (
             <button
               type="button"
               className="vc-new-project-example vc-new-project-first-example"
               onClick={() => {
-                editPrompt(copy.prompt.firstExample);
-                promptInput.current?.focus();
+                picker.choose(copy.prompt.firstExample);
               }}
             >
               {copy.advanced.tryExample} · {copy.prompt.firstExample}
@@ -1533,7 +1535,7 @@ function NewProjectForm({ entry }: { entry: string }) {
                   <button
                     key={example}
                     type="button"
-                    onClick={() => editPrompt(example)}
+                    onClick={() => picker.choose(example)}
                     className="vc-new-project-example"
                   >
                     {example}

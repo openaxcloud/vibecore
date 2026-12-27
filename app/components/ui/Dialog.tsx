@@ -144,6 +144,7 @@ interface DialogProps {
   onClose?: () => void;
   onBackdrop?: () => void;
   restoreOpenerFocus?: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
 }
 
@@ -210,9 +211,11 @@ export const Dialog = memo((props: DialogProps) => {
           restoreOpenerFocus
             ? (event) => {
                 // Controlled confirmations have no Radix Trigger to receive focus.
-                if (openerRef.current?.isConnected) {
+                const target = props.returnFocusRef?.current ?? openerRef.current;
+
+                if (target?.isConnected) {
                   event.preventDefault();
-                  openerRef.current.focus();
+                  target.focus();
                 }
               }
             : undefined
@@ -251,6 +254,9 @@ export const Dialog = memo((props: DialogProps) => {
  * Props for the ConfirmationDialog component
  */
 export interface ConfirmationDialogProps {
+  /** Alternative when the trigger belongs to a transient menu that has already closed. */
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
+
   /**
    * Whether the dialog is open
    */
@@ -302,6 +308,7 @@ export interface ConfirmationDialogProps {
  * A reusable confirmation dialog component that uses the Dialog component
  */
 export function ConfirmationDialog({
+  returnFocusRef,
   isOpen,
   onClose,
   title,
@@ -322,6 +329,7 @@ export function ConfirmationDialog({
       <Dialog
         showCloseButton={false}
         restoreOpenerFocus
+        returnFocusRef={returnFocusRef}
         onKeyDown={(event) => {
           /*
            * A visible, focused confirmation can receive Escape before Radix's

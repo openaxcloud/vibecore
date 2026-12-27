@@ -29,7 +29,7 @@ const deferredStartBody = source.slice(
 describe('BUG-DEVSTART — un start sauté est relancé, jamais annoncé comme fait', () => {
   it('MOITIÉ 1 — un `start` sauté pour cause de revue est MÉMORISÉ', () => {
     expect(source).toMatch(
-      /if \(data\.action\.type === 'start'\) \{[\s\S]{0,200}?#deferredStartArtifacts\.add\(artifactId\)/,
+      /if \(data\.action\.type === 'start'\) \{[\s\S]{0,200}?actions\.add\(data\.actionId\);[\s\S]*?#deferredStartArtifacts\.set\(artifactId, actions\)/,
     );
   });
 
@@ -39,7 +39,7 @@ describe('BUG-DEVSTART — un start sauté est relancé, jamais annoncé comme f
 
     const bloc = drain![0];
     expect(bloc).toMatch(/#deferredStartArtifacts\.delete\(artifactId\)/);
-    expect(bloc, 'le serveur de dev n’est plus relancé').toMatch(/startPreviewServer\(\)/);
+    expect(bloc, 'le serveur de dev n’est plus relancé').toMatch(/startPreviewServer\(\{ onDevCommandEvent \}\)/);
   });
 
   it('la relance est bien APPELÉE, pas seulement définie', () => {

@@ -8,22 +8,11 @@
  * - CSS animations instead of JS for below-fold content
  */
 
-import {
-  Sparkles,
-  CheckCircle,
-  PlayCircle,
-  ArrowRight,
-  ChevronRight,
-  ShoppingCart,
-  MessageSquare,
-  Bot,
-  LineChart,
-  Briefcase,
-  ListTodo,
-} from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { Sparkles, CheckCircle, PlayCircle, ArrowRight, ChevronRight } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildPromptForMode, resolveDemoScrollTarget } from './landing-build-intent';
+import { IdeaGallery, useIdeaPicker } from '~/components/IdeaGallery';
 import {
   BuildModeSelector,
   type BuildMode,
@@ -45,7 +34,6 @@ import {
 import {
   formatLandingDemoLabel,
   getMarketingExactLandingForumCopy,
-  type LandingExampleId,
 } from '~/lib/i18n/catalogs/marketing-exact-landing-forum';
 import { scrollToElement, scrollWindowBy } from '~/lib/scroll-to';
 import { daterLeRelais, oublierLeRelais } from '~/utils/idee-relayee';
@@ -62,15 +50,6 @@ const DEMO_SCROLL_MAX_ATTEMPTS = 10;
 const DEMO_SCROLL_RETRY_MS = 120;
 const DEMO_DURATION_MINUTES = 2;
 
-const EXAMPLE_VISUALS: Record<LandingExampleId, { icon: typeof ShoppingCart; color: string }> = {
-  ecommerce: { icon: ShoppingCart, color: 'from-ecode-orange to-ecode-orange-light' },
-  chat: { icon: MessageSquare, color: 'from-ecode-orange-light to-ecode-yellow' },
-  chatbot: { icon: Bot, color: 'from-ecode-orange to-ecode-orange-hover' },
-  dashboard: { icon: LineChart, color: 'from-ecode-yellow to-ecode-orange' },
-  saas: { icon: Briefcase, color: 'from-ecode-orange-hover to-ecode-orange' },
-  project: { icon: ListTodo, color: 'from-ecode-orange-light to-ecode-orange' },
-};
-
 export default function LandingOptimized() {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
@@ -80,6 +59,9 @@ export default function LandingOptimized() {
   const { user } = useAuth();
   const { toast } = useEcodeToast();
   const [appDescription, setAppDescription] = useState('');
+  const ideaField = useRef<HTMLTextAreaElement>(null);
+  const picker = useIdeaPicker(appDescription, setAppDescription, ideaField);
+
   const [buildModeDialogOpen, setBuildModeDialogOpen] = useState(false);
   const [pendingBuildPrompt, setPendingBuildPrompt] = useState('');
   const [isBuilding, setIsBuilding] = useState(false);
@@ -292,11 +274,6 @@ export default function LandingOptimized() {
     attempt(DEMO_SCROLL_MAX_ATTEMPTS);
   };
 
-  const examples = copy.hero.examples.map((example) => ({
-    ...example,
-    ...EXAMPLE_VISUALS[example.id],
-  }));
-
   return (
     <MarketingLayout>
       {/* Hero Section - Critical Path (loads immediately) */}
@@ -306,8 +283,8 @@ export default function LandingOptimized() {
       >
         <div className="absolute inset-0 bg-grid-pattern opacity-5 dark:opacity-10" />
 
-        <div className="container-responsive relative z-10 max-w-7xl text-center px-4 pb-16 pt-4 sm:py-20">
-          <div className="space-y-5 sm:space-y-8">
+        <div className="container-responsive relative z-10 max-w-7xl text-center px-4 pb-16 pt-4 sm:py-10">
+          <div className="space-y-3 sm:space-y-5">
             {/*
              * `flex-wrap` broke the pill below ~430px: the label alone is wider
              * than the row, so the two decorative sparkles wrapped onto lines of
@@ -329,21 +306,18 @@ export default function LandingOptimized() {
             </Badge>
 
             <h1
-              className="break-words text-[44px] sm:text-6xl lg:text-7xl xl:text-8xl font-bold leading-[1.05] tracking-tight animate-fade-in"
+              className="break-words mx-auto max-w-5xl text-[44px] sm:text-6xl lg:text-7xl xl:text-8xl font-bold leading-[1.05] tracking-tight animate-fade-in"
               style={{ animationDelay: '100ms' }}
               data-testid="heading-hero"
             >
-              <span className="text-[var(--ecode-text)]">{copy.hero.titleLineOne}</span>
-              <br />
-              <span className="bg-gradient-to-r from-ecode-orange via-ecode-orange-light to-ecode-yellow bg-clip-text text-transparent">
-                {copy.hero.titleLineTwo}
-              </span>
-              <br />
-              <span className="text-[var(--ecode-text)]">{copy.hero.titleLineThree}</span>
+              {copy.hero.titleLineOne}
             </h1>
+            <p className="vc-idea-subtitle">
+              {copy.hero.titleLineTwo} {copy.hero.titleLineThree}
+            </p>
 
             <p
-              className="mx-auto max-w-3xl break-words text-lg font-medium leading-relaxed text-[var(--ecode-text-muted)] animate-fade-in sm:text-2xl"
+              className="mx-auto max-w-3xl break-words text-base font-medium leading-snug text-[var(--ecode-text-muted)] animate-fade-in sm:text-lg"
               style={{ animationDelay: '200ms' }}
               data-testid="text-hero-description"
             >
@@ -357,15 +331,23 @@ export default function LandingOptimized() {
                 <div className="relative bg-[var(--ecode-surface)] border border-[var(--ecode-border)] rounded-2xl p-2 shadow-[0_8px_32px_-8px_rgba(242,98,7,0.15)] transition-all duration-300 hover:border-ecode-accent/30">
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3">
                     <div className="flex-1">
-                      <input
-                        type="text"
+                      <textarea
+                        ref={ideaField}
+                        rows={3}
                         placeholder={copy.hero.placeholder}
                         aria-label={copy.hero.placeholder}
-                        className="w-full bg-transparent border-none outline-none text-base sm:text-[15px] placeholder:text-[var(--ecode-text-muted)] text-[var(--ecode-text)] px-4 sm:px-6 py-3 sm:py-4"
+                        className="block w-full resize-y rounded-xl bg-transparent border-none outline-none focus-visible:ring-2 focus-visible:ring-ecode-accent text-base sm:text-[15px] placeholder:text-[var(--ecode-text-muted)] text-[var(--ecode-text)] px-4 sm:px-6 py-3 sm:py-4"
                         value={appDescription}
                         onChange={(e) => setAppDescription(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && appDescription.trim()) {
+                          if (
+                            e.key === 'Enter' &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing &&
+                            appDescription.trim() &&
+                            !isBuilding
+                          ) {
+                            e.preventDefault();
                             handleStartBuilding(appDescription);
                           }
                         }}
@@ -387,7 +369,8 @@ export default function LandingOptimized() {
                 </div>
               </div>
 
-              {/* Mobile-only: surface the secondary CTAs right under the prompt (hidden at sm+, where the original row below renders). */}
+              <IdeaGallery language={language} picker={picker} disabled={isBuilding} />
+              {/* Mobile-only: surface the secondary CTAs after the examples (hidden at sm+, where the original row below renders). */}
               <div className="sm:hidden mt-4 flex flex-col gap-3">
                 <Button
                   size="lg"
@@ -409,41 +392,6 @@ export default function LandingOptimized() {
                   <span className="min-w-0 break-words">{copy.hero.viewPricing}</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </Button>
-              </div>
-
-              <div className="mt-8 space-y-4 animate-fade-in" style={{ animationDelay: '500ms' }}>
-                <p className="break-words text-center text-[13px] text-[var(--ecode-text-muted)]">
-                  {copy.hero.examplesTitle}
-                </p>
-                <div className="relative sm:static">
-                  <div className="vc-no-scrollbar flex flex-nowrap justify-start gap-3 overflow-x-auto pb-1 sm:flex-wrap sm:justify-center sm:overflow-visible sm:pb-0">
-                    {examples.map((example) => {
-                      const Icon = example.icon;
-
-                      return (
-                        <button
-                          key={example.id}
-                          type="button"
-                          onClick={() => setAppDescription(example.prompt)}
-                          className="group flex shrink-0 items-center gap-2 px-3 sm:px-4 py-2 rounded-full bg-[var(--ecode-surface)] border border-[var(--ecode-border)] hover:border-ecode-accent/50 transition-all duration-300 hover:scale-105 min-h-[44px]"
-                          data-testid={`button-example-${example.id}`}
-                        >
-                          <div className={`shrink-0 rounded-md bg-gradient-to-r ${example.color} p-1.5 text-white`}>
-                            <Icon className="h-4 w-4" aria-hidden="true" />
-                          </div>
-                          <span className="whitespace-nowrap text-[11px] sm:text-[13px] font-medium text-[var(--ecode-text)]">
-                            {example.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {/* Right-edge fade hinting at more chips off-screen (mobile only). */}
-                  <span
-                    className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-[var(--ecode-background)] to-transparent sm:hidden"
-                    aria-hidden
-                  />
-                </div>
               </div>
 
               <div

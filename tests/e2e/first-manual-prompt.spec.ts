@@ -449,3 +449,49 @@ for (const turnIndex of [null, 0, 1] as const) {
     await expect(later).toBeEnabled({ enabled: turnIndex === 1 });
   });
 }
+
+for (const [width, language] of [
+  [390, 'fr'],
+  [768, 'en'],
+  [1440, 'fr'],
+] as const) {
+  test(`project suggestions prepare an editable draft without sending — ${width}px ${language}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+
+    const project = await createProject(page, baseURL!, language);
+
+    let requests = 0;
+    await page.route('**/api/chat', (route) => {
+      requests++;
+      return reply(route);
+    });
+    await page.route('**/api/runtime/**', (route) => route.fulfill({ status: 503, json: { error: 'Unavailable' } }));
+    await openProject(page, project.id);
+
+    const mobile = width < 1000;
+
+    if (mobile) {
+      await page.getByTestId('mobile-bottom-navigation').getByTestId('tab-agent').click();
+    } else {
+      const summary = page.locator('.vc-agent-next summary:visible');
+      await summary.focus();
+      await summary.press('Enter');
+    }
+
+    const choice = page
+      .locator(mobile ? '.bolt-mobile-agent-start-actions button:visible' : '.vc-agent-next details button:visible')
+      .first();
+    await choice.click();
+
+    const composer = page.locator('.bolt-project-chatbox textarea:visible').first();
+    await expect(composer).toBeFocused();
+    await expect(composer).not.toHaveValue('');
+    await composer.press('End');
+    await composer.press('!');
+    await expect(composer).toHaveValue(/!/);
+    expect(requests).toBe(0);
+  });
+}

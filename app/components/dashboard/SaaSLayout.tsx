@@ -1229,7 +1229,12 @@ export function AppShell({
           </div>
         </section>
       </div>
-      {!hideTopBar ? <ProductTour restartToken={tourRestartToken} serverSync={serverSync} /> : null}
+      {!hideTopBar &&
+        (/^\/projects\/new\/?$/.test(location.pathname) ? (
+          <ProductTour key="create" manualOnly restartToken={tourRestartToken} serverSync={serverSync} />
+        ) : (
+          <ProductTour restartToken={tourRestartToken} serverSync={serverSync} />
+        ))}
     </main>
   );
 }
@@ -2534,22 +2539,32 @@ function TopBar({
 
 function TopBarHelp({ onStartTour }: { onStartTour: () => void }) {
   const { t } = useTranslation();
+  const startAfterClose = useRef(false);
+  const creation = /^\/projects\/new\/?$/.test(useLocation().pathname);
 
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="relative inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-md text-bolt-elements-textSecondary transition-colors hover:bg-bolt-elements-background-depth-2 hover:text-bolt-elements-textPrimary focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vc-action-primary)]"
+          className="relative inline-flex h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-bolt-elements-textSecondary transition-colors hover:bg-bolt-elements-background-depth-2 hover:text-bolt-elements-textPrimary focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vc-action-primary)]"
           aria-label={t('userArea.topbar.helpTour')}
           title={t('userArea.topbar.helpTour')}
           data-vc-tour-target="help"
         >
           <LifeBuoy className="h-4 w-4" aria-hidden />
+          {creation && <span className="ml-1 text-sm">{t('userArea.topbar.help')}</span>}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          onCloseAutoFocus={(event) => {
+            if (startAfterClose.current) {
+              startAfterClose.current = false;
+              event.preventDefault();
+              onStartTour();
+            }
+          }}
           side="bottom"
           align="end"
           sideOffset={8}
@@ -2567,7 +2582,14 @@ function TopBarHelp({ onStartTour }: { onStartTour: () => void }) {
             <Popover.Close asChild>
               <button
                 type="button"
-                onClick={onStartTour}
+                onClick={() => {
+                  if (creation) {
+                    // Hand focus to the tour after the help menu has closed.
+                    startAfterClose.current = true;
+                  } else {
+                    onStartTour();
+                  }
+                }}
                 className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-bolt-elements-textSecondary transition-colors hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vc-action-primary)]"
               >
                 <BookOpen className="h-4 w-4" aria-hidden />

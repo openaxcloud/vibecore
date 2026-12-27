@@ -595,7 +595,12 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
         };
         store.addAction(start);
         store.runAction(start);
-        await vi.waitFor(() => expect(actionStatus(store, 'start-1')).toBe('complete'));
+        await vi.waitFor(() =>
+          expect(store.artifacts.get()['artifact-1']?.runner.actions.get()['start-1']).toMatchObject({
+            status: 'pending',
+            executed: true,
+          }),
+        );
 
         /*
          * FilesStore/EditorStore remain test doubles; only their write reaches the
@@ -648,7 +653,12 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
       await vi.waitFor(() => expect(store.agentPatchProposals.get()['artifact-1:file-1']?.status).toBe('pending'));
       store.addAction(start);
       store.runAction(start);
-      await vi.waitFor(() => expect(actionStatus(store, 'start-1')).toBe('complete'));
+      await vi.waitFor(() =>
+        expect(store.artifacts.get()['artifact-1']?.runner.actions.get()['start-1']).toMatchObject({
+          status: 'pending',
+          executed: true,
+        }),
+      );
       runtimeAdapterMock.writeFile.mockRejectedValueOnce(
         Object.assign(new Error('Authorization: Bearer SECRET response-body'), { status: 503 }),
       );
@@ -975,7 +985,7 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
 
     await vi.waitFor(() => {
       expect(actionStatus(store, 'file-1')).toBe('complete');
-      expect(actionStatus(store, 'shell-1')).toBe('complete');
+      expect(actionStatus(store, 'shell-1')).toBe('failed');
     });
 
     expect(store.agentPatchProposals.get()['artifact-1:file-1']).toMatchObject({

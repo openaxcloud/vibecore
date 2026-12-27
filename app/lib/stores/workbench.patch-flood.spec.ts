@@ -322,10 +322,13 @@ describe('WorkbenchStore agent-patch flood guard (BUG-SELFREPAIR-RUNAWAY-LOOP-00
     store.runAction(start);
 
     await vi.waitFor(() => {
-      expect(actionStatus(store, 'start-1')).toBe('complete');
+      expect(store.artifacts.get()['artifact-1']?.runner.actions.get()['start-1']).toMatchObject({
+        status: 'pending',
+        executed: true,
+      });
     });
 
-    // The start was skipped ("Done") while the review queue was open — not launched.
+    // Queuing the start consumes the parser event without launching the command.
     expect(startSpy).not.toHaveBeenCalled();
 
     const result = await store.acceptAgentPatchProposal('artifact-1:file-1');
@@ -333,6 +336,15 @@ describe('WorkbenchStore agent-patch flood guard (BUG-SELFREPAIR-RUNAWAY-LOOP-00
 
     // Queue drained → the tracked dev-server launcher fires exactly once.
     expect(startSpy).toHaveBeenCalledTimes(1);
+
+    const onEvent = startSpy.mock.calls[0][0]?.onDevCommandEvent;
+    expect(onEvent).toBeTypeOf('function');
+    onEvent?.({ type: 'stdout', data: 'ready', timestamp: '' }, 'other');
+    expect(actionStatus(store, 'start-1')).toBe('pending');
+    onEvent?.({ type: 'stdout', data: 'ready', timestamp: '' }, 'npm run dev');
+    expect(actionStatus(store, 'start-1')).toBe('running');
+    onEvent?.({ type: 'exit', exitCode: 1, timestamp: '' }, 'npm run dev');
+    expect(actionStatus(store, 'start-1')).toBe('failed');
 
     store.flushWorkspaceLogs();
     expect(store.workspaceLogs.get().some((line) => line.includes('launching the start command'))).toBe(true);
@@ -358,7 +370,10 @@ describe('WorkbenchStore agent-patch flood guard (BUG-SELFREPAIR-RUNAWAY-LOOP-00
     store.runAction(start);
 
     await vi.waitFor(() => {
-      expect(actionStatus(store, 'start-1')).toBe('complete');
+      expect(store.artifacts.get()['artifact-1']?.runner.actions.get()['start-1']).toMatchObject({
+        status: 'pending',
+        executed: true,
+      });
     });
 
     expect(startSpy).not.toHaveBeenCalled();

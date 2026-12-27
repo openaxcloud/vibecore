@@ -21,7 +21,7 @@ import { MessagePatchReview } from './MessagePatchReview';
 import { MessageTechnicalActivity } from './MessageTechnicalActivity';
 import { PlanChecklistView } from './PlanChecklist';
 import { ProjectActivity } from './ProjectActivity';
-import ThoughtBox from './ThoughtBox';
+import VerificationDetails from './ThoughtBox';
 import { ToolInvocations } from './ToolInvocations';
 import { extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
 import { assistantPresentation, simulatedContactReply } from './assistant-presentation';
@@ -299,32 +299,6 @@ export const AssistantMessage = memo(
 
     const toolInvocations = parts?.filter((part) => part.type === 'tool-invocation');
 
-    /*
-     * AI-SDK reasoning parts (extended thinking from reasoning-capable models)
-     * were parsed but never rendered — only the legacy `__boltThought__` HTML
-     * path showed thoughts. Surface them as collapsible "Reasoning" boxes so the
-     * agent's thinking is visible (Replit/Cursor parity). `reasoning` is the
-     * primary field; fall back to joining the structured `details` text parts.
-     */
-    const reasoningParts = (parts?.filter((part) => part.type === 'reasoning') ?? []) as ReasoningUIPart[];
-
-    const reasoningTexts = reasoningParts
-      .map((part) => {
-        if (typeof part.reasoning === 'string' && part.reasoning.trim()) {
-          return part.reasoning;
-        }
-
-        const details = (part as { details?: Array<{ type?: string; text?: string }> }).details;
-
-        return Array.isArray(details)
-          ? details
-              .map((d) => (d?.type === 'text' && typeof d.text === 'string' ? d.text : ''))
-              .join('')
-              .trim()
-          : '';
-      })
-      .filter((text) => text.length > 0);
-
     const toolCallAnnotations = filteredAnnotations.filter(
       (annotation) => annotation.type === 'toolCall',
     ) as ToolCallAnnotation[];
@@ -385,7 +359,6 @@ export const AssistantMessage = memo(
       (!isStreaming && sourceIncomplete) ||
       (toolInvocations?.length ?? 0) > 0 ||
       connectorAnnotations.length > 0 ||
-      reasoningTexts.length > 0 ||
       Boolean(codeContext || chatSummary || agentOrchestration || agentExecution || agentMemory || agentRules) ||
       Boolean(agentPlan) ||
       Boolean(basculeTexte) ||
@@ -526,7 +499,6 @@ export const AssistantMessage = memo(
         agentRules ||
         agentPlan ||
         agentLaneStreams?.length ||
-        reasoningTexts.length ||
         observedModel ||
         streamTerminal ||
         basculeTexte ||
@@ -813,23 +785,20 @@ export const AssistantMessage = memo(
                           </p>
                           <AgentVerificationClaims consensus={agentExecution.consensus} copy={copy} />
                           {agentExecution.consensus.claimVotes.length > 0 && (
-                            <details className="text-xs">
-                              <summary className="cursor-pointer text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary">
-                                {text(
-                                  selectAssistantMessagePlural(
-                                    copy,
-                                    'assistantMessage.context.claimsVoted',
+                            <VerificationDetails
+                              title={text(
+                                selectAssistantMessagePlural(
+                                  copy,
+                                  'assistantMessage.context.claimsVoted',
+                                  agentExecution.consensus.claimVotes.length,
+                                ),
+                                {
+                                  count:
+                                    formatAssistantUsageNumber(agentExecution.consensus.claimVotes.length, language) ??
                                     agentExecution.consensus.claimVotes.length,
-                                  ),
-                                  {
-                                    count:
-                                      formatAssistantUsageNumber(
-                                        agentExecution.consensus.claimVotes.length,
-                                        language,
-                                      ) ?? agentExecution.consensus.claimVotes.length,
-                                  },
-                                )}
-                              </summary>
+                                },
+                              )}
+                            >
                               <ul className="mt-2 space-y-1 pl-3">
                                 {agentExecution.consensus.claimVotes.map((vote, idx) => (
                                   <li
@@ -856,24 +825,23 @@ export const AssistantMessage = memo(
                                   </li>
                                 ))}
                               </ul>
-                            </details>
+                            </VerificationDetails>
                           )}
                           {agentExecution.consensus.conflicts.length > 0 && (
-                            <details className="text-xs mt-2">
-                              <summary className="cursor-pointer text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary">
-                                {text(
-                                  selectAssistantMessagePlural(
-                                    copy,
-                                    'assistantMessage.context.conflictsDetected',
+                            <VerificationDetails
+                              title={text(
+                                selectAssistantMessagePlural(
+                                  copy,
+                                  'assistantMessage.context.conflictsDetected',
+                                  agentExecution.consensus.conflicts.length,
+                                ),
+                                {
+                                  count:
+                                    formatAssistantUsageNumber(agentExecution.consensus.conflicts.length, language) ??
                                     agentExecution.consensus.conflicts.length,
-                                  ),
-                                  {
-                                    count:
-                                      formatAssistantUsageNumber(agentExecution.consensus.conflicts.length, language) ??
-                                      agentExecution.consensus.conflicts.length,
-                                  },
-                                )}
-                              </summary>
+                                },
+                              )}
+                            >
                               <ul className="mt-2 space-y-1 pl-3">
                                 {agentExecution.consensus.conflicts.map((conflict, idx) => (
                                   <li key={`conflict-${idx}`} className="text-[11px] text-bolt-elements-textSecondary">
@@ -896,7 +864,7 @@ export const AssistantMessage = memo(
                                   </li>
                                 ))}
                               </ul>
-                            </details>
+                            </VerificationDetails>
                           )}
                         </div>
                       )}
@@ -1125,17 +1093,6 @@ export const AssistantMessage = memo(
               )}
             </div>
           )}
-        {reasoningTexts.length > 0 && (
-          <div className="bolt-assistant-reasoning my-2 space-y-2">
-            {reasoningTexts.map((text, i) => (
-              <ThoughtBox key={`reasoning-${i}`} title={copy['assistantMessage.reasoning']}>
-                <div className="whitespace-pre-wrap text-sm leading-relaxed text-bolt-elements-textSecondary">
-                  {text}
-                </div>
-              </ThoughtBox>
-            ))}
-          </div>
-        )}
         {observedModel ? (
           <p className="my-2 break-words text-xs text-bolt-elements-textSecondary" data-testid="agent-model-output">
             {text(

@@ -232,3 +232,36 @@ for (const panel of ['terminal', 'workflows', 'security', 'packages']) {
     }
   });
 }
+
+describe('workflow schedule lookup', () => {
+  it.each(['', '0 12 * * *'])('preserves the schedule when its lookup fails (cron %j)', async (cron) => {
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+    const previous = apiRequest.getMockImplementation()!;
+
+    apiRequest.mockImplementation(async (request, path, options) => {
+      if (path.endsWith('/scheduled-tasks') && !options?.method) {
+        throw new Response(null, { status: 503 });
+      }
+
+      return previous(request, path, options);
+    });
+
+    const args = {
+      request: new Request('http://local.test/api/projects/fixture/ide-panel/workflows', {
+        method: 'POST',
+        body: new URLSearchParams({
+          intent: 'set-schedule',
+          workflowId: '42',
+          scheduleEnabled: String(Boolean(cron)),
+          cron,
+        }),
+      }),
+      params: { projectId: 'fixture', panel: 'workflows' },
+    };
+
+    const outcome = await action(args as Parameters<typeof action>[0]).catch((error: unknown) => error);
+
+    expect(toResponse(outcome)).toMatchObject({ status: 503 });
+    expect(apiRequest.mock.calls.filter(([, , options]) => options?.method && options.method !== 'GET')).toEqual([]);
+  });
+});

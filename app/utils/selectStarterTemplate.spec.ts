@@ -24,6 +24,26 @@ describe('getTemplates artifact escaping', () => {
     );
   };
 
+  it('uses the same cancellation signal for selection and template download', async () => {
+    const controller = new AbortController();
+    const network = vi.fn<typeof fetch>(async (url) => Response.json(url === '/api/llmcall' ? { text: '' } : []));
+    vi.stubGlobal('fetch', network);
+    await selectStarterTemplate({
+      message: 'Test',
+      model: 'model',
+      provider: { name: 'Test', staticModels: [] },
+      signal: controller.signal,
+    });
+    await getTemplates('Expo App', 'Test', controller.signal);
+    expect(network).toHaveBeenCalledTimes(2);
+    controller.abort();
+
+    for (const [, options] of network.mock.calls) {
+      expect(options?.signal).toBe(controller.signal);
+      expect(options?.signal?.aborted).toBe(true);
+    }
+  });
+
   it('skips the auxiliary LLM call when a model is explicitly selected', async () => {
     const network = vi.fn();
     vi.stubGlobal('fetch', network);

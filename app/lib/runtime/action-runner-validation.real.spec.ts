@@ -259,3 +259,31 @@ it('stops before writing when interrupted during parent creation', async () => {
   expect(runtime.writeFile).not.toHaveBeenCalled();
   expect(runner.consumeConfirmedFileWrite('interrupted')).toBeUndefined();
 });
+
+it.each([402, 403, 503])('stops the repair on a terminal admission refusal (%s)', async (status) => {
+  repairs.mockImplementation(async () => new Response(JSON.stringify({ isRetryable: false }), { status }));
+
+  const invalid = action('refused', invalidApp);
+  runner.addAction(invalid);
+  await runner.runAction(invalid, false);
+  expect(repairs).toHaveBeenCalledTimes(1);
+  expect(runner.actions.get().refused.status).toBe('failed');
+  expect(runtime.writeFile).not.toHaveBeenCalled();
+  expect(await readFile(join(directory, 'src/App.tsx'), 'utf8')).toBe(healthyApp);
+});
+
+it('does not resend a repair after the receiver accepted it but the reply was lost', async () => {
+  const accepted = vi.fn();
+  repairs.mockImplementation(async () => {
+    accepted();
+    throw new TypeError('synthetic response loss');
+  });
+
+  const invalid = action('uncertain', invalidApp);
+  runner.addAction(invalid);
+  await runner.runAction(invalid, false);
+  expect(accepted).toHaveBeenCalledTimes(1);
+  expect(runner.actions.get().uncertain.status).toBe('failed');
+  expect(runtime.writeFile).not.toHaveBeenCalled();
+  expect(await readFile(join(directory, 'src/App.tsx'), 'utf8')).toBe(healthyApp);
+});

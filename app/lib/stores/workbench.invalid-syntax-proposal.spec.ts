@@ -1,7 +1,14 @@
 /** @vitest-environment jsdom */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
-import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
+import {
+  StreamingMessageParser,
+  type ActionCallbackData,
+  type ArtifactCallbackData,
+} from '~/lib/runtime/message-parser';
 import * as validator from '~/services/agent/post-validate';
 
 const { runtimeAdapterMock, runtimeFiles } = vi.hoisted(() => {
@@ -313,4 +320,111 @@ describe('batch validation at artifact close', () => {
       expect(runtimeAdapterMock.createFile).not.toHaveBeenCalled();
     },
   );
+});
+
+it('keeps failed portfolio files failed in the runner when the model announces completion', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'agent-outcome-'));
+  const pages = ['src/pages/Home.tsx', 'src/pages/Blog.tsx', 'src/pages/Contact.tsx'];
+  const original = 'export default function Page() { return <main>Previous</main>; }';
+  const invalid = 'export default function Page() { return <main>Changed</aside>; }';
+  const store = new WorkbenchStore();
+  stores.push(store);
+
+  const start = vi.spyOn(store, 'startPreviewServer');
+  const remember = runtimeFiles.set.bind(runtimeFiles);
+
+  const diskWrite = vi.spyOn(runtimeFiles, 'set').mockImplementation((page, content) => {
+    const target = resolve(directory, page);
+
+    if (!target.startsWith(directory + sep)) {
+      throw new Error('Unexpected fixture file');
+    }
+
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+
+    return remember(page, content);
+  });
+
+  try {
+    for (const page of pages) {
+      runtimeFiles.set(page, original);
+    }
+
+    await store.loadRuntimeFiles('.');
+    store.setAgentPatchReviewRequired(true);
+
+    const parser = new StreamingMessageParser({
+      callbacks: {
+        onArtifactOpen: (data) => store.addArtifact(data),
+        onActionOpen: (data) => store.addAction(data),
+        onActionClose: (data) => store.runAction(data),
+        onArtifactClose: (data) => store.updateArtifact(data, { closed: true }),
+      },
+    });
+
+    const actions = pages.map((page) => `<boltAction type="file" filePath="${page}">${invalid}</boltAction>`);
+
+    const output = parser.parse(
+      'portfolio',
+      `<boltArtifact id="portfolio" title="Portfolio">${actions.join('')}<boltAction type="start">npm run dev</boltAction></boltArtifact>Portfolio terminé, aperçu démarré.`,
+    );
+    expect(output).toContain('Portfolio terminé, aperçu démarré.');
+    await store.attendreLaFinDesTaches();
+
+    const proposals = Object.values(store.agentPatchProposals.get());
+    expect(proposals).toHaveLength(3);
+
+    // Batch validation can report one path first. Exercise the normal apply handler for the rest.
+    for (const proposal of proposals) {
+      if (proposal.status === 'pending') {
+        expect(await store.applyAutomaticAgentPatchProposal(proposal.id)).toBe('failed');
+      }
+    }
+
+    for (const proposal of Object.values(store.agentPatchProposals.get())) {
+      expect(proposal.status).toBe('failed');
+      expect(store.artifacts.get()[proposal.artifactId]?.runner.actions.get()[proposal.actionId]).toMatchObject({
+        status: 'failed',
+        executed: true,
+      });
+      expect(readFileSync(join(directory, proposal.relativePath), 'utf8')).toBe(original);
+    }
+
+    for (const [path] of [...runtimeAdapterMock.writeFile.mock.calls, ...runtimeAdapterMock.createFile.mock.calls]) {
+      expect(pages).not.toContain(path);
+    }
+    expect(start).not.toHaveBeenCalled();
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+
+    const retry = await store.retryAutomaticAgentPatchProposals(proposals.map(({ id }) => id));
+    expect(retry.map(({ status }) => status)).toEqual(['failed', 'failed', 'failed']);
+    expect(Object.keys(store.agentPatchProposals.get())).toHaveLength(3);
+
+    const correctedActions = pages.map((page) =>
+      fileAction(page, `export default function Page() { return <main>${page} corrected</main>; }`, page),
+    );
+
+    const correction = artifactData();
+    store.addArtifact(correction);
+
+    for (const action of correctedActions) {
+      store.addAction(action);
+      store.runAction(action);
+    }
+    await store.attendreLaFinDesTaches();
+
+    for (const action of correctedActions) {
+      expect(await store.applyAutomaticAgentPatchProposal(`${correction.artifactId}:${action.actionId}`)).toBe(
+        'accepted',
+      );
+      expect(readFileSync(join(directory, action.actionId), 'utf8')).toContain(`${action.actionId} corrected`);
+    }
+
+    // Correcting files is not a receipt that the previous preview started.
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    diskWrite.mockRestore();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

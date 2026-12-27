@@ -811,7 +811,7 @@ export class StreamingMessageParser {
       const operation = this.#extractAttribute(actionTag, 'operation');
 
       if (!operation || !['migration', 'query'].includes(operation)) {
-        logger.warn(`Invalid or missing operation for Supabase action: ${operation}`);
+        logger.warn('Invalid or missing operation for Supabase action');
         throw new Error(
           clientStoresServicesText('clientRuntime.messageParser.supabaseOperationInvalid', {
             operation: operation || clientStoresServicesText('clientRuntime.messageParser.operationUnknown'),
@@ -854,7 +854,7 @@ export class StreamingMessageParser {
 
       (actionAttributes as DiffAction).filePath = filePath;
     } else if (!['shell', 'start'].includes(actionType)) {
-      logger.warn(`Unknown action type '${actionType}'`);
+      logger.warn('Unknown action type');
     }
 
     return actionAttributes as FileAction | ShellAction | DiffAction;

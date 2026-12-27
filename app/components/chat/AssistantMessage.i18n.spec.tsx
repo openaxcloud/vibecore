@@ -13,7 +13,6 @@ vi.mock('react-toastify', () => ({ toast: toastMocks }));
 vi.mock('./Markdown', () => ({ Markdown: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./MessagePatchReview', () => ({ MessagePatchReview: () => null }));
 vi.mock('./PlanChecklist', () => ({ PlanChecklistView: () => null }));
-vi.mock('./ThoughtBox', () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./ToolInvocations', () => ({ ToolInvocations: () => null }));
 vi.mock('./connector-cards/ConnectionFailedNote', () => ({ ConnectionFailedNote: () => null }));
 vi.mock('./connector-cards/ConnectionRequestCard', () => ({ ConnectionRequestCard: () => null }));
@@ -313,6 +312,17 @@ describe('parallel agents — synthetic presentation fixtures', () => {
       expect(qa.getAttribute('data-state')).toBe('complete');
       expect(screen.getByText(copy['assistantMessage.lanes.notValidated'])).toBeTruthy();
       expect(screen.getByText(copy['assistantMessage.lanes.unverifiedClaims'])).toBeTruthy();
+
+      const claim = screen.getByText('Synthetic test declaration');
+      const report = claim.closest('[hidden]');
+      expect(report?.id).toBeTruthy();
+
+      const control = document.querySelector('button[aria-controls="' + report?.id + '"]')!;
+      expect(control.getAttribute('aria-expanded')).toBe('false');
+      expect(control.classList.contains('min-h-11')).toBe(true);
+      fireEvent.click(control);
+      expect(report?.hasAttribute('hidden')).toBe(false);
+      expect(control.getAttribute('aria-expanded')).toBe('true');
       expect(screen.getByText('Synthetic test declaration')).toBeTruthy();
       expect(screen.getByTestId('agent-lanes-panel').textContent).toContain('25');
       expect(screen.getByText(copy['assistantMessage.lanes.emptyResponse'])).toBeTruthy();

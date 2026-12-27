@@ -100,6 +100,7 @@ type GitPanelData = GitData & {
    * a real empty tree — the UI must not treat it as "no changes".
    */
   gitLoadError?: string;
+  graphUnavailable?: boolean;
 };
 
 type Envelope = {
@@ -671,7 +672,16 @@ export function GitTab({ projectId }: GitTabProps) {
          * wiping the live working-tree list.
          */
         if (shouldApplyEnvelopeForLoad(silent, isErrorEnvelope, degraded)) {
-          setEnvelope(payload);
+          setEnvelope((previous) => {
+            if (
+              !payload.data?.graphUnavailable ||
+              previous?.data?.activeWorkspaceId !== payload.data.activeWorkspaceId
+            ) {
+              return payload;
+            }
+
+            return { ...payload, data: { ...payload.data, commits: previous?.data?.commits } };
+          });
         }
 
         /*
@@ -1882,6 +1892,14 @@ export function GitTab({ projectId }: GitTabProps) {
             <h3 className="mb-3 text-[13px] font-semibold text-bolt-elements-textPrimary">
               {t('idePanels.git.commitGraph')}
             </h3>
+            {data.graphUnavailable && (
+              <div role="alert">
+                {t('idePanels.git.graphUnavailable')}{' '}
+                <button type="button" disabled={loading} onClick={() => void loadPanel()}>
+                  {t('idePanels.common.retry')}
+                </button>
+              </div>
+            )}
             {commits.length ? (
               <div className="grid gap-2">
                 {commits.map((commit, index) => {
@@ -1940,11 +1958,11 @@ export function GitTab({ projectId }: GitTabProps) {
                   );
                 })}
               </div>
-            ) : (
+            ) : !data.graphUnavailable ? (
               <div className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-4 text-sm text-bolt-elements-textSecondary">
                 {t('idePanels.git.noCommits')}
               </div>
-            )}
+            ) : null}
 
             {commitDetail ? (
               <div

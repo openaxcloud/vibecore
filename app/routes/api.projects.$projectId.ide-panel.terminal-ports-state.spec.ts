@@ -114,3 +114,87 @@ describe('terminal panel payload feeds the mounted ports panel', () => {
     expect(data.terminalState).toBeDefined();
   });
 });
+
+it('preserves a connections read failure and retries the account list without a mutation', async () => {
+  const { loader } = await import('./api.git.connections');
+  apiRequest
+    .mockReset()
+    .mockRejectedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce({ connections: [] });
+
+  const args = loaderArgs('git');
+  expect((await loader(args)).status).toBe(503);
+  expect(await (await loader(args)).json()).toEqual({ connections: [] });
+  expect(apiRequest.mock.calls.every(([, path, options]) => path === '/api/account/connections' && !options)).toBe(
+    true,
+  );
+});
+
+it('distinguishes unavailable snapshots from an empty successful read', async () => {
+  const { loader } = await import('./api.projects.$projectId.ide-panel.$panel');
+
+  let failed = true;
+  apiRequest.mockImplementation(async (_, url) => {
+    if (url.endsWith('/snapshots?fields=summary')) {
+      if (failed) {
+        throw new Response(null, { status: 503 });
+      }
+
+      return { snapshots: [] };
+    }
+
+    return respondFor(url);
+  });
+
+  const read = async () => (await (toResponse(await loader(loaderArgs('database'))) as Response).json()).data;
+  expect(await read()).toMatchObject({ snapshotsUnavailable: true });
+  failed = false;
+
+  const data = await read();
+  expect(data.snapshots).toEqual([]);
+  expect(data.snapshotsUnavailable).toBeUndefined();
+});
+
+it('distinguishes unavailable commits from an empty successful read', async () => {
+  const { loader } = await import('./api.projects.$projectId.ide-panel.$panel');
+
+  let failed = true;
+  apiRequest.mockImplementation(async (_, url) => {
+    if (url.endsWith('/git/graph')) {
+      if (failed) {
+        throw new Response(null, { status: 503 });
+      }
+
+      return { commits: [] };
+    }
+
+    return respondFor(url);
+  });
+
+  const read = async () => (await (toResponse(await loader(loaderArgs('git'))) as Response).json()).data;
+  expect(await read()).toMatchObject({ graphUnavailable: true });
+  failed = false;
+
+  const data = await read();
+  expect(data.commits).toEqual([]);
+  expect(data.graphUnavailable).toBeUndefined();
+});
+
+it('returns a recoverable database fetcher response for 503 and keeps the disabled 404 dormant', async () => {
+  const { loader } = await import('./api.projects.$projectId.database');
+  apiRequest
+    .mockReset()
+    .mockRejectedValueOnce(new Response(null, { status: 503 }))
+    .mockRejectedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce({ snapshots: [] });
+
+  const args = loaderArgs('database');
+  const failed = toResponse(await loader(args)) as Response;
+  expect(failed.status).toBe(503);
+  expect(await failed.json()).toMatchObject({ ok: false, code: 'DATABASE_PANEL_FAILED' });
+  expect(await (toResponse(await loader(args)) as Response).json()).toMatchObject({ enabled: false });
+  expect(await (toResponse(await loader(args)) as Response).json()).toMatchObject({ ok: true, snapshots: [] });
+  expect(apiRequest.mock.calls.every(([, path, options]) => path === '/projects/proj-42/database' && !options)).toBe(
+    true,
+  );
+});

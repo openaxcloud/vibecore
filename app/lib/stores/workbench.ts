@@ -301,7 +301,12 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return Buffer.from(binary, 'binary').toString('base64');
 }
 
-type PreviewStartOptions = { forceInstall?: boolean; forceRestart?: boolean; intent?: 'user' };
+type PreviewStartOptions = {
+  forceInstall?: boolean;
+  forceRestart?: boolean;
+  intent?: 'user';
+  onDevCommandEvent?: (event: CommandEvent, command: string) => void;
+};
 
 class PreviewStartCancelled extends Error {}
 
@@ -494,7 +499,7 @@ export class WorkbenchStore {
    * artifact's review queue drains — before this, the skipped start was marked
    * "complete" ("Start application — Done") while `npm run dev` never ran.
    */
-  #deferredStartArtifacts = new Set<string>();
+  #deferredStartArtifacts = new Map<string, Set<string>>();
   #deferredRefreshArtifacts = new Set<string>();
   #runtimeFilesLoadedProjectId: string | undefined;
   #globalExecutionQueue = Promise.resolve();
@@ -1883,6 +1888,7 @@ export class WorkbenchStore {
           exitMessage: workbenchText('workbenchRuntime.preview.commandExited'),
           refreshPortsOnOutput: true,
           lifecycle: 'preview-service',
+          onEvent: options.onDevCommandEvent,
           epoch,
         });
 
@@ -2123,7 +2129,7 @@ export class WorkbenchStore {
     return previewProcesses.length;
   }
 
-  async restartPreviewServer(options: Pick<PreviewStartOptions, 'intent'> = {}) {
+  async restartPreviewServer(options: Pick<PreviewStartOptions, 'intent' | 'onDevCommandEvent'> = {}) {
     return this.startPreviewServer({ forceRestart: true, ...options });
   }
 
@@ -2200,6 +2206,7 @@ export class WorkbenchStore {
     command: CommandRequest & { label: string },
     options: {
       exitMessage: string;
+      onEvent?: (event: CommandEvent, command: string) => void;
       refreshPortsOnOutput?: boolean;
       lifecycle?: CommandRequest['lifecycle'];
       epoch?: number;
@@ -2254,6 +2261,7 @@ export class WorkbenchStore {
           this.#assertPreviewRunCurrent(options.epoch);
         }
 
+        options.onEvent?.(event, command.label);
         this.appendWorkspaceLog(event);
 
         if (options.refreshPortsOnOutput && (event.type === 'stdout' || event.type === 'stderr')) {
@@ -5012,10 +5020,14 @@ export class WorkbenchStore {
          * incident 24/08 — see BUG-SELFREPAIR-RUNAWAY-LOOP-001).
          */
         if (data.action.type === 'start') {
-          this.#deferredStartArtifacts.add(artifactId);
+          const actions = this.#deferredStartArtifacts.get(artifactId) ?? new Set<string>();
+          actions.add(data.actionId);
+          this.#deferredStartArtifacts.set(artifactId, actions);
+          artifact.runner.deferStart(data.actionId);
+        } else {
+          artifact.runner.skipAction(data.actionId, workbenchText('workbenchRuntime.write.commandReviewPending'));
         }
 
-        artifact.runner.skipAction(data.actionId);
         this.appendWorkspaceLog(workbenchText('workbenchRuntime.write.commandReviewPending'));
 
         return;
@@ -5393,12 +5405,46 @@ export class WorkbenchStore {
       return;
     }
 
+    const deferred = this.#deferredStartArtifacts.get(artifactId);
+    const runner = this.#getArtifact(artifactId)?.runner;
+    const current = this.captureRuntimeScope();
+
+    const onDevCommandEvent = (event: CommandEvent, command: string) => {
+      if (deferred?.size !== 1 || !runner || !current()) {
+        return;
+      }
+
+      for (const id of deferred) {
+        const action = runner.actions.get()[id];
+
+        if (
+          !action ||
+          action.abortSignal.aborted ||
+          !['pending', 'running'].includes(action.status) ||
+          action.content.trim() !== command
+        ) {
+          return;
+        }
+
+        if (event.type === 'stdout' || event.type === 'stderr') {
+          runner.observeDeferredStart(id);
+        } else if (event.type === 'error' || (event.type === 'exit' && event.exitCode !== 0)) {
+          runner.failAction(id, workbenchText('workbenchRuntime.preview.startFailed'));
+        } else if (event.type === 'exit') {
+          // A launcher can exit cleanly without establishing a serving process.
+          runner.deferStart(id);
+        }
+      }
+    };
+
     this.#deferredStartArtifacts.delete(artifactId);
     this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.deferredStartLog'));
 
     const refresh = this.#deferredRefreshArtifacts.delete(artifactId);
     void (
-      refresh ? this.#refreshPreviewAfterArtifactClose(artifactId, { enregistrer: false }) : this.startPreviewServer()
+      refresh
+        ? this.#refreshPreviewAfterArtifactClose(artifactId, { enregistrer: false, onDevCommandEvent })
+        : this.startPreviewServer({ onDevCommandEvent })
     ).catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.preview.startFailed'));
     });
@@ -5406,7 +5452,15 @@ export class WorkbenchStore {
 
   async #refreshPreviewAfterArtifactClose(
     artifactId: string,
-    { enregistrer, interrupted }: { enregistrer: boolean; interrupted?: boolean },
+    {
+      enregistrer,
+      interrupted,
+      onDevCommandEvent,
+    }: {
+      enregistrer: boolean;
+      interrupted?: boolean;
+      onDevCommandEvent?: PreviewStartOptions['onDevCommandEvent'];
+    },
   ) {
     const current = this.captureRuntimeScope();
 
@@ -5476,7 +5530,7 @@ export class WorkbenchStore {
       return;
     }
 
-    await this.restartPreviewServer().catch(() => {
+    await this.restartPreviewServer(onDevCommandEvent ? { onDevCommandEvent } : undefined).catch(() => {
       this.appendWorkspaceLog(
         workbenchText('workbenchRuntime.validation.previewRestartSkipped', { artifact: artifactId }),
       );

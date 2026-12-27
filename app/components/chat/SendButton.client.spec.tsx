@@ -46,6 +46,32 @@ describe('<SendButton />', () => {
     expect(button.style.bottom).toBe('');
   });
 
+  it('keeps the open keyboard anchored until the Stop click, without stopping on press alone', () => {
+    const stop = vi.fn();
+
+    const { container } = render(
+      <div className="bolt-project-chatbox">
+        <textarea />
+        <SendButton show variant="toolbar" isStreaming onClick={stop} />
+      </div>,
+    );
+
+    const button = screen.getByRole('button', { name: 'Stop generation' });
+    const input = container.querySelector('textarea')!;
+    input.focus();
+    document.documentElement.setAttribute('data-vc-clavier', 'ouvert');
+
+    try {
+      expect(fireEvent.mouseDown(button, { button: 0 })).toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      expect(stop).toHaveBeenCalledOnce();
+    } finally {
+      document.documentElement.removeAttribute('data-vc-clavier');
+    }
+    expect(fireEvent.mouseDown(button)).toBe(true);
+  });
+
   it('keeps the click handler disabled when the provider state disables send', () => {
     const onClick = vi.fn();
 

@@ -53,6 +53,35 @@ describe('Git panel async recovery', () => {
     vi.unstubAllGlobals();
   });
 
+  it('retries an unavailable graph while leaving the working tree usable', async () => {
+    let unavailable = false;
+    vi.mocked(fetch).mockImplementation(async () =>
+      Response.json({
+        ...state,
+        data: {
+          ...state.data,
+          status: { branch: 'main', fileStatuses: [{ path: 'fixture.txt', status: 'M' }] },
+          commits: unavailable ? undefined : state.data.commits,
+          graphUnavailable: unavailable || undefined,
+        },
+      }),
+    );
+    render(mount());
+
+    await screen.findByText('Isolated test commit');
+    unavailable = true;
+    fireEvent.focus(window);
+
+    const retry = await screen.findByRole('button', { name: /retry/i });
+    expect(screen.getByText('Isolated test commit')).toBeTruthy();
+    expect(screen.getByText('fixture.txt')).toBeTruthy();
+    unavailable = false;
+    fireEvent.click(retry);
+    await screen.findByText('Isolated test commit');
+    await waitFor(() => expect(screen.queryByText('Could not refresh commit history.')).toBeNull());
+    expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
+  });
+
   it('serializes rapid submissions before React renders busy state', async () => {
     const mutation = deferred<Response>();
     vi.mocked(fetch).mockImplementation(async (_url, options) =>

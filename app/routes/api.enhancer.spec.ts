@@ -19,24 +19,28 @@ async function loadAction() {
   return mod.action;
 }
 
-/**
- * The enhancer route returns `result.textStream` as the Response body and
- * iterates `result.fullStream` to surface streaming errors, so a usable mock
- * must provide both. Empty async iterables keep the route's non-blocking
- * stream-drain loop from hanging.
- */
-function makeStreamTextResult() {
-  async function* empty() {
-    /* no chunks */
-  }
-
+function makeStreamTextResult(parts: object[] = []) {
   return {
-    textStream: new ReadableStream<string>({
+    fullStream: new ReadableStream<object>({
       start(controller) {
+        for (const part of parts) {
+          controller.enqueue(part);
+        }
+
         controller.close();
       },
     }),
-    fullStream: (empty as any)(),
+    textStream: new ReadableStream<string>({
+      start(controller) {
+        for (const part of parts) {
+          if ('textDelta' in part) {
+            controller.enqueue(String(part.textDelta));
+          }
+        }
+
+        controller.close();
+      },
+    }),
   };
 }
 
@@ -66,6 +70,59 @@ describe('POST /api/enhancer', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('delivers only editable UTF-8 prompt text over HTTP', async () => {
+    const piece = 'Résumé 📚 ';
+    const text = piece.repeat(512);
+    streamTextMock.mockResolvedValueOnce(
+      makeStreamTextResult([
+        { type: 'reasoning', textDelta: 'synthetic-internal' },
+        ...Array.from({ length: 512 }, () => ({ type: 'text-delta', textDelta: piece })),
+        { type: 'finish', finishReason: 'stop' },
+      ]),
+    );
+
+    const action = await loadAction();
+    const response = await action(actionArgs(makeRequest({ body: validBody() })));
+
+    expect(await response.text()).toBe(text);
+    expect(response.headers.get('content-type')).toMatch(/^text\/plain/);
+  });
+
+  it.each([
+    [{ type: 'error', error: new Error('synthetic-private') }],
+    [{ type: 'finish', finishReason: 'length' }],
+    [],
+  ])('rejects a partial rewrite without returning provider details', async (...tail) => {
+    const action = await loadAction();
+
+    for (const [language, message] of [
+      ['en', 'The rewrite was interrupted. Your text is unchanged.'],
+      ['fr', 'La reformulation a été interrompue. Votre texte reste inchangé.'],
+    ]) {
+      streamTextMock.mockResolvedValueOnce(
+        makeStreamTextResult([{ type: 'text-delta', textDelta: 'partial' }, ...tail]),
+      );
+
+      const request = makeRequest({ body: validBody() });
+      request.headers.set('accept-language', language);
+
+      const response = await action(actionArgs(request));
+      const body = response.text();
+      await expect(body).rejects.toThrow(message);
+      await expect(body).rejects.toMatchObject({ code: 'PROMPT_ENHANCEMENT_INCOMPLETE', message });
+    }
+  });
+
+  it.each([401, 503])('keeps the draft outside generation when session validation returns %i', async (status) => {
+    const { requireWebSession } = await import('~/lib/.server/require-session');
+    vi.mocked(requireWebSession).mockRejectedValueOnce(new Response(null, { status }));
+
+    const action = await loadAction();
+
+    await expect(action(actionArgs(makeRequest({ body: validBody() })))).rejects.toMatchObject({ status });
+    expect(streamTextMock).not.toHaveBeenCalled();
   });
 
   it('forwards request.signal as abortSignal so a client disconnect cancels the upstream provider', async () => {

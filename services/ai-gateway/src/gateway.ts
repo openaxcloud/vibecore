@@ -2031,9 +2031,21 @@ export class AiGateway {
 
       try {
         for await (const delta of providerStream(provider, request, resolved.id, signal)) {
+          if (signal?.aborted) {
+            return;
+          }
+
           content += delta;
           yieldedDelta = true;
           yield { type: 'delta', content: delta, provider: provider.id, model: resolved.id };
+
+          if (signal?.aborted) {
+            return;
+          }
+        }
+
+        if (signal?.aborted) {
+          return;
         }
 
         const outputTokens = countTokens(content);
