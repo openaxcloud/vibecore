@@ -27,7 +27,7 @@ export const chatEn = {
   'chat.copy.acceptAll_821d1f79': 'Accept all',
   'chat.copy.acceptFile_72208421': 'Accept file',
   'chat.copy.accountExport_a83de782': 'Account export',
-  'chat.copy.accountSettings_e3270761': 'Account Settings',
+  'chat.copy.accountSettings_e3270761': 'Project and account settings',
   'chat.copy.activeBindingsInThisWorkspace_0a75087f': 'active bindings in this workspace',
   'chat.copy.activeSessions_c71ffaf9': 'Active Sessions',
   'chat.copy.activityChartZoom_3789999d': 'Activity chart zoom',
@@ -727,9 +727,9 @@ export const chatEn = {
   'chat.copy.projectCheckpoints_f1ddc705': 'Project checkpoints',
   'chat.copy.projectDescription_f9e31cfd': 'Project description',
   'chat.copy.projectIdentitySecurityBillingAiCredentials_63be3c90':
-    'Project, identity, security, billing, AI credentials and IDE preferences backed by platform APIs.',
+    'Choose a section to edit your project or manage your account.',
   'chat.copy.projectLinkCopied_d1bf8999': 'Project link copied',
-  'chat.copy.projectMetadata_fca99c55': 'Project Metadata',
+  'chat.copy.projectMetadata_fca99c55': 'Project details',
   'chat.copy.projectName_ab9773fc': 'Project name',
   'chat.copy.projectScopedMemoriesAreEmbeddedWith_392a706f':
     'Project-scoped memories are embedded with the configured backend provider and retrieved before future IDE agent runs.',
@@ -961,7 +961,7 @@ export const chatEn = {
     'The history of this conversation is cleared. This cannot be undone.',
   'chat.copy.theme_a797e309': 'Theme',
   'chat.copy.theseFieldsUpdateProjectsIdSettings_cd1c0bbf':
-    'These fields update `/projects/:id/settings` and are reflected in the IDE breadcrumb.',
+    'The project name appears in your project list and in the editor.',
   'chat.copy.theTaskIsRemovedFromThe_42e10863': 'The task is removed from the workflow. This cannot be undone.',
   'chat.copy.theVariableIsRemovedFromThis_6e9756de':
     'The variable is removed from this scope only. This cannot be undone.',
@@ -1619,7 +1619,7 @@ export const chatFr = {
   'chat.copy.acceptAll_821d1f79': 'Acceptez tout',
   'chat.copy.acceptFile_72208421': 'Accepter le fichier',
   'chat.copy.accountExport_a83de782': 'Exportation de compte',
-  'chat.copy.accountSettings_e3270761': 'Paramètres du compte',
+  'chat.copy.accountSettings_e3270761': 'Paramètres du projet et du compte',
   'chat.copy.activeBindingsInThisWorkspace_0a75087f': 'liaisons actives dans cet espace de travail',
   'chat.copy.activeSessions_c71ffaf9': 'Séances actives',
   'chat.copy.activityChartZoom_3789999d': "Zoom du diagramme d'activité",
@@ -2335,9 +2335,9 @@ export const chatFr = {
   'chat.copy.projectCheckpoints_f1ddc705': 'Points de contrôle du projet',
   'chat.copy.projectDescription_f9e31cfd': 'Descriptif du projet',
   'chat.copy.projectIdentitySecurityBillingAiCredentials_63be3c90':
-    "Projet, identité, sécurité, facturation, informations d'identification IA et préférences IDE soutenues par les API de la plateforme.",
+    'Choisissez une rubrique pour modifier votre projet ou gérer votre compte.',
   'chat.copy.projectLinkCopied_d1bf8999': 'Lien du projet copié',
-  'chat.copy.projectMetadata_fca99c55': 'Métadonnées du projet',
+  'chat.copy.projectMetadata_fca99c55': 'Informations du projet',
   'chat.copy.projectName_ab9773fc': 'Nom du projet',
   'chat.copy.projectScopedMemoriesAreEmbeddedWith_392a706f':
     "Les mémoires du projet sont intégrées au fournisseur de service applicatif configuré et récupérées avant les prochaines exécutions de l'agent IDE.",
@@ -2577,7 +2577,7 @@ export const chatFr = {
     "L'historique de cette conversation est effacé. Cela ne peut pas être annulé.",
   'chat.copy.theme_a797e309': 'Thème',
   'chat.copy.theseFieldsUpdateProjectsIdSettings_cd1c0bbf':
-    'Ces champs mettent à jour `/projects/:id/settings` et apparaissent dans le fil d’Ariane de l’IDE.',
+    'Le nom du projet apparaît dans la liste de vos projets et dans l’éditeur.',
   'chat.copy.theTaskIsRemovedFromThe_42e10863':
     'La tâche est supprimée du flux de travail. Cela ne peut pas être annulé.',
   'chat.copy.theVariableIsRemovedFromThis_6e9756de':

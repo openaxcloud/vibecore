@@ -1418,33 +1418,28 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
   if (panel === 'studio') {
     /*
      * Agent Studio supervisor — a read-only oversight surface that aggregates
-     * the project's existing agent signals into one envelope. Both reads are
-     * project-read gated server-side (requireProject 'projects:read'), so this
-     * never leaks another tenant's agent data. Each enrichment is best-effort:
-     * a missing signal degrades to an empty list rather than failing the panel.
-     * Conversation branches + agent-memory are layered on client-side by the
-     * panel component (they live in client persistence / are fetched directly).
+     * the project's existing agent signals into one envelope. Each read is project-scoped.
+     * Null means that source could not be read. An empty array is an observed zero.
+     * Branches and memory are independent client-side reads.
      */
     try {
       const [proposals, repairEvents, consensus] = await Promise.all([
-        apiRequest<{ proposals?: unknown[] }>(request, `/projects/${projectId}/agent-patch-proposals`).catch(() => ({
-          proposals: [],
-        })),
-        apiRequest<{ events?: unknown[] }>(request, `/projects/${projectId}/agent-repair-events?limit=50`).catch(
-          () => ({
-            events: [],
-          }),
+        apiRequest<{ proposals?: unknown[] }>(request, `/projects/${projectId}/agent-patch-proposals`).catch(
+          () => null,
         ),
-        apiRequest<{ records?: unknown[] }>(request, `/projects/${projectId}/agent-consensus?limit=50`).catch(() => ({
-          records: [],
-        })),
+        apiRequest<{ events?: unknown[] }>(request, `/projects/${projectId}/agent-repair-events?limit=50`).catch(
+          () => null,
+        ),
+        apiRequest<{ records?: unknown[] }>(request, `/projects/${projectId}/agent-consensus?limit=50`).catch(
+          () => null,
+        ),
       ]);
 
       return json(
         panelEnvelope(panel, project.project, {
-          patchProposals: Array.isArray(proposals.proposals) ? proposals.proposals : [],
-          repairEvents: Array.isArray(repairEvents.events) ? repairEvents.events : [],
-          consensusRecords: Array.isArray(consensus.records) ? consensus.records : [],
+          patchProposals: Array.isArray(proposals?.proposals) ? proposals.proposals : null,
+          repairEvents: Array.isArray(repairEvents?.events) ? repairEvents.events : null,
+          consensusRecords: Array.isArray(consensus?.records) ? consensus.records : null,
         }),
       );
     } catch (error) {

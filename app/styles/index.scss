@@ -25075,6 +25075,24 @@ body:has(.bolt-project-statusbar)
     white-space: nowrap;
   }
 
+  // Keep the Domains shortcut and the Manage action visible together on phones.
+  @container project-deploy (max-width: 375px) {
+    .bolt-responsive-ide-mobile .bolt-workbench-mobile-service .bolt-project-deploy-tool > .bolt-project-tool-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+
+      button {
+        min-width: 0;
+        max-width: none;
+        min-height: 44px;
+        height: auto;
+        padding: 4px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
+  }
+
   .bolt-responsive-ide-mobile .bolt-workbench-mobile-service .bolt-project-panel-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

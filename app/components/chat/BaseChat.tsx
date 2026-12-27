@@ -4401,6 +4401,30 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      * Déploiements), quel que soit l'ordre de montage des onglets.
      */
     const activeMobileServicePanel = mobileServicePanel;
+    const keyboardServiceTarget = useRef<{ host: HTMLElement; panel: string } | undefined>(undefined);
+
+    /*
+     * A keyboard selection removes its own button. Continue at the selected region
+     * without opening a software keyboard or replaying focus on a later data refresh.
+     */
+    useLayoutEffect(() => {
+      if (mobileToolsSheetOpen || mobileMoreMenuOpen || !keyboardServiceTarget.current) {
+        return;
+      }
+
+      const target = keyboardServiceTarget.current;
+      keyboardServiceTarget.current = undefined;
+
+      if (target.panel === activeMobileServicePanel && document.activeElement === document.body) {
+        const region = target.host.querySelector<HTMLElement>(
+          '.bolt-workbench-mobile-service [data-testid="ide-service-panel"]',
+        );
+
+        if (region?.dataset.panel === target.panel) {
+          region.focus({ preventScroll: true });
+        }
+      }
+    }, [activeMobileServicePanel, mobileMoreMenuOpen, mobileToolsSheetOpen]);
 
     const firstProjectFile = useMemo(() => {
       return Object.entries(projectFiles).find(([, file]) => file?.type === 'file')?.[0];
@@ -6489,6 +6513,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           const managementPanel = opening?.panel as IdeManagementPanel | undefined;
 
           if (managementPanel) {
+            const trigger = document.activeElement;
+
+            const inMenu =
+              mobileToolsFocusRef.current?.contains(trigger) || mobilePanelsFocusRef.current?.contains(trigger);
+            const host =
+              inMenu && trigger?.matches(':focus-visible') ? trigger.closest<HTMLElement>('[data-mobile-panel]') : null;
+            keyboardServiceTarget.current = host ? { host, panel: managementPanel } : undefined;
+
             openWorkspacePanel(managementPanel, { replaceUrl: false });
 
             if (opening?.deployView) {
@@ -6505,6 +6537,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [
         closeMobileOverlays,
         ensureMobileOpenTab,
+        mobilePanelsFocusRef,
+        mobileToolsFocusRef,
         openCommandPalette,
         openWorkspacePanel,
         projectId,
@@ -12262,6 +12296,7 @@ function ProjectIdeApiServicePanel({
       : projectPanelRefreshIntervalMs(panel);
 
   const rendersEmptyStateActions =
+    panel === 'studio' ||
     panel === 'deployments' ||
     panel === 'env' ||
     panel === 'secrets' ||
@@ -12790,7 +12825,14 @@ function ProjectIdeApiServicePanel({
   const project = payload?.project ?? {};
 
   return (
-    <div className="bolt-project-service-panel" data-testid="ide-service-panel" data-panel={panel}>
+    <div
+      className="bolt-project-service-panel"
+      data-testid="ide-service-panel"
+      data-panel={panel}
+      role="region"
+      aria-label={title}
+      tabIndex={-1}
+    >
       {/*
        * AV-UX point 10 : la puce « Mis à jour … » et le menu ⋮ (« Actualiser
        * maintenant » / cadence) sont retirés de TOUS les panneaux. Le
@@ -15581,7 +15623,7 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'studio') {
-    return <ProjectAgentStudioPanel data={data} projectId={projectId} reload={reload} busy={busy} />;
+    return <ProjectAgentStudioPanel key={projectId} data={data} projectId={projectId} reload={reload} busy={busy} />;
   }
 
   if (panel === 'database') {
@@ -17122,7 +17164,12 @@ function ProjectSettingsPanel({
             {settingsTab === 'memory' ? memoryNotice : settingsNotice}
           </span>
         ) : null}
-        <a href={`/api/projects/${settings.id}/project-action?intent=export`} target="_blank" rel="noreferrer">
+        <a
+          data-testid="settings-export"
+          href={`/api/projects/${settings.id}/project-action?intent=export`}
+          target="_blank"
+          rel="noreferrer"
+        >
           {t('chat.copy.exportProject_5eff3aab')}
         </a>
       </header>
@@ -20495,64 +20542,65 @@ function ProjectAgentStudioPanel({
   );
 
   const [memory, setMemory] = useState<StudioMemorySummary | undefined>();
-  const [memoryError, setMemoryError] = useState<string | undefined>();
-
-  const loadMemory = useCallback(async () => {
-    if (!projectId) {
-      return;
-    }
-
-    setMemoryError(undefined);
-
-    try {
-      const [memoriesResponse, preferenceResponse] = await Promise.all([
-        fetch(`/api/agent-memory?projectId=${encodeURIComponent(projectId)}&limit=30`, {
-          headers: { accept: 'application/json' },
-        }),
-        fetch(`/api/agent-memory/preferences?projectId=${encodeURIComponent(projectId)}`, {
-          headers: { accept: 'application/json' },
-        }),
-      ]);
-
-      const payload = (await memoriesResponse.json().catch(() => ({}))) as { memories?: any[]; error?: string };
-
-      const preferencePayload = (await preferenceResponse.json().catch(() => ({}))) as {
-        preference?: { enabled?: boolean };
-      };
-
-      if (!memoriesResponse.ok) {
-        console.warn('Agent Studio memory request failed', {
-          status: memoriesResponse.status,
-          serverError: payload.error,
-        });
-        setMemoryError(t('baseChatAst.memory.loadFailedHttp', { status: memoriesResponse.status }));
-
-        return;
-      }
-
-      const memories = Array.isArray(payload.memories) ? payload.memories : [];
-
-      setMemory({
-        total: memories.length,
-        enabled: preferencePayload.preference?.enabled !== false,
-        recent: memories.slice(0, 5).map((item: any) => ({
-          id: String(item.id),
-          content: String(item.content ?? item.summary ?? ''),
-          scope: item.scope,
-          memoryType: item.memoryType,
-          createdAt: item.createdAt,
-        })),
-      });
-    } catch (error) {
-      console.error('Agent Studio memory request failed', error);
-      setMemoryError(t('baseChatAst.memory.loadFailed'));
-    }
-  }, [projectId, t]);
+  const [memoryError, setMemoryError] = useState(false);
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
-    void loadMemory();
-  }, [loadMemory]);
+    if (!projectId) {
+      return undefined;
+    }
 
+    const controller = new AbortController();
+    const { signal } = controller;
+    const options = { headers: { accept: 'application/json' }, signal };
+
+    setMemoryError(false);
+    setMemory(undefined);
+
+    void Promise.all([
+      fetch(`/api/agent-memory?projectId=${encodeURIComponent(projectId)}&limit=30`, options),
+      fetch(`/api/agent-memory/preferences?projectId=${encodeURIComponent(projectId)}`, options),
+    ])
+      .then(async ([list, preferences]) => {
+        if (!list.ok || !preferences.ok) {
+          throw new Error();
+        }
+
+        const [payload, settings] = await Promise.all([list.json(), preferences.json()]);
+        const enabled = settings?.preference?.enabled;
+
+        if (!Array.isArray(payload?.memories) || typeof enabled !== 'boolean') {
+          throw new Error();
+        }
+
+        if (!signal.aborted) {
+          setMemory({
+            total: payload.memories.length,
+            enabled,
+            recent: payload.memories.slice(0, 5).map((item: any) => ({
+              id: String(item.id),
+              content: String(item.content ?? item.summary ?? ''),
+              scope: item.scope,
+              memoryType: item.memoryType,
+              createdAt: item.createdAt,
+            })),
+          });
+        }
+      })
+      .catch(() => {
+        if (!signal.aborted) {
+          setMemoryError(true);
+        }
+      });
+
+    return () => controller.abort();
+  }, [projectId, refresh]);
+
+  const missingProposals = !Array.isArray(data?.patchProposals);
+  const missingRepairs = !Array.isArray(data?.repairEvents);
+  const missingConsensus = !Array.isArray(data?.consensusRecords);
+  const missingHistory = missingProposals || missingRepairs || missingConsensus;
+  const unknown = t('baseChatAst.status.unknown');
   const branchCount = conversations.length;
 
   const metrics = [
@@ -20563,18 +20611,26 @@ function ProjectAgentStudioPanel({
     ],
     [
       t('baseChatAst.agentStudio.recordedProposals'),
-      formatBaseChatAstNumber(language, serverProposalCount),
-      t('baseChatAst.agentStudio.openProposals'),
+      missingProposals ? '—' : formatBaseChatAstNumber(language, serverProposalCount),
+      missingProposals ? unknown : t('baseChatAst.agentStudio.openProposals'),
     ],
     [
       t('baseChatAst.agentStudio.selfRepair'),
-      formatBaseChatAstNumber(language, repairEventsCount),
-      repairEventsCount ? t('baseChatAst.agentStudio.repairActivity') : t('baseChatAst.agentStudio.noRepair'),
+      missingRepairs ? '—' : formatBaseChatAstNumber(language, repairEventsCount),
+      missingRepairs
+        ? unknown
+        : repairEventsCount
+          ? t('baseChatAst.agentStudio.repairActivity')
+          : t('baseChatAst.agentStudio.noRepair'),
     ],
     [
       t('baseChatAst.agentStudio.multiAgent'),
-      formatBaseChatAstNumber(language, consensusRecords.length),
-      consensusRecords.length ? t('baseChatAst.agentStudio.consensusLogged') : t('baseChatAst.agentStudio.noConsensus'),
+      missingConsensus ? '—' : formatBaseChatAstNumber(language, consensusRecords.length),
+      missingConsensus
+        ? unknown
+        : consensusRecords.length
+          ? t('baseChatAst.agentStudio.consensusLogged')
+          : t('baseChatAst.agentStudio.noConsensus'),
     ],
     [
       t('baseChatAst.agentStudio.branches'),
@@ -20588,7 +20644,9 @@ function ProjectAgentStudioPanel({
         ? memory.enabled
           ? t('baseChatAst.agentStudio.memoryEnabled')
           : t('baseChatAst.agentStudio.memoryDisabled')
-        : t('chat.copy.loading_33ce4174'),
+        : memoryError
+          ? unknown
+          : t('chat.copy.loading_33ce4174'),
     ],
   ] as const;
 
@@ -20598,11 +20656,33 @@ function ProjectAgentStudioPanel({
       aria-label={t('chat.copy.agentStudioSupervisor_fc1ab50e')}
     >
       <div className="bolt-project-panel-toolbar">
-        <PanelButton type="button" variant="outline" size="sm" onClick={() => void reload?.()} disabled={busy}>
+        <PanelButton
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setRefresh((value) => value + 1);
+            void reload?.();
+          }}
+          disabled={busy}
+        >
           {busy ? t('chat.copy.refreshing_505dddc9') : t('chat.copy.refresh_56e3badc')}
         </PanelButton>
       </div>
 
+      {missingHistory && (
+        <p role="alert" className="text-sm text-[var(--status-error-text)]">
+          {t('baseChatAst.agentStudio.partial')}
+        </p>
+      )}
+      {memoryError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--status-error-text)]">
+          <span>{t('baseChatAst.memory.loadFailed')}</span>
+          <PanelButton type="button" variant="outline" onClick={() => setRefresh((value) => value + 1)}>
+            {t('chat.copy.retry_9f5cd8a2')}
+          </PanelButton>
+        </div>
+      )}
       <div className="bolt-project-metric-grid">
         {metrics.map(([label, value, detail]) => (
           <article key={label}>
@@ -20638,7 +20718,7 @@ function ProjectAgentStudioPanel({
         <PanelSectionTitle className="mb-2">
           {t('chat.copy.multiAgentConsensus_6ab6c619')}
           <span className="ml-2 rounded-full bg-bolt-elements-background-depth-3 px-2 py-0.5 text-xs text-bolt-elements-textSecondary">
-            {consensusRecords.length}
+            {missingConsensus ? '—' : consensusRecords.length}
           </span>
         </PanelSectionTitle>
         {consensusRecords.length ? (
@@ -20697,7 +20777,7 @@ function ProjectAgentStudioPanel({
           </ul>
         ) : (
           <p className="text-sm text-bolt-elements-textSecondary">
-            {t('chat.copy.noMultiAgentConsensusRunsRecorded_333b707f')}
+            {missingConsensus ? unknown : t('chat.copy.noMultiAgentConsensusRunsRecorded_333b707f')}
           </p>
         )}
       </section>
@@ -20758,7 +20838,7 @@ function ProjectAgentStudioPanel({
       >
         <PanelSectionTitle className="mb-2">{t('chat.copy.agentMemory_bcf5354f')}</PanelSectionTitle>
         {memoryError ? (
-          <p className="text-sm text-[var(--status-error-text)]">{memoryError}</p>
+          <p className="text-sm text-bolt-elements-textSecondary">{unknown}</p>
         ) : !memory ? (
           <p className="text-sm text-bolt-elements-textSecondary">{t('chat.copy.loadingAgentMemory_947414eb')}</p>
         ) : memory.recent.length === 0 ? (

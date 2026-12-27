@@ -187,3 +187,47 @@ it.each(['project', 'workspace', 'window'])('does not retain tab search across %
   view.rerender(tree('returned', true));
   expect((view.getByLabelText('Search') as HTMLInputElement).value).toBe('');
 });
+
+function ServiceShell({ panel }: { panel: string }) {
+  const { rootRef } = useMobileOverlayFocus(true, true);
+
+  return (
+    <div ref={rootRef}>
+      <div className="bolt-workbench-mobile-service">
+        <div data-testid="ide-service-panel" data-panel={panel} tabIndex={-1}>
+          <button data-testid="settings-export">Export</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+it.each(['ide-service-panel', 'settings-export'])('keeps %s only on the same project and service', (id) => {
+  const original = window.location.href;
+
+  const service = (key: string, project: string, panel: string) => (
+    <MobileOverlayFocusProvider projectId={project} windowId="main">
+      <ServiceShell key={key} panel={panel} />
+    </MobileOverlayFocusProvider>
+  );
+
+  try {
+    window.history.replaceState(null, '', '?panel=settings');
+
+    const view = render(service('pending', 'p', 'settings'));
+    view.getByTestId(id).focus();
+    view.rerender(service('ready', 'p', 'settings'));
+    expect(document.activeElement).toBe(view.getByTestId(id));
+    view.rerender(service('ready', 'q', 'settings'));
+    expect(document.activeElement).toBe(document.body);
+    view.getByTestId(id).focus();
+    window.history.replaceState(null, '', '?panel=logs');
+    view.rerender(service('next', 'q', 'logs'));
+    expect(document.activeElement).toBe(document.body);
+    window.history.replaceState(null, '', '?panel=settings');
+    view.rerender(service('later', 'q', 'settings'));
+    expect(document.activeElement).toBe(document.body);
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
+});

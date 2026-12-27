@@ -198,3 +198,40 @@ it('returns a recoverable database fetcher response for 503 and keeps the disabl
     true,
   );
 });
+
+describe('Studio reads stay independent', () => {
+  it.each([
+    ['agent-patch-proposals', 'patchProposals'],
+    ['agent-repair-events', 'repairEvents'],
+    ['agent-consensus', 'consensusRecords'],
+  ])('distinguishes %s being unavailable from a successful empty list', async (path, field) => {
+    const { loader } = await import('./api.projects.$projectId.ide-panel.$panel');
+    const read = async () => (await (toResponse(await loader(loaderArgs('studio'))) as Response).json()).data;
+
+    for (const mode of ['unavailable', 'invalid', 'empty']) {
+      apiRequest.mockImplementation(async (_request: unknown, url: string) => {
+        if (url.includes(path)) {
+          if (mode === 'unavailable') {
+            throw new Response('PRIVATE_FIXTURE', { status: 503 });
+          }
+
+          if (mode === 'invalid') {
+            return {};
+          }
+        }
+
+        return { project: { id: 'proj-42' }, proposals: [], events: [], records: [] };
+      });
+
+      const data = await read();
+      expect(data).toEqual({
+        patchProposals: [],
+        repairEvents: [],
+        consensusRecords: [],
+        [field]: mode === 'empty' ? [] : null,
+      });
+    }
+
+    apiRequest.mockReset();
+  });
+});
