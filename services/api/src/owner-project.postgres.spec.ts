@@ -110,6 +110,38 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     expect((await request('GET', '/projects/' + id, owner.token)).statusCode).toBe(200);
   });
 
+  it('admits exactly one first manifest and preserves it under a stale concurrent save', async () => {
+    const owner = await register();
+    const { id: projectId } = await store.createProject({
+      organizationId: owner.org,
+      name: 'Manifest fixture',
+      slug: randomUUID(),
+    });
+    const clients = [store, observer];
+    expect(await Promise.all(clients.map((client) => client.getProjectIdeState(projectId)))).toEqual([
+      undefined,
+      undefined,
+    ]);
+    const states = clients.map((_, i) => ({
+      files: { entries: [{ path: 'index.txt', content: String(i) }] },
+      chat: { messages: [String(i)] },
+    }));
+    const writes = await Promise.allSettled(
+      clients.map((client, i) => client.upsertProjectIdeState({ projectId, state: states[i], expectedVersion: null })),
+    );
+    expect(writes.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(writes.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { code: 'IDE_STATE_VERSION_CONFLICT' },
+    });
+    const winner = writes.findIndex((result) => result.status === 'fulfilled');
+    const saved = await observer.getProjectIdeState(projectId);
+    expect(saved).toMatchObject({ version: 1, state: states[winner] });
+    expect(writes[winner]).toMatchObject({ value: saved });
+    const reopened = await request('GET', '/projects/' + projectId + '/ide-state', owner.token);
+    expect(reopened.statusCode).toBe(200);
+    expect(reopened.json().ideState).toMatchObject({ version: 1, state: states[winner] });
+  });
+
   it('holds the last project slot through import manifest commit or rollback', async () => {
     for (const commit of [false, true]) {
       const owner = await register();

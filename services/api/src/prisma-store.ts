@@ -2249,20 +2249,26 @@ export class PrismaApiStore implements ApiStore {
       projectId: string;
       state: unknown;
       updatedByUserId?: string;
-      expectedVersion?: number;
+      expectedVersion?: number | null;
     },
     client: Pick<DatabaseClient, 'projectIdeState'> = this.prisma,
   ) {
     if (input.expectedVersion !== undefined) {
       // Return the row from this CAS. A later SELECT can already see the next writer.
-      const [updated] = await client.projectIdeState.updateManyAndReturn({
-        where: { projectId: input.projectId, version: input.expectedVersion },
-        data: {
-          state: input.state as any,
-          updatedByUserId: input.updatedByUserId,
-          version: { increment: 1 },
-        },
-      });
+      const [updated] =
+        input.expectedVersion === null
+          ? await client.projectIdeState.createManyAndReturn({
+              data: { projectId: input.projectId, state: input.state as any, updatedByUserId: input.updatedByUserId },
+              skipDuplicates: true,
+            })
+          : await client.projectIdeState.updateManyAndReturn({
+              where: { projectId: input.projectId, version: input.expectedVersion },
+              data: {
+                state: input.state as any,
+                updatedByUserId: input.updatedByUserId,
+                version: { increment: 1 },
+              },
+            });
 
       if (!updated) {
         throw Object.assign(new Error(appPublicEnglish('IDE_STATE_VERSION_CONFLICT')), {

@@ -1831,7 +1831,8 @@ export interface ApiStore {
     projectId: string;
     state: unknown;
     updatedByUserId?: string;
-    expectedVersion?: number;
+    // null means the writer observed no row; undefined is an unconditional write.
+    expectedVersion?: number | null;
   }): Promise<ProjectIdeStateRecord>;
 
   /*

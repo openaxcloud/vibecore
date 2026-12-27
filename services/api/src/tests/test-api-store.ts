@@ -1220,8 +1220,12 @@ export class TestApiStore implements ApiStore {
     return this.projectIdeStates.get(projectId);
   }
 
-  async upsertProjectIdeState(input: { projectId: string; state: unknown; updatedByUserId?: string }) {
+  async upsertProjectIdeState(input: { projectId: string; state: unknown; updatedByUserId?: string; expectedVersion?: number | null }) {
     const existing = this.projectIdeStates.get(input.projectId);
+
+    if (input.expectedVersion !== undefined && input.expectedVersion !== (existing?.version ?? null)) {
+      throw Object.assign(new Error('IDE_STATE_VERSION_CONFLICT'), { code: 'IDE_STATE_VERSION_CONFLICT' });
+    }
 
     const record: ProjectIdeStateRecord = {
       projectId: input.projectId,
