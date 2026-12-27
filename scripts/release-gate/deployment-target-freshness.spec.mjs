@@ -3,9 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { setImmediate } from 'node:timers/promises';
+import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { declencherCorrectifLivraison } from './declencher-correctif-livraison.mjs';
+
+// Let the worker deliver test results between synchronous Git fixtures.
+afterEach(() => setImmediate());
 
 const workflowPath = resolve('.github/workflows/deploy-main.yml');
 const workflow = parse(readFileSync(workflowPath, 'utf8'));
