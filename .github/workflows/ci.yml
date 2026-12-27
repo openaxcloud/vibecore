@@ -381,3 +381,12 @@ jobs:
           # dedicated Security Analysis workflow already runs audit with
           # continue-on-error; keep this consistent (run + report, don't gate).
           pnpm audit --audit-level high || echo "::warning::pnpm audit reported vulnerabilities (advisory — see Security Analysis workflow)"
+
+      - name: Select the production Node version for the SSR smoke test
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.24.0
+
+      - name: Boot the pruned web artifact
+        timeout-minutes: 5
+        run: bash scripts/qa/check-pruned-web.sh
