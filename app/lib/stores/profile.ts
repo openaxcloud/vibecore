@@ -1,4 +1,5 @@
 import { atom } from 'nanostores';
+import { readLocalStorageItem } from '~/lib/persistence/localStorage';
 
 interface Profile {
   username: string;
@@ -7,7 +8,7 @@ interface Profile {
 }
 
 // Initialize with stored profile or defaults
-const storedProfile = typeof window !== 'undefined' ? localStorage.getItem('bolt_profile') : null;
+const storedProfile = readLocalStorageItem('bolt_profile');
 
 const defaultProfile: Profile = {
   username: '',

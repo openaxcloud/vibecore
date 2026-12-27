@@ -5,6 +5,7 @@ import {
   resolveClientStoresServicesLanguage,
   type ClientStoresServicesKey,
 } from '~/lib/i18n/catalogs/client-stores-services';
+import { readLocalStorageItem } from '~/lib/persistence/localStorage';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('LogStore');
@@ -210,7 +211,7 @@ class LogStore {
       Cookies.remove(LOG_STORAGE_KEY);
     }
 
-    const savedLogs = localStorage.getItem(LOG_STORAGE_KEY) ?? legacyCookie;
+    const savedLogs = readLocalStorageItem(LOG_STORAGE_KEY) ?? legacyCookie;
 
     if (savedLogs) {
       try {
@@ -227,7 +228,7 @@ class LogStore {
       return;
     }
 
-    const savedReadLogs = localStorage.getItem('bolt_read_logs');
+    const savedReadLogs = readLocalStorageItem('bolt_read_logs');
 
     if (savedReadLogs) {
       try {
@@ -254,6 +255,10 @@ class LogStore {
       const { serialized } = serializeLogsWithinBudget(this._logs.get());
       localStorage.setItem(LOG_STORAGE_KEY, serialized);
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'SecurityError') {
+        return;
+      }
+
       /*
        * QuotaExceeded etc. — logging must never throw into the caller. And the
        * storage is FULL: leaving the old oversized value in place would make
