@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from './app.js';
 import { PrismaApiStore } from './prisma-store.js';
+import { LocalProjectStorage } from './project-storage.js';
 
 const target = process.env.RESTORE_TEST_DATABASE_URL;
 
@@ -13,6 +15,8 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
   let observer: PrismaApiStore;
   let app: Awaited<ReturnType<typeof buildApiApp>>;
   let directory: string;
+
+  const storage = new LocalProjectStorage();
   const mailbox = new Map<string, string>();
   function mailToken(email: string, path: string) {
     const link = mailbox
@@ -53,6 +57,7 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     vi.stubEnv('APP_PUBLIC_URL', 'http://127.0.0.1:5173');
     app = await buildApiApp({
       store,
+      projectStorage: storage,
       emailProvider: {
         send: async (message) => {
           mailbox.set(message.to, message.text);
@@ -89,6 +94,127 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
 
     return { email, password, id: user.id as string, token: token as string, org: organization.id as string };
   }
+
+  async function zipFixture(limit = 1) {
+    const owner = await register();
+    await store.createQuotaOverride({ organizationId: owner.org, key: 'projects.count', limit, reason: 'fixture' });
+
+    const ids = async () =>
+      (await observer.prisma.project.findMany({ where: { organizationId: owner.org }, select: { id: true } })).map(
+        ({ id }) => id,
+      );
+    const upload = async (text: string) => {
+      const zip = new JSZip();
+      zip.file('notes.txt', text);
+
+      return request('POST', '/orgs/' + owner.org + '/projects/import/zip', owner.token, {
+        name: 'Same archive name',
+        zipBase64: await zip.generateAsync({ type: 'base64' }),
+      });
+    };
+    const check = async (id: string, text: string) => {
+      expect(await ids()).toContain(id);
+      expect(await readFile(join(directory, id, 'notes.txt'), 'utf8')).toBe(text);
+      expect((await observer.getProjectIdeState(id))?.state).toMatchObject({
+        files: { entries: [expect.objectContaining({ path: 'notes.txt' })] },
+      });
+    };
+
+    return { ids, upload, check };
+  }
+
+  it('does not publish partial ZIP writes, consume quota or change the prior project on retry', async () => {
+    const { ids, upload, check } = await zipFixture(2);
+    const prior = await upload('original');
+    expect(prior.statusCode).toBe(201);
+
+    const first = prior.json().project.id;
+    const write = storage.writeFiles.bind(storage);
+
+    const failure = vi.spyOn(storage, 'writeFiles').mockImplementationOnce(async (id, files) => {
+      await write(id, files);
+      throw Object.assign(new Error('disk full fixture'), { code: 'ENOSPC' });
+    });
+
+    try {
+      const refused = await upload('incomplete');
+      expect(refused.statusCode).toBe(500);
+      expect(failure).toHaveBeenCalledTimes(1);
+
+      const staged = failure.mock.calls[0][0];
+      expect(staged).not.toBe(first);
+      expect(await ids()).toEqual([first]);
+      expect(await observer.getProjectIdeState(staged)).toBeUndefined();
+      await expect(stat(join(directory, staged))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      failure.mockRestore();
+    }
+
+    const retried = await upload('retried');
+    expect(retried.statusCode).toBe(201);
+    expect(await ids()).toHaveLength(2);
+    await check(first, 'original');
+    await check(retried.json().project.id, 'retried');
+  });
+
+  it('rolls back the project and discards staged ZIP files when the initial manifest fails', async () => {
+    const { ids, upload } = await zipFixture();
+    const manifest = vi.spyOn(store, 'upsertProjectIdeState').mockRejectedValueOnce(new Error('manifest refused'));
+
+    try {
+      expect((await upload('incomplete')).statusCode).toBe(500);
+      expect(manifest).toHaveBeenCalledTimes(1);
+
+      const { projectId } = manifest.mock.calls[0][0];
+      expect(await ids()).toEqual([]);
+      expect(await observer.getProjectIdeState(projectId)).toBeUndefined();
+      await expect(stat(join(directory, projectId))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      manifest.mockRestore();
+    }
+  });
+
+  it('keeps only the winning ZIP and manifest when two imports race for one slot', async () => {
+    const { ids, upload, check } = await zipFixture();
+    const attempts = vi.spyOn(storage, 'writeFiles');
+
+    try {
+      const responses = await Promise.all([upload('one'), upload('two')]);
+      expect(responses.map((r) => r.statusCode).sort()).toEqual([201, 429]);
+
+      const winner = responses.findIndex((r) => r.statusCode === 201);
+      const id = responses[winner].json().project.id;
+      expect(await ids()).toEqual([id]);
+      await check(id, winner === 0 ? 'one' : 'two');
+
+      for (const [attempt] of attempts.mock.calls) {
+        if (attempt !== id) {
+          await expect(stat(join(directory, attempt))).rejects.toMatchObject({ code: 'ENOENT' });
+        }
+      }
+    } finally {
+      attempts.mockRestore();
+    }
+  });
+
+  it('preserves the committed ZIP if the transaction acknowledgement is lost', async () => {
+    const { ids, upload, check } = await zipFixture();
+    const create = store.createImportedProject.bind(store);
+
+    const ack = vi.spyOn(store, 'createImportedProject').mockImplementationOnce(async (...args) => {
+      await create(...args);
+      throw new Error('acknowledgement lost');
+    });
+
+    try {
+      expect((await upload('committed')).statusCode).toBe(500);
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(await ids()).toHaveLength(1);
+      await check(ack.mock.calls[0][0].id, 'committed');
+    } finally {
+      ack.mockRestore();
+    }
+  });
 
   it('creates one complete project for two ordinary requests competing for one slot', async () => {
     const owner = await register();

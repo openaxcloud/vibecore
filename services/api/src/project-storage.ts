@@ -448,6 +448,22 @@ export async function supprimerFichiersDuProjet(projectId: string): Promise<void
   await rm(join(racine, '_objects', 'snapshots', projectId), { recursive: true, force: true });
 }
 
+/*
+ * Only the caller that acquired this new directory can discard its staged files.
+ * Do not use project teardown here: an import never owns snapshots or other trees.
+ */
+export async function reserveZipDirectory(projectId: string) {
+  if (!SAFE_PROJECT_ID.test(projectId)) {
+    throw new Error(appPublicEnglish('INVALID_PROJECT_PATH'));
+  }
+
+  const directory = safeProjectPath(projectId);
+  await mkdir(storageRoot(), { recursive: true });
+  await mkdir(directory);
+
+  return () => rm(directory, { recursive: true, force: true });
+}
+
 function safeProjectPath(projectId: string, filePath = '') {
   const root = join(storageRoot(), projectId);
   const target = normalize(join(root, filePath));

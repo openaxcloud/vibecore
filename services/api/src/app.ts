@@ -404,6 +404,7 @@ import {
   type ProjectFile,
   type ProjectStorage,
   type StoredArchive,
+  reserveZipDirectory,
   sonderEcritureStockage,
   supprimerFichiersDuProjet,
 } from './project-storage.js';
@@ -24392,9 +24393,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   async function publishImportedProject(
     request: FastifyRequest,
     id: string,
-    importedFiles: ProjectFile[],
+    importedFiles: Parameters<ProjectStorage['writeFiles']>[1],
     input: Parameters<ApiStore['createProject']>[0],
+    discardStagedZip?: () => Promise<void>,
   ) {
+    let commitPossible = false;
+
     try {
       const files = await projectStorage.writeFiles(id, importedFiles);
 
@@ -24406,12 +24410,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       };
       const project =
         store instanceof PrismaApiStore
-          ? await store.createImportedProject({ ...input, id }, checkQuota, (writer) =>
-              persistProjectFileManifest(writer, id, files, request.currentUser!.id),
-            )
+          ? await store.createImportedProject({ ...input, id }, checkQuota, async (writer) => {
+              await persistProjectFileManifest(writer, id, files, request.currentUser!.id);
+              commitPossible = true;
+            })
           : await store.withSerializedMutation('projects:' + input.organizationId, async () => {
               await checkQuota(store);
 
+              commitPossible = true;
               const created = await store.createProject({ ...input, id });
               await persistProjectFileManifest(store, id, files, request.currentUser!.id);
 
@@ -24421,7 +24427,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return { project, files };
     } catch (error) {
       // A database acknowledgement may be lost after creation. Keep any published project's storage.
-      if (!(await store.getProject(id))) {
+      if (discardStagedZip) {
+        // A negative read cannot rule out an in-flight COMMIT. Never discard after handoff.
+        if (!commitPossible) {
+          await discardStagedZip();
+        }
+      } else if (!(await store.getProject(id))) {
         await supprimerFichiersDuProjet(id);
       }
 
@@ -24817,20 +24828,25 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       });
     });
 
-    // Serialize quota + create (projects.count TOCTOU).
-    const project = await store.withSerializedMutation(`projects:${orgId}`, async () => {
-      await ensureQuota(request, orgId, 'projects.count');
+    // Avoid staging over quota. The publication transaction checks again under lock.
+    await ensureQuota(request, orgId, 'projects.count');
 
-      return store.createProject({
-        organizationId: orgId,
-        name,
-        slug: body.slug ?? slugify(name),
-        sourceType: 'zip',
-      });
-    });
+    const id = randomUUID();
 
-    const files = await projectStorage.writeFiles(project.id, entries);
-    await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
+    if (await store.getProject(id)) {
+      throw Object.assign(new Error(appPublicEnglish('INVALID_PROJECT_PATH')), { statusCode: 409 });
+    }
+
+    const discard = await reserveZipDirectory(id);
+
+    const { project, files } = await publishImportedProject(
+      request,
+      id,
+      entries,
+      { organizationId: orgId, name, slug: body.slug ?? slugify(name), sourceType: 'zip' },
+      discard,
+    );
+
     await commitInitialScaffold(gitProvider, project.id);
     await recordUsage(request, orgId, 'projects.count');
     await store.recordProjectActivity({
