@@ -19,6 +19,7 @@ const apiBaseUrl = process.env.SAAS_API_URL ?? process.env.API_BASE_URL ?? 'http
 
 /** Plafond au repos par format. Mesuré avant correctif : 249 / 198 / 312. */
 const VIEWPORTS = [
+  { label: 'mobile 320', width: 320, height: 680, maxComposerPx: 108 },
   { label: 'mobile 390', width: 390, height: 844, maxComposerPx: 170 },
   { label: 'tablette 768', width: 768, height: 1024, maxComposerPx: 170 },
   { label: 'desktop 1440', width: 1440, height: 900, maxComposerPx: 210 },
@@ -195,6 +196,26 @@ for (const viewport of VIEWPORTS) {
         timeout: 10_000,
       })
       .toBeGreaterThan(atRest!.fieldHeight);
+
+    if (viewport.width <= 430) {
+      const dock = page.getByTestId('mobile-bottom-navigation');
+      const header = page.getByTestId('mobile-ide-header');
+      await expect(dock).toBeVisible();
+      expect((await dock.boundingBox())!.height).toBeLessThanOrEqual(52);
+      expect((await header.boundingBox())!.height).toBe(44);
+      expect(atRest!.composerHeight).toBeLessThanOrEqual(108);
+
+      const toolbar = page.locator('.bolt-project-chatbox .bolt-chatbox-toolbar');
+      await expect(toolbar.locator('.bolt-composer-send-button-toolbar')).toBeVisible();
+
+      for (const control of await toolbar.locator('button:visible').all()) {
+        const bounds = (await control.boundingBox())!;
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
+        expect(bounds.width).toBeGreaterThanOrEqual(44);
+        expect(bounds.x).toBeGreaterThanOrEqual(0);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+      }
+    }
 
     const grown = await measureComposer(page);
 

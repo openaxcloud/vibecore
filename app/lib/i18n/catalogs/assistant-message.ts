@@ -73,6 +73,8 @@ export const assistantMessageEn = {
   'assistantMessage.plan.review': 'Review the plan, then build — or refine it by sending another message.',
   'assistantMessage.plan.approve': 'Approve & build',
   'assistantMessage.lanes.title': 'Parallel agents',
+  'assistantMessage.lanes.pendingCount': '{{count}} file(s) confirmed so far.',
+  'assistantMessage.lanes.issue': 'One step needs checking. Work is continuing.',
   'assistantMessage.lanes.writeUnknown': 'Runtime write confirmations unknown.',
   'assistantMessage.lanes.writeConfirmed':
     '{{count}} file(s) with writes confirmed by runtime read-back; not cloud backup, build or QA evidence.',
@@ -249,6 +251,8 @@ export const assistantMessageFr: AssistantMessageCopy = {
     'Vérifiez le plan, puis lancez la création — ou affinez-le en envoyant un autre message.',
   'assistantMessage.plan.approve': 'Approuver et créer',
   'assistantMessage.lanes.title': 'Agents parallèles',
+  'assistantMessage.lanes.pendingCount': '{{count}} fichier(s) confirmé(s) à ce stade.',
+  'assistantMessage.lanes.issue': 'Une étape reste à vérifier. Le travail continue.',
   'assistantMessage.lanes.writeUnknown': 'Confirmations d’écriture dans l’environnement d’exécution inconnues.',
   'assistantMessage.lanes.writeConfirmed':
     '{{count}} fichier(s) avec écriture confirmée par relecture dans l’environnement d’exécution ; aucune preuve de sauvegarde cloud, compilation ou QA.',

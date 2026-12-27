@@ -227,30 +227,14 @@ export function PanelLoading({ title }: { title: string }) {
 
   return (
     <section
-      className="flex h-full min-h-0 flex-col items-center justify-center gap-3 bg-bolt-elements-background-depth-1 p-6 text-center"
+      className="flex h-full min-h-0 items-center justify-center px-3 py-2 text-center text-sm text-bolt-elements-textSecondary"
       aria-busy="true"
       aria-live="polite"
     >
-      <div className="w-full max-w-xs space-y-4">
-        <div
-          className="mx-auto h-9 w-9 animate-spin rounded-full border-2 border-bolt-elements-borderColor border-t-bolt-elements-textPrimary motion-reduce:animate-none"
-          aria-hidden="true"
-        />
-        <div>
-          <p className="break-words text-sm font-medium text-bolt-elements-textPrimary">{title}</p>
-          <p className="mt-1 break-words text-xs leading-5 text-bolt-elements-textSecondary">
-            {copy['panelBoundary.loading']}
-          </p>
-        </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-bolt-elements-background-depth-3">
-          <div className="h-full w-1/3 animate-pulse rounded-full bg-bolt-elements-loader-progress" />
-        </div>
-        <div className="grid gap-2" aria-hidden>
-          <div className="h-2 rounded bg-bolt-elements-background-depth-3" />
-          <div className="h-2 w-5/6 rounded bg-bolt-elements-background-depth-3" />
-          <div className="h-2 w-2/3 rounded bg-bolt-elements-background-depth-3" />
-        </div>
-      </div>
+      <p className="break-words">
+        {title}
+        <span className="sr-only"> {copy['panelBoundary.loading']}</span>
+      </p>
     </section>
   );
 }

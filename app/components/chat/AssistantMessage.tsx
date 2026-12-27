@@ -229,7 +229,7 @@ export const AssistantMessage = memo(
       agentLaneStreams?.map((lane) => ({
         id: lane.roleId,
         title: lane.title ?? lane.roleId,
-        responsibility: copy['assistantMessage.defaultLaneResponsibility'],
+        responsibility: '',
       })) ??
       [];
 
@@ -504,10 +504,13 @@ export const AssistantMessage = memo(
         basculeTexte ||
         (!masquerLesPuces && (agentModeChipText || usageChipText)),
     );
+    const activeLaneIssue =
+      isStreaming && (unfinishedSteps(agentExecution?.results) || unfinishedSteps(agentLaneStreams));
     const needsAttention =
-      (!streamTerminal || streamTerminal.status === 'complete' || isStreaming) &&
-      ((projectBuild && writeRefused && !isStreaming) ||
-        (!isStreaming && sourceIncomplete) ||
+      !isStreaming &&
+      (!streamTerminal || streamTerminal.status === 'complete') &&
+      ((projectBuild && writeRefused) ||
+        sourceIncomplete ||
         ecartsIncomplets.length > 0 ||
         unfinishedSteps(agentExecution?.results) ||
         unfinishedSteps(agentLaneStreams));
@@ -561,7 +564,9 @@ export const AssistantMessage = memo(
         data-testid="agent-technical-details"
       >
         <summary className="min-h-11 cursor-pointer rounded px-2 py-3 text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-          {copy['assistantMessage.activity.details']}
+          {isStreaming && lanePanelRoles.length > 0
+            ? `${copy['assistantMessage.lanes.title']} (${lanePanelRoles.length})`
+            : copy['assistantMessage.activity.details']}
         </summary>
         {foldUnconfirmedReply || simulation ? (
           <div>
@@ -946,10 +951,7 @@ export const AssistantMessage = memo(
         {((agentOrchestration?.mode === 'parallel-subagents' && agentOrchestration.roles.length > 0) ||
           agentLaneStreams?.length) &&
           lanePanelRoles.length > 0 && (
-            <div
-              className="bolt-agent-lanes my-2 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-3"
-              data-testid="agent-lanes-panel"
-            >
+            <div className="bolt-agent-lanes my-1" data-testid="agent-lanes-panel">
               <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-bolt-elements-textPrimary">
                 <span className="i-ph:users-three text-bolt-elements-item-contentAccent" aria-hidden />
                 <span>{copy['assistantMessage.lanes.title']}</span>
@@ -973,7 +975,12 @@ export const AssistantMessage = memo(
               >
                 {confirmedPaths === undefined
                   ? copy['assistantMessage.lanes.writeUnknown']
-                  : text(copy['assistantMessage.lanes.writeConfirmed'], { count: confirmedPaths.length })}
+                  : text(
+                      copy[
+                        isStreaming ? 'assistantMessage.lanes.pendingCount' : 'assistantMessage.lanes.writeConfirmed'
+                      ],
+                      { count: confirmedPaths.length },
+                    )}
                 {isStreaming ? ` ${copy['assistantMessage.lanes.writePending']}` : ''}
               </p>
               {ecartsIncomplets.length > 0 && (
@@ -1038,7 +1045,7 @@ export const AssistantMessage = memo(
                   return (
                     <div
                       key={role.id}
-                      className="min-w-0 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-2"
+                      className="bolt-specialist-row min-w-0 border-t border-bolt-elements-borderColor py-1"
                       data-testid={`agent-lane-${role.id}`}
                       data-state={state}
                     >
@@ -1077,9 +1084,11 @@ export const AssistantMessage = memo(
                   );
                 })}
               </AgentLaneList>
-              <p className="mt-2 text-[11px] text-bolt-elements-textSecondary">
-                {copy['assistantMessage.lanes.notValidated']}
-              </p>
+              {!isStreaming && (
+                <p className="mt-2 text-[11px] text-bolt-elements-textSecondary">
+                  {copy['assistantMessage.lanes.notValidated']}
+                </p>
+              )}
               {agentExecution?.consensus && (
                 <div className="mt-2 text-[11px] text-bolt-elements-textSecondary">
                   {text(copy['assistantMessage.lanes.consensusSummary'], {
@@ -1238,6 +1247,11 @@ export const AssistantMessage = memo(
               : copy[`assistantMessage.streamTerminal.${streamTerminal.status}`]}
           </p>
         ) : null}
+        {activeLaneIssue && (
+          <p role="status" className="text-sm" data-testid="agent-active-issue">
+            {copy['assistantMessage.lanes.issue']}
+          </p>
+        )}
         {needsAttention ? (
           <p className="my-2 text-sm" role="status" data-testid="agent-attention">
             {

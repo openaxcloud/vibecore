@@ -184,6 +184,28 @@ describe('assistant readable conversation with real Markdown (synthetic Aster fi
     expect(details.textContent).toContain(code.trim());
     expect(screen.getByText('Je dois encore vérifier le résultat.').closest('details')).toBeNull();
   });
+  it.each(['fr', 'en'] as const)('keeps partial specialist updates provisional (%s)', (locale) => {
+    const message = {
+      content: 'Aulne',
+      annotations: [
+        { type: 'agentLaneStream', kind: 'start', roleId: 'architect', title: 'Architect' },
+        { type: 'agentLaneStream', kind: 'start', roleId: 'frontend', title: 'Frontend' },
+        { type: 'agentLaneStream', kind: 'done', roleId: 'frontend', status: 'partial', summary: 'Silex' },
+      ],
+    };
+
+    const { rerender } = render(view({ ...message, isStreaming: true }, locale));
+    const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(screen.queryByTestId('agent-attention')).toBeNull();
+    expect(screen.getByTestId('agent-active-issue').closest('details')).toBeNull();
+    expect(screen.getByTestId('agent-lane-architect').querySelector('details')).toBeNull();
+    expect(screen.getByTestId('agent-lane-frontend').getAttribute('data-state')).toBe('partial');
+    expect(screen.getByTestId('agent-write-evidence').textContent).not.toMatch(/QA/);
+    rerender(view({ ...message, isStreaming: false }, locale));
+    expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
+    expect(screen.getByTestId('agent-lane-frontend').textContent).toContain('Silex');
+  });
   it('groups agent progress in one closed disclosure while keeping a failed activity visible', () => {
     render(
       view({

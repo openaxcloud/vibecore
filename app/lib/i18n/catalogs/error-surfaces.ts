@@ -15,6 +15,7 @@ export const errorSurfacesEn = {
   'loadingOverlay.default': 'Loading…',
   'chatAlert.preview.title': 'Preview error',
   'chatAlert.terminal.title': 'Terminal error',
+  'chatAlert.terminal.active': 'A command failed. The agent is still working.',
   'chatAlert.preview.message':
     'An error occurred while running the preview. E-Code can analyze it and help you resolve it.',
   'chatAlert.terminal.message':
@@ -46,6 +47,7 @@ export const errorSurfacesFr: ErrorSurfacesCopy = {
   'loadingOverlay.default': 'Chargement…',
   'chatAlert.preview.title': 'Erreur d’aperçu',
   'chatAlert.terminal.title': 'Erreur du terminal',
+  'chatAlert.terminal.active': 'Une commande a échoué. L’agent travaille encore.',
   'chatAlert.preview.message':
     'Une erreur est survenue pendant l’exécution de l’aperçu. E-Code peut l’analyser et vous aider à la résoudre.',
   'chatAlert.terminal.message':

@@ -92,3 +92,37 @@ describe('<ChatAlert /> i18n', () => {
     expect(screen.getByRole('button', { name: 'Fermer' })).toBeTruthy();
   });
 });
+
+it.each(['fr', 'en'] as const)(
+  'keeps terminal evidence but cannot start a second prompt during streaming (%s)',
+  (language) => {
+    const postMessage = vi.fn();
+
+    const view = (busy: boolean) => (
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <ChatAlert
+          busy={busy}
+          alert={{
+            type: 'error',
+            title: 'fixture',
+            description: 'Local terminal detail',
+            content: 'fixture',
+            source: 'terminal',
+          }}
+          clearAlert={vi.fn()}
+          postMessage={postMessage}
+        />
+      </I18nextProvider>
+    );
+
+    const { rerender } = render(view(true));
+    const ask = language === 'fr' ? 'Demander à l’agent' : 'Ask the agent';
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByText('Local terminal detail').closest('details')?.open).toBe(false);
+    expect(screen.queryByRole('button', { name: ask })).toBeNull();
+    expect(postMessage).not.toHaveBeenCalled();
+    rerender(view(false));
+    fireEvent.click(screen.getByRole('button', { name: ask }));
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  },
+);

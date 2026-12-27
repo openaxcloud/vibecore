@@ -6,12 +6,13 @@ import type { ActionAlert } from '~/types/actions';
 import { classNames } from '~/utils/classNames';
 
 interface Props {
+  busy?: boolean;
   alert: ActionAlert;
   clearAlert: () => void;
   postMessage: (message: string) => void;
 }
 
-export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
+export default function ChatAlert({ alert, clearAlert, postMessage, busy = false }: Props) {
   const { i18n } = useTranslation();
   const copy = getErrorSurfacesCopy(i18n.resolvedLanguage ?? i18n.language);
   const { description, content, source } = alert;
@@ -49,6 +50,7 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
         transition={{ duration: 0.3 }}
         role="alert"
         aria-label={title}
+        data-busy={busy}
         className="bolt-project-chat-alert rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4 mb-2"
       >
         <div className="flex items-start">
@@ -77,7 +79,9 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
               transition={{ delay: 0.2 }}
               className="mt-2 text-sm text-bolt-elements-textSecondary"
             >
-              <p className="break-words">{message}</p>
+              <p className="break-words">
+                {busy && !avertissement && !isPreview ? copy['chatAlert.terminal.active'] : message}
+              </p>
               {description && !avertissement && (
                 <details className="mt-4 mb-4 text-xs text-bolt-elements-textSecondary">
                   <summary className="inline-flex min-h-11 max-w-full cursor-pointer items-center break-words font-medium text-bolt-elements-textPrimary">
@@ -98,7 +102,7 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
               transition={{ delay: 0.3 }}
             >
               <div className={classNames('flex flex-wrap gap-2')}>
-                {!avertissement && (
+                {!avertissement && !busy && (
                   <button
                     onClick={() =>
                       postMessage(

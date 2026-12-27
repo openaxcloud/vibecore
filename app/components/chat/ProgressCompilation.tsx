@@ -113,7 +113,9 @@ export default function ProgressCompilation({
   streaming,
   failed,
   degraded,
+  phaseOnly = false,
 }: {
+  phaseOnly?: boolean;
   data?: ProgressAnnotation[];
   streaming?: boolean;
   failed?: boolean;
@@ -189,7 +191,7 @@ export default function ProgressCompilation({
             ? copy['chatResiduals.progress.notStarted']
             : copy['chatResiduals.progress.interrupted'];
 
-  const showProgress = state === 'working' || state === 'done';
+  const showProgress = !phaseOnly && (state === 'working' || state === 'done');
   const formattedPercent = formatChatResidualsNumber(progressPercent, language);
 
   return (
@@ -204,7 +206,9 @@ export default function ProgressCompilation({
             ? copy['chatResiduals.progress.ariaInterrupted']
             : state === 'done-with-issues'
               ? copy['chatResiduals.progress.ariaDoneWithIssues']
-              : formatChatResidualsCopy(copy['chatResiduals.progress.aria'], { phase, percent: formattedPercent })
+              : phaseOnly
+                ? `${copy['chatResiduals.progress.agent']}, ${phase}`
+                : formatChatResidualsCopy(copy['chatResiduals.progress.aria'], { phase, percent: formattedPercent })
       }
       data-active-work={state === 'working' ? 'true' : 'false'}
       data-progress-state={state}

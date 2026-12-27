@@ -8349,6 +8349,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                  * « Terminé avec des erreurs », jamais une coche verte.
                  */}
                 <ProgressCompilation
+                  phaseOnly
                   data={progressAnnotations}
                   streaming={isStreaming}
                   failed={Boolean(llmErrorAlert) || agentRunFailed}
@@ -8507,6 +8508,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 )}
                 {actionAlert && (
                   <ChatAlert
+                    busy={isStreaming}
                     alert={actionAlert}
                     clearAlert={() => clearAlert?.()}
                     postMessage={(message) => {
