@@ -361,6 +361,11 @@ jobs:
         timeout-minutes: 15
         run: pnpm --filter './services/**' build
 
+      - name: Boot the compiled API entrypoint
+        working-directory: services/api
+        timeout-minutes: 2
+        run: env -i PATH="$PWD/node_modules/.bin:$PATH" HOME="$RUNNER_TEMP" REDIS_URL=redis://127.0.0.1:56379 START_CMD='tsx dist/server.js' sh ../../scripts/qa/check-api-boot.sh
+
       # Le runbook de déploiement est lu quand la chaîne automatique est en panne
       # — donc vite, la nuit, avec déjà un problème sur les bras. Quatre de ses
       # prescriptions étaient inexécutables le 2026-09-06 sans que rien ne le
