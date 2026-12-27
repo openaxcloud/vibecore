@@ -112,6 +112,7 @@ export interface ProjectRecord {
 }
 
 export interface WorkspaceRecord {
+  passiveWakeFence?: string;
   id: string;
   projectId: string;
   name: string;
@@ -1546,7 +1547,11 @@ export interface ApiStore {
   countProjects(organizationId: string): Promise<number>;
   softDeleteProject(projectId: string): Promise<ProjectRecord>;
   restoreProject(projectId: string): Promise<ProjectRecord>;
-  prepareProjectDeletion(projectId: string, expectedOrganizationId: string): Promise<ProjectRecord>;
+  prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ): Promise<ProjectRecord>;
 
   /**
    * Permanently removes the project row (child relations cascade at the DB
@@ -2008,9 +2013,10 @@ export interface ApiStore {
     runtimeMode: string;
     environment?: string;
   }): Promise<WorkspaceRecord>;
+  compareWorkspaceWakeFence(id: string, expected: string | null, next: string | null): Promise<boolean>;
   getWorkspace(id: string): Promise<WorkspaceRecord | undefined>;
   listWorkspaces(projectId: string): Promise<WorkspaceRecord[]>;
-  beginWorkspaceAdmissionRequest(workspaceId: string, requestId: string, expectedOrganizationId: string): Promise<void>;
+  beginWorkspaceAdmissionRequest(workspaceId: string, requestId: string, expectedOrganizationId: string, expectedFence?: string | null): Promise<void>;
   completeWorkspaceAdmissionRequest(workspaceId: string, requestId: string): Promise<void>;
 
   /*

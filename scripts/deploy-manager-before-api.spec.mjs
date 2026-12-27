@@ -541,6 +541,59 @@ describe('migration, manager, API sequencing', () => {
     expect(rollback.run).toContain('helm rollback "${HELM_RELEASE}" "${PREV_REVISION}"');
   });
 
+  it('requires every old API pod to drain on runtime releases independently of password activation', () => {
+    const steps = parse(readFileSync('.github/workflows/deploy-main.yml', 'utf8')).jobs['build-and-deploy'].steps;
+    const drain = steps.findIndex((step) => step.name === 'Confirm previous API pods have drained');
+    expect(drain).toBeGreaterThan(
+      steps.findIndex((step) => step.name === 'Verify running imageIDs match the release manifest'),
+    );
+    expect(drain).toBeLessThan(steps.findIndex((step) => step.name?.startsWith('Roll back to the previous revision')));
+    expect(steps[drain].if).toBe("steps.tiers.outputs.runtime == 'true'");
+
+    const directory = mkdtempSync(join(tmpdir(), 'stop-api-drain-'));
+
+    try {
+      const kubectl = join(directory, 'kubectl');
+      writeFileSync(kubectl, '#!/bin/sh\ncat "$RUNNER_TEMP/pods.json"\n', { mode: 0o700 });
+
+      const image = registry + '/api@' + apiDigest;
+
+      const check = (phase, targetSha, pods) => {
+        writeFileSync(
+          join(directory, 'manager-stage.json'),
+          JSON.stringify({ phase, targetSha, migrationImage: image }),
+        );
+        writeFileSync(join(directory, 'pods.json'), JSON.stringify({ items: pods }));
+
+        return spawnSync('bash', ['-c', steps[drain].run], {
+          env: {
+            ...process.env,
+            RUNNER_TEMP: directory,
+            TARGET_SHA: sha,
+            REG: registry,
+            KUBECTL_BIN: kubectl,
+            MAX_WAIT_SECONDS: '0',
+          },
+        }).status;
+      };
+
+      const current = { spec: { containers: [{ image }] }, status: { phase: 'Running' } };
+
+      const old = {
+        metadata: { deletionTimestamp: '2026-01-01T00:00:00Z' },
+        spec: { containers: [{ image: registry + '/api@' + oldDigest }] },
+      };
+      expect(check('manager-ready', sha, [current, old])).not.toBe(0);
+      expect(check('manager-ready', sha, [])).not.toBe(0);
+      expect(check('manager-ready', sha, [{ ...current, metadata: old.metadata }])).not.toBe(0);
+      expect(check('upgrade-returned', sha, [current])).not.toBe(0);
+      expect(check('manager-ready', 'unrelated', [current])).not.toBe(0);
+      expect(check('manager-ready', sha, [current])).toBe(0);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('executes the delivered bundle in a directory with no node_modules', () => {
     const directory = mkdtempSync(join(tmpdir(), 'hermetic-stage-'));
 

@@ -1272,7 +1272,11 @@ export class PrismaApiStore implements ApiStore {
     });
   }
 
-  async prepareProjectDeletion(projectId: string, expectedOrganizationId: string) {
+  async prepareProjectDeletion(
+    projectId: string,
+    expectedOrganizationId: string,
+    confirmPending?: (workspaceId: string, pins: string[]) => Promise<boolean>,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const owners = await tx.$queryRaw<
         Array<{ organizationId: string }>
@@ -1288,10 +1292,21 @@ export class PrismaApiStore implements ApiStore {
       await guardProjectRestoreMutation(tx, projectId, true);
       const workspaces = await tx.workspace.findMany({
         where: { projectId },
-        select: { runtimeAdmissionRequests: true },
+        select: { id: true, runtimeAdmissionRequests: true },
       });
 
-      if (workspaces.some((workspace) => workspace.runtimeAdmissionRequests.length)) {
+      for (const workspace of workspaces) {
+        const pins = workspace.runtimeAdmissionRequests;
+        if (!pins.length) {
+          continue;
+        }
+
+        if (await confirmPending?.(workspace.id, pins)) {
+          // beginWorkspaceAdmissionRequest takes the same Project lock. Commit the
+          // verified clearance with closure, including when later teardown is retried.
+          await tx.workspace.update({ where: { id: workspace.id }, data: { runtimeAdmissionRequests: [] } });
+          continue;
+        }
         throw Object.assign(new Error(appPublicEnglish('PROJECT_TRANSFER_RUNTIME_UNCONFIRMED')), {
           statusCode: 409,
           code: 'PROJECT_TRANSFER_RUNTIME_UNCONFIRMED',
@@ -7242,10 +7257,18 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
+  async compareWorkspaceWakeFence(id: string, expected: string | null, next: string | null): Promise<boolean> {
+    const changed = await this.prisma.$executeRaw`UPDATE "Workspace" SET "passiveWakeFence" = ${next}
+      WHERE id = ${id} AND "passiveWakeFence" IS NOT DISTINCT FROM ${expected}::text
+      AND (${!next?.startsWith('stopping:')} OR cardinality("runtimeAdmissionRequests") = 0)`;
+    return changed === 1;
+  }
+
   async beginWorkspaceAdmissionRequest(
     workspaceId: string,
     requestId: string,
     expectedOrganizationId: string,
+    expectedFence?: string | null,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       const workspace = await tx.workspace.findUniqueOrThrow({
@@ -7268,6 +7291,18 @@ export class PrismaApiStore implements ApiStore {
           statusCode: 409,
           code: 'WORKSPACE_PROJECT_MISMATCH',
         });
+      }
+
+      if (expectedFence !== undefined) {
+        const updated = await tx.$executeRaw`UPDATE "Workspace"
+          SET "runtimeAdmissionRequests" = array_append("runtimeAdmissionRequests", ${requestId})
+          WHERE id = ${workspaceId} AND "passiveWakeFence" IS NOT DISTINCT FROM ${expectedFence}::text`;
+        if (updated !== 1) {
+          throw Object.assign(new Error(appPublicEnglish('WORKSPACE_TRANSITION_IN_PROGRESS')), {
+            statusCode: 409, code: 'WORKSPACE_TRANSITION_IN_PROGRESS',
+          });
+        }
+        return;
       }
 
       await tx.workspace.update({
@@ -7584,6 +7619,7 @@ function mapWorkspace(workspace: any): WorkspaceRecord {
     name: workspace.name,
     status: workspace.status,
     runtimeMode: workspace.runtimeMode,
+    passiveWakeFence: workspace.passiveWakeFence ?? undefined,
     runtimeAdmissionRequests: workspace.runtimeAdmissionRequests ?? [],
     gitPath: workspace.gitPath ?? undefined,
     gitRepositoryUrl: workspace.gitRepositoryUrl ?? undefined,

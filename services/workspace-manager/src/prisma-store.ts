@@ -39,6 +39,7 @@ function toStatus(value: string): WorkspaceStatus {
 }
 
 interface PrismaRuntimeRow {
+  completedLifecycleRequestId?: string | null;
   id: string;
   orgId: string;
   projectId: string;
@@ -86,6 +87,7 @@ function rowToRecord(row: PrismaRuntimeRow): WorkspaceRecord {
   }
 
   return {
+    ...(row.completedLifecycleRequestId ? { completedLifecycleRequestId: row.completedLifecycleRequestId } : {}),
     id: row.id,
     orgId: row.orgId,
     projectId: row.projectId,
@@ -108,6 +110,7 @@ function rowToRecord(row: PrismaRuntimeRow): WorkspaceRecord {
 function recordPatch(patch: Partial<WorkspaceRecord>): Record<string, unknown> {
   const data: Record<string, unknown> = {};
 
+  if (patch.completedLifecycleRequestId !== undefined) data.completedLifecycleRequestId = patch.completedLifecycleRequestId;
   if (patch.orgId !== undefined) {
     data.orgId = patch.orgId;
   }

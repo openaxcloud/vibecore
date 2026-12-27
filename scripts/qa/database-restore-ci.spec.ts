@@ -1,6 +1,11 @@
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { requiredSpecs, summarizeCiTestReport, validateCiDatabaseTarget } from './database-restore-ci.js';
+import {
+  requiredSpecs,
+  summarizeCiTestReport,
+  validateCiDatabaseTarget,
+  verifiedWorkspaceStopReport,
+} from './database-restore-ci.js';
 
 const service = 'postgresql://vibecore:vibecore@127.0.0.1:55432/vibecore';
 
@@ -115,5 +120,38 @@ describe('restore CI report completeness (report parsing only)', () => {
     });
     expect(summary.files[0].failedTests[0].name).toBe('(test name redacted)');
     expect(JSON.stringify(summary)).not.toContain(service);
+  });
+});
+
+describe('workspace Stop native receipts', () => {
+  const title = 'expected exact case';
+  const file = '/synthetic/stop.spec.ts';
+  const assertion = { title, status: 'passed' };
+  const result = {
+    success: true,
+    numPassedTests: 1,
+    numTotalTests: 1,
+    numFailedTests: 0,
+    numTodoTests: 0,
+    numPendingTests: 0,
+    numPendingTestSuites: 0,
+    numFailedTestSuites: 0,
+    testResults: [{ name: file, status: 'passed', assertionResults: [assertion] }],
+  };
+  it('requires the exact executed case and rejects skipped, absent, or unrelated results', () => {
+    expect(verifiedWorkspaceStopReport(result, file, title)).toBe(true);
+    expect(verifiedWorkspaceStopReport(result, file, 'other')).toBe(false);
+    expect(verifiedWorkspaceStopReport(result, 'other', title)).toBe(false);
+    expect(verifiedWorkspaceStopReport({ ...result, numPendingTests: 1 }, file, title)).toBe(false);
+    for (const status of ['skipped', 'pending', 'failed', 'todo']) {
+      expect(
+        verifiedWorkspaceStopReport(
+          { ...result, testResults: [{ ...result.testResults[0], assertionResults: [{ title, status }] }] },
+          file,
+          title,
+        ),
+      ).toBe(false);
+    }
+    expect(verifiedWorkspaceStopReport({}, file, title)).toBe(false);
   });
 });

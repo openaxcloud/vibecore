@@ -665,6 +665,8 @@ model Workspace {
   name                     String
   status                   WorkspaceStatus           @default(PENDING)
   runtimeMode              String
+  // API intent for read-triggered starts; a null value permits wake after natural idle.
+  passiveWakeFence         String?
   // Durable fence for manager reserve requests whose HTTP response is pending.
   runtimeAdmissionRequests String[]                  @default([])
   // P2d dev/prod split: 'development' (the editable workspace) or 'production'
@@ -1729,15 +1731,16 @@ model ConsensusRecord {
 /// is effectively the canonical state shared between workspace-manager
 /// replicas — replacing the file-backed JsonWorkspaceStore.
 model WorkspaceRuntime {
-  id                   String    @id
-  orgId                String
-  projectId            String
-  plan                 Json
-  status               String
-  pvcName              String
-  podName              String
-  serviceName          String
-  agentTokenSecretName String
+  completedLifecycleRequestId String?
+  id                          String    @id
+  orgId                       String
+  projectId                   String
+  plan                        Json
+  status                      String
+  pvcName                     String
+  podName                     String
+  serviceName                 String
+  agentTokenSecretName        String
   // Which signing scheme this workspace's RUNNING pod was created with.
   // 'root' (legacy, the default for existing rows) = the pod's mounted Secret
   // holds the manager's global secret verbatim; 'derived-v1' = it holds only
@@ -1745,22 +1748,22 @@ model WorkspaceRuntime {
   // time, so this must be read — never assumed — before signing a token for a
   // live pod. Advanced to 'derived-v1' when the manager (re)applies the Secret
   // and (re)creates the pod; never moves backwards.
-  agentTokenScheme     String    @default("root")
-  error                String?
-  createdAt            DateTime  @default(now())
-  lastActiveAt         DateTime  @default(now())
+  agentTokenScheme            String    @default("root")
+  error                       String?
+  createdAt                   DateTime  @default(now())
+  lastActiveAt                DateTime  @default(now())
   // Last time this runtime's active compute was metered to the billing usage
   // ledger (P4 metering emitter). The GC meters the window from here (or
   // createdAt) to lastActiveAt on stop, then advances this marker — idempotent
   // across manager restarts. Null until first metered.
-  lastMeteredAt        DateTime?
-  updatedAt            DateTime  @updatedAt
+  lastMeteredAt               DateTime?
+  updatedAt                   DateTime  @updatedAt
   // Nullable means legacy/unknown, never an automatically releasable reservation.
   // Kept separate from runtime status so old readers do not reinterpret new states.
-  admissionAttemptId   String?
-  admissionGeneration  String?
-  admissionState       String?
-  admissionReservedAt  DateTime?
+  admissionAttemptId          String?
+  admissionGeneration         String?
+  admissionState              String?
+  admissionReservedAt         DateTime?
 
   @@index([orgId])
   @@index([projectId])

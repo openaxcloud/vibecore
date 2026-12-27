@@ -16065,7 +16065,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     request: any,
     organizationId: string | undefined,
     workspaceId: string,
-    options: { projectId?: string; plan?: string; create?: () => Promise<WorkspaceRecord> } = {},
+    options: {
+      projectId?: string;
+      plan?: string;
+      expectedWakeFence?: string | null;
+      create?: () => Promise<WorkspaceRecord>;
+    } = {},
   ): Promise<{ newlyReserved: boolean; admission?: WorkspaceAdmission; workspace?: WorkspaceRecord }> => {
     if (!organizationId) {
       return { newlyReserved: false, workspace: await options.create?.() };
@@ -16077,6 +16082,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     return store.withSerializedMutation(`workspaces:${organizationId}`, async () => {
       const existing = await store.getWorkspace(workspaceId);
+
+      if (
+        options.expectedWakeFence !== undefined &&
+        (existing?.passiveWakeFence ?? null) !== options.expectedWakeFence
+      ) {
+        throw workspaceTransitionBusy();
+      }
 
       if (existing && options.projectId && existing.projectId !== options.projectId) {
         throw Object.assign(new Error(appPublicEnglish('WORKSPACE_PROJECT_MISMATCH')), {
@@ -16168,12 +16180,19 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     workspaceId: string,
     admission: WorkspaceAdmission | undefined,
     status: WorkspaceRecord['status'],
+    expectedFence?: string | null,
   ) => {
-    if (!admission || !organizationId) {
+    if (!organizationId || (!admission && expectedFence === undefined)) {
       return store.updateWorkspaceStatus({ workspaceId, status });
     }
 
     return store.withSerializedMutation(`workspaces:${organizationId}`, async () => {
+      if (expectedFence !== undefined) {
+        const workspace = await store.getWorkspace(workspaceId);
+        if ((workspace?.passiveWakeFence ?? null) !== expectedFence) return workspace;
+      }
+
+      if (!admission) return store.updateWorkspaceStatus({ workspaceId, status });
       const current = await workspaceAdmissions.get(workspaceId);
 
       if (current?.admission?.generation !== admission.generation) {
@@ -16188,10 +16207,61 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
   };
 
+  const workspaceTransitionBusy = () =>
+    Object.assign(new Error(appPublicEnglish('WORKSPACE_TRANSITION_IN_PROGRESS')), {
+      statusCode: 409,
+      code: 'WORKSPACE_TRANSITION_IN_PROGRESS',
+    });
+
+  // Pin this exact manager dispatch so a concurrent Stop cannot acknowledge while it is in flight.
+  const sendWorkspaceStart = async <T>(
+    workspaceId: string,
+    organizationId: string | undefined,
+    expectedFence: string | null,
+    path: string,
+    init: RequestInit,
+    generation?: string,
+  ): Promise<T> => {
+    const requestId = randomUUID();
+    if (!organizationId || expectedFence?.startsWith('stopping:') || expectedFence?.startsWith('retry-stop:')) {
+      throw workspaceTransitionBusy();
+    }
+    const pin = generation ? `start:${requestId}:${generation}` : `start:${requestId}`;
+    await store.beginWorkspaceAdmissionRequest(workspaceId, pin, organizationId, expectedFence);
+
+    let result: T;
+    try {
+      result = await managerRequest<T>(path, {
+        ...init,
+        headers: { ...init.headers, 'x-workspace-start-id': requestId },
+      });
+    } catch (error) {
+      const status = (error as { managerStatus?: number })?.managerStatus;
+      // A transport loss or 5xx can leave the manager provisioning after the API returns.
+      // Preserve the durable pin. An elapsed timeout cannot authorize a successful Stop.
+      if (
+        (status !== undefined && status >= 400 && status < 500) ||
+        agentConnectionWasNotSent((error as { cause?: unknown }).cause)
+      ) {
+        await store.completeWorkspaceAdmissionRequest(workspaceId, pin);
+      }
+      throw error;
+    }
+
+    await store.completeWorkspaceAdmissionRequest(workspaceId, pin);
+    return result;
+  };
+
   const provisionWorkspaceOnDemand = async (
     request: any,
     authorized: { workspaceId: string; projectId: string; organizationId?: string },
+    passiveFence?: string,
   ) => {
+    const expectedFence = passiveFence ?? (await store.getWorkspace(authorized.workspaceId))?.passiveWakeFence ?? null;
+    if (expectedFence?.startsWith('stopping:') || expectedFence?.startsWith('retry-stop:')) {
+      throw workspaceTransitionBusy();
+    }
+
     const [projectEnvVars, projectSecrets] = await Promise.all([
       store.listProjectEnvVars(authorized.projectId),
       store.listProjectSecrets(authorized.projectId),
@@ -16211,6 +16281,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const state = organisation ? await billingState(organisation) : undefined;
 
     const reservation = await reserverUnCreneauActif(request, organisation, authorized.workspaceId, {
+      expectedWakeFence: expectedFence,
       projectId: authorized.projectId,
       plan: workspaceResourceContract(state, true).plan,
     });
@@ -16228,7 +16299,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * le sondage de `/health` observe l'arrivée du pod — mais on l'expose au
      * retour pour que l'appelant qui veut connaître l'issue puisse l'attendre.
      */
-    const demarrageDemande = managerRequest(reservation.admission ? '/v2/workspaces/start' : '/workspaces/start', {
+    const demarrageDemande = sendWorkspaceStart(authorized.workspaceId, organisation, expectedFence, reservation.admission ? '/v2/workspaces/start' : '/workspaces/start', {
       method: 'POST',
       body: JSON.stringify({
         admissionGeneration: reservation.admission?.generation,
@@ -16249,7 +16320,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           workspaceId: authorized.workspaceId,
         }),
       }),
-    });
+    }, reservation.admission?.generation);
 
     demarrageDemande.catch((error) => {
       (request?.log ?? app.log)?.error(
@@ -16258,7 +16329,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       );
     });
 
-    await setReservedWorkspaceStatus(organisation, authorized.workspaceId, reservation.admission, 'STARTING');
+    await setReservedWorkspaceStatus(
+      organisation,
+      authorized.workspaceId,
+      reservation.admission,
+      'STARTING',
+      expectedFence,
+    );
 
     emitLifecycle(authorized.workspaceId, 'STARTING', 'provision');
 
@@ -16364,24 +16441,41 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         throw Object.assign(new Error(), { code: 'WORKSPACE_RECORD_MISSING', workspaceId });
       }
 
+      if (record.passiveWakeFence) {
+        return;
+      }
+
       const project = await store.getProject(record.projectId);
 
       if (await legacyManagerIsStarting(record, project?.organizationId)) {
         return;
       }
 
-      const { demarrageDemande } = await provisionWorkspaceOnDemand(request ?? {}, {
-        workspaceId,
-        projectId: record.projectId,
-        organizationId: project?.organizationId,
-      });
+      const readFence = `read:${randomUUID()}`;
+      if (!(await store.compareWorkspaceWakeFence(workspaceId, null, readFence))) {
+        return;
+      }
 
-      /*
-       * Ici on ATTEND : c'est ce qui distingue « le démarrage est parti » de
-       * « le démarrage a abouti ». Sans cette attente, la fenêtre de garde
-       * protégerait un échec pendant quinze secondes.
-       */
-      await demarrageDemande;
+      try {
+        const { demarrageDemande } = await provisionWorkspaceOnDemand(
+          request ?? {},
+          {
+            workspaceId,
+            projectId: record.projectId,
+            organizationId: project?.organizationId,
+          },
+          readFence,
+        );
+
+        /*
+         * Ici on ATTEND : c'est ce qui distingue « le démarrage est parti » de
+         * « le démarrage a abouti ». Sans cette attente, la fenêtre de garde
+         * protégerait un échec pendant quinze secondes.
+         */
+        await demarrageDemande;
+      } finally {
+        await store.compareWorkspaceWakeFence(workspaceId, readFence, null);
+      }
     })().catch((error) => {
       /*
        * REFUS POUR QUOTA (BUG-QA0928-PROVISION-SANS-QUOTA) : ce n'est pas une
@@ -18934,9 +19028,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     const existingWorkspace = await store.getWorkspace(workspaceId);
 
+    const previousWakeFence = existingWorkspace?.passiveWakeFence;
+    if (previousWakeFence?.startsWith('stopping:') || previousWakeFence?.startsWith('retry-stop:')) {
+      throw workspaceTransitionBusy();
+    }
+
     const reservation = await reserverUnCreneauActif(request, authorized.organizationId, workspaceId, {
       projectId: project.id,
       plan: workspaceResourceContract(state).plan,
+      expectedWakeFence: previousWakeFence ?? null,
       create: () => ensureRuntimeWorkspaceRecord(workspaceId, project),
     });
 
@@ -18974,7 +19074,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let managerWorkspace: any;
 
     try {
-      managerWorkspace = await managerRequest<any>(
+      managerWorkspace = await sendWorkspaceStart<any>(
+        authorized.workspaceId,
+        authorized.organizationId,
+        previousWakeFence ?? null,
         reservation.admission ? '/v2/workspaces/start' : '/workspaces/start',
         {
           method: 'POST',
@@ -18999,6 +19102,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             }),
           }),
         },
+        reservation.admission?.generation,
       );
     } catch (error) {
       /*
@@ -19016,6 +19120,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * released (no quota lock), then rethrow so the user sees the real error.
        */
       const errorCode = (error as { code?: string } | undefined)?.code;
+      if (errorCode === 'WORKSPACE_TRANSITION_IN_PROGRESS') throw error;
       const managerStatus = (error as { managerStatus?: number } | undefined)?.managerStatus;
 
       /*
@@ -19038,6 +19143,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           authorized.workspaceId,
           reservation.admission,
           'FAILED',
+          previousWakeFence ?? null,
         ).catch(() => undefined);
         throw error;
       }
@@ -19092,6 +19198,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         authorized.workspaceId,
         reservation.admission,
         'FAILED',
+        previousWakeFence ?? null,
       ).catch(() => undefined);
 
       if (diagnosticsDb) {
@@ -19103,6 +19210,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         authorized.workspaceId,
         reservation.admission,
         'STARTING',
+        previousWakeFence ?? null,
       );
       return runtimeSession(authorized.workspaceId, 'starting', { provisioning: true, managerWorkspace });
     } else if (managerWorkspace?.status !== 'STOPPED') {
@@ -19111,6 +19219,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         authorized.workspaceId,
         reservation.admission,
         'RUNNING',
+        previousWakeFence ?? null,
       ).catch(() => undefined);
 
       emitLifecycle(authorized.workspaceId, 'RUNNING', 'agent.reachable');
@@ -19124,6 +19233,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       await reconcileRuntimeSeedSafe(authorized.workspaceId, authorized.projectId);
     }
 
+    if (managerWorkspace?.status === 'RUNNING' && previousWakeFence?.startsWith('paused:')) {
+      await store.compareWorkspaceWakeFence(workspaceId, previousWakeFence, null);
+    }
+
     return runtimeSession(
       authorized.workspaceId,
       managerWorkspace?.status === 'FAILED' ? 'failed' : managerWorkspace?.status === 'STOPPED' ? 'stopped' : 'running',
@@ -19133,6 +19246,57 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   app.post('/api/runtime/workspaces/:workspaceId/stop', async (request, reply) => {
     const { workspaceId } = parse(workspaceParams, request.params);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+
+    const observed = await store.getWorkspace(authorized.workspaceId);
+    const observedFence = observed?.passiveWakeFence ?? null;
+    const pins = observed?.runtimeAdmissionRequests ?? [];
+    const pendingStart = observedFence?.startsWith('retry-stop:') && pins.length === 1 && pins[0].startsWith('start:')
+      ? pins[0] : undefined;
+    const pendingStop = observedFence?.startsWith('stopping:') && !pins.length ? observedFence : undefined;
+    let completedPin: string | undefined;
+    let stopConfirmed = false;
+
+    if (pendingStart || pendingStop) {
+      const current = await managerRequest<{
+        id: string; projectId: string; orgId: string; status: string; completedLifecycleRequestId?: string; admission?: WorkspaceAdmission;
+      }>(`/v2/workspaces/${encodeURIComponent(authorized.workspaceId)}`, { signal: AbortSignal.timeout(2500) })
+        .catch(() => undefined);
+      if (current?.id === authorized.workspaceId && current.projectId === authorized.projectId &&
+          authorized.organizationId && current.orgId === authorized.organizationId && current.completedLifecycleRequestId) {
+        const legacyPin = `start:${current.completedLifecycleRequestId}`;
+        if (current.status === 'RUNNING' && (pendingStart === legacyPin ||
+            (current.admission && pendingStart === `${legacyPin}:${current.admission.generation}`))) {
+          completedPin = pendingStart;
+        }
+        stopConfirmed = current.status === 'STOPPED' && pendingStop === `stopping:${current.completedLifecycleRequestId}`;
+      }
+    }
+
+    const stopFence = `stopping:${randomUUID()}`;
+    await store.withSerializedMutation(`workspaces:${authorized.organizationId}`, async () => {
+      const previousFence = (await store.getWorkspace(authorized.workspaceId))?.passiveWakeFence ?? null;
+      if (previousFence !== observedFence || (previousFence?.startsWith('stopping:') && !stopConfirmed)) {
+        throw workspaceTransitionBusy();
+      }
+
+      if (stopConfirmed) {
+        await store.updateWorkspaceStatus({ workspaceId: authorized.workspaceId, status: 'STOPPED' });
+        if (!(await store.compareWorkspaceWakeFence(authorized.workspaceId, previousFence, `paused:${randomUUID()}`))) {
+          throw workspaceTransitionBusy();
+        }
+        return;
+      }
+      if (completedPin) {
+        await store.completeWorkspaceAdmissionRequest(authorized.workspaceId, completedPin);
+      }
+      if (!(await store.compareWorkspaceWakeFence(authorized.workspaceId, previousFence, stopFence))) {
+        // Remember Stop even when a previous dispatch has not yet completed.
+        await store.compareWorkspaceWakeFence(authorized.workspaceId, previousFence, `retry-stop:${randomUUID()}`);
+        throw workspaceTransitionBusy();
+      }
+    });
+
+    if (stopConfirmed) return reply.code(204).send();
 
     /*
      * BLOCKER #6: freeze the post-mortem BEFORE we ask the manager to tear the
@@ -19146,7 +19310,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     try {
-      await workspaceAdmissions.stop(authorized.workspaceId, authorized.organizationId);
+      await workspaceAdmissions.stop(authorized.workspaceId, authorized.organizationId, stopFence.slice(9));
     } catch (error) {
       /*
        * A workspace the manager has already reclaimed (or never started — e.g.
@@ -19155,7 +19319,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * quota with no way for the user to free it. Treat "gone" as a no-op and
        * still reconcile our own record below; rethrow genuine faults.
        */
-      if (!workspaceStopConfirmedGone(error)) {
+      if ((error as { managerStatus?: number })?.managerStatus !== 404) {
+        if (agentConnectionWasNotSent((error as { cause?: unknown }).cause)) {
+          await store.compareWorkspaceWakeFence(authorized.workspaceId, stopFence, `retry-stop:${randomUUID()}`);
+        }
         throw error;
       }
     }
@@ -19166,9 +19333,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * stopped so the quota is actually released — the admin stop route already
      * does this, the user-facing stop route previously did not.
      */
-    await store
-      .updateWorkspaceStatus({ workspaceId: authorized.workspaceId, status: 'STOPPED' })
-      .catch(() => undefined);
+    await store.withSerializedMutation(`workspaces:${authorized.organizationId}`, async () => {
+      if ((await store.getWorkspace(authorized.workspaceId))?.passiveWakeFence !== stopFence) {
+        throw workspaceTransitionBusy();
+      }
+      await store.updateWorkspaceStatus({ workspaceId: authorized.workspaceId, status: 'STOPPED' });
+      if (!(await store.compareWorkspaceWakeFence(authorized.workspaceId, stopFence, `paused:${randomUUID()}`))) {
+        throw workspaceTransitionBusy();
+      }
+    });
 
     await audit(request, store, {
       organizationId: authorized.organizationId,
@@ -19205,9 +19378,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     const state = authorized.organizationId ? await billingState(authorized.organizationId) : undefined;
 
+    const previousWakeFence = (await store.getWorkspace(authorized.workspaceId))?.passiveWakeFence;
+    if (previousWakeFence?.startsWith('stopping:') || previousWakeFence?.startsWith('retry-stop:')) {
+      throw workspaceTransitionBusy();
+    }
+
     const reservation = await reserverUnCreneauActif(request, authorized.organizationId, authorized.workspaceId, {
       projectId: authorized.projectId,
       plan: workspaceResourceContract(state).plan,
+      expectedWakeFence: previousWakeFence ?? null,
     });
 
     const [projectEnvVars, projectSecrets] = await Promise.all([
@@ -19222,7 +19401,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let managerWorkspace: any;
 
     try {
-      managerWorkspace = await managerRequest<any>(
+      managerWorkspace = await sendWorkspaceStart<any>(
+        authorized.workspaceId,
+        authorized.organizationId,
+        previousWakeFence ?? null,
         `${reservation.admission ? '/v2' : ''}/workspaces/${authorized.workspaceId}/restart`,
         {
           method: 'POST',
@@ -19246,6 +19428,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             }),
           }),
         },
+        reservation.admission?.generation,
       );
     } catch (restartError) {
       /*
@@ -19259,6 +19442,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * 'starting' session so the IDE polls /status until RUNNING.
        */
       const errorCode = (restartError as { code?: string } | undefined)?.code;
+      if (errorCode === 'WORKSPACE_TRANSITION_IN_PROGRESS') throw restartError;
       const managerStatus = (restartError as { managerStatus?: number } | undefined)?.managerStatus;
 
       /*
@@ -19290,6 +19474,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           authorized.workspaceId,
           reservation.admission,
           'FAILED',
+          previousWakeFence ?? null,
         ).catch(() => undefined);
       }
 
@@ -19316,6 +19501,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         authorized.workspaceId,
         reservation.admission,
         'FAILED',
+        previousWakeFence ?? null,
       ).catch(() => undefined);
     } else if (managerWorkspace?.status === 'STARTING' && reservation.admission) {
       await setReservedWorkspaceStatus(
@@ -19323,6 +19509,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         authorized.workspaceId,
         reservation.admission,
         'STARTING',
+        previousWakeFence ?? null,
       );
       return runtimeSession(authorized.workspaceId, 'starting', { provisioning: true, managerWorkspace });
     } else {
@@ -19331,11 +19518,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         authorized.workspaceId,
         reservation.admission,
         'RUNNING',
+        previousWakeFence ?? null,
       ).catch(() => undefined);
 
       // Restart can reprovision onto a fresh pod; reseed it from persisted if empty.
       reconciliationUneFois.oublier(authorized.workspaceId);
       await reconcileRuntimeSeedSafe(authorized.workspaceId, authorized.projectId);
+    }
+
+    if (managerWorkspace?.status === 'RUNNING' && previousWakeFence?.startsWith('paused:')) {
+      await store.compareWorkspaceWakeFence(authorized.workspaceId, previousWakeFence, null);
     }
 
     return runtimeSession(authorized.workspaceId, managerWorkspace?.status === 'FAILED' ? 'failed' : 'running', {
@@ -28183,7 +28375,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * lire après, c'est démonter sans poignée — la même raison qui impose déjà de
      * démonter avant de supprimer.
      */
-    await store.prepareProjectDeletion(project.id, project.organizationId);
+    await store.prepareProjectDeletion(project.id, project.organizationId, (id, pins) =>
+      workspaceAdmissions.invalidateReservedStarts(id, project.id, project.organizationId, pins),
+    );
 
     const workspaceIds = (await store.listWorkspaces(project.id)).map((workspace) => workspace.id);
 
@@ -33223,7 +33417,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * lire après, c'est démonter sans poignée — la même raison qui impose déjà de
      * démonter avant de supprimer.
      */
-    await store.prepareProjectDeletion(project.id, project.organizationId);
+    await store.prepareProjectDeletion(project.id, project.organizationId, (id, pins) =>
+      workspaceAdmissions.invalidateReservedStarts(id, project.id, project.organizationId, pins),
+    );
 
     const workspaceIds = (await store.listWorkspaces(project.id)).map((workspace) => workspace.id);
 
