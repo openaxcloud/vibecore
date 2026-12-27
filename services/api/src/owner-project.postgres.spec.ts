@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from './app.js';
 import { PrismaApiStore } from './prisma-store.js';
 import { LocalProjectStorage } from './project-storage.js';
@@ -55,6 +55,9 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     directory = await mkdtemp(join(tmpdir(), 'owner-project-'));
     vi.stubEnv('PROJECT_STORAGE_DIR', directory);
     vi.stubEnv('APP_PUBLIC_URL', 'http://127.0.0.1:5173');
+  });
+
+  beforeEach(async () => {
     app = await buildApiApp({
       store,
       projectStorage: storage,
@@ -67,8 +70,12 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
     });
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await app?.close();
+    mailbox.clear();
+  });
+
+  afterAll(async () => {
     await observer?.prisma.$disconnect();
     await store?.prisma.$disconnect();
     vi.unstubAllEnvs();
