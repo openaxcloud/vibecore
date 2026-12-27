@@ -386,6 +386,13 @@ export const useStickToBottom = (options: StickToBottomOptions = {}) => {
 
       const { scrollTop, ignoreScrollToTop } = state;
 
+      /*
+       * When the composer shrinks, the browser can clamp scrollTop to a lower
+       * maximum without resizing the content. Capture the bottom at event time:
+       * new tokens may have moved it by the time the deferred handler runs.
+       */
+      const stillAtEnd = state.isAtBottom && scrollTop >= state.targetScrollTop;
+
       let { lastScrollTop = scrollTop } = state;
 
       state.lastScrollTop = scrollTop;
@@ -449,7 +456,7 @@ export const useStickToBottom = (options: StickToBottomOptions = {}) => {
           return;
         }
 
-        if (isScrollingUp) {
+        if (isScrollingUp && !stillAtEnd) {
           setEscapedFromLock(true);
           setIsAtBottom(false);
         }
