@@ -1479,6 +1479,15 @@ export async function buildPreviewProxyApp(options: PreviewProxyOptions = {}): P
       return sendPreviewProxyError(request, reply, 404, 'PREVIEW_AGENT_NOT_FOUND');
     }
 
+    // A workspace and port identify a destination. The mutable Run has no attested source revision.
+    const verificationHeader = 'x-vibecore-preview-verification';
+    const revisionCondition = 'if-vibecore-preview-revision';
+    reply.header(verificationHeader, 'unverified');
+
+    if (request.headers[revisionCondition] !== undefined) {
+      return reply.code(412).header('cache-control', 'no-store').send();
+    }
+
     const proxyPath = params['*'] ?? '';
 
     /*
@@ -1688,6 +1697,7 @@ export async function buildPreviewProxyApp(options: PreviewProxyOptions = {}): P
         const lower = name.toLowerCase();
 
         if (
+          lower === verificationHeader ||
           lower === 'content-encoding' ||
           lower === 'transfer-encoding' ||
           lower === 'connection' ||
@@ -1713,6 +1723,15 @@ export async function buildPreviewProxyApp(options: PreviewProxyOptions = {}): P
 
         reply.header(name, framingSafe);
       });
+
+      const vary = String(reply.getHeader('vary') ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean);
+
+      if (!vary.some((name) => name === '*' || name.toLowerCase() === revisionCondition)) {
+        reply.header('vary', [...vary, revisionCondition].join(', '));
+      }
 
       if (!upstreamResponse.body) {
         return reply.send();
