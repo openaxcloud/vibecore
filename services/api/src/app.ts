@@ -24802,6 +24802,21 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const name = body.name ?? 'Imported zip project';
 
+    /*
+     * Decode once before allocating an ID. A rejected archive must not leave an
+     * empty project or consume a slot. Keep inflation outside the creation lock.
+     */
+    const entries = await filesFromZipBase64(body.zipBase64).catch((error: unknown) => {
+      if (error instanceof Error && 'statusCode' in error) {
+        throw error;
+      }
+
+      throw Object.assign(new Error(appPublicEnglish('RUNTIME_IMPORT_BAD_ZIP')), {
+        statusCode: 400,
+        code: 'RUNTIME_IMPORT_BAD_ZIP',
+      });
+    });
+
     // Serialize quota + create (projects.count TOCTOU).
     const project = await store.withSerializedMutation(`projects:${orgId}`, async () => {
       await ensureQuota(request, orgId, 'projects.count');
@@ -24814,7 +24829,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       });
     });
 
-    const files = await projectStorage.importZip(project.id, body.zipBase64);
+    const files = await projectStorage.writeFiles(project.id, entries);
     await persistProjectFileManifest(store, project.id, files, request.currentUser!.id);
     await commitInitialScaffold(gitProvider, project.id);
     await recordUsage(request, orgId, 'projects.count');

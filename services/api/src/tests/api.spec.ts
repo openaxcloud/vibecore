@@ -4380,6 +4380,43 @@ describe('SaaS API', () => {
     }
   });
 
+  it('rejects a malformed zip before creating a project and imports one project on retry', async () => {
+    const store = new TestApiStore();
+    const app = await buildTestApiApp({ store });
+    const auth = await register(app, { email: 'retry-zip@example.com', organizationName: 'Zip Retry' });
+    const headers = { authorization: `Bearer ${auth.token}` };
+    const url = `/orgs/${auth.organization.id}/projects`;
+
+    const list = async () => {
+      const response = await app.inject({ method: 'GET', url, headers });
+      expect(response.statusCode).toBe(200);
+
+      return response
+        .json()
+        .projects.map((project: { id: string }) => project.id)
+        .sort();
+    };
+    const upload = (zipBase64: string) =>
+      app.inject({ method: 'POST', url: url + '/import/zip', headers, payload: { name: 'My archive', zipBase64 } });
+
+    const before = await list();
+    const create = vi.spyOn(store, 'createProject');
+    const refused = await upload(Buffer.from('not a zip archive').toString('base64'));
+    expect(await list()).toEqual(before);
+    expect(create).not.toHaveBeenCalled();
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().code).toBe('RUNTIME_IMPORT_BAD_ZIP');
+
+    const zip = new JSZip();
+    zip.file('notes.txt', 'First revision');
+
+    const retried = await upload(await zip.generateAsync({ type: 'base64' }));
+    expect(retried.statusCode).toBe(201);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(await list()).toEqual([...before, retried.json().project.id].sort());
+    expect(retried.json().files.map((file: { path: string }) => file.path)).toEqual(['notes.txt']);
+  });
+
   it('imports and exports project zip archives', async () => {
     const app = await buildTestApiApp({ store: new TestApiStore() });
     const auth = await register(app, { email: 'zip@example.com', organizationName: 'Zip Org' });
