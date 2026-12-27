@@ -125,8 +125,15 @@ test('a completed manual turn survives immediate reload after stopping and reope
 
   await page.goto(`/projects/${project.id}/ide`, { waitUntil: 'domcontentloaded' });
   await expect(history.getByText(greeting, { exact: true })).toBeVisible({ timeout: 30000 });
+
+  // Returning projects may still have the former fourth-send reminder counter.
+  await page.evaluate((id) => localStorage.setItem(`vibecore:agent-mode-economy-sends:${id}`, '3'), project.id);
   await send(first);
   await expect(history.getByText('First reply in progress', { exact: true })).toBeVisible({ timeout: 30_000 });
+
+  // Check immediately, before any temporary notification can expire.
+  expect(await page.getByText(/Still iterating\? Power mode/).count()).toBe(0);
+  await expect(page.getByTestId('agent-mode-advanced')).toHaveAttribute('aria-expanded', 'false');
 
   const stop = page.getByRole('button', { name: 'Stop generation', exact: true });
   await stop.click();

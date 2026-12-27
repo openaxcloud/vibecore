@@ -2353,31 +2353,6 @@ export const ChatImpl = memo(
         finalMessageContent = messageContent + elementInfo;
       }
 
-      /*
-       * AGM nudge: a user looping in Economy on the same project (several sends
-       * in a row) probably has a task Power would handle better. Suggest it AT
-       * MOST ONCE PER PROJECT (localStorage marker), as a dismissible toast —
-       * never a blocking dialog, never a model name.
-       */
-      if (projectId && agentPower?.buildTier !== 'max') {
-        try {
-          const nudgeKey = `vibecore:agent-mode-nudge:${projectId}`;
-          const countKey = `vibecore:agent-mode-economy-sends:${projectId}`;
-
-          if (!window.localStorage.getItem(nudgeKey)) {
-            const sends = Number(window.localStorage.getItem(countKey) ?? '0') + 1;
-            window.localStorage.setItem(countKey, String(sends));
-
-            if (sends >= 4) {
-              window.localStorage.setItem(nudgeKey, new Date().toISOString());
-              toast.info(copy['chatClient.generation.powerNudge'], { autoClose: 8000 });
-            }
-          }
-        } catch {
-          // storage unavailable — the nudge is best-effort
-        }
-      }
-
       runAnimation();
 
       /*

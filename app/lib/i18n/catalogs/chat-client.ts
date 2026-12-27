@@ -12,8 +12,6 @@ export const chatClientEn = {
   'chatClient.edit.body': 'Keep your draft and add the earlier message below it. Nothing will be sent yet.',
   'chatClient.edit.append': 'Add to draft',
   'chatClient.generation.userStopped': 'Stop requested. You can send a new message.',
-  'chatClient.generation.powerNudge':
-    'Still iterating? Power mode handles complex tasks in fewer turns. Select it from the mode menu.',
   'chatClient.attachment.readFailed': 'Could not read “{name}”. Your message will be sent without this attachment.',
   'chatClient.starter.rateLimited':
     'The starter template was skipped because of a rate limit. Continuing with a blank template.',
@@ -70,8 +68,6 @@ export const chatClientFr: ChatClientCopy = {
     'Le message précédent sera ajouté à la suite de votre texte. Rien ne sera envoyé sans votre accord.',
   'chatClient.edit.append': 'Ajouter au brouillon',
   'chatClient.generation.userStopped': 'Arrêt demandé. Vous pouvez envoyer une nouvelle consigne.',
-  'chatClient.generation.powerNudge':
-    'Vous avancez toujours par itérations ? Le mode Power traite les tâches complexes en moins d’étapes. Sélectionnez-le dans le menu des modes.',
   'chatClient.attachment.readFailed':
     'Impossible de lire « {name} ». Votre message sera envoyé sans cette pièce jointe.',
   'chatClient.starter.rateLimited':
