@@ -51,7 +51,7 @@ describe('FileHistoryPanel i18n', () => {
     expect(await screen.findByRole('dialog', { name: 'Historique du fichier customer-file.ts' })).toBeTruthy();
     expect(screen.getByText('Historique — customer-file.ts')).toBeTruthy();
     expect(screen.getByText('Indépendant de Git · versions ajoutées chronologiquement')).toBeTruthy();
-    expect(screen.getByText('Version 2 / 2')).toBeTruthy();
+    expect(await screen.findByText('Version 2 / 2')).toBeTruthy();
     expect(screen.getByText('Enregistrée')).toBeTruthy();
     expect(screen.getByText('Dernière version')).toBeTruthy();
     expect(screen.getByText('const customer = 2;')).toBeTruthy();
