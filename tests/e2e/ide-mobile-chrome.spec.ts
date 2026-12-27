@@ -1248,7 +1248,8 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
         const derniere = rows[rows.length - 1];
         const transcript = document.querySelector('.bolt-project-agent-transcript')?.getBoundingClientRect();
         const pastille = document.querySelector('.bolt-agent-scroll-to-bottom')?.getBoundingClientRect();
-        const composeur = document.querySelector('.bolt-project-agent-composer')?.getBoundingClientRect();
+        // Le conteneur englobe aussi la pastille ; mesurer le bord visible du champ de saisie.
+        const composeur = document.querySelector('[data-testid="ide-agent-composer"]')?.getBoundingClientRect();
 
         return {
           rangeeDroite: Math.round(derniere.getBoundingClientRect().right),
