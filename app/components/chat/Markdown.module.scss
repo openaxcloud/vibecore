@@ -153,7 +153,8 @@ $code-font-size: 13px;
         margin-block-start: 8px;
       }
 
-      > *:not(:last-child) {
+      // Space Markdown blocks without invalidating every element when a glyph changes in the terminal.
+      > :where(p, ul, ol, blockquote, pre, table, hr, h1, h2, h3, h4, h5, h6, img, details, figure, div):not(:last-child) {
         margin-block-end: 16px;
       }
     }

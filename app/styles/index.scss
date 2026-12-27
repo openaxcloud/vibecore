@@ -4334,7 +4334,9 @@ body :where([data-radix-tooltip-arrow], .tooltip-arrow) {
 
 .vc-user-area-shell:has(.vc-product-tour) {
   padding-bottom: var(--vc-product-tour-height, 0px);
+}
 
+.vc-user-area-shell[style*='--vc-product-tour-height'] {
   :is(button, input, textarea, select, a, [tabindex]):not(.vc-product-tour *) {
     scroll-margin-bottom: var(--vc-product-tour-height, 0px);
   }
@@ -33455,11 +33457,13 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
       box-shadow: none;
       border-radius: 10px;
     }
-    .bolt-composer-send-button-toolbar:has(.bolt-stop-agent-label) {
-      flex-direction: column;
-      gap: 1px;
-      line-height: 1;
-      > div {
+    .bolt-composer-send-button-toolbar {
+      &:has(.bolt-stop-agent-label) {
+        flex-direction: column;
+        gap: 1px;
+        line-height: 1;
+      }
+      > div:has(+ .bolt-stop-agent-label) {
         line-height: 1;
       }
       .bolt-stop-agent-label {
