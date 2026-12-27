@@ -138,6 +138,10 @@ ARG START_CMD
 ENV START_CMD=${START_CMD}
 
 USER node
+ARG PACKAGE_FILTER
+# Exercise the deployed, pruned package as the final image user before any image push.
+RUN --network=none --mount=type=bind,source=scripts/qa/check-api-entry.mjs,target=/runtime/check-api-entry.mjs \
+    if [ "${PACKAGE_FILTER}" = "@vibecore/api" ]; then node --experimental-vm-modules --import tsx ./check-api-entry.mjs; fi
 EXPOSE 3000
 
 CMD ["sh", "-c", "exec $START_CMD"]

@@ -51,6 +51,25 @@ describe('runtime-tier Cloud Build resource safety', () => {
     expect(guard?.allowExitCodes ?? []).toEqual([]);
   });
 
+  it('loads the API entry graph in the final non-root image and boots compiled services in CI', () => {
+    const dockerfile = readFileSync('infra/docker/node-service.Dockerfile', 'utf8');
+    const finalStage = dockerfile.slice(dockerfile.lastIndexOf('FROM '));
+    const gate = finalStage.indexOf('node --experimental-vm-modules --import tsx ./check-api-entry.mjs');
+    expect(finalStage.indexOf('COPY --from=build /runtime /runtime')).toBeGreaterThanOrEqual(0);
+    expect(finalStage.indexOf('USER node')).toBeGreaterThan(finalStage.indexOf('COPY --from=build /runtime /runtime'));
+    expect(gate).toBeGreaterThan(finalStage.indexOf('USER node'));
+    expect(finalStage).toContain('RUN --network=none --mount=type=bind,source=scripts/qa/check-api-entry.mjs');
+    expect(finalStage).toContain('if [ "${PACKAGE_FILTER}" = "@vibecore/api" ]; then node');
+    const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
+    const steps = ci.jobs.ci.steps as { name: string; run?: string; 'continue-on-error'?: boolean }[];
+    const build = steps.findIndex((step) => step.name === 'Build services');
+    const smoke = steps.findIndex((step) => step.name === 'Boot the compiled API entrypoint');
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(smoke).toBeGreaterThan(build);
+    expect(steps[smoke].run).toContain('sh ../../scripts/qa/check-api-boot.sh');
+    expect(steps[smoke]['continue-on-error']).not.toBe(true);
+  });
+
   it('primes the cache for every service image in the serialized chain', () => {
     const cacheScript = runtimeTier.steps.find(({ id }) => id === 'prime-cache')?.args?.join('\n') ?? '';
 
