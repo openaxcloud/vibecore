@@ -209,6 +209,16 @@ run('current backup workflows with durable local provenance and controlled CNPG 
       for (const file of ['bench/fixture.sql', 'bench/up.sql']) {
         await a.query(await readFile(new URL(file, dir), 'utf8'));
       }
+      // An old writer has committed only the snapshot: neither submission nor failure is known.
+      await a.query(`INSERT INTO "DatabaseSnapshot" VALUES ('legacy','other','auto')`);
+      await expect(a.query(await readFile(new URL('bench/down.sql', dir), 'utf8'))).rejects.toThrow(
+        'DAILY_ATTEMPTS_REQUIRE_RETENTION',
+      );
+      await a.query('ROLLBACK');
+      expect((await b.query(`DELETE FROM "DatabaseSnapshot" WHERE id='legacy'`)).rowCount).toBe(0);
+      await expect(b.query(`INSERT INTO "DatabaseSnapshot" VALUES ('replacement','other','auto')`)).rejects.toThrow(
+        'DAILY_ATTEMPT_HELD',
+      );
       await a.query('BEGIN');
       await a.query(`INSERT INTO "DatabaseSnapshot" VALUES ('s','one','auto')`);
       await a.query(
@@ -216,7 +226,7 @@ run('current backup workflows with durable local provenance and controlled CNPG 
         VALUES ('s','one','p','o','development',0,'uid',$1)`,
         [ticket],
       );
-      expect((await b.query('SELECT FROM "DatabaseSnapshot"')).rowCount).toBe(0);
+      expect((await b.query('SELECT id FROM "DatabaseSnapshot"')).rows).toEqual([{ id: 'legacy' }]);
       await a.query('COMMIT');
       await expect(b.query(intent)).rejects.toThrow('DAILY_ATTEMPT_HELD');
       await a.query(`UPDATE "DailyBackupAttempt" SET phase='REFUSED_BEFORE_INTENT' WHERE ticket=$1`, [ticket]);

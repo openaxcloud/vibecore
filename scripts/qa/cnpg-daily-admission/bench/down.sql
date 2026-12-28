@@ -5,9 +5,9 @@ DO $$ BEGIN
     RAISE EXCEPTION 'SYNTHETIC_DAILY_BENCH_REQUIRED';
   END IF;
 END $$;
-LOCK TABLE "DailyBackupAttempt" IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE "DatabaseSnapshot", "DailyBackupAttempt" IN ACCESS EXCLUSIVE MODE;
 DO $$ BEGIN
-  IF EXISTS (SELECT FROM "DailyBackupAttempt") THEN RAISE EXCEPTION 'DAILY_ATTEMPTS_REQUIRE_RETENTION'; END IF;
+  IF EXISTS (SELECT FROM "DailyBackupAttempt") OR EXISTS (SELECT FROM "DatabaseSnapshot" WHERE kind='auto') THEN RAISE EXCEPTION 'DAILY_ATTEMPTS_REQUIRE_RETENTION'; END IF;
 END $$;
 DROP TRIGGER daily_attempt_auto ON "DatabaseSnapshot";
 DROP FUNCTION daily_attempt_before_auto();
@@ -15,5 +15,6 @@ DROP TRIGGER daily_attempt_prune ON "DatabaseSnapshot";
 DROP TRIGGER daily_attempt_intent ON "DatabaseBackupProvenance";
 DROP FUNCTION daily_attempt_before_prune();
 DROP FUNCTION daily_attempt_before_intent();
+DROP TABLE "DailyLegacyCompletion";
 DROP TABLE "DailyBackupAttempt";
 COMMIT;

@@ -34,7 +34,8 @@ try {
   await assert.rejects(db.exec(intent), /DAILY_ATTEMPT_HELD/);
   await assert.rejects(db.exec(`INSERT INTO "DatabaseSnapshot" VALUES ('dupe','one','auto')`), /DAILY_ATTEMPT_HELD/);
   await db.exec(`INSERT INTO "DatabaseSnapshot" VALUES ('old','other','auto')`);
-  assert.deepEqual((await db.query('DELETE FROM "DatabaseSnapshot" RETURNING id')).rows, [{ id: 'old' }]);
+  assert.deepEqual((await db.query('DELETE FROM "DatabaseSnapshot" RETURNING id')).rows, []);
+  await assert.rejects(db.exec(`INSERT INTO "DatabaseSnapshot" VALUES ('again','other','auto')`), /DAILY_ATTEMPT_HELD/);
   await db.exec(`UPDATE "DailyBackupAttempt" SET phase='REFUSED_BEFORE_INTENT' WHERE phase='CLAIMED'`);
 
   const claim = () =>

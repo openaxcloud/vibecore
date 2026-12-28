@@ -80,6 +80,7 @@ export async function dailyAdmission(
   const [latest] = autos;
 
   let retry: { id: string; attempt: number } | undefined;
+  let legacyId: string | undefined;
   let completeId: string | undefined;
 
   if (latest) {
@@ -124,6 +125,14 @@ export async function dailyAdmission(
       }
     } else if (since >= Math.floor(now / (24 * hour)) * 24 * hour) {
       return blocked('DAILY_ALREADY_RESERVED', since);
+    } else if (journal && !observed) {
+      if (
+        !journal.completeLegacy ||
+        previous?.name !== provenBackupName(instance.projectId, latest.id, instance.environment) ||
+        previous.phase !== 'completed'
+      )
+        return blocked('BACKUP_SUBMISSION_UNCONFIRMED', since);
+      legacyId = latest.id;
     } else if (!previous) {
       return blocked('BACKUP_SUBMISSION_UNCONFIRMED', since);
     }
@@ -158,6 +167,18 @@ export async function dailyAdmission(
   // Compare the observed rows under the existing database-instance lock. No remote I/O inside that transaction.
   const ids = snapshots.map((row) => row.id);
   const expiresAt = new Date(now + Math.max(1, instance.retentionDays) * 24 * hour).toISOString();
+
+  if (legacyId && journal?.completeLegacy) {
+    const snapshotId = legacyId;
+    await journal.completeLegacy(snapshotId, instance, expectedDailySourceUid, async () => {
+      const status = await provisioner.backupStatus({
+        projectId: instance.projectId,
+        environment: instance.environment,
+        snapshotId,
+      });
+      return status.found && status.completed && !status.error && status.phase?.toLowerCase() === 'completed';
+    });
+  }
 
   if (completeId && journal) {
     await journal.complete(completeId, instance, expectedDailySourceUid);

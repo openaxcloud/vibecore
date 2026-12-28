@@ -19,9 +19,21 @@ CREATE TABLE "DailyBackupAttempt" (
   phase text NOT NULL DEFAULT 'CLAIMED' CHECK (phase IN ('CLAIMED','REFUSED_BEFORE_INTENT','INTENT','COMPLETED'))
 );
 CREATE UNIQUE INDEX daily_attempt_unresolved ON "DailyBackupAttempt" ("instanceId") WHERE phase <> 'COMPLETED';
+-- A legacy snapshot is unresolved by default, including a row with no provenance.
+-- Only a fresh positive observation may record a completion; no historical backfill.
+CREATE TABLE "DailyLegacyCompletion" (
+  "snapshotId" text PRIMARY KEY REFERENCES "DatabaseSnapshot"(id) ON DELETE CASCADE,
+  "provenanceId" text NOT NULL, "backupUid" text NOT NULL, "sourceUid" text NOT NULL
+);
 CREATE FUNCTION daily_attempt_before_auto() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.kind = 'auto' AND EXISTS (SELECT FROM "DailyBackupAttempt" WHERE "instanceId"=NEW."databaseInstanceId" AND phase <> 'COMPLETED') THEN
+  IF NEW.kind = 'auto' AND EXISTS (
+    SELECT FROM "DatabaseSnapshot" s
+    LEFT JOIN "DailyBackupAttempt" a ON a."snapshotId"=s.id
+    LEFT JOIN "DailyLegacyCompletion" c ON c."snapshotId"=s.id
+    WHERE s."databaseInstanceId"=NEW."databaseInstanceId" AND s.kind='auto'
+      AND a.phase IS DISTINCT FROM 'COMPLETED' AND c."snapshotId" IS NULL
+  ) THEN
     RAISE EXCEPTION 'DAILY_ATTEMPT_HELD';
   END IF;
   RETURN NEW;
@@ -48,8 +60,10 @@ CREATE TRIGGER daily_attempt_intent BEFORE INSERT ON "DatabaseBackupProvenance"
   FOR EACH ROW EXECUTE FUNCTION daily_attempt_before_intent();
 CREATE FUNCTION daily_attempt_before_prune() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM 1 FROM "DailyBackupAttempt" WHERE "snapshotId"=OLD.id AND phase <> 'COMPLETED' FOR UPDATE;
-  IF FOUND THEN RETURN NULL; END IF;
+  IF OLD.kind='auto'
+     AND NOT EXISTS (SELECT FROM "DailyBackupAttempt" WHERE "snapshotId"=OLD.id AND phase='COMPLETED')
+     AND NOT EXISTS (SELECT FROM "DailyLegacyCompletion" WHERE "snapshotId"=OLD.id)
+  THEN RETURN NULL; END IF;
   RETURN OLD;
 END $$;
 CREATE TRIGGER daily_attempt_prune BEFORE DELETE ON "DatabaseSnapshot"

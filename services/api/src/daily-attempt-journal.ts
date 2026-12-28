@@ -5,6 +5,7 @@ import type { DatabaseInstanceRecord } from './store.js';
 type Scope = Pick<DatabaseInstanceRecord, 'id' | 'projectId' | 'organizationId' | 'environment' | 'bindingVersion'>;
 export interface DailyAttemptJournal {
   observed(id: string): Promise<{ phase: string; attempt: number; claimedAt: Date } | undefined>;
+  completeLegacy?(id: string, scope: Scope, uid: string, verify: () => Promise<boolean>): Promise<void>;
   complete(id: string, scope: Scope, uid: string): Promise<void>;
   claim(
     scope: Scope,
@@ -66,6 +67,42 @@ export class PrismaDailyAttemptJournal implements DailyAttemptJournal {
       Array<{ phase: string; attempt: number; claimedAt: Date }>
     >`SELECT phase,attempt,"claimedAt" FROM "DailyBackupAttempt" WHERE "snapshotId"=${id}`;
     return row;
+  }
+
+  async completeLegacy(id: string, scope: Scope, uid: string, verify: () => Promise<boolean>) {
+    const where = {
+      snapshotId: id,
+      instanceId: scope.id,
+      projectId: scope.projectId,
+      organizationId: scope.organizationId,
+      environment: scope.environment,
+      bindingVersion: scope.bindingVersion,
+      sourceUid: uid,
+    };
+    const proof = await this.db.databaseBackupProvenance.findFirst({ where });
+    if (!proof?.backupUid || !(await verify())) throw new Error('DAILY_LEGACY_UNCONFIRMED');
+
+    await this.db.$transaction(async (tx) => {
+      await lockAdmission(tx, scope);
+      const changed =
+        await tx.$executeRaw`INSERT INTO "DailyLegacyCompletion" ("snapshotId","provenanceId","backupUid","sourceUid")
+        SELECT s.id,p.id,p."backupUid",p."sourceUid" FROM "DatabaseSnapshot" s
+        JOIN "DatabaseBackupProvenance" p ON p."snapshotId"=s.id AND p."instanceId"=s."databaseInstanceId"
+        WHERE s.id=${id} AND s.kind='auto' AND s."databaseInstanceId"=${scope.id}
+        AND p.id=${proof.id} AND p."backupUid"=${proof.backupUid} AND p."sourceUid"=${uid}
+        AND p."projectId"=${scope.projectId} AND p."organizationId"=${scope.organizationId}
+        AND p.environment=${scope.environment} AND p."bindingVersion"=${scope.bindingVersion}
+        AND NOT EXISTS (SELECT FROM "DailyBackupAttempt" a WHERE a."snapshotId"=s.id)
+        ON CONFLICT ("snapshotId") DO NOTHING`;
+      if (
+        !changed &&
+        !(
+          await tx.$queryRaw<{ ok: number }[]>`SELECT 1 AS ok FROM "DailyLegacyCompletion"
+        WHERE "snapshotId"=${id} AND "provenanceId"=${proof.id} AND "backupUid"=${proof.backupUid} AND "sourceUid"=${uid}`
+        ).length
+      )
+        throw new Error('DAILY_LEGACY_UNCONFIRMED');
+    });
   }
 
   async complete(id: string, scope: Scope, uid: string) {
