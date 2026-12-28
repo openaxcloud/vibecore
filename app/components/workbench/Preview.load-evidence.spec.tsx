@@ -4,6 +4,7 @@ import { atom } from 'nanostores';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Preview, PreviewNotRunningState } from './Preview';
 import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
+import { createI18nInstance } from '~/lib/i18n/runtime';
 import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { WORK_DIR } from '~/utils/constants';
@@ -453,6 +454,13 @@ it('bounds a silent dead frame and attempts non-forced recovery only once per ou
   expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
 });
 
-it.each([idePanelsFr, idePanelsEn])('keeps the failed port visible in the localized diagnosis', (catalog) => {
-  expect(catalog['idePanels.preview.upstreamUnavailable']).toContain('{{port}}');
+it.each([
+  ['fr', idePanelsFr, 'Aucune réponse confirmée sur le port 4173.'],
+  ['en', idePanelsEn, 'No response confirmed on port 4173.'],
+] as const)('renders the failed port in the %s diagnosis', (language, catalog, expected) => {
+  const i18n = createI18nInstance(language);
+  const key = 'idePanels.preview.upstreamUnavailable';
+
+  i18n.addResourceBundle(language, 'translation', catalog, true, true);
+  expect(i18n.t(key, { port: 4173 })).toContain(expected);
 });

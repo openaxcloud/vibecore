@@ -364,7 +364,7 @@ export const idePanelsEn = {
   'idePanels.preview.checkVersion': 'Preview · Latest changes not verified',
   'idePanels.preview.serverUnreachableRetry': 'Preview server is unreachable; retrying…',
   'idePanels.preview.upstreamUnavailable':
-    'No response confirmed on port {{port}}. Automatic reloads stopped. Check the server logs or restart the preview.',
+    'No response confirmed on port {port}. Automatic reloads stopped. Check the server logs or restart the preview.',
   'idePanels.preview.serverNotResponding': 'Preview server is not responding.',
   'idePanels.preview.inspectSelected': 'Open the source file that most likely renders the selected element',
   'idePanels.preview.inspectHint': 'Enable inspect to code, then click an element in the preview',
@@ -880,7 +880,7 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.checkVersion': 'Aperçu · Dernières modifications à vérifier',
   'idePanels.preview.serverUnreachableRetry': 'Le serveur d’aperçu est inaccessible ; nouvelle tentative…',
   'idePanels.preview.upstreamUnavailable':
-    'Aucune réponse confirmée sur le port {{port}}. Rechargements automatiques suspendus. Consultez les journaux du serveur ou relancez l’aperçu.',
+    'Aucune réponse confirmée sur le port {port}. Rechargements automatiques suspendus. Consultez les journaux du serveur ou relancez l’aperçu.',
   'idePanels.preview.serverNotResponding': 'Le serveur d’aperçu ne répond pas.',
   'idePanels.preview.inspectSelected': 'Ouvrir le fichier source qui affiche probablement l’élément sélectionné',
   'idePanels.preview.inspectHint': 'Activez l’inspection du code, puis sélectionnez un élément dans l’aperçu',
