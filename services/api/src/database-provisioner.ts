@@ -16,6 +16,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { BackupPaused } from '@vibecore/database';
 import { Client as PgClient } from 'pg';
+import { DailyBackupHealthRefusedBeforeIntent } from './backup-delivery.js';
 import type { DatabaseBackupProvenanceRepository, BackupProvenanceRecord } from './database-backup-provenance.js';
 
 /** Minimal manifest shape (structurally compatible with k8s-client's K8sObject). */
@@ -540,6 +541,7 @@ export interface DatabaseProvisioner {
   backupActivity?(): Promise<unknown>;
   dailyBackupSourceUid?(projectId: string, organizationId: string, environment: DatabaseEnvironment): Promise<string>;
   readonly active: boolean;
+
   /** Implementation capability, not a flag: no provider currently performs a verified application cutover. */
   readonly restoreAvailable: boolean;
   provisionInstance(input: ProvisionInput): Promise<ProvisionResult>;
@@ -786,6 +788,7 @@ export class CnpgProvisioner implements DatabaseProvisioner {
     organizationId: string,
     environment: DatabaseEnvironment,
     requireArchiving = false,
+    expectedSourceUid?: string,
   ): Promise<string> {
     const name = clusterName(projectId, environment);
     const completeSourceName = `db-${projectId}${environment === 'production' ? '-prod' : ''}`;
@@ -813,11 +816,34 @@ export class CnpgProvisioner implements DatabaseProvisioner {
       throw backupProofError();
     }
 
+    if (expectedSourceUid !== undefined && metadata.uid !== expectedSourceUid) {
+      throw backupProofError();
+    }
+
     if (requireArchiving) {
       const conditions = backupRecord(resource.status).conditions;
+
       for (const type of ['Ready', 'ContinuousArchiving']) {
-        const matching = Array.isArray(conditions) ? conditions.filter(item => backupRecord(item).type === type) : [];
-        if (matching.length !== 1 || matching[0].status !== 'True') throw backupProofError();
+        const matching = Array.isArray(conditions) ? conditions.filter((item) => backupRecord(item).type === type) : [];
+
+        if (matching.length !== 1 || !['True', 'False'].includes(matching[0].status)) {
+          throw backupProofError();
+        }
+      }
+
+      if (
+        Array.isArray(conditions) &&
+        conditions.some(
+          (item) =>
+            (backupRecord(item).type === 'Ready' || backupRecord(item).type === 'ContinuousArchiving') &&
+            backupRecord(item).status === 'False',
+        )
+      ) {
+        if (expectedSourceUid !== undefined) {
+          throw new DailyBackupHealthRefusedBeforeIntent();
+        }
+
+        throw backupProofError();
       }
     }
 
@@ -852,9 +878,12 @@ export class CnpgProvisioner implements DatabaseProvisioner {
     }
 
     const sourceUid = await this.#readBackupSource(
-      input.projectId, context.organizationId, environment, input.expectedDailySourceUid !== undefined,
+      input.projectId,
+      context.organizationId,
+      environment,
+      input.expectedDailySourceUid !== undefined,
+      input.expectedDailySourceUid,
     );
-    if (input.expectedDailySourceUid !== undefined && input.expectedDailySourceUid !== sourceUid) throw backupProofError();
 
     const intent = await repository.reserve({
       ...context,

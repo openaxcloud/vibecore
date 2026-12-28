@@ -40,7 +40,9 @@ async function fixture(healthySource = true) {
 
   const take = vi.spyOn(CnpgProvisioner.prototype, 'takeSnapshot').mockResolvedValue({ applied: true });
 
-  if (healthySource) vi.spyOn(CnpgProvisioner.prototype, 'dailyBackupSourceUid').mockResolvedValue('fixture-uid');
+  if (healthySource) {
+    vi.spyOn(CnpgProvisioner.prototype, 'dailyBackupSourceUid').mockResolvedValue('fixture-uid');
+  }
 
   const run = async () => {
     const response = await app.inject({
@@ -185,20 +187,115 @@ it('surfaces a rejected schedule deletion and attempts the remaining existing te
   expect(methods).toHaveLength(6);
 });
 
-it.each(['False', 'Unknown', undefined])('withholds the daily reservation when WAL archiving is %s', async status => {
+it.each(['False', 'Unknown', undefined])('withholds the daily reservation when WAL archiving is %s', async (status) => {
   const f = await fixture(false);
+
   try {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(
-      String(url).includes('/databases/resource?') ? {
-        apiVersion: 'postgresql.cnpg.io/v1', kind: 'Cluster',
-        metadata: { name: f.cluster, namespace: 'project-databases', uid: 'fixture-uid',
-          labels: { 'vibecore.ai/project-id': f.db.projectId, 'vibecore.ai/org-id': f.db.organizationId } },
-        status: { conditions: [{ type: 'Ready', status: 'True' }, { type: 'ContinuousArchiving', status }] },
-      } : { backups: [] },
-    )));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(
+          String(url).includes('/databases/resource?')
+            ? {
+                apiVersion: 'postgresql.cnpg.io/v1',
+                kind: 'Cluster',
+                metadata: {
+                  name: f.cluster,
+                  namespace: 'project-databases',
+                  uid: 'fixture-uid',
+                  labels: { 'vibecore.ai/project-id': f.db.projectId, 'vibecore.ai/org-id': f.db.organizationId },
+                },
+                status: {
+                  conditions: [
+                    { type: 'Ready', status: 'True' },
+                    { type: 'ContinuousArchiving', status },
+                  ],
+                },
+              }
+            : { backups: [] },
+        ),
+      ),
+    );
     expect(await f.run()).toMatchObject({ blocked: 1, submitted: 0 });
     expect(await f.store.listDatabaseSnapshots(f.db.id)).toHaveLength(0);
     expect(f.take).not.toHaveBeenCalled();
+  } finally {
+    await f.app.close();
+  }
+});
+
+it('isolates an unhealthy database and admits it once after recovery', async () => {
+  const f = await fixture(false);
+
+  try {
+    const second = await f.store.createProject({ organizationId: f.db.organizationId, name: 'Second', slug: 'second' });
+
+    const db2 = await f.store.createDatabaseInstance({
+      organizationId: f.db.organizationId,
+      projectId: second.id,
+      environment: 'development',
+      retentionDays: 28,
+    });
+    await f.store.updateDatabaseInstance(db2.id, { status: 'ACTIVE' });
+
+    let recovered = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const name = new URL(url).searchParams.get('name');
+
+        if (!name) {
+          return Response.json({ backups: [] });
+        }
+
+        const db = name === f.cluster ? f.db : db2;
+
+        return Response.json({
+          apiVersion: 'postgresql.cnpg.io/v1',
+          kind: 'Cluster',
+          metadata: {
+            name,
+            namespace: 'project-databases',
+            uid: 'uid-' + db.id,
+            labels: { 'vibecore.ai/project-id': db.projectId, 'vibecore.ai/org-id': db.organizationId },
+          },
+          status: {
+            conditions: [
+              { type: 'Ready', status: 'True' },
+              { type: 'ContinuousArchiving', status: db === db2 || recovered ? 'True' : 'False' },
+            ],
+          },
+        });
+      }),
+    );
+    expect(await f.run()).toMatchObject({ submitted: 1, blocked: 1 });
+    expect(await f.store.listDatabaseSnapshots(f.db.id)).toHaveLength(0);
+    expect(await f.store.listDatabaseSnapshots(db2.id)).toHaveLength(1);
+    recovered = true;
+    expect(await f.run()).toMatchObject({ submitted: 1, blocked: 1 });
+    expect(await f.store.listDatabaseSnapshots(f.db.id)).toHaveLength(1);
+    expect(await f.run()).toMatchObject({ submitted: 0, blocked: 2 });
+    expect(f.take).toHaveBeenCalledTimes(2);
+  } finally {
+    await f.app.close();
+  }
+});
+it('retains an unconfirmed late reservation even after WAL recovers next day', async () => {
+  const f = await fixture();
+
+  try {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ backups: [] })),
+    );
+    f.take.mockRejectedValueOnce(new Error('late source refusal'));
+    expect(await f.run()).toMatchObject({ blocked: 1, submitted: 0 });
+
+    const [row] = await f.store.listDatabaseSnapshots(f.db.id);
+    f.store.databaseSnapshots.set(row.id, { ...row, createdAt: new Date(Date.now() - 48 * 3600000).toISOString() });
+    expect(await f.run()).toMatchObject({ blocked: 1, submitted: 0 });
+    expect(f.take).toHaveBeenCalledTimes(1);
+    expect(await f.store.listDatabaseSnapshots(f.db.id)).toHaveLength(1);
   } finally {
     await f.app.close();
   }

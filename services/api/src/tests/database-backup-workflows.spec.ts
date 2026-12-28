@@ -1,6 +1,7 @@
 import { inspectPublishMigrationWork, publishMigrationOwner } from '../database-migration-work-link.js';
 /** Real PostgreSQL journal + real loopback manager HTTP; CNPG resources are controlled metadata only. */
 import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createDatabaseClient, type DatabaseClient } from '@vibecore/database';
 import type { K8sObject, WorkspaceK8sClient } from '@vibecore/k8s-client';
 import { Client } from 'pg';
@@ -182,6 +183,72 @@ run('current backup workflows with durable local provenance and controlled CNPG 
 
     return { project, organization };
   }
+  it('admits a single recovered daily attempt across two PostgreSQL sessions', async () => {
+    const { project, organization } = await seed();
+
+    const instance = await prisma.databaseInstance.findUniqueOrThrow({
+      where: { projectId_environment: { projectId: project.id, environment: 'development' } },
+    });
+
+    const snapshot = await store.createDatabaseSnapshot({ databaseInstanceId: instance.id, kind: 'auto' });
+    const provider = resolveDefaultDatabaseProvisioner(store.backupProvenance);
+    const source = resources.get(key('Cluster', clusterName(project.id)))!;
+
+    const conditions = [
+      { type: 'Ready', status: 'True' },
+      { type: 'ContinuousArchiving', status: 'True' },
+    ];
+    source.status = { conditions };
+
+    const uid = await provider.dailyBackupSourceUid!(project.id, organization.id, 'development');
+
+    const input = {
+      projectId: project.id,
+      snapshotId: snapshot.id,
+      environment: 'development' as const,
+      expectedDailySourceUid: uid,
+    };
+
+    const schema = 'qa_daily_' + randomUUID().replaceAll('-', '');
+    const clients = [new Client({ connectionString: url }), new Client({ connectionString: url })];
+    const dir = new URL('../../../../scripts/qa/cnpg-daily-admission/', import.meta.url);
+    const scope = [snapshot.id, instance.id, project.id, organization.id, 'development', instance.bindingVersion, uid];
+    const transition = await readFile(new URL('transition.sql', dir), 'utf8');
+    const originalCreates = createAttempts;
+
+    try {
+      await admin.query(`CREATE SCHEMA "${schema}"`);
+      schemas.push(schema);
+
+      for (const client of clients) {
+        await client.connect();
+        await client.query(`SET search_path TO "${schema}", public`);
+      }
+      await clients[0].query(await readFile(new URL('proposed.sql', dir), 'utf8'));
+      await clients[0].query(
+        `INSERT INTO "DailyBackupAttempt"
+        ("snapshotId","instanceId","projectId","organizationId",environment,"bindingVersion","sourceUid")
+        VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        scope,
+      );
+      conditions[1].status = 'False';
+      await expect(provider.takeSnapshot(input)).rejects.toMatchObject({
+        name: 'DailyBackupHealthRefusedBeforeIntent',
+      });
+      expect(createAttempts).toBe(originalCreates);
+      expect((await clients[0].query(transition, [...scope, 'refuse', 1])).rowCount).toBe(1);
+      conditions[1].status = 'True';
+
+      const claims = await Promise.all(clients.map((client) => client.query(transition, [...scope, 'claim', 1])));
+      expect(claims.map((r) => r.rowCount).sort()).toEqual([0, 1]);
+      await expect(provider.takeSnapshot(input)).resolves.toEqual({ applied: true });
+      expect(createAttempts).toBe(originalCreates + 1);
+      expect((await clients[1].query(transition, [...scope, 'refuse', 2])).rowCount).toBe(0);
+    } finally {
+      await Promise.all(clients.map((client) => client.end()));
+    }
+  });
+
   it.each(['development', 'production'] as const)(
     'accepts actual CUID manual/automatic and checkpoint identities in %s without legacy overwrite',
     async (environment) => {

@@ -115,10 +115,13 @@ export async function dailyAdmission(
     }
   }
 
-  const expectedDailySourceUid = await provisioner.dailyBackupSourceUid?.(
-    instance.projectId, instance.organizationId, instance.environment,
-  ).catch(() => undefined);
-  if (!expectedDailySourceUid) return blocked('BACKUP_SOURCE_HEALTH_UNCONFIRMED');
+  const expectedDailySourceUid = await provisioner
+    .dailyBackupSourceUid?.(instance.projectId, instance.organizationId, instance.environment)
+    .catch(() => undefined);
+
+  if (!expectedDailySourceUid) {
+    return blocked('BACKUP_SOURCE_HEALTH_UNCONFIRMED');
+  }
 
   // Compare the observed rows under the existing database-instance lock. No remote I/O inside that transaction.
   const snapshot = await store.createDatabaseSnapshot({
@@ -138,6 +141,10 @@ export async function dailyAdmission(
 
   if (delivery === 'submitted') {
     return { submitted: true as const };
+  }
+
+  if (delivery === 'health-refused-before-intent') {
+    return { ...blocked('DAILY_HEALTH_REFUSED_BEFORE_INTENT', now), snapshotId: snapshot.id };
   }
 
   const reason = delivery === 'paused' ? 'BACKUP_CREATION_PAUSED' : 'BACKUP_SUBMISSION_UNCONFIRMED';

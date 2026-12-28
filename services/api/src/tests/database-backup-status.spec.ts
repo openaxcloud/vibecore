@@ -116,29 +116,76 @@ function fixture() {
 describe('durably identified CNPG backup adapter (controlled ports)', () => {
   it.each(['unchanged', 'replaced', 'not-ready', 'archiving-failed'] as const)(
     'rechecks the daily source immediately before provenance reservation (%s)',
-    async change => {
+    async (change) => {
       const f = fixture();
-      f.source.status = { conditions: [
-        { type: 'Ready', status: 'True' },
-        { type: 'ContinuousArchiving', status: 'True' },
-      ] };
+      f.source.status = {
+        conditions: [
+          { type: 'Ready', status: 'True' },
+          { type: 'ContinuousArchiving', status: 'True' },
+        ],
+      };
+
       const expectedDailySourceUid = await f.provisioner.dailyBackupSourceUid(
-        f.input.projectId, 'org', f.input.environment,
+        f.input.projectId,
+        'org',
+        f.input.environment,
       );
-      if (change === 'replaced') f.source.metadata.uid = 'later-uid';
-      if (change === 'not-ready') f.source.status.conditions[0].status = 'False';
-      if (change === 'archiving-failed') f.source.status.conditions[1].status = 'False';
+
+      if (change === 'replaced') {
+        f.source.metadata.uid = 'later-uid';
+      }
+
+      if (change === 'not-ready') {
+        f.source.status.conditions[0].status = 'False';
+      }
+
+      if (change === 'archiving-failed') {
+        f.source.status.conditions[1].status = 'False';
+      }
+
       const action = f.provisioner.takeSnapshot({ ...f.input, expectedDailySourceUid });
+
       if (change === 'unchanged') {
         await expect(action).resolves.toEqual({ applied: true });
         expect(f.creates).toBe(1);
       } else {
         await expect(action).rejects.toThrow('BACKUP_PROVENANCE_UNCONFIRMED');
+        await expect(action).rejects.toMatchObject({
+          name: change === 'replaced' ? 'Error' : 'DailyBackupHealthRefusedBeforeIntent',
+        });
         expect(f.creates).toBe(0);
         expect(f.intent).toBeUndefined();
       }
     },
   );
+  it('submits once after an explicit late WAL refusal on the same source', async () => {
+    const f = fixture();
+
+    const conditions = [
+      { type: 'Ready', status: 'True' },
+      { type: 'ContinuousArchiving', status: 'True' },
+    ];
+    f.source.status = { conditions };
+
+    const expectedDailySourceUid = await f.provisioner.dailyBackupSourceUid(
+      f.input.projectId,
+      'org',
+      f.input.environment,
+    );
+
+    const request = { ...f.input, expectedDailySourceUid };
+    conditions[1].status = 'False';
+    await expect(f.provisioner.takeSnapshot(request)).rejects.toMatchObject({
+      name: 'DailyBackupHealthRefusedBeforeIntent',
+    });
+    expect(f.intent).toBeUndefined();
+    expect(f.creates).toBe(0);
+
+    conditions[1].status = 'True';
+    await expect(f.provisioner.takeSnapshot(request)).resolves.toEqual({ applied: true });
+    expect(f.creates).toBe(1);
+  });
+
   it('uses DNS-safe complete-scope names for generated IDs and separates environments/colliding suffixes', () => {
     const f = fixture();
     const name = provenBackupName(f.input.projectId, f.input.snapshotId, 'production');
