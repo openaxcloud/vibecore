@@ -1,9 +1,10 @@
+import git from 'isomorphic-git';
 import { appPublicEnglish, type AppPublicCopyKey } from './app-public-copy.js';
 import type { ApiAppOptions } from './app.js';
 
 type Broker = NonNullable<ApiAppOptions['privateGithub']>;
 
-async function run<T>(operation: () => Promise<T>): Promise<T> {
+async function run<T>(operation: () => Promise<T>, isPush = false): Promise<T> {
   try {
     return await operation();
   } catch (error) {
@@ -12,7 +13,10 @@ async function run<T>(operation: () => Promise<T>): Promise<T> {
     let code: AppPublicCopyKey = 'PRIVATE_GIT_UNAVAILABLE';
     let statusCode = 500;
 
-    if (status === 401) {
+    if (isPush && error instanceof git.Errors.PushRejectedError && error.data.reason === 'not-fast-forward') {
+      code = 'GIT_PUSH_NON_FAST_FORWARD';
+      statusCode = 409;
+    } else if (status === 401) {
       statusCode = status;
       code = 'GITHUB_TOKEN_REJECTED';
     } else if (status === 403) {
@@ -48,6 +52,6 @@ export function privateGitBoundary(broker: Broker | undefined): Broker | undefin
     reserve: (input) => run(() => broker.reserve(input)),
     importReserved: (input) => run(() => broker.importReserved(input)),
     activate: (input) => run(() => broker.activate(input)),
-    push: (input) => run(() => broker.push(input)),
+    push: (input) => run(() => broker.push(input), true),
   };
 }

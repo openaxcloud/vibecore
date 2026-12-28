@@ -15,6 +15,7 @@ import {
   getApiRuntimeRoutesCopy,
   type ApiRuntimeRoutesCopy,
 } from '~/lib/i18n/catalogs/api-runtime-routes';
+import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { reconcileDebugSessions } from '~/lib/ide/debug-session-status';
 import { messageDEchecDInstallation } from '~/lib/ide/message-echec-installation';
@@ -5263,6 +5264,22 @@ async function runPanelGit(
       },
     );
   } catch (error) {
+    if (operation === 'push' && error instanceof Response && error.status === 409) {
+      const failure = await error
+        .clone()
+        .json()
+        .catch(() => null);
+
+      if (failure && typeof failure === 'object' && 'code' in failure && failure.code === 'GIT_PUSH_NON_FAST_FORWARD') {
+        const messages = language === 'fr' ? idePanelsFr : idePanelsEn;
+
+        throw json(
+          { ok: false, code: failure.code, error: messages['idePanels.git.pushNonFastForward'] },
+          { status: 409 },
+        );
+      }
+    }
+
     if (error instanceof Response && error.status < 500 && error.status !== 408 && error.status !== 499) {
       throw error;
     }

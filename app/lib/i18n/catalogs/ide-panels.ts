@@ -127,6 +127,8 @@ export const idePanelsEn = {
   'idePanels.git.loadFailed': 'Failed to load git panel.',
   'idePanels.git.degraded': 'Git status is temporarily unavailable; showing the last known changes.',
   'idePanels.git.actionFailed': 'Git action failed.',
+  'idePanels.git.pushNonFastForward':
+    'Push rejected. The remote branch has commits missing locally. Fetch the remote branch, review and integrate its changes, then push again.',
   'idePanels.git.actionCompleted': 'Git action completed.',
   'idePanels.git.commaCommitError': 'Cannot commit files whose path contains a comma: {paths}',
   'idePanels.git.commaDiscardError': 'Cannot discard a file whose path contains a comma: {path}',
@@ -629,6 +631,8 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.git.degraded':
     'Le statut Git est temporairement indisponible ; affichage des dernières modifications connues.',
   'idePanels.git.actionFailed': 'L’action Git a échoué.',
+  'idePanels.git.pushNonFastForward':
+    'Envoi refusé. La branche distante contient des commits absents en local. Récupérez la branche distante, vérifiez et intégrez ses changements, puis relancez l’envoi.',
   'idePanels.git.actionCompleted': 'L’action Git est terminée.',
   'idePanels.git.commaCommitError':
     'Impossible de committer les fichiers dont le chemin contient une virgule : {paths}',

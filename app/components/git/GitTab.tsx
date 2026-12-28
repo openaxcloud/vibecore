@@ -501,6 +501,18 @@ function GitAheadBehindBadge({
 
 class UnconfirmedGitAction extends Error {}
 
+class NonFastForwardPush extends Error {}
+
+function gitActionErrorKey(error: unknown) {
+  if (error instanceof NonFastForwardPush) {
+    return 'idePanels.git.pushNonFastForward';
+  }
+
+  return error instanceof UnconfirmedGitAction
+    ? 'chatRenderers.artifact.status.unconfirmed'
+    : 'idePanels.git.actionFailed';
+}
+
 async function sendGitPanelAction(projectId: string, formData: FormData, intent: string) {
   const requiresReceipt = ['pull', 'push', 'sync', 'commit-push'].includes(intent);
 
@@ -522,6 +534,10 @@ async function sendGitPanelAction(projectId: string, formData: FormData, intent:
   if (requiresReceipt) {
     const raw: unknown = await response.json().catch(() => null);
     const receipt = raw !== null && typeof raw === 'object' ? raw : null;
+
+    if (response.status === 409 && receipt && 'code' in receipt && receipt.code === 'GIT_PUSH_NON_FAST_FORWARD') {
+      throw new NonFastForwardPush();
+    }
 
     if (
       (receipt && 'code' in receipt && receipt.code === 'GIT_OPERATION_UNCONFIRMED') ||
@@ -976,10 +992,7 @@ export function GitTab({ projectId }: GitTabProps) {
           return;
         }
 
-        const message =
-          error instanceof UnconfirmedGitAction
-            ? t('chatRenderers.artifact.status.unconfirmed')
-            : t('idePanels.git.actionFailed');
+        const message = t(gitActionErrorKey(error));
         setError(message);
         toast.error(message);
       } finally {
@@ -1039,10 +1052,7 @@ export function GitTab({ projectId }: GitTabProps) {
           return;
         }
 
-        const message =
-          error instanceof UnconfirmedGitAction
-            ? t('chatRenderers.artifact.status.unconfirmed')
-            : t('idePanels.git.actionFailed');
+        const message = t(gitActionErrorKey(error));
         setError(message);
         toast.error(message);
       } finally {

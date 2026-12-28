@@ -630,9 +630,34 @@ test('isolated signer relays authenticated Git messages for two repository grant
       exec('git', ['push', 'origin', 'topic'], check);
 
       const current = exec('git', ['rev-parse', 'HEAD'], check).toString();
-      const stale = await api('POST', project + '/git/push', { branch: 'topic' });
-      assert.ok(stale.statusCode >= 400);
-      assert.notEqual(stale.json().pushed, true);
+      const local = exec('git', ['rev-parse', 'HEAD'], checkout).toString();
+      assert.notEqual(local, current);
+
+      for (const [language, recovery] of [
+        ['en', /Fetch the remote branch/],
+        ['fr', /Récupérez la branche distante/],
+      ]) {
+        const stale = await app.inject({
+          method: 'POST',
+          url: project + '/git/push',
+          headers: { ...headers, 'accept-language': language },
+          payload: { branch: 'topic' },
+        });
+        assert.equal(stale.statusCode, 409);
+        assert.equal(stale.json().code, 'GIT_PUSH_NON_FAST_FORWARD');
+        assert.match(stale.json().error, recovery);
+        assert.notEqual(stale.json().pushed, true);
+      }
+
+      await assert.rejects(submit('push'), (error) => {
+        assert.equal(error.init.status, 409);
+        assert.equal(error.data.ok, false);
+        assert.equal(error.data.code, 'GIT_PUSH_NON_FAST_FORWARD');
+        assert.match(error.data.error, /Fetch the remote branch/);
+
+        return true;
+      });
+      assert.equal(exec('git', ['rev-parse', 'HEAD'], checkout).toString(), local);
       assert.equal(exec('git', ['rev-parse', 'HEAD'], join(gitRoot, owner + '.git')).toString(), current);
     }
 

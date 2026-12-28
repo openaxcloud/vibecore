@@ -26,9 +26,9 @@ afterEach(() => {
 
 const i18n = createI18nInstance('en');
 
-function panel(id: string) {
+function panel(id: string, locale = i18n) {
   return (
-    <I18nextProvider i18n={i18n}>
+    <I18nextProvider i18n={locale}>
       <GitTab projectId={id} />
     </I18nextProvider>
   );
@@ -205,5 +205,29 @@ it('keeps sync unconfirmed when the panel acknowledgement is missing', async () 
   await screen.findByText('Commit A');
   fireEvent.submit(screen.getByTestId('git-sync-changes').closest('form')!);
   expect(await screen.findByText('Result unconfirmed')).toBeTruthy();
+  expect(sent).toBe(1);
+});
+
+it.each([
+  ['en', /Fetch the remote branch/],
+  ['fr', /Récupérez la branche distante/],
+] as const)('explains a rejected push once in %s without retrying', async (language, recovery) => {
+  let sent = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input, init) => {
+      if (init?.method === 'POST') {
+        sent++;
+
+        return Response.json({ code: 'GIT_PUSH_NON_FAST_FORWARD' }, { status: 409 });
+      }
+
+      return Response.json(String(input).includes('/ide-panel/git') ? envelope('A') : {});
+    }),
+  );
+  render(panel('A', createI18nInstance(language)));
+  await screen.findByText('Commit A');
+  fireEvent.submit(screen.getByTestId('git-sync-changes').closest('form')!);
+  expect(await screen.findByText(recovery)).toBeTruthy();
   expect(sent).toBe(1);
 });

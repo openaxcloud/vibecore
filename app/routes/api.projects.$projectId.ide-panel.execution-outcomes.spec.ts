@@ -378,3 +378,24 @@ it('performs one captive SSH pull and no push after its acknowledgement is lost'
   expect(calls[0]).toContain('git merge --ff-only FETCH_HEAD');
   expect(calls[0]).not.toContain('git push ');
 });
+
+it.each([
+  ['push', 'GIT_PUSH_NON_FAST_FORWARD', 'GIT_PUSH_NON_FAST_FORWARD'],
+  ['push', 'ANOTHER_CONFLICT', 'PANEL_REQUEST_FAILED'],
+  ['pull', 'GIT_PUSH_NON_FAST_FORWARD', 'PANEL_REQUEST_FAILED'],
+])('limits push recovery to a matching 409 for %s with %s', async (intent, code, expected) => {
+  const calls: string[] = [];
+  apiRequest.mockImplementation(async (_request, path) => {
+    if (path === '/projects/fixture') {
+      return { project: { gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+    }
+
+    calls.push(path);
+    throw Response.json({ error: 'fixture-only-provider-detail', code }, { status: 409 });
+  });
+
+  const response = execute('git', { intent });
+  await expect(response).rejects.toMatchObject({ data: { code: expected }, init: { status: 409 } });
+  await expect(response).rejects.not.toMatchObject({ data: { error: 'fixture-only-provider-detail' } });
+  expect(calls).toEqual(['/projects/fixture/git/' + intent]);
+});

@@ -28,6 +28,10 @@ The CLI pull updates an existing IDE file manifest under the project lock. It pu
 
 A 409 `IDE_STATE_CONTENDED` means the checkout and editor could not be reconciled safely. This includes a secondary workspace that still depends on a shared project manifest. Refresh status and compare local changes with HEAD before retrying. If an editor save raced the network request, HEAD may already contain the fetched commit while the editor retains the concurrent edit. Do not automatically reset or force-push.
 
+## Private push recovery
+
+A 409 `GIT_PUSH_NON_FAST_FORWARD` identifies a push rejected because the remote branch has commits missing locally. Fetch the branch in an authorized Git client, compare the histories, integrate the missing commits and push again. The IDE never force-pushes or retries automatically. A lost acknowledgement remains unconfirmed. Check the remote tip before deciding whether to push again.
+
 ## Security
 
 All Git operations require project access through backend RBAC. Repository URLs and branch names are stored as project metadata. OAuth tokens or installation tokens must be stored as encrypted secrets and must never be logged.
