@@ -8,6 +8,8 @@ import { decisionEcritureMessage } from './message-ne-raccourcit-pas.js';
 import { PrismaDatabaseBackupProvenanceRepository } from './database-backup-provenance.js';
 import { matchesExplicitExtensionPolicy } from './explicit-budget-extension-policy.js';
 import { extensionPermit, stableExtensionApproval, explicitBudgetSnapshotDigest } from './explicit-budget-extension.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { promises as dnsPromises } from 'node:dns';
 import { redactAuditMetadata, type AuditEvent } from '@vibecore/audit';
 import { hashToken } from '@vibecore/auth';
@@ -5587,11 +5589,16 @@ export class PrismaApiStore implements ApiStore {
     terminalReceipt?: TranscriptTerminal;
   }): Promise<{ message: AiMessageRecord; stale: boolean }> {
     if (input.terminalReceipt) bindTranscriptTerminal(input.content, input.terminalReceipt, input.id);
-    try {
-      // Serializable protects insertion too. Only a terminal conflict can enter bounded, content-checked reconciliation.
-      return await this.prisma.$transaction(
+    // At COMMIT adapter-pg may expose SQLSTATE 40001 directly instead of Prisma P2034.
+    // Retry only this aborted transaction, and only against the exact original message.
+    let snapshot: unknown;
+    const write = () =>
+      this.prisma.$transaction(
         async (tx) => {
           const current = await tx.aiMessage.findUnique({ where: { id: input.id } });
+
+          if (snapshot === undefined) snapshot = current;
+          else if (!isDeepStrictEqual(current, snapshot)) return null;
 
           if (current && current.conversationId !== input.conversationId) {
             throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
@@ -5632,15 +5639,36 @@ export class PrismaApiStore implements ApiStore {
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
-        if (input.terminalReceipt && input.role === 'assistant')
-          return this.reconcileTerminalSnapshot({ ...input, terminalReceipt: input.terminalReceipt });
-        throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
-      }
 
-      throw error;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await write();
+        if (result) return result;
+        break;
+      } catch (error) {
+        if (isPrismaKnownRequestError(error) && error.code === 'P2002') break;
+
+        const cause = error instanceof Error ? error.cause : undefined;
+        const aborted =
+          (isPrismaKnownRequestError(error) && error.code === 'P2034') ||
+          (error instanceof Error &&
+            error.name === 'DriverAdapterError' &&
+            cause !== null &&
+            typeof cause === 'object' &&
+            'kind' in cause &&
+            cause.kind === 'TransactionWriteConflict' &&
+            'originalCode' in cause &&
+            cause.originalCode === '40001');
+
+        if (!aborted) throw error;
+        if (attempt >= 3) break;
+        await delay((5 + Math.random() * 10) * 2 ** attempt);
+      }
     }
+
+    if (input.terminalReceipt && input.role === 'assistant')
+      return this.reconcileTerminalSnapshot({ ...input, terminalReceipt: input.terminalReceipt });
+    throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
   }
 
   private async reconcileTerminalSnapshot(input: {
