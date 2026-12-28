@@ -4254,7 +4254,7 @@ body :where([data-radix-tooltip-arrow], .tooltip-arrow) {
 }
 
 :where(html:not([data-vc-tooltip-renderer='true']))
-:where(.bolt-responsive-ide, .bolt-project-ide-shell)
+  :where(.bolt-responsive-ide, .bolt-project-ide-shell)
   :where(button, summary, [role='button'], [role='separator'], input, select)[data-vc-tooltip]:not(
     [data-vc-radix-tooltip='true']
   ):where(:hover, :focus-visible)::after {
@@ -4281,7 +4281,7 @@ body :where([data-radix-tooltip-arrow], .tooltip-arrow) {
 }
 
 :where(html:not([data-vc-tooltip-renderer='true']))
-:where(.bolt-responsive-ide, .bolt-project-ide-shell)
+  :where(.bolt-responsive-ide, .bolt-project-ide-shell)
   :where(button, summary, [role='button'], [role='separator'], input, select)[data-vc-tooltip]:not(
     [data-vc-radix-tooltip='true']
   ):where(:hover, :focus-visible)::before {
@@ -8101,7 +8101,6 @@ body :where(.lucide, svg[data-lucide]) {
   transform: none !important;
   overflow-y: auto;
 }
-
 
 /* Plus étroite que l'écran, la feuille flotte au-dessus du socle : ses quatre coins s'arrondissent. */
 @media (min-width: 761px) {
@@ -23335,8 +23334,8 @@ body:has(.bolt-project-statusbar) .Toastify__toast-container {
     left: 8px;
     width: auto;
     max-height: calc(
-      100dvh - var(--vc-ide-topbar-height, 48px) - 44px - 12px - 84px - env(safe-area-inset-top, 0px) -
-        env(safe-area-inset-bottom, 0px)
+      100dvh - var(--vc-ide-topbar-height, 48px) - 44px - 12px -
+        84px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
     );
   }
 }
@@ -33272,7 +33271,6 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   grid-column: 1 / -1;
 }
 
-
 /* Automatic recovery has one retry action, not the former two review decisions. */
 .bolt-project-agent-patch-review.bolt-project-agent-patch-review--automatic {
   max-height: none;
@@ -33769,6 +33767,8 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
     transform: rotate(-45deg);
   }
 }
-.bolt-project-agent-panel :is([data-testid='agent-technical-details'], .bolt-agent-lane-summary details)[open] > summary::before {
+.bolt-project-agent-panel
+  :is([data-testid='agent-technical-details'], .bolt-agent-lane-summary details)[open]
+  > summary::before {
   transform: rotate(45deg);
 }

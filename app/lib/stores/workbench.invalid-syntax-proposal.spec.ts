@@ -1116,9 +1116,10 @@ it.each(['forbidden', 'lost', 'malformed', 'quota'])('surfaces %s without replay
 
   if (reason === 'quota') {
     store.finishStreamingFileActions('next');
-    await expect(store.creerLePointDeRestaurationDuTour(checkpointInput('next'))).rejects.toThrow(
-      'CHECKPOINT_RETRY_AFTER',
-    );
+    await expect(store.creerLePointDeRestaurationDuTour(checkpointInput('next'))).rejects.toMatchObject({
+      code: 'CHECKPOINT_RETRY_AFTER',
+      message: expect.stringMatching(/restore point|point de restauration/i),
+    });
   }
 
   expect(calls).toBe(1);

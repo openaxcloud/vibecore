@@ -2963,6 +2963,10 @@ export class WorkbenchStore {
     });
   }
 
+  #checkpointError(code: string, status?: number) {
+    return Object.assign(new Error(workbenchText('workbenchRuntime.patch.checkpointSkipped')), { code, status });
+  }
+
   #checkSnapshotResponse(response: Response) {
     if (response.status === 429) {
       const value = response.headers.get('retry-after')?.trim();
@@ -2974,7 +2978,7 @@ export class WorkbenchStore {
     }
 
     if (!response.ok) {
-      throw Object.assign(new Error('CHECKPOINT_ENDPOINT_HTTP_ERROR'), { status: response.status });
+      throw this.#checkpointError('CHECKPOINT_ENDPOINT_HTTP_ERROR', response.status);
     }
   }
 
@@ -3041,7 +3045,7 @@ export class WorkbenchStore {
     }
 
     if (Date.now() < this.#checkpointCooldown) {
-      throw new Error('CHECKPOINT_RETRY_AFTER');
+      throw this.#checkpointError('CHECKPOINT_RETRY_AFTER');
     }
 
     const form = new FormData();
@@ -3074,7 +3078,7 @@ export class WorkbenchStore {
     const payload = (await response.json()) as { snapshot?: { id?: string }; commitSha?: string | null };
 
     if (!payload?.snapshot?.id) {
-      throw new Error('CHECKPOINT_RECEIPT_MISSING');
+      throw this.#checkpointError('CHECKPOINT_RECEIPT_MISSING');
     }
 
     if (!current()) {
@@ -4445,7 +4449,7 @@ export class WorkbenchStore {
     }
 
     if (Date.now() < this.#checkpointCooldown) {
-      throw new Error('CHECKPOINT_RETRY_AFTER');
+      throw this.#checkpointError('CHECKPOINT_RETRY_AFTER');
     }
 
     const form = new FormData();

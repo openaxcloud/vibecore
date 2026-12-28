@@ -936,6 +936,7 @@ ambiguous backslash quoting is refused. Command tags are verified. An uncertain
 final journal acknowledgement is reread and never blindly downgraded.
 
 ### Génération SaaS sur iPhone — 📤 oui | 💻 non | ✅ non
+
 Imports futurs refusés, README avec blocs de code signalé invalide, 40 modifications non appliquées. Vérifier écriture et reprise avant démarrage.
 
 En local, le chat attend la clôture de l’artefact avant de proposer le lot à l’application automatique. Une dépendance tardive ne déclenche l’unique reprise que lorsque tous les imports relatifs contrôlés sont disponibles. Une erreur de syntaxe ou une écriture non confirmée bloque le démarrage. La sauvegarde du lot attend les confirmations.
