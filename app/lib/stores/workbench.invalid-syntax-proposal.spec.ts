@@ -1369,3 +1369,18 @@ it('a dependency arriving after Stop cannot requeue an old failure or write its 
   expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
   store.configureProject(undefined);
 });
+
+it('manual Stop preserves a closed proposal for review while the next file is incomplete', async () => {
+  const store = reviewedStore();
+  const batch = chatBatch(store, 'manual-stop');
+  batch.feed(generated('finished.txt', 'Complete') + '<boltAction type="file" filePath="unfinished.txt">Partial');
+  await store.attendreLaFinDesTaches();
+  const [closed] = batch.rows();
+  expect(closed.relativePath).toBe('finished.txt');
+  store.abortAllActions({ manualStop: true });
+  batch.finish();
+  await store.attendreLaFinDesTaches();
+  expect(batch.rows()).toMatchObject([{ id: closed.id, stopped: true, proposedContent: 'Complete\n' }]);
+  expect(await store.applyAutomaticAgentPatchProposal(closed.id, true)).toBe('ignored');
+  expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
+});

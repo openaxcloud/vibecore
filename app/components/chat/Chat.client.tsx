@@ -1611,7 +1611,7 @@ export const ChatImpl = memo(
        */
       setFakeLoading(false);
       chatStore.setKey('aborted', true);
-      workbenchStore.abortAllActions();
+      workbenchStore.abortAllActions({ manualStop: true });
 
       const snapshot = latestMessagesRef.current;
 

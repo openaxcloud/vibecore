@@ -214,7 +214,7 @@ export interface AgentPatchProposal {
   enFlux?: boolean;
   awaitingBatch?: boolean;
 
-  /** This failed proposal belongs to a stopped batch. Keep the diff for inspection only. */
+  /** This proposal belongs to a stopped batch. Keep the diff for inspection only. */
   stopped?: boolean;
   tronquee?: boolean;
 
@@ -4674,7 +4674,7 @@ export class WorkbenchStore {
     }
   }
 
-  abortAllActions() {
+  abortAllActions({ manualStop = false }: { manualStop?: boolean } = {}) {
     for (const cancel of this.#checkpointWaiters.values()) {
       cancel(true);
     }
@@ -4701,16 +4701,27 @@ export class WorkbenchStore {
     const remaining = { ...this.agentPatchProposals.get() };
     const removed: string[] = [];
 
-    let stoppedFailure = false;
+    let retainedStoppedProposal = false;
 
     for (const row of Object.values(remaining)) {
       if (!cancelled.has(row.artifactId)) {
         continue;
       }
 
-      if (row.status === 'failed' && canRetryAgentPatchAutomatically(row)) {
+      // A complete file in an unfinished turn has already been submitted for review.
+      // Keep its draft on manual Stop without applying it or deleting the remote copy.
+      const closedDraft =
+        manualStop &&
+        row.status === 'pending' &&
+        row.enFlux === false &&
+        !row.tronquee &&
+        !row.relueDeLaBase &&
+        !row.conflit &&
+        this.#getArtifact(row.artifactId)?.closed === false;
+
+      if (closedDraft || (row.status === 'failed' && canRetryAgentPatchAutomatically(row))) {
         remaining[row.id] = { ...row, stopped: true };
-        stoppedFailure = true;
+        retainedStoppedProposal = true;
         continue;
       }
 
@@ -4724,7 +4735,7 @@ export class WorkbenchStore {
       removed.push(row.id);
     }
 
-    if (stoppedFailure || removed.length) {
+    if (retainedStoppedProposal || removed.length) {
       this.agentPatchProposals.set(remaining);
 
       for (const id of removed) {
