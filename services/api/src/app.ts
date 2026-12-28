@@ -21386,8 +21386,21 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   });
   app.get('/api/runtime/workspaces/:workspaceId/files/watch', { websocket: true }, async (socket, request) => {
     const { workspaceId } = parse(workspaceParams, request.params);
-    const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:read');
     const client = normalizeRuntimeApiWebSocket(socket);
+    let closed = false;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    let keepAlive: ReturnType<typeof setInterval> | undefined;
+
+    // A close during authorization or the initial tree read is not replayed.
+    // Never let a disconnected IDE keep minting interactive agent tokens.
+    client.onClose(() => {
+      closed = true;
+      clearInterval(interval);
+      clearInterval(keepAlive);
+    });
+
+    const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:read');
+    if (closed) return;
 
     /*
      * The workspace agent does not expose a native file-watch stream, so we
@@ -21430,10 +21443,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       // Agent not reachable yet; start from an empty baseline and let the poll catch up.
     }
 
+    if (closed) return;
+
     // Initial signal so the client refreshes its tree on connect.
     emit('.', 'update');
 
-    const interval = setInterval(() => {
+    interval = setInterval(() => {
+      if (closed) return;
+
       void (async () => {
         let current: Map<string, AgentNode['type']>;
 
@@ -21442,6 +21459,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         } catch {
           return; // transient agent error; retry on the next tick
         }
+
+        if (closed) return;
 
         for (const path of current.keys()) {
           if (!previous.has(path)) {
@@ -21469,13 +21488,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * Native WS ping so an idle (no structural changes) socket survives the LB
      * idle timeout — the 2s poll only emits frames on create/delete transitions.
      */
-    const keepAlive = setInterval(() => client.ping(), 15_000);
+    keepAlive = setInterval(() => client.ping(), 15_000);
     (keepAlive as unknown as { unref?: () => void }).unref?.();
-
-    client.onClose(() => {
-      clearInterval(interval);
-      clearInterval(keepAlive);
-    });
   });
   app.get('/api/runtime/workspaces/:workspaceId/ports/watch', { websocket: true }, async (socket, request) => {
     const { workspaceId } = parse(workspaceParams, request.params);
