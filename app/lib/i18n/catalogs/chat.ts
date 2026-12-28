@@ -1,4 +1,14 @@
 export const chatEn = {
+  'chat.groups.all': 'All tools',
+  'chat.groups.browse': 'By category',
+  'chat.groups.hint': 'Search across all categories',
+  'chat.groups.agent': 'Agent tools',
+  'chat.groups.code': 'Code',
+  'chat.groups.runtime': 'Runtime',
+  'chat.groups.data': 'Data',
+  'chat.groups.connections': 'Connections',
+  'chat.groups.publish': 'Publishing',
+  'chat.groups.project': 'Project',
   'chat.skills.resourceInstallFailed':
     'This skill could not be installed: a required reference file is missing, unsupported, or exceeds the size limit. No skill was installed.',
   'chat.skills.resourcesTitle': 'Reference files',
@@ -1591,6 +1601,16 @@ export const chatEn = {
 } as const;
 
 export const chatFr = {
+  'chat.groups.all': 'Tous les outils',
+  'chat.groups.browse': 'Par catégories',
+  'chat.groups.hint': 'Recherche dans toutes les catégories',
+  'chat.groups.agent': 'Outils Agent',
+  'chat.groups.code': 'Code',
+  'chat.groups.runtime': 'Exécution',
+  'chat.groups.data': 'Données',
+  'chat.groups.connections': 'Connexions',
+  'chat.groups.publish': 'Publication',
+  'chat.groups.project': 'Projet',
   'chat.skills.resourceInstallFailed':
     'Cette compétence n’a pas pu être installée : un fichier de référence requis est absent, non pris en charge ou dépasse la taille autorisée. Aucune compétence n’a été installée.',
   'chat.skills.resourcesTitle': 'Fichiers de référence',

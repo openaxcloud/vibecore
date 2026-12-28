@@ -3,6 +3,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { requireDatabaseSetup } from './helpers/ide-db-setup';
 import { expect, test } from './helpers/ide-failure-diagnostics';
+import { showAllTools } from './helpers/show-all-tools';
 
 /**
  * Lot IDE-MOBILE-2026-09-06 — « fixe tous les panneaux, tout sans exception ».
@@ -240,6 +241,7 @@ const FAUX_MOTEUR_DE_DICTEE = `(() => {
 /* Le vrai chemin : la feuille « + », puis l'outil. */
 async function ouvrirOutil(page: Page, id: string) {
   await page.getByTestId('button-add-tab').click();
+  await showAllTools(page);
   await page.getByTestId(`tool-item-${id}`).click({ timeout: 15_000 });
 }
 
@@ -3759,6 +3761,7 @@ test.describe('outils sur petit écran', () => {
     // Comme pour l’appui long, viser la feuille montée après l’hydratation du projet.
     await page.waitForLoadState('load');
     await page.getByTestId('button-add-tab').click();
+    await page.getByTestId('tool-item-group-project').press('Enter');
     await page.getByTestId('tool-item-settings').press('Enter');
 
     const settings = page.getByTestId('settings-hub-panel');
@@ -3802,6 +3805,7 @@ test.describe('outils sur petit écran', () => {
       await ouvrirIde(page, request, { fil: false });
       await expect.poll(() => loading).toBe(true);
       await page.getByTestId('button-add-tab').click();
+      await page.getByTestId('tool-item-group-project').press('Enter');
       await page.getByTestId('tool-item-settings').press('Enter');
 
       const region = page.locator('[data-testid="ide-service-panel"][data-panel="settings"]').filter({ visible: true });

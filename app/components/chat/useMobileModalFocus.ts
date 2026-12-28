@@ -3,8 +3,8 @@ import { useEffect, useRef } from 'react';
 const focusable = 'a[href],button,input,select,textarea,[tabindex]';
 
 /** Own only entry and Tab traversal; MobileOverlayFocus owns shell handoff and restoration. */
-export function useMobileModalFocus(active: boolean) {
-  const ref = useRef<HTMLElement>(null);
+export function useMobileModalFocus<T extends HTMLElement = HTMLElement>(active: boolean) {
+  const ref = useRef<T>(null);
 
   useEffect(() => {
     const dialog = ref.current;

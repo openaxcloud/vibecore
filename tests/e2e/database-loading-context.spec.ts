@@ -94,6 +94,7 @@ for (const [locale, title] of [
       await capture.guard(() => expect(page.getByTestId('button-add-tab')).toBeVisible({ timeout: 60_000 }));
       capture.mark('open-panel');
       await page.getByTestId('button-add-tab').click();
+      await page.getByTestId('tool-item-group-data').click();
       await page.getByTestId('tool-item-database').click();
 
       const panel = page.locator('[data-testid="ide-service-panel"][data-panel="database"]:visible');
