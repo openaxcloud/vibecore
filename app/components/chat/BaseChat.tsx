@@ -15937,7 +15937,7 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'object-storage') {
-    return <ProjectObjectStoragePanel projectId={projectId} busy={busy} />;
+    return <ProjectObjectStoragePanel key={projectId} projectId={projectId} busy={busy} />;
   }
 
   if (panel === 'packages') {
@@ -18486,6 +18486,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   // Per-project bucket provisioning (Replit App Storage first-run). null = unknown.
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [enabling, setEnabling] = useState(false);
+  const listRequest = useRef(0);
+  const [listedPrefix, setListedPrefix] = useState<string | null>(null);
   const [objects, setObjects] = useState<ObjectStorageObject[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -18530,41 +18532,70 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         throw new Error(t('baseChatAst.storage.unreachable'));
       }
 
+      if (!response.ok && (fields.intent === 'list' || fields.intent === 'upload-url')) {
+        console.warn('Object storage request failed', { intent: fields.intent, status: response.status });
+        throw response;
+      }
+
       return result;
     },
     [projectId, t],
   );
 
   const refresh = useCallback(
-    async (nextPrefix: string) => {
+    async (nextPrefix: string, keepStatus = false) => {
       if (!projectId) {
         return;
       }
 
+      const requestId = ++listRequest.current;
       setLoading(true);
 
       try {
         const result = await postIntent({ intent: 'list', prefix: nextPrefix });
 
-        if (!result) {
+        if (requestId !== listRequest.current) {
           return;
         }
 
-        setEnabled(Boolean(result.enabled));
-        setObjects(Array.isArray(result.objects) ? result.objects : []);
-        setFolders(Array.isArray(result.folders) ? result.folders : []);
+        if (result?.enabled === false && !result.error) {
+          setEnabled(false);
+          return;
+        }
 
-        if (result.error) {
-          console.warn('Object storage list request failed', { serverError: result.error });
-          setStatus(t('baseChatAst.storage.operationFailed'));
-        } else {
+        if (
+          result?.error ||
+          result?.enabled !== true ||
+          !Array.isArray(result.objects) ||
+          !Array.isArray(result.folders)
+        ) {
+          throw new Error('Invalid object storage list response');
+        }
+
+        setListedPrefix(nextPrefix);
+        setObjects(result.objects);
+        setFolders(result.folders);
+
+        if (!keepStatus) {
           setStatus(null);
         }
       } catch (error) {
         console.error('Object storage list request failed', error);
-        setStatus(t('baseChatAst.storage.unreachable'));
+
+        if (requestId === listRequest.current) {
+          if (error instanceof Response && (error.status === 401 || error.status === 403)) {
+            setListedPrefix(null);
+            setObjects([]);
+            setFolders([]);
+          }
+
+          const message = t('baseChatAst.storage.unreachable');
+          setStatus((previous) => (keepStatus && previous ? `${previous} ${message}` : message));
+        }
       } finally {
-        setLoading(false);
+        if (requestId === listRequest.current) {
+          setLoading(false);
+        }
       }
     },
     [postIntent, projectId, t],
@@ -18719,8 +18750,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       setWorking(true);
       setStatus(null);
 
+      let uploaded = false;
+      let currentFile = '';
+
       try {
         for (const file of Array.from(fileList)) {
+          currentFile = file.name;
+
           /*
            * For a folder upload the browser sets webkitRelativePath (e.g.
            * "src/index.ts"); preserve it so the bucket keeps the folder tree.
@@ -18733,7 +18769,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
           if (!signed || signed.enabled === false || !signed.url) {
             console.warn('Object storage upload URL request failed', { key, serverError: signed?.error });
-            setStatus(t('baseChatAst.storage.notEnabled'));
+            setStatus(
+              t(signed?.enabled === false ? 'baseChatAst.storage.notEnabled' : 'baseChatAst.storage.uploadFailed'),
+            );
 
             return;
           }
@@ -18748,14 +18786,24 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             setStatus(t('baseChatAst.storage.uploadFailedHttp', { file: file.name, status: put.status }));
             return;
           }
+
+          uploaded = true;
         }
 
         setStatus(t('baseChatAst.storage.uploadComplete'));
-        await refresh(prefix);
       } catch (error) {
         console.error('Object storage upload failed', error);
-        setStatus(t('baseChatAst.storage.uploadFailed'));
+        setStatus(
+          error instanceof Response
+            ? t('baseChatAst.storage.uploadFailedHttp', { file: currentFile, status: error.status })
+            : t('baseChatAst.storage.uploadFailed'),
+        );
       } finally {
+        // A later rejection does not roll back earlier PUTs. Show those files without clearing the error.
+        if (uploaded) {
+          await refresh(prefix, true);
+        }
+
         setWorking(false);
 
         if (uploadInputRef.current) {
@@ -18816,7 +18864,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
         if (!signed || signed.enabled === false || !signed.url) {
           console.warn('Object storage folder upload URL request failed', { key, serverError: signed?.error });
-          setStatus(t('baseChatAst.storage.notEnabled'));
+          setStatus(
+            t(signed?.enabled === false ? 'baseChatAst.storage.notEnabled' : 'baseChatAst.storage.folderCreateFailed'),
+          );
 
           return;
         }
@@ -19108,6 +19158,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {t('chat.copy.prefixFolder_db73cfed')}
                 <PanelInput
                   size="sm"
+                  disabled={working}
                   value={prefix}
                   onChange={(event) => setPrefix(event.target.value)}
                   placeholder={t('chat.copy.assets_79f5d556')}
@@ -19184,7 +19235,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             {prefix ? (
               <div className="flex items-center gap-2 text-xs text-bolt-elements-textSecondary">
                 {/* UNIF lot 7 — « Up » n'est plus un lien souligné ad hoc mais un PanelButton outline. */}
-                <PanelButton type="button" variant="outline" size="sm" onClick={() => setPrefix(parentPrefix)}>
+                <PanelButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={working}
+                  onClick={() => setPrefix(parentPrefix)}
+                >
                   <span className="i-ph:arrow-elbow-left-up mr-1" aria-hidden />
                   {t('chat.copy.up_12493f7d')}
                 </PanelButton>
@@ -19203,13 +19260,14 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               className="w-full text-bolt-elements-textPrimary"
             />
 
-            {visibleFolders.length ? (
+            {listedPrefix === prefix && visibleFolders.length ? (
               <div className="flex flex-wrap gap-2">
                 {visibleFolders.map((folder) => (
                   <span key={folder} className="inline-flex items-center gap-1">
                     {/* UNIF lot 4 — plus d'emoji brut : icône Phosphor, même gabarit que les badges. */}
                     <button
                       type="button"
+                      disabled={working}
                       onClick={() => setPrefix(folder)}
                       className="inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
                     >
@@ -19236,7 +19294,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               </div>
             ) : null}
 
-            {visibleObjects.length ? (
+            {listedPrefix === prefix && visibleObjects.length ? (
               <div className="grid gap-1">
                 {visibleObjects.map((object) => (
                   <div
@@ -19295,9 +19353,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                   </div>
                 ))}
               </div>
-            ) : loading ? (
+            ) : loading || (listedPrefix !== prefix && !status) ? (
               <div className="bolt-project-empty-panel">{t('chat.copy.loadingObjects_9bcff057')}</div>
-            ) : (
+            ) : listedPrefix !== prefix ? null : (
               <PanelEmptyState
                 icon="i-ph:hard-drives"
                 title={
