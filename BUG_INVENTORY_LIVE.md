@@ -966,3 +966,7 @@ Sur le banc FR et EN à b9b825eb0, le chat récupérait les trois messages aprè
 Serveur disparu après remplacement agent, erreurs proxy et démarrage persistant. Vérifier bornage et reprise sur révision confirmée.
 
 Contrôle local de la Webview (hors GKE) — couper le serveur derrière le proxy, conserver le port annoncé avec `serving=false`. Au plus huit rechargements par URL et vingt secondes d’attente continue du port indisponible avant le diagnostic FR/EN. Vérifier que la reprise non forcée reste soumise au budget de session, que Stop interdit toute reprise tardive et qu’une nouvelle réponse HTTP ne valide pas les modifications du projet. Banc reproductible dans `Preview.load-evidence.spec.tsx` (HTTP local, événements iframe et sondes injectés). Validation du remplacement réel d’agent en attente.
+
+### IDE 1142 — Nouvelle tentative après Arrêt
+
+Après un échec d’écriture, un arrêt du même tour ou du suivant annulait le contrôleur mais laissait « Réessayer » actif dans le chat et Studio. La demande retournait ignored. Conserver le diagnostic et le diff, demander une régénération, et empêcher toute reprise par une dépendance tardive. Vérifications dans workbench.invalid-syntax-proposal.spec.ts et AgentPatchReviewQueue.spec.tsx.

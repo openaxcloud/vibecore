@@ -132,3 +132,43 @@ describe('AI patch review presentation', () => {
     expect(container.childElementCount).toBe(0);
   });
 });
+
+it.each([
+  ['fr', 'Réessayer cette modification', 'Demandez à l’agent de repartir des fichiers actuels.'],
+  ['en', 'Retry this change', 'Ask the agent to regenerate them from your current files.'],
+])(
+  'updates open Retry controls after Stop and leaves only new live changes actionable in %s',
+  async (language, retry, guidance) => {
+    const old = proposal();
+    const current = proposal({ id: 'new', relativePath: 'src/current.ts' });
+
+    const queue = (rows: AgentPatchProposal[]) => (
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <AgentPatchReviewQueue proposals={rows} />
+      </I18nextProvider>
+    );
+
+    const view = render(queue([old]));
+    fireEvent.click(view.container.querySelector('summary')!);
+    await screen.findByRole('button', { name: retry });
+
+    const stopped = { ...old, stopped: true };
+    view.rerender(queue([stopped]));
+
+    const stale = screen.queryByRole('button', { name: retry });
+
+    if (stale) {
+      fireEvent.click(stale);
+    }
+
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
+    expect(stale).toBeNull();
+    expect(screen.getByText(old.error!)).toBeTruthy();
+    expect(view.container.textContent).toContain(guidance);
+    view.rerender(queue([stopped, current]));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(view.container.textContent).toContain(guidance);
+    fireEvent.click(screen.getByRole('button', { name: retry }));
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).toHaveBeenCalledExactlyOnceWith(['new']);
+  },
+);

@@ -89,7 +89,7 @@ import {
   type ReviewableDiffHunk,
 } from '~/utils/diff';
 import { dropFailedPatchLogsForPath, isResolvedMissingImportPatchFailure } from '~/utils/agent-patch-logs';
-import { canRetryAgentPatchAutomatically } from '~/utils/agent-auto-apply';
+import { canRetryAgentPatchAutomatically, canSupersedeFailedAgentPatch } from '~/utils/agent-auto-apply';
 import { sanitizeFileContent } from '~/utils/sanitize-file-content';
 import { isJsoncFile } from '~/utils/jsonc';
 import { mergeJsonContent } from '~/lib/chat/merge-json-content';
@@ -213,6 +213,9 @@ export interface AgentPatchProposal {
    */
   enFlux?: boolean;
   awaitingBatch?: boolean;
+
+  /** This failed proposal belongs to a stopped batch. Keep the diff for inspection only. */
+  stopped?: boolean;
   tronquee?: boolean;
 
   /*
@@ -2780,10 +2783,9 @@ export class WorkbenchStore {
       }
 
       if (
-        row.status !== 'failed' ||
         row.filePath !== confirmed.filePath ||
         row.messageId === confirmed.messageId ||
-        !canRetryAgentPatchAutomatically(row)
+        !canSupersedeFailedAgentPatch(row)
       ) {
         continue;
       }
@@ -3871,6 +3873,7 @@ export class WorkbenchStore {
     if (
       !proposal ||
       proposal.status === 'applying' ||
+      proposal.stopped ||
       proposal.enFlux ||
       (options.automatic && !canRetryAgentPatchAutomatically(proposal))
     ) {
@@ -4675,14 +4678,20 @@ export class WorkbenchStore {
     const remaining = { ...this.agentPatchProposals.get() };
     const removed: string[] = [];
 
+    let stoppedFailure = false;
+
     for (const row of Object.values(remaining)) {
-      if (
-        !cancelled.has(row.artifactId) ||
-        !['pending', 'applying'].includes(row.status) ||
-        row.relueDeLaBase ||
-        row.conflit ||
-        row.tronquee
-      ) {
+      if (!cancelled.has(row.artifactId)) {
+        continue;
+      }
+
+      if (row.status === 'failed' && canRetryAgentPatchAutomatically(row)) {
+        remaining[row.id] = { ...row, stopped: true };
+        stoppedFailure = true;
+        continue;
+      }
+
+      if (!['pending', 'applying'].includes(row.status) || row.relueDeLaBase || row.conflit || row.tronquee) {
         continue;
       }
 
@@ -4692,7 +4701,7 @@ export class WorkbenchStore {
       removed.push(row.id);
     }
 
-    if (removed.length) {
+    if (stoppedFailure || removed.length) {
       this.agentPatchProposals.set(remaining);
 
       for (const id of removed) {
@@ -5624,10 +5633,10 @@ export class WorkbenchStore {
         .find((row) => row.relativePath === relativePath && !row.enFlux);
 
       if (
-        previous?.status === 'failed' &&
+        previous &&
         previous.messageId !== data.messageId &&
         previous.proposedContent === data.action.content &&
-        canRetryAgentPatchAutomatically(previous)
+        canSupersedeFailedAgentPatch(previous)
       ) {
         this.#agentPatchFloodGuard.releaseQueued(relativePath, fingerprint);
       }

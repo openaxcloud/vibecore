@@ -3,12 +3,17 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { act, renderHook } from '@testing-library/react';
+import { useStore } from '@nanostores/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import JSZip from 'jszip';
+import { createElement } from 'react';
+import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileHistoryStore } from './fileHistory';
 import { workbenchStore, WorkbenchStore } from './workbench';
+import { AgentPatchReviewQueue } from '~/components/chat/AgentPatchReviewQueue';
 import { useMessageParser } from '~/lib/hooks/useMessageParser';
+import { createI18nInstance } from '~/lib/i18n/runtime';
 import { identifiantDeLane } from '~/lib/runtime/agent-lane-writes';
 import {
   StreamingMessageParser,
@@ -17,7 +22,7 @@ import {
 } from '~/lib/runtime/message-parser';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import * as validator from '~/services/agent/post-validate';
-import { shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
+import { canRetryAgentPatchAutomatically, shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
 
 const { runtimeAdapterMock, runtimeFiles } = vi.hoisted(() => {
   const runtimeFiles = new Map<string, string>();
@@ -1261,4 +1266,106 @@ it('checkpoints both lanes together after the last archive, including lane-only 
     store.configureProject(undefined);
     restart.mockRestore();
   }
+});
+
+it.each(['same', 'later'])(
+  'Stop in the %s turn retires Retry but preserves failed evidence until regeneration',
+  async (turn) => {
+    const store = reviewedStore();
+    const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+    const first = chatBatch(store, 'failed-A');
+    first.feed(server);
+    first.close();
+    await store.attendreLaFinDesTaches();
+
+    const [original] = first.rows();
+    runtimeAdapterMock.writeFile.mockRejectedValueOnce(new Error('write refused'));
+    expect(await store.applyAutomaticAgentPatchProposal(original.id)).toBe('failed');
+
+    const [failed] = first.rows();
+    expect(canRetryAgentPatchAutomatically(failed)).toBe(true);
+
+    if (turn === 'later') {
+      const second = chatBatch(store, 'pending-B');
+      second.feed(generated('README.md', 'cancel me'));
+      second.close();
+      await store.attendreLaFinDesTaches();
+      expect(second.rows()[0].status).toBe('pending');
+    }
+
+    const controller = store.artifacts.get()[failed.artifactId].batchController;
+    const changes = vi.fn();
+    const unsubscribe = store.agentPatchProposals.listen(changes);
+    const language = turn === 'same' ? 'fr' : 'en';
+
+    function QUEUE() {
+      const proposals = Object.values(useStore(store.agentPatchProposals));
+      return createElement(AgentPatchReviewQueue, { proposals });
+    }
+
+    const ui = render(createElement(I18nextProvider, { i18n: createI18nInstance(language) }, createElement(QUEUE)));
+
+    try {
+      fireEvent.click(ui.container.querySelector('summary')!);
+      await ui.findByRole('button', { name: language === 'fr' ? 'Réessayer cette modification' : 'Retry this change' });
+      act(() => {
+        store.abortAllActions();
+        store.abortAllActions();
+      });
+      expect(ui.queryByRole('button')).toBeNull();
+      expect(ui.container.textContent).toContain(
+        language === 'fr' ? 'repartir des fichiers actuels' : 'regenerate them from your current files',
+      );
+    } finally {
+      unsubscribe();
+      ui.unmount();
+    }
+    expect(controller?.signal.aborted).toBe(true);
+    expect(store.artifacts.get()[failed.artifactId].batchController).toBe(controller);
+
+    const [retained] = first.rows();
+    expect(retained).toMatchObject({ status: 'failed', error: failed.error, proposedContent: failed.proposedContent });
+
+    const results = await store.retryAutomaticAgentPatchProposals([failed.id]);
+    expect({ eligible: canRetryAgentPatchAutomatically(retained), results }).toEqual({ eligible: false, results: [] });
+    expect(changes).toHaveBeenCalledTimes(1);
+    expect(await store.acceptAgentPatchProposal(failed.id)).toBe('ignored');
+    await store.attendreLaFinDesTaches();
+    expect(runtimeAdapterMock.writeFile).toHaveBeenCalledTimes(1);
+    expect(restart).not.toHaveBeenCalled();
+
+    const fresh = chatBatch(store, 'regenerated-C');
+    fresh.feed(server);
+    fresh.close();
+    await store.attendreLaFinDesTaches();
+    expect(fresh.rows()).toHaveLength(1);
+    expect(await store.applyAutomaticAgentPatchProposal(fresh.rows()[0].id)).toBe('accepted');
+    expect(first.rows()).toEqual([]);
+    expect(runtimeAdapterMock.writeFile).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+  },
+);
+
+it('a dependency arriving after Stop cannot requeue an old failure or write its importer', async () => {
+  const store = reviewedStore();
+  store.configureProject('stopped-import');
+  await store.loadRuntimeFiles();
+
+  const batch = chatBatch(store, 'waiting-A');
+  batch.feed(generated('src/server.ts', "import './billing'; export const value=1;"));
+  batch.close();
+  await store.attendreLaFinDesTaches();
+
+  const [failed] = batch.rows();
+  expect(failed.status).toBe('failed');
+  expect(failed.missingImport).toBeTruthy();
+  store.abortAllActions();
+  runtimeFiles.set('src/billing.ts', 'export const plan=3;');
+  await store.loadRuntimeFiles();
+  await store.attendreLaFinDesTaches();
+  expect(batch.rows()[0]).toMatchObject({ status: 'failed', stopped: true });
+  expect(batch.rows()[0].dependencyRetryFingerprint).toBeUndefined();
+  expect(await store.applyAutomaticAgentPatchProposal(failed.id, true)).toBe('ignored');
+  expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
+  store.configureProject(undefined);
 });
