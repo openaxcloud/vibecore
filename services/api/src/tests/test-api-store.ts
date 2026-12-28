@@ -2515,11 +2515,19 @@ export class TestApiStore implements ApiStore {
     const { manifest, url } = input;
     const [current] = await this.listReleaseManifests(manifest.projectId, manifest.environment);
     const dest = await this.getDeployment(manifest.projectId, manifest.deploymentId);
-    if (!dest || dest.status !== 'QUEUED' || !current || current.deploymentId !== input.expectedCurrentId) throw new Error('Rollback destination unavailable');
+
+    if (!dest || dest.status !== 'QUEUED' || !current || current.deploymentId !== input.expectedCurrentId) {
+      throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+    }
+
     await this.createReleaseManifest({ ...manifest, version: current.version + 1 });
+
     return this.updateDeployment(manifest.projectId, manifest.deploymentId, {
-      status: 'READY', url, ...(manifest.environment === 'production' ? {productionUrl:url} : {previewUrl:url}),
-      logs: input.logs, finishedAt: new Date().toISOString(),
+      status: 'READY',
+      url,
+      ...(manifest.environment === 'production' ? { productionUrl: url } : { previewUrl: url }),
+      logs: input.logs,
+      finishedAt: new Date().toISOString(),
     });
   }
 

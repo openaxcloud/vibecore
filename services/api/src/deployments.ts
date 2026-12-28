@@ -1559,7 +1559,7 @@ async function walkFiles(root: string, dir: string, out: string[], regularOnly =
     } else if (entry.isFile()) {
       out.push(relative(root, child));
     } else if (regularOnly) {
-      throw new Error('Unsupported static rollback entry');
+      throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
     }
   }
 }
@@ -1578,28 +1578,40 @@ export async function computeStaticSnapshotDigest(deploymentId: string): Promise
 
 async function measureSnapshot(id: string, options?: { rewriteFor?: string }) {
   const root = staticDeploymentSnapshotDir(id);
-  if (!(await pathExists(root))) return undefined;
+
+  if (!(await pathExists(root))) {
+    return undefined;
+  }
 
   const paths: string[] = [];
   await walkFiles(root, root, paths, options !== undefined);
+
   const entries: SnapshotEntry[] = [];
   const expectedEntries: SnapshotEntry[] = [];
+
   for (const rel of paths) {
     const bytes = await readFile(join(root, rel));
     const path = rel.split(sep).join('/');
     const entry = { path, sha256: createHash('sha256').update(bytes).digest('hex') };
     entries.push(entry);
+
     if (options?.rewriteFor) {
       if (path === 'index.html') {
         const original = bytes.toString('utf8');
         const rewritten = rewriteRestoredIndex(original, id, options.rewriteFor);
-        expectedEntries.push(rewritten === original ? entry : { path, sha256: createHash('sha256').update(rewritten).digest('hex') });
+        expectedEntries.push(
+          rewritten === original ? entry : { path, sha256: createHash('sha256').update(rewritten).digest('hex') },
+        );
       } else {
         expectedEntries.push(entry);
       }
     }
   }
-  return { digest: hashSnapshotEntries(entries), rewrittenDigest: options?.rewriteFor ? hashSnapshotEntries(expectedEntries) : undefined };
+
+  return {
+    digest: hashSnapshotEntries(entries),
+    rewrittenDigest: options?.rewriteFor ? hashSnapshotEntries(expectedEntries) : undefined,
+  };
 }
 
 function rewriteRestoredIndex(html: string, from: string, to: string) {
@@ -1609,9 +1621,11 @@ function rewriteRestoredIndex(html: string, from: string, to: string) {
 export async function verifyRestoredSnapshot(from: string, to: string, retainedDigest: string) {
   const source = await measureSnapshot(from, { rewriteFor: to });
   const destination = await measureSnapshot(to, {});
+
   if (!source || !destination || source.digest !== retainedDigest || destination.digest !== source.rewrittenDigest) {
-    throw new Error('Restored snapshot integrity check failed');
+    throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
   }
+
   return destination.digest;
 }
 
