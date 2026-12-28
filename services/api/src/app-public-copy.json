@@ -2627,6 +2627,10 @@
     "en": "Static snapshot for {deploymentId} is missing on disk.",
     "fr": "L’instantané statique du déploiement {deploymentId} est absent du disque."
   },
+  "ROLLBACK_SNAPSHOT_TARGET_EXISTS": {
+    "en": "The rollback snapshot destination already exists.",
+    "fr": "La destination de l’instantané de restauration existe déjà."
+  },
   "ROLLBACK_RESTORE_FAILED_LOG": {
     "en": "Rollback restore failed.",
     "fr": "La restauration du retour arrière a échoué."

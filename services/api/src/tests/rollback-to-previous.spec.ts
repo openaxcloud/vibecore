@@ -1,7 +1,7 @@
-import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApiApp } from '../app.js';
 import { computeStaticSnapshotDigest, staticDeploymentSnapshotDir } from '../deployments.js';
 import type { EmailProvider } from '../email.js';
@@ -15,6 +15,11 @@ import { TestApiStore } from './test-api-store.js';
  * READY deployment, and FAILS CLOSED when there is no previous release or the
  * retained artifact no longer matches its manifest.
  */
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, cp: vi.fn(fs.cp), rm: vi.fn(fs.rm) };
+});
 
 class QuietEmailProvider implements EmailProvider {
   async send() {}
@@ -126,6 +131,78 @@ describe('static rollback-to-previous (deterministic, fail-closed)', () => {
     const releases = await store.listReleaseManifests(projectId, 'preview');
     expect(releases[0].version).toBe(3);
     expect(releases[0].deploymentId).toBe(body.deployment.id);
+  });
+
+  it.each(['collision', 'copy failure'])('preserves published snapshots on %s', async (scenario) => {
+    const { app, store, auth, projectId } = await setup();
+    const releases = [await publishStatic(store, projectId, 1, 'ONE'), await publishStatic(store, projectId, 2, 'TWO')];
+    const manifests = await store.listReleaseManifests(projectId, 'preview');
+    const create = store.createDeployment.bind(store);
+    const collision = scenario === 'collision';
+
+    let targetId = '';
+
+    vi.spyOn(store, 'createDeployment').mockImplementationOnce(async (input) => {
+      const row = await create(input);
+      targetId = row.id;
+
+      if (collision) {
+        const dir = staticDeploymentSnapshotDir(row.id);
+        await mkdir(dir);
+        await writeFile(join(dir, 'index.html'), 'KEEP');
+      }
+
+      return row;
+    });
+
+    const remove = vi.mocked(rm).mockClear().mockResolvedValue(undefined);
+    const copy = vi.mocked(cp).mockClear();
+
+    if (!collision) {
+      copy.mockImplementationOnce(async () => {
+        await writeFile(join(staticDeploymentSnapshotDir(targetId), 'partial'), 'incomplete');
+        throw new Error('Synthetic copy failure');
+      });
+    }
+
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/projects/${projectId}/deployments/rollback-to-previous`,
+        headers: { authorization: `Bearer ${auth.token}` },
+        payload: { environment: 'preview', toDeploymentId: releases[1].deployment.id },
+      });
+
+      expect(targetId).toBeTruthy();
+      expect(releases.map(({ deployment }) => deployment.id)).not.toContain(targetId);
+
+      const target = staticDeploymentSnapshotDir(targetId);
+
+      if (collision) {
+        expect(res.statusCode).toBe(409);
+        expect(res.json().code).toBe('ROLLBACK_SNAPSHOT_TARGET_EXISTS');
+        expect(copy).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        expect(await readFile(join(target, 'index.html'), 'utf8')).toBe('KEEP');
+      } else {
+        expect(res.statusCode).toBe(500);
+        expect(res.json().code).toBe('ROLLBACK_RESTORE_FAILED');
+        expect(copy).toHaveBeenCalledOnce();
+        expect(remove.mock.calls).toEqual([[target, { recursive: true, force: true }]]);
+      }
+
+      expect((await store.getDeployment(projectId, targetId))?.status).toBe('FAILED');
+      expect(await store.listReleaseManifests(projectId, 'preview')).toEqual(manifests);
+
+      for (const { deployment, artifactDigest } of releases) {
+        expect((await store.getDeployment(projectId, deployment.id))?.status).toBe('READY');
+        expect(await computeStaticSnapshotDigest(deployment.id)).toBe(artifactDigest);
+      }
+    } finally {
+      remove.mockReset();
+      copy.mockReset();
+      await app.close();
+    }
   });
 
   it('fails closed (409) when there is no previous version', async () => {

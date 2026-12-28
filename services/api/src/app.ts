@@ -10750,12 +10750,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const ownerStatus = await store.getDeploymentOwnerStatus(deploymentId);
 
-    if (
-      !ownerStatus ||
-      ownerStatus.projectDeletedAt ||
-      ownerStatus.status === 'CANCELED' ||
-      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
-    ) {
+    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status !== 'READY') {
       return reply.code(404).send({ error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'), code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND' });
     }
 
@@ -10879,18 +10874,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     const ownerStatus = await store.getDeploymentOwnerStatus(deploymentId);
 
-    /*
-     * Stop serving when the owning project is soft-deleted OR the deployment was
-     * CANCELED. The synchronous static build runs outside any lock, so a cancel
-     * that lands mid-build still produces a snapshot on disk; gate the serve on
-     * the deployment's terminal status so a canceled build isn't publicly served.
-     */
-    if (
-      !ownerStatus ||
-      ownerStatus.projectDeletedAt ||
-      ownerStatus.status === 'CANCELED' ||
-      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
-    ) {
+    // Snapshot files can exist before completion and survive a failed or canceled build.
+    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status !== 'READY') {
       return reply.code(404).send({
         error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'),
         code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND',
@@ -39978,13 +39963,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             });
           }
         } catch (error) {
+          // This preview may already back a live release. Only discard our own temporary build.
+          if ((error as { code?: string })?.code === 'STATIC_SNAPSHOT_ALREADY_PRESENT') {
+            if (workspaceBuildTempDir) {
+              await rm(workspaceBuildTempDir, { recursive: true, force: true }).catch(() => undefined);
+            }
+            throw error;
+          }
+
           staticBuildFailed = true;
 
-          /*
-           * A snapshot that throws mid-copy leaves a partial artifact directory
-           * behind; remove it so failed deploys don't slowly accumulate on disk.
-           */
-          await removeStaticDeploymentSnapshot(queued.id).catch(() => undefined);
           request.log?.error?.({ err: error, deploymentId: queued.id }, 'static deployment snapshot failed');
           staticBuildLogs.push({
             timestamp: new Date().toISOString(),
@@ -42040,9 +42028,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             });
           }
         } catch (error) {
+          // This preview may already back a live release. Only discard our own temporary build.
+          if ((error as { code?: string })?.code === 'STATIC_SNAPSHOT_ALREADY_PRESENT') {
+            if (workspaceBuildTempDir) {
+              await rm(workspaceBuildTempDir, { recursive: true, force: true }).catch(() => undefined);
+            }
+            throw error;
+          }
+
           staticBuildFailed = true;
           request.log.error({ err: error, deploymentId: redeploy.id }, 'static deployment snapshot failed');
-          await removeStaticDeploymentSnapshot(redeploy.id).catch(() => undefined);
           rebuildLogs.push({
             timestamp: new Date().toISOString(),
             level: 'error',
@@ -42350,9 +42345,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           })
           .catch(() => undefined);
 
+        const cause = (error as { code?: string } | null)?.code;
         const code =
-          (error as { code?: string }).code === 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
-            ? 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
+          cause === 'ROLLBACK_SNAPSHOT_SOURCE_MISSING' || cause === 'ROLLBACK_SNAPSHOT_TARGET_EXISTS'
+            ? cause
             : 'ROLLBACK_RESTORE_FAILED';
 
         const statusCode = (error as { statusCode?: number }).statusCode ?? 500;

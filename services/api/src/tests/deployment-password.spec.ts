@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApiApp } from '../app.js';
-import { staticDeploymentSnapshotDir } from '../deployments.js';
+import { computeStaticSnapshotDigest, snapshotStaticBuild, staticDeploymentSnapshotDir } from '../deployments.js';
 import { accessCookieName, computeAccessToken } from '../deployment-access.js';
 import type { EmailProvider } from '../email.js';
 import { TestApiStore } from './test-api-store.js';
@@ -95,6 +95,58 @@ describe('password-protected static deployments (endpoint)', () => {
     });
   const serve = (app: any, deploymentId: string, cookies?: Record<string, string>) =>
     app.inject({ method: 'GET', url: `/static-deployments/${deploymentId}/`, ...(cookies ? { cookies } : {}) });
+
+  it.each(['QUEUED', 'BUILDING', 'FAILED', 'CANCELED'] as const)(
+    'withholds materialized bytes and unlock while an ordinary deployment is %s',
+    async (status) => {
+      const { app, store, projectId, deploymentId } = await setup();
+      try {
+        await store.updateDeployment(projectId, deploymentId, { status });
+        const host = await app.listen({ host: '127.0.0.1', port: 0 });
+        const url = host + '/static-deployments/' + deploymentId + '/';
+        for (const response of [await fetch(url), await fetch(url + '__access', { method: 'POST' })]) {
+          expect(response.status).toBe(404);
+          expect(await response.text()).not.toContain('SECRET CONTENT');
+          expect(response.headers.get('set-cookie')).toBeNull();
+        }
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
+  it('keeps promoted preview bytes immutable over HTTP after a duplicate build', async () => {
+    const { app, store, projectId, deploymentId, auth } = await setup();
+    try {
+      const host = await app.listen({ host: '127.0.0.1', port: 0 });
+      const url = host + '/static-deployments/' + deploymentId + '/';
+      await store.updateDeployment(projectId, deploymentId, { url });
+      const promoted = await app.inject({
+        method: 'POST',
+        url: `/projects/${projectId}/deployments/${deploymentId}/publish`,
+        headers: { authorization: `Bearer ${auth.token}` },
+      });
+      expect(promoted.statusCode).toBe(201);
+      expect(promoted.json().deployment).toMatchObject({ parentDeploymentId: deploymentId, url, status: 'READY' });
+      const before = await fetch(url);
+      expect(before.status).toBe(200);
+      const original = await before.text();
+      expect(original).toContain('SECRET CONTENT');
+      const digest = await computeStaticSnapshotDigest(deploymentId);
+      const duplicate = await mkdtemp(join(storageDir, 'duplicate-'));
+      await writeFile(join(duplicate, 'index.html'), 'REPLACEMENT');
+      await expect(snapshotStaticBuild(deploymentId, duplicate)).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'STATIC_SNAPSHOT_ALREADY_PRESENT',
+      });
+      const after = await fetch(url);
+      expect(after.status).toBe(200);
+      expect(await after.text()).toBe(original);
+      expect(await computeStaticSnapshotDigest(deploymentId)).toBe(digest);
+    } finally {
+      await app.close();
+    }
+  });
 
   it('serves publicly by default', async () => {
     const { app, deploymentId } = await setup();
