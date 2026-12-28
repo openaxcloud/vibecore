@@ -1306,10 +1306,49 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     expect(remonte.pastille!.bottom, 'la pastille ne recouvre pas la zone de saisie').toBeLessThanOrEqual(
       remonte.composeurTop!,
     );
-    expect(
-      remonte.composeurTop! - remonte.pastille!.bottom,
-      'la pastille est JUSTE au-dessus de la zone de saisie',
-    ).toBeLessThanOrEqual(16);
+
+    const apercu = page.getByTestId('agent-open-preview');
+    await expect(apercu).toBeVisible();
+    await apercu.click({ trial: true });
+
+    // Seule la hauteur du bouton utilisable entre la pastille et le champ est déduite.
+    const action = (await apercu.boundingBox())!;
+    expect(action.height).toBe(44);
+    expect(action.y).toBeGreaterThanOrEqual(remonte.pastille!.bottom);
+    expect(action.y + action.height).toBeLessThanOrEqual(remonte.composeurTop!);
+
+    const espaceLibre = remonte.composeurTop! - remonte.pastille!.bottom - action.height;
+    expect(espaceLibre).toBeGreaterThanOrEqual(4);
+    expect(espaceLibre).toBeLessThanOrEqual(14);
+
+    const champ = page.locator('.bolt-project-chatbox textarea');
+    const fil = page.locator('.bolt-project-agent-transcript').locator('..');
+    const position = await fil.evaluate((el) => el.scrollTop);
+    await champ.fill('Brouillon local');
+    await expect(apercu).toBeHidden();
+    await expect(pastille).toBeVisible();
+
+    const sansAction = await geometrie();
+    expect(sansAction.composeurTop).not.toBeNull();
+    expect(sansAction.pastille).not.toBeNull();
+
+    const distance = sansAction.composeurTop! - sansAction.pastille!.bottom;
+    expect(distance).toBeGreaterThanOrEqual(4);
+    expect(distance, 'la pastille est JUSTE au-dessus de la zone de saisie').toBeLessThanOrEqual(14);
+    expect(await fil.evaluate((el) => el.scrollTop)).toBe(position);
+    await expect(champ).toBeFocused();
+    await pastille.click();
+    await expect(pastille).toHaveCount(0);
+    await expect(champ).toBeFocused();
+    await expect(champ).toHaveValue('Brouillon local');
+    await expect
+      .poll(() => fil.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(2);
+
+    await champ.fill('');
+    await apercu.click();
+    await expect(page).toHaveURL(/panel=preview/);
+    await expect(champ).toBeHidden();
   });
 
   test('menu contextuel sur le dernier message : la barre reste au-dessus de la zone de saisie, et le fil ne bouge pas', async ({
