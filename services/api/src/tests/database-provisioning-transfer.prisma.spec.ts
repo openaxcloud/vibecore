@@ -190,13 +190,15 @@ run('database provisioning and project transfer — dedicated PostgreSQL', () =>
     const forbidden = vi.fn(async (): Promise<never> => {
       throw new Error('Unexpected physical provider operation in transfer fixture');
     });
+
+    const backupStatus = vi.fn<databaseProvisioner.DatabaseProvisioner['backupStatus']>(() => forbidden());
     vi.spyOn(databaseProvisioner, 'resolveDefaultDatabaseProvisioner').mockReturnValue({
       active: true,
       restoreAvailable: false,
       provisionInstance: provision,
       getConnectionUri: connection,
       takeSnapshot: forbidden,
-      backupStatus: forbidden,
+      backupStatus,
       startRestore: forbidden,
       restoreProgress: forbidden,
       teardown: forbidden,
@@ -282,6 +284,7 @@ run('database provisioning and project transfer — dedicated PostgreSQL', () =>
       sessions,
       provision,
       connection,
+      backupStatus,
       forbidden,
       reads,
       coordinator,
@@ -352,8 +355,39 @@ run('database provisioning and project transfer — dedicated PostgreSQL', () =>
         expect(await observer.databaseInstance.count({ where: { projectId: f.project.id } })).toBe(
           state === 'absent' ? 0 : 2,
         );
+        expect(f.backupStatus).not.toHaveBeenCalled();
+        expect(f.forbidden).not.toHaveBeenCalled();
+
+        const activeDetail = endpoint === 'database' && state === 'ACTIVE';
+
+        const readState = async () => ({
+          instances: await observer.databaseInstance.findMany({
+            where: { projectId: f.project.id },
+            orderBy: { id: 'asc' },
+            include: { snapshots: true, restores: true },
+          }),
+          secret: await observer.projectSecret.findUnique({
+            where: { projectId_key: { projectId: f.project.id, key: f.key } },
+          }),
+        });
+
+        const before = activeDetail ? await readState() : undefined;
+
+        if (activeDetail) {
+          expect(response.status).toBe(409);
+          expect(response.body).toStrictEqual({
+            code: 'RESTORE_INSTANCE_CHANGED',
+            error:
+              'The project or its database changed during this request. Reload the project to verify your access before trying again.',
+          });
+
+          // Only the new owner's detail request may read the active snapshot status.
+          f.backupStatus.mockResolvedValueOnce({ found: true, phase: 'running', completed: false });
+        }
+
         const authorized = await f.request(endpoint, f.sessions[1]);
         expect(authorized.status).toBe(endpoint === 'provision' && ['stale', 'absent'].includes(state) ? 202 : 200);
+
         if (endpoint !== 'databases') {
           expect(authorized.body.instance).toMatchObject({ organizationId: f.target.id, environment });
         } else {
@@ -361,6 +395,44 @@ run('database provisioning and project transfer — dedicated PostgreSQL', () =>
             expect.arrayContaining([expect.objectContaining({ key: f.key })]),
           );
         }
+
+        if (before) {
+          const instanceId = f.selected!.id;
+          const instance = before.instances.find((row) => row.id === instanceId)!;
+          const [snapshot] = instance.snapshots;
+
+          expect(instance.snapshots).toHaveLength(1);
+          expect(authorized.body.instance).toMatchObject({ id: instanceId, status: 'ACTIVE' });
+          expect(f.backupStatus.mock.calls).toStrictEqual([
+            [{ projectId: f.project.id, environment, snapshotId: snapshot.id }],
+          ]);
+          expect(authorized.body.snapshots).toStrictEqual([
+            {
+              id: snapshot.id,
+              databaseInstanceId: instanceId,
+              kind: 'manual',
+              label: 'Synthetic destination-owned snapshot',
+              sizeBytes: 0,
+              createdAt: snapshot.createdAt.toISOString(),
+              expiresAt: snapshot.expiresAt!.toISOString(),
+              backupPhase: 'running',
+              retryEvents: null,
+              restoreManifestVerified: false,
+            },
+          ]);
+          expect(authorized.body.restores).toStrictEqual([]);
+          expect(authorized.body.continuousArchiveVerified).toBe(false);
+          expect(f.reads.snapshots.mock.calls).toStrictEqual([[instanceId]]);
+          expect(f.reads.restores.mock.calls).toStrictEqual([[instanceId]]);
+          expect(f.reads.secret).not.toHaveBeenCalled();
+          expect(f.reads.secrets).not.toHaveBeenCalled();
+          expect(f.provision).not.toHaveBeenCalled();
+          expect(f.connection).not.toHaveBeenCalled();
+          expect(await readState()).toStrictEqual(before);
+        } else {
+          expect(f.backupStatus).not.toHaveBeenCalled();
+        }
+
         expect(f.forbidden).not.toHaveBeenCalled();
       } finally {
         await f.app.close();
