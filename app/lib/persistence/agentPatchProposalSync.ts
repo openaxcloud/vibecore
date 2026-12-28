@@ -74,6 +74,43 @@ export async function fetchOpenAgentPatchProposals(
   }
 }
 
+type Send = () => Promise<void>;
+type PendingWrite = { next?: Send; done: Promise<void> };
+
+const writes = new Map<string, PendingWrite>();
+
+/*
+ * Every update is a complete snapshot or a deletion. Never let a slow PUT
+ * overtake a later decision. Keep only the newest waiting snapshot per URL.
+ */
+function persistLatest(url: string, send: Send): Promise<void> {
+  const current = writes.get(url);
+
+  if (current) {
+    current.next = send;
+
+    return current.done;
+  }
+
+  const pending: PendingWrite = { next: send, done: Promise.resolve() };
+  writes.set(url, pending);
+  pending.done = drain(url, pending);
+
+  return pending.done;
+}
+
+async function drain(url: string, pending: PendingWrite) {
+  try {
+    while (pending.next) {
+      const send = pending.next;
+      pending.next = undefined;
+      await send();
+    }
+  } finally {
+    writes.delete(url);
+  }
+}
+
 /**
  * Upsert one proposal. The id is the nanostore key (artifactId:actionId);
  * the route uses it verbatim so client and server stay 1:1.
@@ -88,49 +125,56 @@ export async function putAgentPatchProposal(projectId: string, proposal: AgentPa
      * defend here so a misuse can't accidentally persist a row the
      * hydration would then load back into the review queue.
      */
-    await deleteAgentPatchProposalRemote(projectId, proposal.id);
-    return;
+    return deleteAgentPatchProposalRemote(projectId, proposal.id);
   }
 
-  try {
-    const response = await fetch(endpoint(projectId, proposal.id), {
-      method: 'PUT',
-      credentials: 'include',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({
-        artifactId: proposal.artifactId,
-        messageId: proposal.messageId,
-        actionId: proposal.actionId,
-        filePath: proposal.filePath,
-        relativePath: proposal.relativePath,
-        originalContent: proposal.originalContent,
-        proposedContent: proposal.proposedContent,
-        hunks: proposal.hunks,
-        status,
-        error: proposal.error,
-      }),
-    });
+  const url = endpoint(projectId, proposal.id);
 
-    if (!response.ok) {
-      logger.warn(`Failed to upsert agent patch proposal ${proposal.id}: ${response.status}`);
+  return persistLatest(url, async () => {
+    try {
+      const response = await fetch(url, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          artifactId: proposal.artifactId,
+          messageId: proposal.messageId,
+          actionId: proposal.actionId,
+          filePath: proposal.filePath,
+          relativePath: proposal.relativePath,
+          originalContent: proposal.originalContent,
+          proposedContent: proposal.proposedContent,
+          hunks: proposal.hunks,
+          status,
+          error: proposal.error,
+        }),
+      });
+
+      if (!response.ok) {
+        logger.warn(`Failed to upsert agent patch proposal ${proposal.id}: ${response.status}`);
+      }
+    } catch (error) {
+      logger.warn(`Failed to upsert agent patch proposal ${proposal.id}:`, error);
     }
-  } catch (error) {
-    logger.warn(`Failed to upsert agent patch proposal ${proposal.id}:`, error);
-  }
+  });
 }
 
 export async function deleteAgentPatchProposalRemote(projectId: string, proposalId: string): Promise<void> {
-  try {
-    const response = await fetch(endpoint(projectId, proposalId), {
-      method: 'DELETE',
-      credentials: 'include',
-      headers: COMMON_HEADERS,
-    });
+  const url = endpoint(projectId, proposalId);
 
-    if (!response.ok) {
-      logger.warn(`Failed to delete agent patch proposal ${proposalId}: ${response.status}`);
+  return persistLatest(url, async () => {
+    try {
+      const response = await fetch(url, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: COMMON_HEADERS,
+      });
+
+      if (!response.ok) {
+        logger.warn(`Failed to delete agent patch proposal ${proposalId}: ${response.status}`);
+      }
+    } catch (error) {
+      logger.warn(`Failed to delete agent patch proposal ${proposalId}:`, error);
     }
-  } catch (error) {
-    logger.warn(`Failed to delete agent patch proposal ${proposalId}:`, error);
-  }
+  });
 }
