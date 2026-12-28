@@ -12475,8 +12475,8 @@ function ProjectIdeApiServicePanel({
        * Ordinary loads/polls still join the current request without cancelling it.
        */
       if (options?.retry) {
-        // A failed envelope is not database content to preserve during Retry.
-        if (panel === 'database') {
+        // Discard failed reads before showing the retry loader.
+        if (panel === 'database' || panel === 'collaborators') {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
@@ -12682,11 +12682,6 @@ function ProjectIdeApiServicePanel({
             collaborationRealtime.snapshot?.presence ?? current.data?.presence ?? [],
           ),
           comments: collaborationRealtime.snapshot?.comments ?? current.data?.comments ?? [],
-          realtime: {
-            status: collaborationRealtime.snapshot?.status,
-            error: collaborationRealtime.snapshot?.error,
-            lastEvent: collaborationRealtime.snapshot?.lastEvent,
-          },
         },
       };
     });
@@ -12947,7 +12942,16 @@ function ProjectIdeApiServicePanel({
     }
   }
 
-  const data = payload?.data ?? {};
+  // A GET can finish after the last client event, including on silent refresh.
+  // Keep connection status independent of the replaceable HTTP payload.
+  const snapshot = collaborationRealtime.snapshot;
+  const data =
+    panel === 'collaborators'
+      ? {
+          ...payload?.data,
+          realtime: { status: snapshot?.status, error: snapshot?.error, lastEvent: snapshot?.lastEvent },
+        }
+      : payload?.data ?? {};
   const project = payload?.project ?? {};
 
   return (
@@ -13042,14 +13046,14 @@ function ProjectIdeApiServicePanel({
             </div>
           </div>
         ) : null}
-        {/* No response is not an empty database. Keep context from the first
-            render, without mounting a second loader or offering provisioning. */}
-        {(panel === 'database' && (!payload || payload.status === 'error')) || (busy && !payload) ? (
+        {/* Keep failed reads out of the database and collaborator forms. */}
+        {((panel === 'database' || panel === 'collaborators') && (!payload || payload.status === 'error')) ||
+        (busy && !payload) ? (
           <div className="flex flex-col gap-3">
             {panel === 'database' ? <DatabaseHeading /> : null}
             {/* Discreet skeleton while the first fetch is in flight — no raw
                 "from backend" text and no immediate Retry (which reads as broken). */}
-            {panel === 'database' && !projectId ? (
+            {(panel === 'database' || panel === 'collaborators') && !projectId ? (
               <p role="alert">{t('chat.copy.missingProjectIdReloadTheIde_66a40459')}</p>
             ) : null}
             {!error && projectId && payload?.status !== 'error' ? (
@@ -16142,9 +16146,11 @@ function ProjectIdePanelContent({
         ? t('baseChatAst.status.live')
         : realtime.status === 'reconnecting'
           ? t('baseChatAst.status.reconnecting')
-          : realtime.status === 'error'
+          : realtime.status === 'error' || realtime.status === 'closed'
             ? t('baseChatAst.status.offline')
-            : t('baseChatAst.status.connecting');
+            : realtime.status === 'connecting'
+              ? t('baseChatAst.status.connecting')
+              : t('baseChatAst.status.unknown');
 
     return (
       <div className="bolt-project-collaboration-tool">

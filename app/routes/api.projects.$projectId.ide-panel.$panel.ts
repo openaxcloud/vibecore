@@ -2242,14 +2242,16 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         body: JSON.stringify({ shared: body.shared === 'true', mode: body.mode || 'comment' }),
       });
     } else {
+      // The IDE's single userId field accepts both addresses and opaque IDs.
+      const identity = typeof body.userId === 'string' ? body.userId.trim() : body.userId;
+      const target =
+        typeof identity === 'string' && identity.includes('@')
+          ? { email: identity }
+          : { userId: identity, email: body.email };
+
       await apiRequest(request, `/projects/${projectId}/collaborators`, {
         method: 'POST',
-
-        /*
-         * Accept either an email (what users actually know) or a raw user id;
-         * the API resolves the email to a user server-side.
-         */
-        body: JSON.stringify({ userId: body.userId, email: body.email, roleKey: body.roleKey ?? 'member' }),
+        body: JSON.stringify({ ...target, roleKey: body.roleKey ?? 'member' }),
       });
     }
   } else if (panel === 'domains') {
