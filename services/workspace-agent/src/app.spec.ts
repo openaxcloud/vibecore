@@ -5,8 +5,9 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { signAgentToken } from '@vibecore/workspace-sdk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { TerminalSessionManager } from './terminal-session.js';
 import {
   buildPreviewHosts,
   buildWorkspaceAgentApp,
@@ -78,6 +79,54 @@ describe('isTransientPackageCommand', () => {
     expect(isTransientPackageCommand('node server.js')).toBe(false);
     expect(isTransientPackageCommand('yarn dev')).toBe(false);
     expect(isTransientPackageCommand('')).toBe(false);
+  });
+});
+
+describe('terminal input protocol', () => {
+  it('passes only supported manual input to the terminal session', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'terminal-input-'));
+    const app = buildWorkspaceAgentApp({ tokenSecret, workspaceId, workspaceRoot: root });
+    let terminalApp: typeof app | undefined;
+    app.addHook('onRoute', function (route) {
+      if (route.url === '/terminal') terminalApp = this;
+    });
+    const writes: string[] = [];
+    const create = TerminalSessionManager.prototype.getOrCreate;
+    const probe = vi.spyOn(TerminalSessionManager.prototype, 'getOrCreate').mockImplementation(async function (
+      this: TerminalSessionManager,
+      id,
+      options,
+    ) {
+      const session = await create.call(this, id, options);
+        const write = session.write.bind(session);
+      vi.spyOn(session, 'write').mockImplementation((data) => {
+        writes.push(data);
+        write(data);
+      });
+      return session;
+    });
+    let socket: WebSocket | undefined;
+    try {
+      await app.ready();
+      if (!terminalApp) throw new Error('terminal route missing');
+      const token = signAgentToken({ workspaceId, secret: tokenSecret, expiresAt: Date.now() + 60000 });
+      socket = await terminalApp.injectWS('/terminal?sessionId=input-test', {
+        headers: { authorization: 'Bearer ' + token },
+      });
+      socket.send(JSON.stringify({ type: 'unknown-test', data: 'ignored' }));
+      socket.send(JSON.stringify({ type: 'ping', data: 'ignored' }));
+      socket.send(JSON.stringify({ type: null, data: 'ignored' }));
+      socket.send('raw');
+      socket.send(JSON.stringify({ data: 'legacy' }));
+      socket.send(JSON.stringify({ type: 'stdin', data: 'manual' }));
+      await vi.waitFor(() => expect(writes).toContain('manual'));
+      expect(writes).toEqual(['raw', 'legacy', 'manual']);
+    } finally {
+      socket?.close();
+      probe.mockRestore();
+      await app.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

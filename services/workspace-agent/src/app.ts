@@ -1922,6 +1922,10 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
             return;
           }
 
+          if (payload.type !== 'stdin' && payload.type !== 'signal') {
+            return;
+          }
+
           if (payload.type === 'signal' || payload.signal) {
             const signal = payload.signal ?? 'SIGINT';
 
@@ -2285,7 +2289,7 @@ function parseTerminalMessage(message: Buffer) {
       signal?: string;
     };
     return {
-      type: parsed.type ?? 'stdin',
+      type: parsed.type === undefined ? 'stdin' : parsed.type,
       data: typeof parsed.data === 'string' ? parsed.data : '',
       cols: typeof parsed.cols === 'number' ? parsed.cols : undefined,
       rows: typeof parsed.rows === 'number' ? parsed.rows : undefined,
