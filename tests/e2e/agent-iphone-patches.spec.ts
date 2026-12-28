@@ -133,11 +133,35 @@ for (const [width, height, language] of [
     );
 
     const log = page.getByRole('log');
-    const queue = log.locator('.bolt-project-agent-patch-review');
-    const summary = queue.locator('summary').first();
-    const cards = queue.locator('article');
+    const queue = log.getByTestId('agent-change-status');
+    const summary = queue.getByRole('button', { name: fr ? 'Détails' : 'Details', exact: true });
+    const dialog = page.getByRole('dialog', { name: fr ? 'Détails des modifications' : 'Change details' });
+    const cards = dialog.locator('article');
     const box = page.locator('.bolt-project-chatbox textarea');
-    const draftButton = page.getByRole('button', { name: fr ? 'Brouillon local' : 'Local draft', exact: true });
+
+    // The modal hides the transcript from the accessibility tree while we measure its layout.
+    const draftLabel = fr ? 'Brouillon local' : 'Local draft';
+    const draftButton = page.locator('button').filter({ hasText: fr ? /^Brouillon local$/ : /^Local draft$/ });
+
+    const expectCompactStatus = async () => {
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('button', { name: draftLabel, exact: true })).toBeVisible({ timeout: 20000 });
+      await expect(log.locator('.bolt-project-agent-patch-review, .bolt-project-agent-patch-card')).toHaveCount(0);
+      await expect(queue.getByRole('status')).toHaveText(
+        fr
+          ? 'Je n’ai pas pu terminer. Demandez-moi de repartir des fichiers actuels.'
+          : 'I couldn’t finish. Ask me to continue from your current files.',
+      );
+    };
+
+    const inspect = async () => {
+      await summary.click();
+      await expect(dialog).toBeVisible();
+      expect(await dialog.evaluate((node) => node.closest('[role="log"]') === null)).toBe(true);
+      await expect(dialog.locator('.bolt-project-agent-patch-review-list')).toBeVisible();
+      await expect(dialog.locator('summary [role="status"]')).toContainText(String(count));
+      await expect(cards).toHaveCount(count);
+    };
 
     const measure = async (stage: string) => {
       // Settle the transcript follow-scroll animation before sampling position.
@@ -150,8 +174,8 @@ for (const [width, height, language] of [
         const h = (x: Element | null) => Math.round(rect(x)?.height ?? 0);
         const composer = q('.bolt-project-agent-composer');
         const scroll = q('.bolt-project-agent-transcript')!.parentElement!;
-        const list = el.querySelector('.bolt-project-agent-patch-review-list')!;
-        const card = el.querySelector('article');
+        const list = q('.bolt-project-agent-patch-review-list') ?? el;
+        const card = list.querySelector('article');
 
         const draft = [...document.querySelectorAll('button')].find((x) =>
           /Local draft|Brouillon local/.test(x.textContent || ''),
@@ -185,12 +209,16 @@ for (const [width, height, language] of [
 
         return {
           queue: h(el),
-          summary: h(el.querySelector('summary')),
+          summary: h(el.querySelector('button')),
           card: h(card),
           diff: h(card?.querySelector('summary') ?? null),
           list: h(list),
           overflow: list.scrollWidth - list.clientWidth,
-          buttons: [...el.querySelectorAll('button')].filter((x) => x.disabled && h(x) > 0).length,
+          buttons: [
+            ...document.querySelectorAll<HTMLButtonElement>(
+              '[data-testid=agent-change-status] button, .bolt-project-agent-patch-review button',
+            ),
+          ].filter((x) => x.disabled && h(x) > 0).length,
           composer: h(composer),
           top: round(rect(composer)!.top),
           gap: round(rect(composer)!.top - rect(scroll)!.bottom),
@@ -218,16 +246,19 @@ for (const [width, height, language] of [
     await page.locator('.bolt-composer-send-button-toolbar').click();
     await expect(log.getByText('QA response', { exact: true })).toBeVisible({ timeout: 20000 });
     await expect(summary).toBeVisible({ timeout: 12000 });
-    await expect(queue.locator('details').first()).not.toHaveAttribute('open', '');
+    await expectCompactStatus();
 
     const closed = await measure('stream');
-    await summary.click();
+    await inspect();
     await expect(cards.first()).toBeVisible();
 
     const open = await measure('open');
     await cards.first().locator('summary').click();
     await expect(cards.first().locator('pre')).toBeVisible();
     await measure('diff');
+    await page.keyboard.press('Escape');
+    await expect(summary).toBeFocused();
+    await expectCompactStatus();
     await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
     await expect(
       page.getByRole('button', { name: fr ? 'Arrêter la génération' : 'Stop generation', exact: true }),
@@ -236,13 +267,11 @@ for (const [width, height, language] of [
     count = 40;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(summary).toBeVisible({ timeout: 30000 });
-    await expect(queue.getByRole('status')).toContainText('40');
-    await expect(queue.locator('details').first()).not.toHaveAttribute('open', '');
+    await expectCompactStatus();
 
     const restored = await measure('restored');
     expect(restored.queue).toBeLessThanOrEqual(64);
-    await summary.click();
-    await expect(cards).toHaveCount(40);
+    await inspect();
     await expect(cards.locator('.bolt-project-agent-patch-error')).toHaveCount(40);
 
     const forty = await measure('forty');
@@ -252,6 +281,8 @@ for (const [width, height, language] of [
     await cards.last().locator('pre').scrollIntoViewIfNeeded();
     await expect(cards.last().locator('pre')).toBeInViewport();
     await measure('last');
+    await dialog.getByRole('button', { name: fr ? 'Fermer' : 'Close', exact: true }).click();
+    await expectCompactStatus();
 
     /*
      * Introduce the preview only after restoring the 40 failed writes. Replaying a
@@ -266,7 +297,9 @@ for (const [width, height, language] of [
     await expect(activity).toHaveAttribute('data-phase', 'preparing', { timeout: 15000 });
     await expect(activity).toHaveText(fr ? 'Préparation du projet…' : 'Preparing your project…');
     await expect(log.locator('.bolt-action-row[data-status="pending"]')).toHaveCount(1);
-    await expect(cards).toHaveCount(40);
+    await inspect();
+    await page.keyboard.press('Escape');
+    await expectCompactStatus();
     await measure('file');
     await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
     await expect(
