@@ -150,6 +150,8 @@ export interface GitProvider {
     branch: string;
   }): Promise<{ pushed: boolean; branch: string }>;
   pull(input: {
+    /** Prepare and publish under the same project lock as the Git mutation. */
+    preparePull?: () => Promise<((paths: string[]) => Promise<void>) | undefined>;
     projectId: string;
     workspaceId?: string;
     branch: string;
@@ -1636,8 +1638,21 @@ export class GitCliProvider implements GitProvider {
     });
   }
 
-  async pull(input: { projectId: string; workspaceId?: string; branch: string }) {
+  async pull(input: Parameters<GitProvider['pull']>[0]) {
     return withProjectLock(input.projectId, async () => {
+      const publish = await input.preparePull?.();
+      const git = (args: string[], raw = false) => this.git(input.projectId, args, input.workspaceId, raw);
+
+      const before = publish
+        ? await git(['rev-parse', '--verify', '--quiet', 'HEAD']).catch((error) => {
+            if (error.code === 1) {
+              return undefined; // Unborn branch.
+            }
+
+            throw error;
+          })
+        : undefined;
+
       try {
         await this.git(input.projectId, ['pull', 'origin', input.branch], input.workspaceId);
       } catch (error) {
@@ -1666,6 +1681,19 @@ export class GitCliProvider implements GitProvider {
         }
 
         throw error;
+      }
+
+      if (publish) {
+        // Porcelain only reports dirty files. Use the actual commit delta, including both sides of renames.
+        const delta = before
+          ? ['diff', '--no-renames', '--name-only', '-z', before, 'HEAD', '--']
+          : ['ls-tree', '-r', '--name-only', '-z', 'HEAD'];
+
+        const paths = (await git(delta, true)).split('\0').filter(Boolean);
+
+        if (paths.length) {
+          await publish(paths);
+        }
       }
 
       const status = await this.status(input.projectId, input.workspaceId);

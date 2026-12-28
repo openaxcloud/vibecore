@@ -138,6 +138,35 @@ describe('project database restore i18n', () => {
     expect(snapshotButton.disabled).toBe(false);
   });
 
+  it('requires evidence for each point even when an executor is available', () => {
+    renderPage({
+      project: { id: 'project-1', name: 'Test' },
+      enabled: true,
+      entitlement: { allowed: true, retentionDays: 7 },
+      restoreCapability: { available: true },
+      instance: { id: 'db', status: 'ACTIVE', engine: 'postgres', sizeBytes: 0 },
+      recoveryPoints: ['pending', 'failed', 'unknown', 'reported_complete'].map((backupPhase) => ({
+        id: backupPhase,
+        backupPhase,
+        kind: 'manual',
+        timestamp: '2026-10-18T00:00:00Z',
+        restoreManifestVerified: false,
+      })),
+      window: null,
+      restores: [],
+    });
+    expect(screen.getByText('En attente')).toBeTruthy();
+    expect(screen.getByText('Échec')).toBeTruthy();
+    expect(screen.getByText('État indisponible')).toBeTruthy();
+    expect(screen.getByText(/Événements de reprise indisponibles/u)).toBeTruthy();
+    expect(screen.queryByText(/Archive WAL continue/u)).toBeNull();
+    expect(screen.queryByLabelText('Instant cible')).toBeNull();
+
+    for (const button of screen.getAllByRole('button', { name: 'Restaurer à ce point' })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+  });
+
   it('keeps fallback, plurals, units, interpolation, and statuses locale-aware', () => {
     const copy = getDatabaseRestoreCopy('fr-FR');
     const oneDay = selectDatabaseRestorePlural(copy, 'databaseRestore.instance.days', 1, 'fr');
@@ -174,6 +203,7 @@ describe('project database restore i18n', () => {
           timestamp: '2026-08-04T12:00:00.000Z',
         },
       ],
+      continuousArchiveVerified: true,
       window: {
         earliestMs: 1,
         earliest: '2026-07-28T12:00:00.000Z',
@@ -197,7 +227,7 @@ describe('project database restore i18n', () => {
     expect(screen.getByText('En cours')).toBeTruthy();
     expect(screen.getByText('PostgreSQL')).toBeTruthy();
     expect(screen.getByText(/1,5\s*Ko/u)).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Points de restauration' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Demandes de sauvegarde' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Créer un instantané' })).toBeTruthy();
     expect(screen.getByText('Manuel')).toBeTruthy();
     expect(screen.getByText(/Nightly customer snapshot/u)).toBeTruthy();

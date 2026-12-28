@@ -69,6 +69,7 @@ import {
   type ProjectUserAreaLanguage,
 } from '~/lib/i18n/catalogs/project-user-area';
 import { resolveRequestLocale } from '~/lib/i18n/request-locale';
+import { getEcodeTemplateById } from '~/lib/marketing/ecode-template-catalog.server';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { fetchAdminEnabledProviders } from '~/lib/modules/llm/provider-visibility.server';
 import type { ModelInfo } from '~/lib/modules/llm/types';
@@ -468,8 +469,9 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
    * signup flow carries it through to here after registration. Seed the composer with it so a visitor
    * who typed an idea on the landing page doesn't have to retype it.
    */
-  const requestedPrompt = new URL(request.url).searchParams.get('prompt') ?? '';
-  const initialPrompt = requestedPrompt.trim();
+  const params = new URL(request.url).searchParams;
+  const requestedPrompt = params.get('prompt')?.trim() ?? '';
+  const registrationDraft = params.get('draft') === 'registration';
 
   const serverEnv = context.cloudflare?.env as unknown as Record<string, string> | undefined;
   const llmManager = LLMManager.getInstance(serverEnv);
@@ -532,6 +534,16 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
     }
   }
 
+  // A public template link seeds an editable brief. Never treat its slug as user text or a build request.
+  const templateId = params.get('template');
+
+  const template =
+    templateId && !requestedPrompt && !registrationDraft && !ideeRelayee
+      ? getEcodeTemplateById(templateId, language)
+      : undefined;
+
+  const initialPrompt = requestedPrompt || (template ? `${template.name} — ${template.description}` : '');
+
   return json<
     ModelsPayload & {
       userId: string | null;
@@ -555,7 +567,7 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
         language,
       ),
       initialPrompt,
-      registrationDraft: new URL(request.url).searchParams.get('draft') === 'registration',
+      registrationDraft,
       ideeRelayee,
     },
     { headers: entetes },

@@ -707,6 +707,10 @@
     "en": "No changes to commit.",
     "fr": "Aucune modification à commit."
   },
+  "GIT_PUSH_NON_FAST_FORWARD": {
+    "en": "Push rejected. The remote branch has commits missing locally. Fetch the remote branch, review and integrate its changes, then push again.",
+    "fr": "Envoi refusé. La branche distante contient des commits absents en local. Récupérez la branche distante, vérifiez et intégrez ses changements, puis relancez l’envoi."
+  },
   "GIT_MERGE_CONFLICT": {
     "en": "The pull created merge conflicts that must be resolved.",
     "fr": "Le pull a créé des conflits de fusion qui doivent être résolus."
@@ -1507,6 +1511,14 @@
     "en": "Your organization requires single sign-on. Please sign in through your identity provider.",
     "fr": "Votre organisation impose l’authentification unique. Connectez-vous avec votre fournisseur d’identité."
   },
+  "AUTH_VERIFICATION_RECENT": {
+    "en": "Please wait a minute before requesting another verification link.",
+    "fr": "Patientez une minute avant de demander un nouveau lien de vérification."
+  },
+  "AUTH_VERIFICATION_UNAVAILABLE": {
+    "en": "We could not send the verification email. Try again in a few minutes.",
+    "fr": "Impossible d’envoyer l’e-mail de vérification. Réessayez dans quelques minutes."
+  },
   "AUTH_INVALID_VERIFICATION_TOKEN": {
     "en": "Invalid verification token",
     "fr": "Jeton de vérification invalide."
@@ -1642,6 +1654,10 @@
   "API_KEY_NOT_FOUND": {
     "en": "API key not found",
     "fr": "Clé API introuvable."
+  },
+  "PRIVATE_GIT_PULL_UNAVAILABLE": {
+    "en": "Pull and Sync are unavailable for private imports. Keep your local changes and use an authorized Git client to fetch and integrate remote commits.",
+    "fr": "Pull et Synchroniser sont indisponibles pour les imports privés. Conservez vos modifications locales et utilisez un client Git autorisé pour récupérer et intégrer les commits distants."
   },
   "PRIVATE_GIT_UNAVAILABLE": {
     "en": "Private GitHub repository access is unavailable. Check the repository connector configuration.",
@@ -1816,8 +1832,8 @@
     "fr": "Fournisseur associé introuvable."
   },
   "AUTH_ONLY_SIGN_IN_METHOD": {
-    "en": "Cannot unlink your only sign-in method. Set a password or link another provider first.",
-    "fr": "Impossible de dissocier votre seul moyen de connexion. Définissez d’abord un mot de passe ou associez un autre fournisseur."
+    "en": "We could not confirm another sign-in method. Sign in with your password, reset it or link another provider before unlinking.",
+    "fr": "Aucune autre méthode de connexion confirmée. Connectez-vous avec votre mot de passe, réinitialisez-le ou associez un autre fournisseur avant de dissocier celui-ci."
   },
   "AUTH_LOGOUT_SESSION_MISSING": {
     "en": "No active session to log out",

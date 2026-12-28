@@ -223,6 +223,7 @@ export function Chat({
       <PendingComposerShell
         chatStarted={forceWorkbench}
         projectIdeMode={projectIdeMode}
+        viewerId={viewerId}
         projectId={projectId}
         projectUrl={projectUrl}
         initialIdePanels={initialIdePanels}
@@ -2764,6 +2765,7 @@ export const ChatImpl = memo(
         chatStarted={forceWorkbench || chatStarted}
         projectIdeMode={projectIdeMode}
         promptDeSecours={promptDeSecours}
+        viewerId={viewerId}
         projectId={projectId}
         projectUrl={projectUrl}
         initialIdePanels={initialIdePanels}

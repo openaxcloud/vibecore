@@ -1,11 +1,12 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PanelButton, PanelEmptyState } from '~/components/project-ide/PanelPrimitives';
+import { PanelButton, PanelEmptyState, PanelInput, PanelToolTabs } from '~/components/project-ide/PanelPrimitives';
+import { Badge } from '~/components/ui/Badge';
 import { baseChatAstEn, baseChatAstFr } from '~/lib/i18n/catalogs/base-chat-ast';
 import { chatEn, chatFr } from '~/lib/i18n/catalogs/chat';
 
@@ -39,6 +40,12 @@ function mount(language: 'en' | 'fr' = 'en') {
     useEffect: React.useEffect,
     useCallback: React.useCallback,
     PanelButton,
+    PanelInput,
+    PanelToolTabs,
+    Badge,
+    InputDialog: () => null,
+    ConfirmationDialog: () => null,
+    formatObjectStorageSize: () => '1 B',
     PanelEmptyState,
     useTranslation: () => ({ t, i18n: { language } }),
     resolvedBaseChatLanguage: () => language,
@@ -121,5 +128,93 @@ describe('Object Storage read-only status recovery', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][1].body.get('intent')).toBe('status');
+  });
+});
+
+describe('Object Storage list and upload recovery', () => {
+  const ready = response({ enabled: true, provisioned: true });
+  const list = (key: string) => response({ enabled: true, objects: [{ key, size: 1 }], folders: [] });
+  const signed = response({ enabled: true, url: '/fixture' });
+
+  it('retains the last list on 503 and allows a fresh read', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(list('note.txt'))
+      .mockResolvedValueOnce(Response.json({ error: 'offline' }, { status: 503 }))
+      .mockResolvedValueOnce(list('updated.txt'));
+
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    await screen.findByText('note.txt');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText(baseChatAstEn['baseChatAst.storage.unreachable']);
+    expect(screen.getByText('note.txt')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText('updated.txt');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('ignores a delayed list for an earlier prefix', async () => {
+    let finish!: (value: unknown) => void;
+
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(list('new/photo.png'));
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByPlaceholderText('assets/'), { target: { value: 'new/' } });
+    await screen.findByText('photo.png');
+    await act(async () => {
+      finish(list('old.txt'));
+      await pending;
+    });
+    expect(screen.getByText('photo.png')).toBeTruthy();
+    expect(screen.queryByText('old.txt')).toBeNull();
+  });
+
+  it('does not PUT or report disabled after an upload URL failure', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(list('note.txt'))
+      .mockResolvedValueOnce(Response.json({ error: 'offline' }, { status: 503 }));
+
+    vi.stubGlobal('fetch', fetch);
+
+    const { container } = mount('fr');
+    await screen.findByText('note.txt');
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [new File(['a'], 'a.txt')] } });
+    await screen.findByText(baseChatAstFr['baseChatAst.storage.uploadFailedHttp']);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows an accepted upload even when the next PUT fails and keeps the failure visible', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(list('note.txt'))
+      .mockResolvedValueOnce(signed)
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(signed)
+      .mockResolvedValueOnce(new Response(null, { status: 413 }))
+      .mockResolvedValueOnce(list('first.txt'));
+
+    vi.stubGlobal('fetch', fetch);
+
+    const { container } = mount();
+    await screen.findByText('note.txt');
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [new File(['a'], 'first.txt'), new File(['b'], 'second.txt')] },
+    });
+    await screen.findByText('first.txt');
+    expect(screen.getByRole('status').textContent).toBe(baseChatAstEn['baseChatAst.storage.uploadFailedHttp']);
+    expect(fetch).toHaveBeenCalledTimes(7);
   });
 });

@@ -24,6 +24,7 @@ import { GitMergeEditor } from '~/components/git/GitMergeEditor';
 import { GitProviderConnectPanel } from '~/components/git/GitProviderConnectPanel';
 import { GitSettingsPanel } from '~/components/git/GitSettingsPanel';
 import { GitStatusBadge, GitStatusLegend } from '~/components/git/GitStatusBadge';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
@@ -74,6 +75,7 @@ type GitData = {
 };
 
 type GitProject = {
+  sourceType?: string;
   id: string;
   name?: string;
   gitDefaultBranch?: string | null;
@@ -92,6 +94,7 @@ type GitPanelData = GitData & {
   status?: GitData['status'];
   workspaces?: GitWorkspaceSummary[];
   activeWorkspaceId?: string;
+  selectedWorkspaceId?: string;
   primaryWorkspaceId?: string;
 
   /*
@@ -410,6 +413,7 @@ function GitAheadBehindBadge({
   hasRemote,
   onPush,
   onPull,
+  pullDisabledReason,
 }: {
   ahead: number | undefined;
   behind: number | undefined;
@@ -418,6 +422,7 @@ function GitAheadBehindBadge({
   hasRemote: boolean;
   onPush: () => void;
   onPull: () => void;
+  pullDisabledReason?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -477,7 +482,7 @@ function GitAheadBehindBadge({
             <button
               type="button"
               data-testid="git-badge-pull"
-              disabled={busy || Boolean(disabledReason)}
+              disabled={busy || Boolean(disabledReason || pullDisabledReason)}
               className={actionButton}
               onClick={() => {
                 setOpen(false);
@@ -489,8 +494,10 @@ function GitAheadBehindBadge({
                 ? t('idePanels.git.pullCount', { count: behind })
                 : t('idePanels.git.pull')}
             </button>
-            {disabledReason ? (
-              <p className="px-1 text-xs leading-4 text-bolt-elements-textSecondary">{disabledReason}</p>
+            {disabledReason || pullDisabledReason ? (
+              <p className="px-1 text-xs leading-4 text-bolt-elements-textSecondary">
+                {disabledReason ?? pullDisabledReason}
+              </p>
             ) : null}
           </div>
         </PopoverPrimitive.Content>
@@ -501,8 +508,20 @@ function GitAheadBehindBadge({
 
 class UnconfirmedGitAction extends Error {}
 
+class NonFastForwardPush extends Error {}
+
+function gitActionErrorKey(error: unknown) {
+  if (error instanceof NonFastForwardPush) {
+    return 'idePanels.git.pushNonFastForward';
+  }
+
+  return error instanceof UnconfirmedGitAction
+    ? 'chatRenderers.artifact.status.unconfirmed'
+    : 'idePanels.git.actionFailed';
+}
+
 async function sendGitPanelAction(projectId: string, formData: FormData, intent: string) {
-  const requiresReceipt = ['pull', 'push', 'sync', 'commit-push'].includes(intent);
+  const requiresReceipt = ['pull', 'push', 'sync', 'commit-push', 'create-branch'].includes(intent);
 
   let response: Response;
 
@@ -522,6 +541,10 @@ async function sendGitPanelAction(projectId: string, formData: FormData, intent:
   if (requiresReceipt) {
     const raw: unknown = await response.json().catch(() => null);
     const receipt = raw !== null && typeof raw === 'object' ? raw : null;
+
+    if (response.status === 409 && receipt && 'code' in receipt && receipt.code === 'GIT_PUSH_NON_FAST_FORWARD') {
+      throw new NonFastForwardPush();
+    }
 
     if (
       (receipt && 'code' in receipt && receipt.code === 'GIT_OPERATION_UNCONFIRMED') ||
@@ -545,6 +568,7 @@ export function GitTab({ projectId }: GitTabProps) {
   const [envelope, setEnvelope] = useState<Envelope | undefined>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const captureActionFocus = usePanelActionFocus(busy);
   const [error, setError] = useState<string | undefined>();
 
   /*
@@ -625,6 +649,9 @@ export function GitTab({ projectId }: GitTabProps) {
   const stashes = data.stashes ?? [];
   const hasRemote = Boolean(project?.gitRepositoryUrl?.trim());
 
+  const pullDisabledReason =
+    project?.sourceType === 'github-private' ? t('idePanels.git.privatePullUnavailable') : undefined;
+
   const verified =
     hasRemote &&
     !detached &&
@@ -665,10 +692,15 @@ export function GitTab({ projectId }: GitTabProps) {
   }, [projectId, showSettings]);
 
   const activeWorkspaceId = data.activeWorkspaceId;
-  const resolvedWorkspaceId = currentWorkspaceId ?? activeWorkspaceId;
+  const resolvedWorkspaceId = currentWorkspaceId ?? data.selectedWorkspaceId ?? activeWorkspaceId;
 
   const loadPanel = useCallback(
-    async (options?: { silent?: boolean; blameFile?: string; diffFile?: string }) => {
+    async (options?: {
+      silent?: boolean;
+      blameFile?: string;
+      diffFile?: string;
+      onRead?: (result: Envelope) => void;
+    }) => {
       if (!projectId) {
         return;
       }
@@ -785,6 +817,7 @@ export function GitTab({ projectId }: GitTabProps) {
           setDegradedNotice(t('idePanels.git.degraded'));
         } else if (!isErrorEnvelope) {
           setDegradedNotice(undefined);
+          options?.onRead?.(payload);
         }
       } catch {
         if (requestId !== loadRequestRef.current) {
@@ -904,6 +937,32 @@ export function GitTab({ projectId }: GitTabProps) {
   const stagedFiles = useMemo(() => Array.from(staged), [staged]);
   const unserializableStagedFiles = useMemo(() => findUnserializableStagedFiles(stagedFiles), [stagedFiles]);
 
+  const verifyCreatedBranch = useCallback(
+    async (form: FormData) => {
+      let confirmed = false;
+
+      const name = String(form.get('branch') ?? '').trim();
+      const workspaceId = form.get('workspaceId');
+      await loadPanel({
+        silent: true,
+        onRead: (result) => {
+          confirmed =
+            result.status === 'ok' &&
+            result.project?.id === projectId &&
+            (!workspaceId || (result.data?.selectedWorkspaceId ?? result.data?.activeWorkspaceId) === workspaceId) &&
+            Boolean(name) &&
+            result.data?.status?.branch === name &&
+            !result.data.status.detached;
+        },
+      });
+
+      if (!confirmed) {
+        throw new UnconfirmedGitAction();
+      }
+    },
+    [loadPanel, projectId],
+  );
+
   const submitAction = useCallback(
     async (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
@@ -963,6 +1022,10 @@ export function GitTab({ projectId }: GitTabProps) {
       try {
         await sendGitPanelAction(projectId, formData, intent);
 
+        if (intent === 'create-branch' && scope.active && scope === scopeRef.current) {
+          await verifyCreatedBranch(formData);
+        }
+
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
@@ -970,16 +1033,16 @@ export function GitTab({ projectId }: GitTabProps) {
         form.reset();
         setStaged(new Set());
         toast.success(t('idePanels.git.actionCompleted'));
-        await loadPanel({ silent: true });
+
+        if (intent !== 'create-branch') {
+          await loadPanel({ silent: true });
+        }
       } catch (error) {
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
 
-        const message =
-          error instanceof UnconfirmedGitAction
-            ? t('chatRenderers.artifact.status.unconfirmed')
-            : t('idePanels.git.actionFailed');
+        const message = t(gitActionErrorKey(error));
         setError(message);
         toast.error(message);
       } finally {
@@ -990,7 +1053,7 @@ export function GitTab({ projectId }: GitTabProps) {
         }
       }
     },
-    [loadPanel, projectId, resolvedWorkspaceId, stagedFiles, t],
+    [loadPanel, projectId, resolvedWorkspaceId, stagedFiles, t, verifyCreatedBranch],
   );
 
   /*
@@ -1027,22 +1090,26 @@ export function GitTab({ projectId }: GitTabProps) {
       try {
         await sendGitPanelAction(projectId, formData, intent);
 
+        if (intent === 'create-branch' && scope.active && scope === scopeRef.current) {
+          await verifyCreatedBranch(formData);
+        }
+
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
 
         setStaged(new Set());
         toast.success(t('idePanels.git.actionCompleted'));
-        await loadPanel({ silent: true });
+
+        if (intent !== 'create-branch') {
+          await loadPanel({ silent: true });
+        }
       } catch (error) {
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
 
-        const message =
-          error instanceof UnconfirmedGitAction
-            ? t('chatRenderers.artifact.status.unconfirmed')
-            : t('idePanels.git.actionFailed');
+        const message = t(gitActionErrorKey(error));
         setError(message);
         toast.error(message);
       } finally {
@@ -1053,7 +1120,7 @@ export function GitTab({ projectId }: GitTabProps) {
         }
       }
     },
-    [loadPanel, projectId, resolvedWorkspaceId, t],
+    [loadPanel, projectId, resolvedWorkspaceId, t, verifyCreatedBranch],
   );
 
   const loadInspection = useCallback(
@@ -1286,7 +1353,7 @@ export function GitTab({ projectId }: GitTabProps) {
   }
 
   return (
-    <div className="bolt-git-tab h-full overflow-auto">
+    <div className="bolt-git-tab h-full overflow-auto" tabIndex={-1} onClickCapture={captureActionFocus}>
       <div className="grid gap-4 p-4">
         {error && (
           <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500">
@@ -1410,6 +1477,7 @@ export function GitTab({ projectId }: GitTabProps) {
                 busy={busy}
                 detached={detached}
                 hasRemote={hasRemote}
+                pullDisabledReason={pullDisabledReason}
                 onPush={() => void runIntent('push', { branch })}
                 onPull={() => void runIntent('pull', { branch })}
               />
@@ -1533,14 +1601,14 @@ export function GitTab({ projectId }: GitTabProps) {
                   data-testid="git-fetch"
                   disabled={loading}
                   onClick={() => void loadPanel()}
-                  title={t('idePanels.git.refreshFetch')}
+                  title={pullDisabledReason ? t('idePanels.git.refreshStatus') : t('idePanels.git.refreshFetch')}
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 text-xs font-medium text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary disabled:opacity-50"
                 >
                   <span
                     className={classNames('i-ph:arrows-clockwise text-sm', loading && 'animate-spin')}
                     aria-hidden
                   />
-                  {t('idePanels.git.fetch')}
+                  {pullDisabledReason ? t('idePanels.git.refreshStatus') : t('idePanels.git.fetch')}
                 </button>
                 <button
                   type="button"
@@ -1643,6 +1711,7 @@ export function GitTab({ projectId }: GitTabProps) {
               branch={branch}
               busy={busy}
               idPrefix="git-tab"
+              pullDisabledReason={pullDisabledReason}
               onSubmit={submitAction}
               repoUrl={project?.gitRepositoryUrl}
               lastFetched={lastLoadedAt ? timeAgo(lastLoadedAt, activeLanguage, t) : undefined}

@@ -91,6 +91,11 @@ describe('localized transactional routes', () => {
     expect(updateEmail.statusCode).toBe(200);
     expect(emailProvider.messages.at(-1)?.subject).toBe('Vérifiez votre nouvelle adresse e-mail');
 
+    // Simulate waiting past the per-account resend interval after changing the address.
+    for (const row of store.emailVerifications.values()) {
+      row.createdAt = new Date(Date.now() - 120_000).toISOString();
+    }
+
     const resendVerification = await app.inject({
       method: 'POST',
       url: '/auth/send-verification',
