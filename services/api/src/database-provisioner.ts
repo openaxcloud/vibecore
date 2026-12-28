@@ -30,7 +30,7 @@ export interface K8sManifest {
 /** Port the provisioner uses to talk to Kubernetes (real impl = via ws-manager). */
 export interface K8sApplyPort {
   apply(manifest: K8sManifest): Promise<void>;
-  backupActivity?(): Promise<unknown>;
+  backupActivity?(requireComplete?: boolean): Promise<unknown>;
   createBackup?(manifest: K8sManifest): Promise<unknown>;
   get(kind: string, namespace: string, name: string): Promise<{ status?: Record<string, unknown> } | undefined>;
   delete(kind: string, namespace: string, name: string): Promise<void>;
@@ -538,7 +538,7 @@ export interface ProvisionInput {
 export const RESTORE_APPLICATION_CUTOVER_UNAVAILABLE = 'RESTORE_APPLICATION_CUTOVER_UNAVAILABLE';
 
 export interface DatabaseProvisioner {
-  backupActivity?(): Promise<unknown>;
+  backupActivity?(requireComplete?: boolean): Promise<unknown>;
   dailyBackupSourceUid?(projectId: string, organizationId: string, environment: DatabaseEnvironment): Promise<string>;
   readonly active: boolean;
 
@@ -559,6 +559,7 @@ export interface DatabaseProvisioner {
     projectId: string;
     snapshotId: string;
     expectedDailySourceUid?: string;
+    dailyTicket?: string;
     environment?: DatabaseEnvironment;
   }): Promise<{ applied: boolean }>;
   /**
@@ -854,14 +855,15 @@ export class CnpgProvisioner implements DatabaseProvisioner {
     return this.#readBackupSource(projectId, organizationId, environment, true);
   }
 
-  async backupActivity() {
-    return this.k8s.backupActivity?.();
+  async backupActivity(requireComplete = false) {
+    return this.k8s.backupActivity?.(requireComplete);
   }
 
   async takeSnapshot(input: {
     projectId: string;
     snapshotId: string;
     expectedDailySourceUid?: string;
+    dailyTicket?: string;
     environment?: DatabaseEnvironment;
   }): Promise<{ applied: boolean }> {
     const repository = this.backupProvenance;
@@ -885,13 +887,16 @@ export class CnpgProvisioner implements DatabaseProvisioner {
       input.expectedDailySourceUid,
     );
 
-    const intent = await repository.reserve({
-      ...context,
-      snapshotId: input.snapshotId,
-      sourceUid,
-      sourceName: clusterName(input.projectId, environment),
-      backupName: provenBackupName(input.projectId, input.snapshotId, environment),
-    });
+    const intent = await repository.reserve(
+      {
+        ...context,
+        snapshotId: input.snapshotId,
+        sourceUid,
+        sourceName: clusterName(input.projectId, environment),
+        backupName: provenBackupName(input.projectId, input.snapshotId, environment),
+      },
+      input.dailyTicket,
+    );
     const manifest: K8sManifest = {
       apiVersion: CNPG_API,
       kind: 'Backup',
@@ -1111,8 +1116,11 @@ export class ManagerK8sPort implements K8sApplyPort {
     }
   }
 
-  async backupActivity() {
-    const res = await this.call('GET', '/databases/backup-activity');
+  async backupActivity(requireComplete = false) {
+    const res = await this.call(
+      'GET',
+      requireComplete ? '/databases/backup-activity?requireComplete=true' : '/databases/backup-activity',
+    );
 
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);

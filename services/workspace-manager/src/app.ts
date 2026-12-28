@@ -748,7 +748,7 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
   };
 
   // Project only lifecycle fields. Do not send provider details, annotations or error text.
-  app.get('/databases/backup-activity', async (_request, reply) => {
+  app.get<{ Querystring: { requireComplete?: string } }>('/databases/backup-activity', async (request, reply) => {
     try {
       const resources = await manager.k8s.listByLabel('backups.postgresql.cnpg.io', DB_ROLLBACK_NAMESPACE, '');
 
@@ -785,7 +785,7 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
         };
       });
 
-      return { backups };
+      return request.query.requireComplete === 'true' ? { backups, complete: true } : { backups };
     } catch {
       return reply.code(503).send({ code: 'BACKUP_INVENTORY_UNAVAILABLE' });
     }

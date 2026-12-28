@@ -183,6 +183,61 @@ run('current backup workflows with durable local provenance and controlled CNPG 
 
     return { project, organization };
   }
+  it('fences two competing daily claims, legacy intent insertion and pruning in a disposable schema', async () => {
+    const schema = 'qa_daily_fence_' + randomUUID().replaceAll('-', '');
+    const clients = [new Client({ connectionString: url }), new Client({ connectionString: url })];
+    const dir = new URL('../../../../scripts/qa/cnpg-daily-admission/', import.meta.url);
+    const ticket = randomUUID();
+    const next = randomUUID();
+    const intent = `INSERT INTO "DatabaseBackupProvenance" VALUES ('s','one','p','o','development',0,'uid')`;
+
+    const claim = `UPDATE "DailyBackupAttempt" SET phase='CLAIMED',attempt=attempt+1,ticket=$1
+      WHERE "snapshotId"='s' AND attempt=1 AND phase='REFUSED_BEFORE_INTENT' RETURNING attempt`;
+
+    try {
+      await admin.query(`CREATE SCHEMA "${schema}"`);
+      schemas.push(schema);
+
+      for (const client of clients) {
+        await client.connect();
+        await client.query(`SET search_path TO "${schema}"`);
+      }
+
+      const [a, b] = clients;
+      await a.query("SET vibecore.synthetic_daily_bench = 'on'");
+
+      for (const file of ['bench/fixture.sql', 'bench/up.sql']) {
+        await a.query(await readFile(new URL(file, dir), 'utf8'));
+      }
+      await a.query('BEGIN');
+      await a.query(`INSERT INTO "DatabaseSnapshot" VALUES ('s','one','auto')`);
+      await a.query(
+        `INSERT INTO "DailyBackupAttempt" ("snapshotId","instanceId","projectId","organizationId",environment,"bindingVersion","sourceUid",ticket)
+        VALUES ('s','one','p','o','development',0,'uid',$1)`,
+        [ticket],
+      );
+      expect((await b.query('SELECT FROM "DatabaseSnapshot"')).rowCount).toBe(0);
+      await a.query('COMMIT');
+      await expect(b.query(intent)).rejects.toThrow('DAILY_ATTEMPT_HELD');
+      await a.query(`UPDATE "DailyBackupAttempt" SET phase='REFUSED_BEFORE_INTENT' WHERE ticket=$1`, [ticket]);
+      await a.query('BEGIN');
+      expect((await a.query(claim, [next])).rowCount).toBe(1);
+
+      const race = b.query(claim, [randomUUID()]);
+      await a.query('COMMIT');
+      expect((await race).rowCount).toBe(0);
+      expect((await b.query('DELETE FROM "DatabaseSnapshot"')).rowCount).toBe(0);
+      await a.query('BEGIN');
+      await a.query("SELECT set_config('vibecore.daily_ticket',$1,true)", [next]);
+      await a.query(intent);
+      await a.query('COMMIT');
+      await expect(b.query(intent)).rejects.toThrow('DAILY_ATTEMPT_HELD');
+      expect((await b.query('SELECT phase FROM "DailyBackupAttempt"')).rows).toEqual([{ phase: 'INTENT' }]);
+    } finally {
+      await Promise.all(clients.map((client) => client.end()));
+    }
+  });
+
   it('admits a single recovered daily attempt across two PostgreSQL sessions', async () => {
     const { project, organization } = await seed();
 

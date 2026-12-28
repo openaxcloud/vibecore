@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { backupDelivery } from './backup-delivery.js';
+import type { DailyAttemptJournal } from './daily-attempt-journal.js';
 import { clusterName, onDemandBackupName, provenBackupName, type DatabaseProvisioner } from './database-provisioner.js';
 import type { ApiStore, DatabaseInstanceRecord } from './store.js';
 
 const inventory = z.object({
+  complete: z.boolean().optional(),
   backups: z.array(
     z.object({
       cluster: z.string().min(1),
@@ -27,6 +29,7 @@ export async function dailyAdmission(
   provisioner: DatabaseProvisioner,
   activity: ReturnType<typeof parseBackupInventory>,
   now: number,
+  journal?: DailyAttemptJournal,
 ) {
   const cluster = clusterName(instance.projectId, instance.environment);
 
@@ -38,7 +41,7 @@ export async function dailyAdmission(
       since !== undefined && Number.isFinite(since) ? Math.max(0, Math.floor((now - since) / 1000)) : null,
   });
 
-  if (!activity) {
+  if (!activity || (journal && activity.complete !== true)) {
     return blocked('BACKUP_INVENTORY_UNAVAILABLE');
   }
 
@@ -76,10 +79,14 @@ export async function dailyAdmission(
   const autos = snapshots.filter((row) => row.kind === 'auto').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const [latest] = autos;
 
-  if (latest) {
-    const since = Date.parse(latest.createdAt);
+  let retry: { id: string; attempt: number } | undefined;
+  let completeId: string | undefined;
 
-    if (!Number.isFinite(since) || since >= Math.floor(now / (24 * hour)) * 24 * hour) {
+  if (latest) {
+    const observed = journal && (await journal.observed(latest.id));
+    const since = observed ? observed.claimedAt.getTime() : Date.parse(latest.createdAt);
+
+    if (!Number.isFinite(since)) {
       return blocked('DAILY_ALREADY_RESERVED', since);
     }
 
@@ -92,11 +99,36 @@ export async function dailyAdmission(
 
     const previous = find(latest.id);
 
-    if (!previous) {
+    if (observed?.phase === 'REFUSED_BEFORE_INTENT' && !previous) {
+      retry = { id: latest.id, attempt: observed.attempt };
+    } else if (observed && observed.phase !== 'COMPLETED') {
+      const name = provenBackupName(instance.projectId, latest.id, instance.environment);
+
+      const status =
+        observed.phase === 'INTENT' && previous?.name === name && previous.phase === 'completed'
+          ? await provisioner.backupStatus({
+              projectId: instance.projectId,
+              environment: instance.environment,
+              snapshotId: latest.id,
+            })
+          : undefined;
+
+      if (!status?.found || !status.completed || status.phase?.toLowerCase() !== 'completed' || status.error) {
+        return blocked('BACKUP_SUBMISSION_UNCONFIRMED', since);
+      }
+
+      completeId = latest.id;
+
+      if (since >= Math.floor(now / (24 * hour)) * 24 * hour) {
+        return blocked('DAILY_ALREADY_RESERVED', since);
+      }
+    } else if (since >= Math.floor(now / (24 * hour)) * 24 * hour) {
+      return blocked('DAILY_ALREADY_RESERVED', since);
+    } else if (!previous) {
       return blocked('BACKUP_SUBMISSION_UNCONFIRMED', since);
     }
 
-    if (previous.phase === 'failed') {
+    if (previous?.phase === 'failed') {
       // Allow one later daily attempt. A subsequent failure requires a newer completed backup.
       const prior = autos[1] && find(autos[1].id);
       const failedAt = Date.parse(previous.stoppedAt ?? '');
@@ -124,17 +156,33 @@ export async function dailyAdmission(
   }
 
   // Compare the observed rows under the existing database-instance lock. No remote I/O inside that transaction.
-  const snapshot = await store.createDatabaseSnapshot({
-    databaseInstanceId: instance.id,
-    kind: 'auto',
-    expectedSnapshotIds: snapshots.map((row) => row.id),
-    expiresAt: new Date(now + Math.max(1, instance.retentionDays) * 24 * hour).toISOString(),
-  });
+  const ids = snapshots.map((row) => row.id);
+  const expiresAt = new Date(now + Math.max(1, instance.retentionDays) * 24 * hour).toISOString();
+
+  if (completeId && journal) {
+    await journal.complete(completeId, instance, expectedDailySourceUid);
+  }
+
+  const claim = journal ? await journal.claim(instance, ids, expectedDailySourceUid, expiresAt, retry) : undefined;
+
+  if (journal && (!claim?.id || !claim.ticket)) {
+    return blocked('BACKUP_SUBMISSION_UNCONFIRMED', now);
+  }
+
+  const snapshot =
+    claim ??
+    (await store.createDatabaseSnapshot({
+      databaseInstanceId: instance.id,
+      kind: 'auto',
+      expectedSnapshotIds: ids,
+      expiresAt,
+    }));
   const delivery = await backupDelivery(() =>
     provisioner.takeSnapshot({
       projectId: instance.projectId,
       snapshotId: snapshot.id,
       expectedDailySourceUid,
+      ...(claim && { dailyTicket: claim.ticket }),
       environment: instance.environment,
     }),
   );
@@ -144,6 +192,10 @@ export async function dailyAdmission(
   }
 
   if (delivery === 'health-refused-before-intent') {
+    if (journal && claim) {
+      await journal.refuse(claim.id, claim.ticket, instance);
+    }
+
     return { ...blocked('DAILY_HEALTH_REFUSED_BEFORE_INTENT', now), snapshotId: snapshot.id };
   }
 

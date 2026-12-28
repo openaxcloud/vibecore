@@ -30,7 +30,7 @@ type Reservation = BackupContext & {
 
 export interface DatabaseBackupProvenanceRepository {
   getContext(projectId: string, environment: BackupContext['environment']): Promise<BackupContext | undefined>;
-  reserve(input: Reservation): Promise<BackupProvenanceRecord>;
+  reserve(input: Reservation, dailyTicket?: string): Promise<BackupProvenanceRecord>;
   get(
     projectId: string,
     environment: BackupContext['environment'],
@@ -153,7 +153,7 @@ export class PrismaDatabaseBackupProvenanceRepository implements DatabaseBackupP
     return this.prisma.$transaction((tx) => this._current(tx, projectId, environment));
   }
 
-  reserve(input: Reservation): Promise<BackupProvenanceRecord> {
+  reserve(input: Reservation, dailyTicket?: string): Promise<BackupProvenanceRecord> {
     input = { ...input };
 
     if (
@@ -192,19 +192,41 @@ export class PrismaDatabaseBackupProvenanceRepository implements DatabaseBackupP
 
       await requireBackupAdmission(tx, context);
 
-      return map(
-        await tx.databaseBackupProvenance.create({
-          data: {
-            ...context,
-            snapshotId: input.snapshotId,
-            sourceName: input.sourceName,
-            sourceUid: input.sourceUid,
-            backupName: input.backupName,
-            id: randomUUID(),
-            nonce: randomUUID(),
-          },
-        }),
-      );
+      if (dailyTicket !== undefined) {
+        const claim = await tx.$queryRaw<{ id: string }[]>`SELECT "snapshotId" AS id FROM "DailyBackupAttempt"
+          WHERE "snapshotId"=${input.snapshotId} AND "instanceId"=${context.instanceId} AND "sourceUid"=${input.sourceUid}
+          AND ticket=${dailyTicket}::uuid AND phase='CLAIMED' FOR UPDATE`;
+
+        if (claim.length !== 1) {
+          throw new BackupProvenanceError('BACKUP_PROVENANCE_CONFLICT');
+        }
+
+        await tx.$queryRaw`SELECT set_config('vibecore.daily_ticket', ${dailyTicket}, true)`;
+      }
+
+      const intent = await tx.databaseBackupProvenance.create({
+        data: {
+          ...context,
+          snapshotId: input.snapshotId,
+          sourceName: input.sourceName,
+          sourceUid: input.sourceUid,
+          backupName: input.backupName,
+          id: randomUUID(),
+          nonce: randomUUID(),
+        },
+      });
+
+      if (dailyTicket !== undefined) {
+        const matched = await tx.$queryRaw<{ id: string }[]>`SELECT "snapshotId" AS id FROM "DailyBackupAttempt"
+          WHERE "snapshotId"=${input.snapshotId} AND "instanceId"=${context.instanceId} AND "sourceUid"=${input.sourceUid}
+          AND ticket=${dailyTicket}::uuid AND phase='INTENT'`;
+
+        if (matched.length !== 1) {
+          throw new BackupProvenanceError('BACKUP_PROVENANCE_CONFLICT');
+        }
+      }
+
+      return map(intent);
     });
   }
 

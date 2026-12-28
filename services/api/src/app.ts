@@ -420,6 +420,7 @@ import { estProvisionnementPerime } from './database-provisioning-staleness.js';
 import { statutConnexion } from './database-connection-status.js';
 import { BackupPaused } from '@vibecore/database';
 import { backupDelivery } from './backup-delivery.js';
+import type { DailyAttemptJournal } from './daily-attempt-journal.js';
 import { dailyAdmission, parseBackupInventory } from './database-daily-admission.js';
 import { databaseRowSchema, insertPostgresRow } from './database-row-insert.js';
 import { dedicatedPackageInstall } from './dedicated-package-install.js';
@@ -683,6 +684,7 @@ export interface ApiAppOptions {
    * ne serait prouvable qu'en théorie.
    */
   databaseProvisioner?: DatabaseProvisioner;
+  dailyAttemptJournal?: DailyAttemptJournal;
 
   /** Absent by default: cluster readiness never enables application recovery. */
   databaseRestoreCoordinator?: DatabaseRestoreCoordinator;
@@ -36207,8 +36209,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     let restoresAdvanced = (await options.databaseRestoreCoordinator?.advancePending()) ?? 0;
 
+    const journal = options.dailyAttemptJournal;
     const activity = parseBackupInventory(
-      provisioner.active && instances.length ? await provisioner.backupActivity?.().catch(() => undefined) : undefined,
+      provisioner.active && instances.length
+        ? await provisioner.backupActivity?.(Boolean(journal)).catch(() => undefined)
+        : undefined,
     );
 
     const unconfirmedReason = 'BACKUP_ADMISSION_OR_SUBMISSION_UNCONFIRMED';
@@ -36218,7 +36223,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     for (const instance of instances) {
       if (!instance.activeTargetRef && provisioner.active) {
-        const result = await dailyAdmission(store, instance, provisioner, activity, nowMs).catch((error) => ({
+        const result = await dailyAdmission(store, instance, provisioner, activity, nowMs, journal).catch((error) => ({
           submitted: false as const,
           cluster: clusterName(instance.projectId, instance.environment),
           reason: error instanceof BackupPaused ? error.code : unconfirmedReason,

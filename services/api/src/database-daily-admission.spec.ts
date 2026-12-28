@@ -1,6 +1,7 @@
 import { BackupPaused } from '@vibecore/database';
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildApiApp } from './app.js';
+import type { DailyAttemptJournal } from './daily-attempt-journal.js';
 import { clusterName, onDemandBackupName, CnpgProvisioner, ManagerK8sPort } from './database-provisioner.js';
 import { TestApiStore } from './tests/test-api-store.js';
 
@@ -10,7 +11,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function fixture(healthySource = true) {
+async function fixture(healthySource = true, dailyAttemptJournal?: DailyAttemptJournal) {
   vi.stubEnv('DB_ROLLBACK_ENABLED', 'true');
   vi.stubEnv('DB_BACKUP_BUCKET', 'fixture');
   vi.stubEnv('WORKSPACE_MANAGER_URL', 'https://manager.invalid');
@@ -31,6 +32,7 @@ async function fixture(healthySource = true) {
 
   const app = await buildApiApp({
     store,
+    dailyAttemptJournal,
     emailProvider: {
       async send() {
         throw Error('unexpected');
@@ -296,6 +298,30 @@ it('retains an unconfirmed late reservation even after WAL recovers next day', a
     expect(await f.run()).toMatchObject({ blocked: 1, submitted: 0 });
     expect(f.take).toHaveBeenCalledTimes(1);
     expect(await f.store.listDatabaseSnapshots(f.db.id)).toHaveLength(1);
+  } finally {
+    await f.app.close();
+  }
+});
+
+it('holds a qualified request if its claim acknowledgement is missing', async () => {
+  const claim = vi.fn().mockResolvedValue(undefined);
+
+  const f = await fixture(true, {
+    claim,
+    observed: vi.fn(),
+    refuse: vi.fn(),
+    complete: vi.fn(),
+  });
+
+  try {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ backups: [], complete: true })),
+    );
+    expect(await f.run()).toMatchObject({ submitted: 0, blocked: 1 });
+    expect(await f.store.listDatabaseSnapshots(f.db.id)).toHaveLength(0);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(f.take).not.toHaveBeenCalled();
   } finally {
     await f.app.close();
   }

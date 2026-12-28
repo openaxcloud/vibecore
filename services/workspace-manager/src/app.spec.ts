@@ -341,10 +341,14 @@ describe('workspace-manager app', () => {
           ],
         });
 
+        const qualified = await app.inject({ url: url + '?requireComplete=true', headers });
+        expect(qualified.json()).toEqual({ ...response.json(), complete: true });
+
         runtime.manager.k8s.listByLabel = async () => {
           throw new Error('unavailable');
         };
         expect((await app.inject({ url, headers })).statusCode).toBe(503);
+        expect((await app.inject({ url: url + '?requireComplete=true', headers })).statusCode).toBe(503);
       } finally {
         await app.close();
       }
