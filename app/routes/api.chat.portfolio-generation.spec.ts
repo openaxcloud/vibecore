@@ -104,7 +104,10 @@ beforeEach(() => {
               controller.enqueue(part);
             }
             await input.options.onFinish({
-              text: generatedFixture,
+              text: modelParts
+                .filter((part) => part.startsWith('0:'))
+                .map((part) => JSON.parse(part.slice(2)))
+                .join(''),
               finishReason: 'stop',
               usage: { promptTokens: 10, completionTokens: 10, totalTokens: 20 },
             });
@@ -387,3 +390,54 @@ test('keeps provider failure diagnostics out of English wire and handler logs', 
     log.mockRestore();
   }
 });
+
+test.each(['fr', 'en'])(
+  'streams SaaS files and prose through the route without another model turn (%s)',
+  async (language) => {
+    const docs = '# Setup\n~~~sh\nnpm start\n~~~\n```ts\nconst bad = ;\n```';
+
+    const parts = [
+      'Before <boltArtifact id="saas" title="SaaS">',
+      '<boltAction type="file" filePath="src/server.ts">import "./billing";</boltAction>',
+      '<boltAction type="file" filePath="README.md">' + docs.slice(0, 11),
+      docs.slice(11) + '</boltAction>',
+      '<boltAction type="file" filePath="src/billing.ts">export const amount=1;</boltAction>',
+      '</boltArtifact> After',
+    ];
+    modelParts = parts.map((part) => formatDataStreamPart('text', part));
+
+    const prompt =
+      language === 'fr'
+        ? 'Créez un tableau de bord SaaS avec facturation, pages d’administration et analyses de projet'
+        : 'Create a SaaS dashboard with billing, admin pages and project analytics';
+
+    const { stream } = await invoke(prompt, {}, undefined, language);
+    const writes: string[] = [];
+
+    const parser = new StreamingMessageParser({
+      callbacks: { onActionClose: ({ action }) => writes.push(action.content) },
+    });
+
+    let content = '';
+    let prose = '';
+
+    const progress: number[] = [];
+
+    for (const line of stream.split('\n')) {
+      if (!line.startsWith('0:')) {
+        continue;
+      }
+
+      content += JSON.parse(line.slice(2));
+      prose += parser.parse('saas', content);
+      progress.push(writes.length);
+    }
+    expect(prose).toContain('Before');
+    expect(prose).toContain('After');
+    expect(writes).toEqual(['import "./billing";\n', docs + '\n', 'export const amount=1;\n']);
+    expect(progress).toContain(1);
+    expect(progress).toContain(2);
+    expect(boundary.streamText).toHaveBeenCalledTimes(1);
+    expect(boundary.quota).toHaveBeenCalledTimes(1);
+  },
+);

@@ -601,6 +601,15 @@ export class ActionRunner {
     return true;
   }
 
+  /** Consume the parser close without claiming that a review write has landed. */
+  deferFileWrite(actionId: string) {
+    const action = this.actions.get()[actionId];
+
+    if (action && !action.abortSignal.aborted) {
+      this.#updateAction(actionId, { status: 'pending', executed: true });
+    }
+  }
+
   deferStart(actionId: string) {
     const action = this.actions.get()[actionId];
 

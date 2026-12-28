@@ -59,7 +59,7 @@ import { ActionRunner, actionApresReprise } from '~/lib/runtime/action-runner';
 import { hasInstalledPreviewDependencies, type PreviewPackageManifest } from '~/lib/runtime/preview-dependencies';
 import { buildPreviewManifestRepair } from '~/lib/runtime/preview-manifest';
 import { runProjectDoctor } from '~/lib/runtime/project-doctor';
-import { collectRuntimeTextFiles } from '~/lib/runtime/runtime-files';
+import { collectRuntimeTextFiles, isBinaryFilePath } from '~/lib/runtime/runtime-files';
 import { withRuntimeRetry } from '~/lib/runtime/retry';
 import { confirmAcceptedAgentFile, writeAcceptedAgentFile } from '~/lib/runtime/agent-file-write';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
@@ -131,6 +131,7 @@ export interface ArtifactState {
   type?: string;
   closed: boolean;
   collectingBatch?: boolean;
+  batchController?: AbortController;
   runner: ActionRunner;
   sourceVersion?: Promise<number | undefined>;
   confirmedWrites?: Map<string, { previous: string | null; content: string }>;
@@ -910,7 +911,7 @@ export class WorkbenchStore {
         status: proposal.status === 'applying' ? 'pending' : proposal.status,
         relueDeLaBase: true,
       });
-      this.#agentPatchOriginals.set(proposal.actionId, proposal.originalContent);
+      this.#agentPatchOriginals.set(proposal.id, proposal.originalContent);
     }
 
     this.#retryResolvedMissingImportFailures();
@@ -2755,6 +2756,45 @@ export class WorkbenchStore {
     }
   }
 
+  /** A confirmed replacement retires only earlier live failures, never a user review. */
+  #retireSupersededFailures(confirmed: AgentPatchProposal) {
+    const rows = this.agentPatchProposals.get();
+
+    let remaining: typeof rows | undefined;
+
+    const removed: string[] = [];
+
+    for (const row of Object.values(rows)) {
+      if (row.id === confirmed.id) {
+        break;
+      }
+
+      if (
+        row.status !== 'failed' ||
+        row.filePath !== confirmed.filePath ||
+        row.messageId === confirmed.messageId ||
+        !canRetryAgentPatchAutomatically(row)
+      ) {
+        continue;
+      }
+
+      this.#deferredStartArtifacts.delete(row.artifactId);
+      this.#deferredRefreshArtifacts.delete(row.artifactId);
+      this.#agentPatchOriginals.delete(row.id);
+      remaining ??= { ...rows };
+      delete remaining[row.id];
+      removed.push(row.id);
+    }
+
+    if (remaining) {
+      this.agentPatchProposals.set(remaining);
+
+      for (const id of removed) {
+        this.#syncAgentPatchProposalToServer(id);
+      }
+    }
+  }
+
   #retryResolvedMissingImportFailures() {
     const files = this.#workspaceImportValidationFiles();
     const projectId = this.#projectId;
@@ -2763,7 +2803,17 @@ export class WorkbenchStore {
       return;
     }
 
-    for (const proposal of Object.values(this.agentPatchProposals.get())) {
+    const newerPaths = new Set<string>();
+
+    for (const proposal of Object.values(this.agentPatchProposals.get()).reverse()) {
+      if (newerPaths.has(proposal.filePath)) {
+        continue;
+      }
+
+      if (!proposal.enFlux && !proposal.tronquee && proposal.status !== 'rejected') {
+        newerPaths.add(proposal.filePath);
+      }
+
       if (proposal.status !== 'failed' || !canRetryAgentPatchAutomatically(proposal)) {
         continue;
       }
@@ -3600,7 +3650,7 @@ export class WorkbenchStore {
     const artifact = this.#getArtifact(proposal.artifactId);
 
     artifact?.runner.skipAction(proposal.actionId);
-    this.#agentPatchOriginals.delete(proposal.actionId);
+    this.#agentPatchOriginals.delete(proposal.id);
     this.agentPatchProposals.setKey(proposalId, {
       ...proposal,
       status: 'rejected',
@@ -3665,12 +3715,20 @@ export class WorkbenchStore {
       return 'ignored';
     }
 
+    const signal = this.#getArtifact(proposal.artifactId)?.batchController?.signal;
+
+    if (signal?.aborted) {
+      return 'ignored';
+    }
+
     const runtime = this.#runtime;
     const projectId = this.#projectId;
     const binding = this.#projectStorageBinding;
 
-    const scopeIsCurrent = () =>
+    const sameWorkspace = () =>
       this.#runtime === runtime && this.#projectId === projectId && this.#projectStorageBinding === binding;
+
+    const scopeIsCurrent = () => !signal?.aborted && sameWorkspace();
 
     const acceptedIds = acceptedHunkIds?.length ? acceptedHunkIds : proposal.hunks.map((hunk) => hunk.id);
 
@@ -3910,13 +3968,13 @@ export class WorkbenchStore {
 
             writtenContent = saved;
           } finally {
-            if (scopeIsCurrent()) {
+            if (sameWorkspace()) {
               this.#enregistrementsDeLAgent.delete(proposal.filePath);
             }
           }
         } else {
           applyStage = 'runtime';
-          writtenContent = await writeAcceptedAgentFile(runtime, proposal.relativePath, acceptedContent);
+          writtenContent = await writeAcceptedAgentFile(runtime, proposal.relativePath, acceptedContent, signal);
         }
 
         if (!scopeIsCurrent()) {
@@ -3959,7 +4017,7 @@ export class WorkbenchStore {
           writtenContent,
         );
         confirmerEcritureDeMessage(proposal.messageId, proposal.relativePath, proposal.id);
-        this.#agentPatchOriginals.delete(proposal.actionId);
+        this.#agentPatchOriginals.delete(proposal.id);
         this.resetAllFileModifications();
         this.agentPatchProposals.setKey(proposalId, {
           ...proposal,
@@ -3977,6 +4035,11 @@ export class WorkbenchStore {
           artifactId: proposal.artifactId,
           actionId: proposal.actionId,
         });
+
+        if (signal) {
+          this.#retireSupersededFailures(proposal);
+        }
+
         this.#dropResolvedAgentPatchLogs(proposal.relativePath);
         this.#retryResolvedMissingImportFailures();
         this.#agentPatchFloodGuard.recordAccepted(proposal.relativePath, patchContentFingerprint(acceptedContent));
@@ -4049,7 +4112,7 @@ export class WorkbenchStore {
       error: message,
       updatedAt: new Date().toISOString(),
     });
-    this.#agentPatchOriginals.set(proposal.actionId, versionUtilisateur);
+    this.#agentPatchOriginals.set(proposal.id, versionUtilisateur);
     this.#syncAgentPatchProposalToServer(proposal.id);
     this.actionAlert.set({
       type: 'warning',
@@ -4414,7 +4477,52 @@ export class WorkbenchStore {
   }
 
   abortAllActions() {
-    Object.values(this.artifacts.get()).forEach((artifact) => artifact.runner.abortAll());
+    const cancelled = new Set<string>();
+
+    for (const artifact of Object.values(this.artifacts.get())) {
+      artifact.runner.abortAll();
+
+      if (!artifact.batchController || artifact.batchController.signal.aborted) {
+        continue;
+      }
+
+      artifact.batchController.abort();
+      this.#deferredStartArtifacts.delete(artifact.id);
+      this.#deferredRefreshArtifacts.delete(artifact.id);
+      cancelled.add(artifact.id);
+    }
+
+    /*
+     * Publish one cancellation even for a large batch. Never discard saved bytes,
+     * restored review decisions or a conflict requiring the user's attention.
+     */
+    const remaining = { ...this.agentPatchProposals.get() };
+    const removed: string[] = [];
+
+    for (const row of Object.values(remaining)) {
+      if (
+        !cancelled.has(row.artifactId) ||
+        !['pending', 'applying'].includes(row.status) ||
+        row.relueDeLaBase ||
+        row.conflit ||
+        row.tronquee
+      ) {
+        continue;
+      }
+
+      this.#agentPatchFloodGuard.releaseQueued(row.relativePath, patchContentFingerprint(row.proposedContent));
+      this.#agentPatchOriginals.delete(row.id);
+      delete remaining[row.id];
+      removed.push(row.id);
+    }
+
+    if (removed.length) {
+      this.agentPatchProposals.set(remaining);
+
+      for (const id of removed) {
+        this.#syncAgentPatchProposalToServer(id);
+      }
+    }
   }
 
   abortStreamingFileActions() {
@@ -4456,6 +4564,17 @@ export class WorkbenchStore {
    */
   autoriserLaReprise(messageId: string) {
     this.#messagesRattrapes.add(messageId);
+
+    for (const artifact of Object.values(this.artifacts.get())) {
+      if (artifact.messageId === messageId && artifact.batchController?.signal.aborted) {
+        this.artifacts.setKey(artifact.id, {
+          ...artifact,
+          closed: false,
+          collectingBatch: true,
+          batchController: new AbortController(),
+        });
+      }
+    }
   }
 
   setReloadedMessages(messages: string[]) {
@@ -4533,6 +4652,7 @@ export class WorkbenchStore {
       title,
       closed: false,
       collectingBatch: batchReview,
+      batchController: batchReview && this.agentPatchReviewRequired.get() ? new AbortController() : undefined,
       type,
       sourceVersion:
         this.#projectId && !this.#reloadedMessages.contient(messageId)
@@ -4625,13 +4745,13 @@ export class WorkbenchStore {
 
         await artifact.runner.waitForIdle();
 
-        if (!scopeIsCurrent()) {
+        if (artifact.batchController?.signal.aborted || !scopeIsCurrent()) {
           return;
         }
 
         await this.#validatePendingAgentPatchProposalsForArtifact(artifactId);
 
-        if (!scopeIsCurrent()) {
+        if (artifact.batchController?.signal.aborted || !scopeIsCurrent()) {
           return;
         }
 
@@ -4686,7 +4806,9 @@ export class WorkbenchStore {
       unreachable('Artifact not found');
     }
 
-    return artifact.runner.addAction(data);
+    if (!artifact.batchController?.signal.aborted) {
+      artifact.runner.addAction(data);
+    }
   }
 
   runAction(data: ActionCallbackData, isStreaming: boolean = false) {
@@ -4711,6 +4833,10 @@ export class WorkbenchStore {
      * streamé ne réarme rien — on ne repeint pas l'éditeur morceau par morceau
      * avec un texte déjà connu.
      */
+    if (artifact.batchController?.signal.aborted) {
+      return;
+    }
+
     const action = actionApresReprise(artifact.runner, data, isStreaming, this.#messagesRattrapes.has(data.messageId));
 
     if (!action || action.executed) {
@@ -4831,6 +4957,10 @@ export class WorkbenchStore {
       const existingProposal = this.agentPatchProposals.get()[`${data.artifactId}:${data.actionId}`];
 
       if (this.agentPatchReviewRequired.get() || aRevoir || data.fermetureDeSecours || existingProposal) {
+        if (artifact.batchController?.signal.aborted) {
+          return;
+        }
+
         this.#queueAgentPatchProposal(data, isStreaming, aRevoir);
 
         /*
@@ -4840,7 +4970,13 @@ export class WorkbenchStore {
          * reste ouverte ; la proposition, marquée tronquée, attend dans la file.
          */
         if (!isStreaming && !data.fermetureDeSecours) {
-          artifact.runner.skipAction(data.actionId);
+          const queued = this.agentPatchProposals.get()[`${data.artifactId}:${data.actionId}`];
+
+          if (artifact.batchController && queued?.status === 'pending') {
+            artifact.runner.deferFileWrite(data.actionId);
+          } else {
+            artifact.runner.skipAction(data.actionId);
+          }
         }
 
         return;
@@ -5296,6 +5432,23 @@ export class WorkbenchStore {
      */
     const fingerprint = patchContentFingerprint(data.action.content);
 
+    if (!isStreaming && !data.fermetureDeSecours && this.#getArtifact(data.artifactId)?.batchController) {
+      const relativePath = data.action.filePath;
+
+      const previous = Object.values(this.agentPatchProposals.get())
+        .reverse()
+        .find((row) => row.relativePath === relativePath && !row.enFlux);
+
+      if (
+        previous?.status === 'failed' &&
+        previous.messageId !== data.messageId &&
+        previous.proposedContent === data.action.content &&
+        canRetryAgentPatchAutomatically(previous)
+      ) {
+        this.#agentPatchFloodGuard.releaseQueued(relativePath, fingerprint);
+      }
+    }
+
     /*
      * Only the authoritative non-streaming close COUNTS toward the bounds: a
      * streamed file arrives as dozens of partial chunks (measured: 55 writes
@@ -5330,13 +5483,16 @@ export class WorkbenchStore {
     const existingFile = this.#filesStore.getFile(fullPath);
     const existingDocument = this.#editorStore.documents.get()[fullPath];
 
+    // Action IDs restart at zero for every artifact.
+    const proposalId = `${data.artifactId}:${data.actionId}`;
+
     const originalContent =
-      this.#agentPatchOriginals.get(data.actionId) ??
+      this.#agentPatchOriginals.get(proposalId) ??
       (existingFile?.type === 'file' ? existingFile.content : undefined) ??
       existingDocument?.value ??
       '';
 
-    this.#agentPatchOriginals.set(data.actionId, originalContent);
+    this.#agentPatchOriginals.set(proposalId, originalContent);
 
     const previousProposal = this.agentPatchProposals.get()[`${data.artifactId}:${data.actionId}`];
     const lu = this.#lectureDeLAgent?.fichiers[fullPath];
@@ -5344,7 +5500,6 @@ export class WorkbenchStore {
     const lueA = previousProposal?.lueA ?? this.#lectureDeLAgent?.instant ?? this.#horloge;
 
     const now = new Date().toISOString();
-    const proposalId = `${data.artifactId}:${data.actionId}`;
     const previous = this.agentPatchProposals.get()[proposalId];
     const hunks = buildReviewableDiffHunks(data.action.filePath, originalContent, data.action.content);
 
@@ -5527,11 +5682,42 @@ export class WorkbenchStore {
       onDevCommandEvent?: PreviewStartOptions['onDevCommandEvent'];
     },
   ) {
-    const current = this.captureRuntimeScope();
+    const artifact = this.#getArtifact(artifactId);
+    const signal = artifact?.batchController?.signal;
+    const scope = this.captureRuntimeScope();
+    const current = () => !signal?.aborted && scope();
 
     await this.loadRuntimeFiles('.').catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.validation.previewRefreshSkipped'));
     });
+
+    if (!current()) {
+      return;
+    }
+
+    /*
+     * A successful read-back followed by an older tree (or rejection of the
+     * entire batch) cannot authorize publishing that tree as this generation.
+     */
+    if (signal && enregistrer && artifact) {
+      const requestedFiles = Object.values(artifact.runner.actions.get()).some(
+        (action) => action.type === 'file' || action.type === 'diff',
+      );
+
+      const writes = artifact.confirmedWrites;
+
+      if (
+        requestedFiles &&
+        (!writes?.size ||
+          Array.from(writes).some(
+            ([name, write]) =>
+              this.#filesStore.getFile(path.join(this.#runtime.workdir, name))?.content !== write.content,
+          ))
+      ) {
+        this.#reportUnconfirmedStorage(artifactId);
+        return;
+      }
+    }
 
     const previewManifestChanged = await this.#syncPreviewManifestFromRuntime().catch(() => {
       this.appendWorkspaceLog(
@@ -5566,15 +5752,7 @@ export class WorkbenchStore {
       }
 
       if (!saved) {
-        this.#deferredStartArtifacts.delete(artifactId);
-        this.#deferredRefreshArtifacts.delete(artifactId);
-        this.actionAlert.set({
-          type: 'error',
-          title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
-          description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
-          content: '',
-        });
-
+        this.#reportUnconfirmedStorage(artifactId);
         return;
       }
     }
@@ -5591,7 +5769,7 @@ export class WorkbenchStore {
       return;
     }
 
-    if (!this.#findPackageJsonEntry()) {
+    if (!current() || (signal && interrupted) || !this.#findPackageJsonEntry()) {
       return;
     }
 
@@ -5599,6 +5777,17 @@ export class WorkbenchStore {
       this.appendWorkspaceLog(
         workbenchText('workbenchRuntime.validation.previewRestartSkipped', { artifact: artifactId }),
       );
+    });
+  }
+
+  #reportUnconfirmedStorage(artifactId: string) {
+    this.#deferredStartArtifacts.delete(artifactId);
+    this.#deferredRefreshArtifacts.delete(artifactId);
+    this.actionAlert.set({
+      type: 'error',
+      title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
+      description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
+      content: '',
     });
   }
 
@@ -5782,7 +5971,10 @@ export class WorkbenchStore {
     }
 
     try {
-      const writes = this.#getArtifact(artifactId)?.confirmedWrites;
+      const artifact = this.#getArtifact(artifactId);
+      const writes = artifact?.confirmedWrites;
+      const signal = artifact?.batchController?.signal;
+      const current = this.captureRuntimeScope();
 
       if (interrupted && !writes?.size) {
         return false;
@@ -5804,6 +5996,26 @@ export class WorkbenchStore {
             excludeDirectory: (name) => PROJECT_STORAGE_SYNC_EXCLUDED_DIRECTORIES.has(name),
             excludeFile: (name) => PROJECT_STORAGE_SYNC_EXCLUDED_FILES.has(name),
           });
+
+      /*
+       * The archive is collected independently after manifest repairs. A
+       * stale or partial listing must never replace durable project storage.
+       */
+      if (signal && !interrupted && writes) {
+        for (const name of writes.keys()) {
+          const relative = this.#relativeWorkbenchPath(name).replace(/^\.\//, '');
+
+          if (isBinaryFilePath(relative) || PROJECT_STORAGE_SYNC_EXCLUDED_FILES.has(path.basename(relative))) {
+            continue;
+          }
+
+          const live = this.#filesStore.getFile(path.join(runtime.workdir, relative));
+
+          if (!live || files[relative] !== live.content) {
+            return false;
+          }
+        }
+      }
 
       const zip = new JSZip();
 
@@ -5833,6 +6045,12 @@ export class WorkbenchStore {
         return false;
       }
 
+      const zipBase64 = await zip.generateAsync({ type: 'base64' });
+
+      if (signal?.aborted || !current()) {
+        return false;
+      }
+
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
         method: 'POST',
         credentials: 'include',
@@ -5841,7 +6059,7 @@ export class WorkbenchStore {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          zipBase64: await zip.generateAsync({ type: 'base64' }),
+          zipBase64,
           replaceExisting: !interrupted,
           previousContents,
           sourceVersion,

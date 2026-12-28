@@ -618,3 +618,324 @@ it('keeps early start blocked and isolates real TypeScript errors from fenced do
   expect(start).not.toHaveBeenCalled();
   expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
 });
+
+function chatBatch(store: WorkbenchStore, id: string) {
+  const parser = new StreamingMessageParser({
+    callbacks: {
+      onArtifactOpen: (data) => store.addArtifact(data, { batchReview: true }),
+      onActionOpen: (data) => store.addAction(data),
+      onActionClose: (data) => store.runAction(data),
+      onArtifactClose: (data) => store.updateArtifact(data, { closed: true }),
+    },
+  });
+
+  let input = '<boltArtifact id="batch" title="Batch">';
+
+  return {
+    feed(chunk: string) {
+      input += chunk;
+      return parser.parse(id, input);
+    },
+    close() {
+      return this.feed('<boltAction type="start">npm run dev</boltAction></boltArtifact>After');
+    },
+    finish: () => parser.fermerArtefactsOuverts(id),
+    rows: () => Object.values(store.agentPatchProposals.get()).filter((p) => p.messageId === id),
+  };
+}
+
+const generated = (path: string, source: string) => `<boltAction type="file" filePath="${path}">${source}</boltAction>`;
+const server = generated('src/server.ts', 'export const value = 42;');
+
+function reviewedStore() {
+  runtimeFiles.set('package.json', JSON.stringify({ name: 'existing', scripts: { dev: 'node src/server.ts' } }));
+
+  const store = new WorkbenchStore();
+  stores.push(store);
+  store.setAgentPatchReviewRequired(true);
+
+  return store;
+}
+
+it.each(['queued', 'stream', 'closed', 'mkdir'])(
+  'Stop at %s prevents a queued write and never blocks the next turn',
+  async (phase) => {
+    const store = reviewedStore();
+    const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+    const batch = chatBatch(store, 'first');
+    batch.feed(server);
+
+    if (phase !== 'queued') {
+      await store.attendreLaFinDesTaches();
+    }
+
+    if (phase === 'closed' || phase === 'mkdir') {
+      batch.close();
+      await store.attendreLaFinDesTaches();
+    }
+
+    if (phase === 'mkdir') {
+      runtimeAdapterMock.createDirectory.mockImplementationOnce(async () => store.abortAllActions());
+      expect(await store.applyAutomaticAgentPatchProposal(batch.rows()[0].id)).toBe('ignored');
+    } else {
+      store.abortAllActions();
+
+      if (phase !== 'closed') {
+        batch.close();
+      }
+    }
+
+    await store.attendreLaFinDesTaches();
+
+    for (const row of batch.rows()) {
+      expect(await store.applyAutomaticAgentPatchProposal(row.id, true)).toBe('ignored');
+    }
+    expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+
+    const next = chatBatch(store, 'next');
+    next.feed(server);
+    next.close();
+    await store.attendreLaFinDesTaches();
+    expect(next.rows()).toHaveLength(1);
+    expect(await store.applyAutomaticAgentPatchProposal(next.rows()[0].id)).toBe('accepted');
+    expect(runtimeFiles.get('src/server.ts')).toBe('export const value = 42;\n');
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+  },
+);
+
+it('keeps incremental prose and progress but only completes file actions after readback, including cycles', async () => {
+  const store = reviewedStore();
+  const batch = chatBatch(store, 'cycle');
+  const docs = '# Guide\n\n~~~sh\nnpm run dev\n~~~\n\n```tsx\nconst x: = ;\n```';
+  batch.feed(generated('src/a.ts', "import './b'; export const a=1;"));
+  await store.attendreLaFinDesTaches();
+
+  const [first] = batch.rows();
+  const runner = store.artifacts.get()[first.artifactId].runner;
+  expect(runner.actions.get()[first.actionId].status).not.toBe('complete');
+  expect(batch.rows()).toHaveLength(1);
+  batch.feed(generated('README.md', docs) + generated('src/b.ts', "import './a'; export const b=1;"));
+  expect(batch.close()).toContain('After');
+  await store.attendreLaFinDesTaches();
+
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+
+  for (const p of batch.rows()) {
+    expect(await store.applyAutomaticAgentPatchProposal(p.id)).toBe('accepted');
+    expect(runner.actions.get()[p.actionId].status).toBe('complete');
+  }
+  expect(runtimeFiles.get('README.md')).toBe(docs + '\n');
+  await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+});
+
+it.each(['refused', 'lost'])(
+  'retains confirmed bytes on %s write and permits a fresh generation of the failed path',
+  async (failure) => {
+    const store = reviewedStore();
+    const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+    const batch = chatBatch(store, 'failure');
+    batch.feed(generated('README.md', 'keep') + server);
+    batch.close();
+    await store.attendreLaFinDesTaches();
+
+    const [docs, source] = batch.rows();
+    expect(await store.applyAutomaticAgentPatchProposal(docs.id)).toBe('accepted');
+    runtimeAdapterMock.writeFile.mockImplementationOnce(async (path, content) => {
+      if (failure === 'lost') {
+        runtimeFiles.set(path, content);
+      }
+
+      throw new Error('write not acknowledged');
+    });
+    expect(await store.applyAutomaticAgentPatchProposal(source.id)).toBe('failed');
+    expect(runtimeFiles.get('README.md')).toBe('keep\n');
+    expect(runtimeAdapterMock.writeFile).toHaveBeenCalledTimes(2);
+    expect(store.artifacts.get()[source.artifactId].confirmedWrites?.size).toBe(1);
+    expect(restart).not.toHaveBeenCalled();
+
+    if (failure === 'lost') {
+      return;
+    }
+
+    const next = chatBatch(store, 'retry');
+    next.feed(server);
+    next.close();
+    await store.attendreLaFinDesTaches();
+    expect(next.rows()).toHaveLength(1);
+    expect(await store.applyAutomaticAgentPatchProposal(next.rows()[0].id)).toBe('accepted');
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+  },
+);
+
+it.each(['refusal', 'lost ack'])(
+  'never restarts the old project on archive %s, never repeats the upload',
+  async (mode) => {
+    const store = reviewedStore();
+    store.configureProject('storage');
+
+    const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+
+    let requests = 0;
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (!String(url).endsWith('/files/import/zip')) {
+        return Response.json({ proposals: [] });
+      }
+
+      requests++;
+
+      if (mode === 'lost ack') {
+        throw new Error('network timeout');
+      }
+
+      return new Response(null, { status: 403 });
+    });
+
+    const batch = chatBatch(store, 'storage');
+    batch.feed(server);
+    batch.close();
+    await store.attendreLaFinDesTaches();
+    expect(await store.applyAutomaticAgentPatchProposal(batch.rows()[0].id)).toBe('accepted');
+    await vi.waitFor(() => expect(store.actionAlert.get()?.type).toBe('error'));
+    expect(runtimeFiles.get('src/server.ts')).toContain('42');
+    expect(requests).toBe(1);
+    expect(restart).not.toHaveBeenCalled();
+    expect(runtimeAdapterMock.writeFile).toHaveBeenCalledTimes(1);
+    store.configureProject(undefined);
+  },
+);
+
+it('never launches the existing project after a truncated source, even if its prefix parses', async () => {
+  const store = reviewedStore();
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const batch = chatBatch(store, 'partial');
+  batch.feed(
+    '<boltAction type="start">npm run dev</boltAction><boltAction type="file" filePath="src/server.ts">export const value = 4;',
+  );
+  batch.finish();
+  await store.attendreLaFinDesTaches();
+  expect(batch.rows()[0].tronquee).toBe(true);
+  expect(await store.applyAutomaticAgentPatchProposal(batch.rows()[0].id, true)).toBe('ignored');
+  expect(runtimeFiles.has('src/server.ts')).toBe(false);
+  expect(restart).not.toHaveBeenCalled();
+});
+
+it('allows only explicit network recovery to reopen a stopped review batch', async () => {
+  const store = reviewedStore();
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const first = chatBatch(store, 'recovery');
+  first.feed(server);
+  await store.attendreLaFinDesTaches();
+  store.abortAllActions();
+  first.finish();
+  await store.attendreLaFinDesTaches();
+  expect(runtimeFiles.has('src/server.ts')).toBe(false);
+  store.autoriserLaReprise('recovery');
+
+  const next = chatBatch(store, 'recovery');
+  next.feed(server);
+  next.close();
+  await store.attendreLaFinDesTaches();
+  expect(next.rows()).toHaveLength(1);
+  expect(await store.applyAutomaticAgentPatchProposal(next.rows()[0].id)).toBe('accepted');
+  await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+});
+
+it('does not restart a stale project after the confirmed file disappears from the tree', async () => {
+  const store = reviewedStore();
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const batch = chatBatch(store, 'stale');
+  batch.feed(server);
+  batch.close();
+  await store.attendreLaFinDesTaches();
+  runtimeAdapterMock.readFile.mockImplementationOnce(async (path) => {
+    const content = runtimeFiles.get(path)!;
+    runtimeFiles.set(path, 'export const value = 13;\n');
+
+    return { content, encoding: 'utf8' };
+  });
+  expect(await store.applyAutomaticAgentPatchProposal(batch.rows()[0].id)).toBe('accepted');
+  await vi.waitFor(() => expect(store.actionAlert.get()?.type).toBe('error'));
+  expect(restart).not.toHaveBeenCalled();
+  expect(runtimeFiles.get('src/server.ts')).toContain('13');
+});
+
+it('rejecting every generated file cannot start the old application as the new batch', async () => {
+  const store = reviewedStore();
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const batch = chatBatch(store, 'reject');
+  batch.feed(server);
+  batch.close();
+  await store.attendreLaFinDesTaches();
+  await store.rejectAgentPatchProposal(batch.rows()[0].id);
+  await vi.waitFor(() => expect(store.actionAlert.get()?.type).toBe('error'));
+  expect(restart).not.toHaveBeenCalled();
+  expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
+});
+
+it('a late dependency cannot revive an importer superseded by a newer confirmed generation', async () => {
+  const store = reviewedStore();
+  store.configureProject('late');
+  await store.loadRuntimeFiles();
+
+  const old = chatBatch(store, 'old');
+  old.feed(generated('src/server.ts', "import './billing'; export const value=1;"));
+  old.close();
+  await store.attendreLaFinDesTaches();
+
+  const [failed] = old.rows();
+  expect(failed.status).toBe('failed');
+
+  const next = chatBatch(store, 'new');
+  next.feed(generated('src/billing.ts', 'export const plan=3;') + server);
+  next.close();
+  await store.attendreLaFinDesTaches();
+
+  const [billing, updated] = next.rows();
+  expect(await store.applyAutomaticAgentPatchProposal(billing.id)).toBe('accepted');
+  expect(store.agentPatchProposals.get()[failed.id]?.status).not.toBe('pending');
+  expect(await store.applyAutomaticAgentPatchProposal(updated.id)).toBe('accepted');
+  await store.loadRuntimeFiles();
+  expect(await store.applyAutomaticAgentPatchProposal(failed.id, true)).toBe('ignored');
+  expect(runtimeFiles.get('src/server.ts')).toContain('42');
+  store.configureProject(undefined);
+});
+
+it('Stop between writes keeps the first receipt, drops the untouched file and cancels launch', async () => {
+  const store = reviewedStore();
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const batch = chatBatch(store, 'half');
+  batch.feed(generated('README.md', 'confirmed') + server);
+  batch.close();
+  await store.attendreLaFinDesTaches();
+
+  const [first, second] = batch.rows();
+  expect(await store.applyAutomaticAgentPatchProposal(first.id)).toBe('accepted');
+  store.abortAllActions();
+  expect(await store.applyAutomaticAgentPatchProposal(second.id)).toBe('ignored');
+  expect(runtimeFiles.get('README.md')).toBe('confirmed\n');
+  expect(runtimeFiles.has('src/server.ts')).toBe(false);
+  expect([...store.artifacts.get()[first.artifactId].confirmedWrites!.keys()]).toEqual(['README.md']);
+  expect(restart).not.toHaveBeenCalled();
+});
+
+it('Stop after dispatch cannot undo a physical write or convert a late ACK into completion', async () => {
+  const store = reviewedStore();
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const batch = chatBatch(store, 'in-flight');
+  batch.feed(server);
+  batch.close();
+  await store.attendreLaFinDesTaches();
+
+  const [row] = batch.rows();
+  runtimeAdapterMock.writeFile.mockImplementationOnce(async (file, content) => {
+    runtimeFiles.set(file, content);
+    store.abortAllActions();
+  });
+  expect(await store.applyAutomaticAgentPatchProposal(row.id)).toBe('ignored');
+  expect(runtimeFiles.get('src/server.ts')).toContain('42');
+  expect(runtimeAdapterMock.writeFile).toHaveBeenCalledTimes(1);
+  expect(store.artifacts.get()[row.artifactId].confirmedWrites?.size).toBe(0);
+  expect(store.artifacts.get()[row.artifactId].runner.actions.get()[row.actionId].status).toBe('aborted');
+  expect(restart).not.toHaveBeenCalled();
+});
