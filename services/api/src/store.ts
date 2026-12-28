@@ -2301,6 +2301,12 @@ export interface ApiStore {
     configDigest?: string;
     dbMigrationPoint?: string;
   }): Promise<ReleaseManifestRecord>;
+  finalizeStaticRollback(input: {
+    manifest: Omit<Parameters<ApiStore['createReleaseManifest']>[0], 'version'>;
+    expectedCurrentId: string;
+    url: string;
+    logs: DeploymentRecord['logs'];
+  }): Promise<DeploymentRecord>;
   listReleaseManifests(
     projectId: string,
     environment: string,

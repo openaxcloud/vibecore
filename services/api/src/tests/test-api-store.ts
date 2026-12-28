@@ -2511,6 +2511,18 @@ export class TestApiStore implements ApiStore {
     return row;
   }
 
+  async finalizeStaticRollback(input: Parameters<ApiStore['finalizeStaticRollback']>[0]) {
+    const { manifest, url } = input;
+    const [current] = await this.listReleaseManifests(manifest.projectId, manifest.environment);
+    const dest = await this.getDeployment(manifest.projectId, manifest.deploymentId);
+    if (!dest || dest.status !== 'QUEUED' || !current || current.deploymentId !== input.expectedCurrentId) throw new Error('Rollback destination unavailable');
+    await this.createReleaseManifest({ ...manifest, version: current.version + 1 });
+    return this.updateDeployment(manifest.projectId, manifest.deploymentId, {
+      status: 'READY', url, ...(manifest.environment === 'production' ? {productionUrl:url} : {previewUrl:url}),
+      logs: input.logs, finishedAt: new Date().toISOString(),
+    });
+  }
+
   async listReleaseManifests(
     projectId: string,
     environment: string,

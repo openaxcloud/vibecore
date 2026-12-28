@@ -1548,16 +1548,18 @@ export async function removeStaticDeploymentSnapshot(deploymentId: string) {
 }
 
 /** Recursively collect every regular file under `root` as a root-relative path. */
-async function walkFiles(root: string, dir: string, out: string[]): Promise<void> {
+async function walkFiles(root: string, dir: string, out: string[], regularOnly = false): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
 
   for (const entry of entries) {
     const child = join(dir, entry.name);
 
     if (entry.isDirectory()) {
-      await walkFiles(root, child, out);
+      await walkFiles(root, child, out, regularOnly);
     } else if (entry.isFile()) {
       out.push(relative(root, child));
+    } else if (regularOnly) {
+      throw new Error('Unsupported static rollback entry');
     }
   }
 }
@@ -1571,27 +1573,46 @@ async function walkFiles(root: string, dir: string, out: string[]): Promise<void
  * Returns undefined if the directory is missing (nothing to hash).
  */
 export async function computeStaticSnapshotDigest(deploymentId: string): Promise<string | undefined> {
-  const root = staticDeploymentSnapshotDir(deploymentId);
+  return (await measureSnapshot(deploymentId))?.digest;
+}
 
-  if (!(await pathExists(root))) {
-    return undefined;
-  }
+async function measureSnapshot(id: string, options?: { rewriteFor?: string }) {
+  const root = staticDeploymentSnapshotDir(id);
+  if (!(await pathExists(root))) return undefined;
 
-  const files: string[] = [];
-  await walkFiles(root, root, files);
-
+  const paths: string[] = [];
+  await walkFiles(root, root, paths, options !== undefined);
   const entries: SnapshotEntry[] = [];
-
-  for (const rel of files) {
+  const expectedEntries: SnapshotEntry[] = [];
+  for (const rel of paths) {
     const bytes = await readFile(join(root, rel));
-    entries.push({
-      // Normalise to forward slashes so the digest is stable across platforms.
-      path: rel.split(sep).join('/'),
-      sha256: createHash('sha256').update(bytes).digest('hex'),
-    });
+    const path = rel.split(sep).join('/');
+    const entry = { path, sha256: createHash('sha256').update(bytes).digest('hex') };
+    entries.push(entry);
+    if (options?.rewriteFor) {
+      if (path === 'index.html') {
+        const original = bytes.toString('utf8');
+        const rewritten = rewriteRestoredIndex(original, id, options.rewriteFor);
+        expectedEntries.push(rewritten === original ? entry : { path, sha256: createHash('sha256').update(rewritten).digest('hex') });
+      } else {
+        expectedEntries.push(entry);
+      }
+    }
   }
+  return { digest: hashSnapshotEntries(entries), rewrittenDigest: options?.rewriteFor ? hashSnapshotEntries(expectedEntries) : undefined };
+}
 
-  return hashSnapshotEntries(entries);
+function rewriteRestoredIndex(html: string, from: string, to: string) {
+  return html.replaceAll(`/static-deployments/${from}/`, `/static-deployments/${to}/`);
+}
+
+export async function verifyRestoredSnapshot(from: string, to: string, retainedDigest: string) {
+  const source = await measureSnapshot(from, { rewriteFor: to });
+  const destination = await measureSnapshot(to, {});
+  if (!source || !destination || source.digest !== retainedDigest || destination.digest !== source.rewrittenDigest) {
+    throw new Error('Restored snapshot integrity check failed');
+  }
+  return destination.digest;
 }
 
 /**
@@ -1631,10 +1652,7 @@ export async function restoreStaticSnapshotInto(
      * The source index.html was rewritten for the OLD id's base path; re-point it
      * to the new id's base so assets resolve under /static-deployments/<newId>/.
      */
-    const restored = original.replaceAll(
-      `/static-deployments/${fromDeploymentId}/`,
-      `/static-deployments/${toDeploymentId}/`,
-    );
+    const restored = rewriteRestoredIndex(original, fromDeploymentId, toDeploymentId);
 
     if (restored !== original) {
       const { writeFile } = await import('node:fs/promises');
