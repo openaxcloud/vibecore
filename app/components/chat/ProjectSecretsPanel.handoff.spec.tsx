@@ -230,6 +230,7 @@ for (const action of ['cancel', 'toggle', 'save']) {
       await view.submit();
     } else {
       await view.click(action === 'cancel' ? cancel : add);
+      assert.equal(document.activeElement === view.get(add), true);
     }
 
     await view.render({ shell: 'next' });
@@ -395,7 +396,15 @@ function actualSubmit(
 }
 
 for (const kind of ['service', 'terminal'] as const) {
-  for (const outcome of ['success', 'http-failure', 'error-envelope', 'network-failure'] as const) {
+  for (const outcome of [
+    'success',
+    'http-failure',
+    'error-envelope',
+    'network-failure',
+    'torn',
+    'missing',
+    'wrong-type',
+  ] as const) {
     it(`actual ${kind} caller preserves or clears fields correctly on ${outcome} across replacement`, async () => {
       let finish!: () => void;
 
@@ -406,7 +415,21 @@ for (const kind of ['service', 'terminal'] as const) {
             : resolve({
                 ok: outcome !== 'http-failure',
                 status: outcome === 'http-failure' ? 503 : 200,
-                json: async () => ({ ok: outcome !== 'error-envelope' }),
+                json: async () => {
+                  if (outcome === 'torn') {
+                    throw new SyntaxError('Unexpected end of JSON');
+                  }
+
+                  if (outcome === 'missing') {
+                    return {};
+                  }
+
+                  if (outcome === 'wrong-type') {
+                    return { ok: 'false' };
+                  }
+
+                  return { ok: outcome !== 'error-envelope' };
+                },
               });
       });
 
@@ -530,6 +553,7 @@ it('preserves the edit-mode key and newly typed value, never the old revealed va
   assert.equal(view.get<HTMLInputElement>(key).readOnly, true);
   assert.equal(view.get<HTMLInputElement>(value).value, 'synthetic-replacement');
   await view.click(cancel);
+  assert.equal(document.activeElement === view.get('[data-testid=secret-menu-SYNTHETIC_KEY]'), true);
   await view.render({ shell: 'third' });
   assert.equal(Boolean(view.query(key)), false);
 });

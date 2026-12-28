@@ -502,7 +502,7 @@ function GitAheadBehindBadge({
 class UnconfirmedGitAction extends Error {}
 
 async function sendGitPanelAction(projectId: string, formData: FormData, intent: string) {
-  const requiresReceipt = ['pull', 'push', 'sync', 'commit-push'].includes(intent);
+  const requiresReceipt = ['pull', 'push', 'sync', 'commit-push', 'create-branch'].includes(intent);
 
   let response: Response;
 

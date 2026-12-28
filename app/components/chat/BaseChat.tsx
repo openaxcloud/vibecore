@@ -12814,6 +12814,21 @@ function ProjectIdeApiServicePanel({
         shareLink?: { url?: string };
       };
 
+      // Require a receipt even if the HTTP status arrived before a truncated body.
+      const needsReceipt = ['secrets', 'env', 'database', 'workflows', 'deployments'].includes(panel);
+
+      if (needsReceipt && response.ok && typeof result?.ok !== 'boolean') {
+        const message = t('chatRenderers.artifact.status.unconfirmed');
+
+        setError(message);
+        setActionNotice(undefined);
+        window.dispatchEvent(
+          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
+        );
+
+        return false;
+      }
+
       if (!response.ok || result.ok === false) {
         console.warn('IDE panel action failed', {
           panel,
@@ -13718,6 +13733,12 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         });
 
         const result = (await response.json().catch(() => ({}))) as any;
+
+        if (panel !== 'ports' && response.ok && typeof result?.ok !== 'boolean') {
+          setError(t('chatRenderers.artifact.status.unconfirmed'));
+
+          return false;
+        }
 
         if (!response.ok || result.ok === false) {
           console.warn('Environment action request failed', {

@@ -107,6 +107,26 @@ describe('Git panel async recovery', () => {
     expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
   });
 
+  it.each(['{"ok":tr', '{"ok":false}', '{}'])(
+    'keeps a local branch draft without a confirmed receipt (%s)',
+    async (body) => {
+      vi.mocked(fetch).mockImplementation(async (_url, options) =>
+        options?.method === 'POST' ? new Response(body) : Response.json(state),
+      );
+
+      const view = render(mount());
+      await screen.findByText('Isolated test commit');
+
+      const branch = view.container.querySelector<HTMLInputElement>('#git-tab-new-branch')!;
+      fireEvent.change(branch, { target: { value: 'fixture-topic' } });
+      fireEvent.submit(branch.closest('form')!);
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(branch.value).toBe('fixture-topic');
+      expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+    },
+  );
+
   it('serializes rapid submissions before React renders busy state', async () => {
     const mutation = deferred<Response>();
     vi.mocked(fetch).mockImplementation(async (_url, options) =>
