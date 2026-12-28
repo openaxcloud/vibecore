@@ -280,8 +280,10 @@ for (const [width, height, language] of [
     };
     await page.goto('/projects/' + project.id + '/ide?lang=' + language, { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('agent-mode-advanced')).toBeVisible({ timeout: 30000 });
+    await expect(summary).toBeVisible({ timeout: 12000 });
+    await expectCompactStatus();
     await box.fill('QA https://example.test/menu');
-    await page.locator('.bolt-composer-send-button-toolbar').click();
+    await page.getByRole('button', { name: fr ? 'Envoyer le message' : 'Send message', exact: true }).click();
     await expect(log.getByText('QA response', { exact: true })).toBeVisible({ timeout: 20000 });
     await expect(summary).toBeVisible({ timeout: 12000 });
     await expectCompactStatus();
@@ -328,7 +330,7 @@ for (const [width, height, language] of [
      * file action during hydration could otherwise produce a separate 41st entry.
      */
     await box.fill('QA preview');
-    await page.locator('.bolt-composer-send-button-toolbar').click();
+    await page.getByRole('button', { name: fr ? 'Envoyer le message' : 'Send message', exact: true }).click();
     await expect(log.getByText('QA response', { exact: true })).toHaveCount(2, { timeout: 20000 });
     await page.evaluate(() => window.dispatchEvent(new Event('qa-file')));
 
