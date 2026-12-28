@@ -236,6 +236,7 @@ export const en = {
   'auth.feedback.emailVerified': 'Email verified. You can close this tab and continue using E-Code.',
   'auth.feedback.invalidVerificationToken': 'This verification link is invalid or has expired. Request a new one.',
   'auth.feedback.verificationFailed': 'Verification failed. Check the token or request a new email.',
+  'auth.feedback.verificationRecent': 'Please wait a minute before requesting another verification link.',
   'auth.feedback.verificationUnavailable':
     'Email verification is temporarily unavailable. Please try again in a moment.',
 

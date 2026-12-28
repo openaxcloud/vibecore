@@ -501,6 +501,7 @@ import {
   type TransactionalLocale,
 } from './transactional-i18n.js';
 import {
+  accountLinkIntervalSeconds,
   API_KEY_SCOPES,
   type ApiKeyScope,
   type ApiStore,
@@ -11396,6 +11397,47 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     return JSON.parse(value) as z.infer<typeof ideaRelayCreateSchema>;
   });
 
+  async function deliverAccountLink(
+    request: FastifyRequest,
+    user: { id: string; email: string },
+    kind: 'verify' | 'new-email' | 'reset',
+    locale: TransactionalLocale,
+  ) {
+    const purpose = kind === 'reset' ? 'reset' : 'verify';
+    const token = createOpaqueToken(purpose);
+
+    try {
+      const issued = await store.issueAccountLink({
+        kind: purpose,
+        userId: user.id,
+        email: user.email,
+        token,
+        expiresAt: new Date(Date.now() + (purpose === 'reset' ? 30 : 24 * 60) * 60_000),
+      });
+
+      if (!issued) {
+        return { status: 'recent' } as const;
+      }
+
+      const input = { baseUrl: appPublicBaseUrl(), token, locale };
+
+      const content =
+        kind === 'reset'
+          ? passwordResetEmailContent(input)
+          : verificationEmailContent({ ...input, kind: kind === 'new-email' ? kind : 'email' });
+      await emailProvider.send({ to: user.email, ...content });
+
+      return { status: 'accepted', token } as const;
+    } catch {
+      request.log.error({ userId: user.id, purpose }, 'failed to issue or send account link');
+      await store.cancelAccountLink(purpose, token).catch(() => {
+        request.log.error({ userId: user.id, purpose }, 'failed to cancel undelivered account link');
+      });
+
+      return { status: 'failed' } as const;
+    }
+  }
+
   app.post(
     '/auth/register',
     {
@@ -11429,14 +11471,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         name: body.name,
         passwordHash: hashPassword(body.password),
         language: locale,
-      });
-
-      const verificationToken = createOpaqueToken('verify');
-      await store.createEmailVerification({
-        userId: user.id,
-        token: verificationToken,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-        email: user.email,
       });
 
       const organizationName = body.organizationName ?? defaultOrganizationName(body.name ?? body.email, locale);
@@ -11478,19 +11512,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * unable to register again (email now taken) or sign in cleanly. Log and
        * continue; the account is usable and verification can be re-requested.
        */
-      try {
-        const content = verificationEmailContent({
-          baseUrl: appPublicBaseUrl(),
-          token: verificationToken,
-          locale,
-        });
-        await emailProvider.send({
-          to: user.email,
-          ...content,
-        });
-      } catch (error) {
-        request.log.error({ err: error, userId: user.id }, 'failed to send registration verification email');
-      }
+      const delivery = await deliverAccountLink(request, user, 'verify', locale);
 
       await audit(request, store, {
         organizationId: organization.id,
@@ -11501,7 +11523,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
       return reply.code(201).send({
         token,
-        verificationToken: isProduction ? undefined : verificationToken,
+        verificationToken: !isProduction && delivery.status === 'accepted' ? delivery.token : undefined,
         user: { id: user.id, email: user.email, name: user.name },
         organization,
       });
@@ -11680,42 +11702,25 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     async (request) => {
       const body = parse(passwordResetRequestSchema, request.body);
       const user = await store.findUserByEmail(body.email);
-      const resetToken = createOpaqueToken('reset');
 
-      if (user) {
-        const locale = transactionalLocaleForRequest(request, user.language, { manualRequestWins: false });
-        await store.createPasswordReset({
-          userId: user.id,
-          token: resetToken,
-          expiresAt: new Date(Date.now() + 1000 * 60 * 30),
-        });
-
-        /*
-         * Best-effort: a mail failure must not reveal whether the address
-         * exists, nor 500 the request (the response is intentionally uniform).
-         */
-        try {
-          const content = passwordResetEmailContent({
-            baseUrl: appPublicBaseUrl(),
-            token: resetToken,
-            locale,
-          });
-          await emailProvider.send({
-            to: user.email,
-            ...content,
-          });
-        } catch (error) {
-          request.log.error({ err: error, userId: user.id }, 'failed to send password reset email');
-        }
-
-        await audit(request, store, {
-          action: 'auth.password_reset.request',
-          resourceType: 'user',
-          resourceId: user.id,
-        });
+      // Public responses remain uniform for unknown users, duplicates and mail failures.
+      if (!user) {
+        return { accepted: true };
       }
 
-      return { accepted: true, resetToken: !isProduction && user ? resetToken : undefined };
+      const locale = transactionalLocaleForRequest(request, user.language, { manualRequestWins: false });
+      const delivery = await deliverAccountLink(request, user, 'reset', locale);
+
+      await audit(request, store, {
+        action: 'auth.password_reset.request',
+        resourceType: 'user',
+        resourceId: user.id,
+      });
+
+      return {
+        accepted: true,
+        resetToken: !isProduction && delivery.status === 'accepted' ? delivery.token : undefined,
+      };
     },
   );
 
@@ -21748,33 +21753,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
 
     if (emailChanged) {
-      const verificationToken = createOpaqueToken('verify');
-      await store.createEmailVerification({
-        userId: user.id,
-        token: verificationToken,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-        email: user.email,
-      });
-
-      /*
-       * A failed send must not roll back the email change (already committed)
-       * — log and continue so the user isn't left in a half-updated state.
-       * They can request another verification later.
-       */
-      try {
-        const content = verificationEmailContent({
-          baseUrl: appPublicBaseUrl(),
-          token: verificationToken,
-          locale: transactionalLocaleForRequest(request, user.language),
-          kind: 'new-email',
-        });
-        await emailProvider.send({
-          to: user.email,
-          ...content,
-        });
-      } catch (error) {
-        request.log.error({ err: error, userId: user.id }, 'failed to send email-change verification');
-      }
+      // The address change is already committed. Allow retry if delivery fails.
+      await deliverAccountLink(request, user, 'new-email', transactionalLocaleForRequest(request, user.language));
     }
 
     /*
@@ -21917,26 +21897,24 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         return { accepted: true, alreadyVerified: true };
       }
 
-      const verificationToken = createOpaqueToken('verify');
-      await store.createEmailVerification({
-        userId: user.id,
-        token: verificationToken,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-        email: user.email,
-      });
+      const delivery = await deliverAccountLink(
+        request,
+        user,
+        'verify',
+        transactionalLocaleForRequest(request, user.language),
+      );
 
-      try {
-        const content = verificationEmailContent({
-          baseUrl: appPublicBaseUrl(),
-          token: verificationToken,
-          locale: transactionalLocaleForRequest(request, user.language),
-        });
-        await emailProvider.send({
-          to: user.email,
-          ...content,
-        });
-      } catch (error) {
-        request.log.error({ err: error, userId: user.id }, 'failed to resend verification email');
+      if (delivery.status === 'recent') {
+        return reply
+          .header('Retry-After', String(accountLinkIntervalSeconds))
+          .code(429)
+          .send({
+            error: appPublicEnglish('AUTH_VERIFICATION_RECENT'),
+            code: 'AUTH_VERIFICATION_RECENT',
+          });
+      }
+
+      if (delivery.status === 'failed') {
         await audit(request, store, {
           action: 'auth.email_verification.send_failed',
           resourceType: 'user',
@@ -21955,7 +21933,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         resourceId: user.id,
       });
 
-      return { accepted: true, verificationToken: isProduction ? undefined : verificationToken };
+      return { accepted: true, verificationToken: isProduction ? undefined : delivery.token };
     },
   );
 

@@ -1507,6 +1507,10 @@
     "en": "Your organization requires single sign-on. Please sign in through your identity provider.",
     "fr": "Votre organisation impose l’authentification unique. Connectez-vous avec votre fournisseur d’identité."
   },
+  "AUTH_VERIFICATION_RECENT": {
+    "en": "Please wait a minute before requesting another verification link.",
+    "fr": "Patientez une minute avant de demander un nouveau lien de vérification."
+  },
   "AUTH_VERIFICATION_UNAVAILABLE": {
     "en": "We could not send the verification email. Try again in a few minutes.",
     "fr": "Impossible d’envoyer l’e-mail de vérification. Réessayez dans quelques minutes."

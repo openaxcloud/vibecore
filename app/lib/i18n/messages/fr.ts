@@ -252,6 +252,7 @@ export const fr: TranslationBundle = {
     'Adresse e-mail vérifiée. Vous pouvez fermer cet onglet et continuer à utiliser E-Code.',
   'auth.feedback.invalidVerificationToken': 'Ce lien de vérification est invalide ou a expiré. Demandez-en un nouveau.',
   'auth.feedback.verificationFailed': 'La vérification a échoué. Contrôlez le jeton ou demandez un nouvel e-mail.',
+  'auth.feedback.verificationRecent': 'Patientez une minute avant de demander un nouveau lien de vérification.',
   'auth.feedback.verificationUnavailable':
     'La vérification de l’adresse e-mail est temporairement indisponible. Réessayez dans quelques instants.',
 

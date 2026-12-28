@@ -44,6 +44,8 @@ import {
 import { isSessionIdleExpired, sessionIdleTimeoutMs } from './session-idle.js';
 import { slugify } from './slugify.js';
 import {
+  accountLinkIntervalSeconds,
+  type AccountLinkInput,
   creditPackConflict,
   creditPackPurchaseKeys,
   validateCreditPackReceipt,
@@ -613,89 +615,130 @@ export class PrismaApiStore implements ApiStore {
     return session ? mapSession(session) : undefined;
   }
 
-  async createEmailVerification(input: { userId: string; token: string; expiresAt: Date; email?: string }) {
-    await this.prisma.emailVerificationToken.create({
-      data: {
-        userId: input.userId,
-        tokenHash: hashToken(input.token),
-        expiresAt: input.expiresAt,
-        email: input.email,
-      },
+  async issueAccountLink(input: AccountLinkInput) {
+    /*
+     * Serialize issuance and consumption on the account row.
+     * Release the lock before contacting the mail provider.
+     */
+    return this.prisma.$transaction(async (tx) => {
+      const [owner] = await tx.$queryRaw<{ email: string; emailVerifiedAt: Date | null }[]>`
+        SELECT email, "emailVerifiedAt" FROM "User" WHERE id = ${input.userId} FOR UPDATE
+      `;
+
+      if (!owner || owner.email !== input.email || (input.kind === 'verify' && owner.emailVerifiedAt)) {
+        return false;
+      }
+
+      const now = new Date();
+      const pending = { userId: input.userId, usedAt: null };
+
+      const recent = {
+        ...pending,
+        expiresAt: { gt: now },
+        createdAt: { gt: new Date(now.getTime() - accountLinkIntervalSeconds * 1000) },
+      };
+
+      const data = { userId: input.userId, tokenHash: hashToken(input.token), expiresAt: input.expiresAt };
+
+      if (input.kind === 'verify') {
+        if (
+          await tx.emailVerificationToken.findFirst({ where: { ...recent, email: input.email }, select: { id: true } })
+        ) {
+          return false;
+        }
+
+        await tx.emailVerificationToken.updateMany({ where: pending, data: { usedAt: now } });
+        await tx.emailVerificationToken.create({ data: { ...data, email: input.email } });
+      } else {
+        if (await tx.passwordResetToken.findFirst({ where: recent, select: { id: true } })) {
+          return false;
+        }
+
+        await tx.passwordResetToken.updateMany({ where: pending, data: { usedAt: now } });
+        await tx.passwordResetToken.create({ data });
+      }
+
+      return true;
     });
+  }
+
+  async cancelAccountLink(kind: AccountLinkInput['kind'], token: string) {
+    // A delayed failure must only retire its own link.
+    const query = { where: { tokenHash: hashToken(token), usedAt: null }, data: { usedAt: new Date() } };
+
+    if (kind === 'verify') {
+      await this.prisma.emailVerificationToken.updateMany(query);
+    } else {
+      await this.prisma.passwordResetToken.updateMany(query);
+    }
   }
 
   async consumeEmailVerification(token: string) {
-    const tokenHash = hashToken(token);
-    const record = await this.prisma.emailVerificationToken.findUnique({ where: { tokenHash } });
-
-    if (!record) {
-      return undefined;
-    }
-
-    /*
-     * Bind to the issued-for email: the user's CURRENT email must still match, so
-     * a token requested for address A can't mark the account verified after the
-     * user switched to address B (and vice versa). Legacy tokens (email null)
-     * keep the prior userId-only behaviour.
-     */
-    if (record.email) {
-      const tokenUser = await this.prisma.user.findUnique({
-        where: { id: record.userId },
-        select: { email: true },
-      });
-
-      if (!tokenUser || tokenUser.email.toLowerCase() !== record.email.toLowerCase()) {
-        return undefined;
-      }
-    }
-
-    const consumed = await this.prisma.emailVerificationToken.updateMany({
-      where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() } },
-      data: { usedAt: new Date() },
-    });
-
-    if (consumed.count === 0) {
-      return undefined;
-    }
-
-    return this.updateUser({ userId: record.userId, emailVerifiedAt: now() });
-  }
-
-  async createPasswordReset(input: { userId: string; token: string; expiresAt: Date }) {
-    await this.prisma.passwordResetToken.create({
-      data: { userId: input.userId, tokenHash: hashToken(input.token), expiresAt: input.expiresAt },
-    });
+    return this._consumeAccountLink(token, { kind: 'verify' });
   }
 
   async consumePasswordReset(token: string, passwordHash: string) {
+    return this._consumeAccountLink(token, { kind: 'reset', passwordHash });
+  }
+
+  private async _consumeAccountLink(
+    token: string,
+    action: { kind: 'verify' } | { kind: 'reset'; passwordHash: string },
+  ) {
     const tokenHash = hashToken(token);
-    const record = await this.prisma.passwordResetToken.findUnique({ where: { tokenHash } });
 
-    if (!record) {
-      return undefined;
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const where = { tokenHash };
 
-    const consumed = await this.prisma.passwordResetToken.updateMany({
-      where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() } },
-      data: { usedAt: new Date() },
+      const record =
+        action.kind === 'verify'
+          ? await tx.emailVerificationToken.findUnique({ where })
+          : await tx.passwordResetToken.findUnique({ where });
+
+      if (!record || record.usedAt) {
+        return undefined;
+      }
+
+      const [owner] = await tx.$queryRaw<{ email: string }[]>`
+        SELECT email FROM "User" WHERE id = ${record.userId} FOR UPDATE
+      `;
+
+      // Preserve the issued-for email check, including legacy rows with no email.
+      if (
+        !owner ||
+        ('email' in record && record.email && String(record.email).toLowerCase() !== owner.email.toLowerCase())
+      ) {
+        return undefined;
+      }
+
+      const now = new Date();
+      const claim = { where: { tokenHash, usedAt: null, expiresAt: { gt: now } }, data: { usedAt: now } };
+
+      const consumed =
+        action.kind === 'verify'
+          ? await tx.emailVerificationToken.updateMany(claim)
+          : await tx.passwordResetToken.updateMany(claim);
+
+      if (!consumed.count) {
+        return undefined;
+      }
+
+      // Retire siblings issued before this change too, in the same commit as the account update.
+      const siblings = { where: { userId: record.userId, usedAt: null }, data: { usedAt: now } };
+
+      if (action.kind === 'verify') {
+        await tx.emailVerificationToken.updateMany(siblings);
+      } else {
+        await tx.passwordResetToken.updateMany(siblings);
+      }
+
+      return mapUser(
+        await tx.user.update({
+          where: { id: record.userId },
+          data: action.kind === 'verify' ? { emailVerifiedAt: now } : { passwordHash: action.passwordHash },
+        }),
+      );
     });
-
-    if (consumed.count === 0) {
-      return undefined;
-    }
-
-    /*
-     * Single-use must be per-user, not just per-token: invalidate every other
-     * outstanding reset token for this user so a previously-issued link (or one
-     * an attacker triggered) can no longer re-reset the password after a
-     * successful reset.
-     */
-    await this.prisma.passwordResetToken.updateMany({
-      where: { userId: record.userId, usedAt: null },
-      data: { usedAt: new Date() },
-    });
-
-    return this.updateUser({ userId: record.userId, passwordHash });
   }
 
   async setRecoveryCodes(userId: string, codeHashes: string[]) {

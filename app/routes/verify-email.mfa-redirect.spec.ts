@@ -120,3 +120,11 @@ describe('verification mail receipts', () => {
     }
   });
 });
+
+it('reports a recent verification request without announcing a second email', async () => {
+  apiRequest.mockRejectedValueOnce(new Response('{"code":"AUTH_VERIFICATION_RECENT"}', { status: 429 }));
+  expect(await action({ request: buildRequest({ intent: 'resend' }) } as never)).toMatchObject({
+    data: { errorCode: 'AUTH_VERIFICATION_RECENT' },
+    init: { status: 429 },
+  });
+});

@@ -15,6 +15,17 @@ import type { DatabaseBackupProvenanceRepository } from './database-backup-prove
 import { appPublicEnglish } from './app-public-copy.js';
 import type { LoginLockoutState, LoginThrottleConfig } from './login-throttle.js';
 
+// Match the verification screen's resend interval, independently of the IP rate limit.
+export const accountLinkIntervalSeconds = 60;
+
+export interface AccountLinkInput {
+  kind: 'verify' | 'reset';
+  userId: string;
+  email: string;
+  token: string;
+  expiresAt: Date;
+}
+
 export interface UserRecord {
   id: string;
   email: string;
@@ -1446,9 +1457,9 @@ export interface ApiStore {
   /** Refresh a session's lastActiveAt (idle-timeout heartbeat); throttled write. */
   touchSession(sessionId: string, nowMs: number, throttleMs?: number): Promise<void>;
   markSessionReauthenticated(sessionId: string): Promise<SessionRecord | undefined>;
-  createEmailVerification(input: { userId: string; token: string; expiresAt: Date; email?: string }): Promise<void>;
+  issueAccountLink(input: AccountLinkInput): Promise<boolean>;
+  cancelAccountLink(kind: AccountLinkInput['kind'], token: string): Promise<void>;
   consumeEmailVerification(token: string): Promise<UserRecord | undefined>;
-  createPasswordReset(input: { userId: string; token: string; expiresAt: Date }): Promise<void>;
   consumePasswordReset(token: string, passwordHash: string): Promise<UserRecord | undefined>;
   setRecoveryCodes(userId: string, codeHashes: string[]): Promise<RecoveryCodeRecord[]>;
   consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean>;

@@ -34,6 +34,8 @@ import {
 } from '../login-throttle.js';
 import { isSessionIdleExpired, sessionIdleTimeoutMs } from '../session-idle.js';
 import {
+  accountLinkIntervalSeconds,
+  type AccountLinkInput,
   creditPackConflict,
   creditPackPurchaseKeys,
   validateCreditPackReceipt,
@@ -190,11 +192,11 @@ export class TestApiStore implements ApiStore {
   readonly systemSettings = new Map<string, SystemSettingRecord>();
   readonly emailVerifications = new Map<
     string,
-    { userId: string; tokenHash: string; expiresAt: string; usedAt?: string; email?: string }
+    { userId: string; tokenHash: string; createdAt: string; expiresAt: string; usedAt?: string; email?: string }
   >();
   readonly passwordResets = new Map<
     string,
-    { userId: string; tokenHash: string; expiresAt: string; usedAt?: string }
+    { userId: string; tokenHash: string; createdAt: string; expiresAt: string; usedAt?: string }
   >();
   readonly recoveryCodes = new Map<string, RecoveryCodeRecord>();
   readonly enterpriseSettings = new Map<string, EnterpriseSettingsRecord>();
@@ -485,13 +487,49 @@ export class TestApiStore implements ApiStore {
     return session;
   }
 
-  async createEmailVerification(input: { userId: string; token: string; expiresAt: Date; email?: string }) {
-    this.emailVerifications.set(hashToken(input.token), {
-      userId: input.userId,
-      tokenHash: hashToken(input.token),
-      expiresAt: input.expiresAt.toISOString(),
-      email: input.email,
-    });
+  async issueAccountLink(input: AccountLinkInput) {
+    const owner = this.users.get(input.userId);
+
+    if (!owner || owner.email !== input.email || (input.kind === 'verify' && owner.emailVerifiedAt)) {
+      return false;
+    }
+
+    const records = input.kind === 'verify' ? this.emailVerifications : this.passwordResets;
+    const pending = [...records.values()].filter((row) => row.userId === input.userId && !row.usedAt);
+
+    if (
+      pending.some(
+        (row) =>
+          (input.kind === 'reset' || ('email' in row && row.email === input.email)) &&
+          Date.parse(row.expiresAt) > Date.now() &&
+          Date.parse(row.createdAt) > Date.now() - accountLinkIntervalSeconds * 1000,
+      )
+    ) {
+      return false;
+    }
+
+    for (const row of pending) {
+      row.usedAt = now();
+    }
+
+    const tokenHash = hashToken(input.token);
+    const row = { userId: input.userId, tokenHash, createdAt: now(), expiresAt: input.expiresAt.toISOString() };
+
+    if (input.kind === 'verify') {
+      this.emailVerifications.set(tokenHash, { ...row, email: input.email });
+    } else {
+      this.passwordResets.set(tokenHash, row);
+    }
+
+    return true;
+  }
+
+  async cancelAccountLink(kind: AccountLinkInput['kind'], token: string) {
+    const record = (kind === 'verify' ? this.emailVerifications : this.passwordResets).get(hashToken(token));
+
+    if (record && !record.usedAt) {
+      record.usedAt = now();
+    }
   }
 
   async consumeEmailVerification(token: string) {
@@ -510,17 +548,13 @@ export class TestApiStore implements ApiStore {
       }
     }
 
-    record.usedAt = now();
+    for (const row of this.emailVerifications.values()) {
+      if (row.userId === record.userId && !row.usedAt) {
+        row.usedAt = now();
+      }
+    }
 
     return this.updateUser({ userId: record.userId, emailVerifiedAt: now() });
-  }
-
-  async createPasswordReset(input: { userId: string; token: string; expiresAt: Date }) {
-    this.passwordResets.set(hashToken(input.token), {
-      userId: input.userId,
-      tokenHash: hashToken(input.token),
-      expiresAt: input.expiresAt.toISOString(),
-    });
   }
 
   async consumePasswordReset(token: string, passwordHash: string) {
@@ -530,7 +564,11 @@ export class TestApiStore implements ApiStore {
       return undefined;
     }
 
-    record.usedAt = now();
+    for (const row of this.passwordResets.values()) {
+      if (row.userId === record.userId && !row.usedAt) {
+        row.usedAt = now();
+      }
+    }
 
     return this.updateUser({ userId: record.userId, passwordHash });
   }

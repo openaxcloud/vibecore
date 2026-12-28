@@ -6,7 +6,18 @@ import { HttpEmailProvider, type EmailMessage } from './email.js';
 import { PrismaApiStore } from './prisma-store.js';
 import { TestApiStore } from './tests/test-api-store.js';
 
-it('reports rejected verification mail, preserves private reset receipts and recovers password and OAuth accounts', async () => {
+it(
+  'reports rejected verification mail and recovers password and OAuth accounts',
+  () => checkAccountMail('delivery'),
+  30000,
+);
+it(
+  'coalesces simultaneous requests and accepts only the newest link once',
+  () => checkAccountMail('concurrency'),
+  30000,
+);
+
+async function checkAccountMail(scenario: 'delivery' | 'concurrency') {
   const socket = process.env.RECOVERY_TEST_SOCKET;
 
   if (socket) {
@@ -20,7 +31,7 @@ it('reports rejected verification mail, preserves private reset receipts and rec
   const oauthEmail = 'social-' + email;
   const inbox: EmailMessage[] = [];
 
-  let offline = true;
+  let offline = scenario === 'delivery';
   let rejected = 0;
 
   const transport = createServer(async (req, res) => {
@@ -144,6 +155,73 @@ it('reports rejected verification mail, preserves private reset receipts and rec
     const session = account.data.token;
     const userId = account.data.user.id;
     const resend = () => request('send-verification', {}, session);
+
+    if (scenario === 'concurrency') {
+      // Move only the issuance time outside the duplicate window, keeping both links unexpired.
+      const age = async (kind: 'verify' | 'reset') => {
+        const createdAt = new Date(Date.now() - 120_000);
+
+        if (store instanceof PrismaApiStore) {
+          const query = { where: { userId, usedAt: null }, data: { createdAt } };
+
+          if (kind === 'verify') {
+            await store.prisma.emailVerificationToken.updateMany(query);
+          } else {
+            await store.prisma.passwordResetToken.updateMany(query);
+          }
+        } else {
+          const records = kind === 'verify' ? store.emailVerifications : store.passwordResets;
+
+          for (const row of records.values()) {
+            if (row.userId === userId) {
+              row.createdAt = createdAt.toISOString();
+            }
+          }
+        }
+      };
+
+      const initial = link(email, 'verify-email');
+      await age('verify');
+
+      const deliveries = await Promise.all([resend(), resend()]);
+      expect.soft(deliveries.map((r) => r.status).sort()).toEqual([200, 429]);
+      expect(deliveries.find((r) => r.status === 429)?.data.code).toBe('AUTH_VERIFICATION_RECENT');
+      expect.soft(inbox.length).toBe(2);
+
+      const latest = link(email, 'verify-email');
+      const verify = (token: string) => request('verify-email', { token });
+      expect.soft((await verify(initial)).status).toBe(400);
+      expect
+        .soft((await Promise.all([verify(latest), verify(latest)])).map((r) => r.status).sort())
+        .toEqual([200, 400]);
+
+      const reset = async (address: string) => {
+        const result = await request('password-reset/request', { email: address });
+        expect(result).toEqual({ status: 200, data: { accepted: true } });
+      };
+      await reset(email);
+
+      const first = link(email, 'reset-password');
+      await age('reset');
+
+      const before = inbox.length;
+      await Promise.all([reset(email), reset(email), reset('missing-' + email)]);
+      expect.soft(inbox.length - before).toBe(1);
+
+      const current = link(email, 'reset-password');
+
+      const confirm = (token: string) =>
+        request('password-reset/confirm', { token, password: 'fixture-concurrent-only' });
+      expect.soft((await confirm(first)).status).toBe(400);
+      expect.soft((await request('me', undefined, session)).status).toBe(200);
+      expect
+        .soft((await Promise.all([confirm(current), confirm(current)])).map((r) => r.status).sort())
+        .toEqual([200, 400]);
+      expect((await request('me', undefined, session)).status).toBe(401);
+
+      return;
+    }
+
     const failed = await resend();
     expect.soft(failed.status).toBe(503);
     expect.soft(failed.data.code).toBe('AUTH_VERIFICATION_UNAVAILABLE');
@@ -241,4 +319,4 @@ it('reports rejected verification mail, preserves private reset receipts and rec
 
     vi.unstubAllEnvs();
   }
-}, 30000);
+}

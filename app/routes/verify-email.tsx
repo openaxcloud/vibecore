@@ -32,6 +32,7 @@ type VerifyFeedbackCode =
   | 'AUTH_EMAIL_VERIFIED'
   | 'AUTH_INVALID_VERIFICATION_TOKEN'
   | 'AUTH_VERIFICATION_FAILED'
+  | 'AUTH_VERIFICATION_RECENT'
   | 'AUTH_VERIFICATION_UNAVAILABLE';
 
 const VERIFY_FEEDBACK_KEYS = {
@@ -41,6 +42,7 @@ const VERIFY_FEEDBACK_KEYS = {
   AUTH_EMAIL_VERIFIED: 'auth.feedback.emailVerified',
   AUTH_INVALID_VERIFICATION_TOKEN: 'auth.feedback.invalidVerificationToken',
   AUTH_VERIFICATION_FAILED: 'auth.feedback.verificationFailed',
+  AUTH_VERIFICATION_RECENT: 'auth.feedback.verificationRecent',
   AUTH_VERIFICATION_UNAVAILABLE: 'auth.feedback.verificationUnavailable',
 } as const satisfies Record<VerifyFeedbackCode, TranslationKey>;
 
@@ -104,6 +106,8 @@ export async function action({ request }: EnterpriseActionArgs) {
 
         if (payload.code === 'AUTH_INVALID_VERIFICATION_TOKEN') {
           errorCode = 'AUTH_INVALID_VERIFICATION_TOKEN';
+        } else if (payload.code === 'AUTH_VERIFICATION_RECENT') {
+          errorCode = 'AUTH_VERIFICATION_RECENT';
         } else if (payload.code === 'AUTH_VERIFICATION_UNAVAILABLE') {
           errorCode = 'AUTH_VERIFICATION_UNAVAILABLE';
         }
