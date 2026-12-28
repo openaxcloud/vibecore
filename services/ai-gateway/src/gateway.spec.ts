@@ -477,7 +477,8 @@ describe('AiGateway', () => {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hel"}}\n\n');
       response.write('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}\n\n');
-      response.end('data: [DONE]\n\n');
+      response.write('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n');
+      response.end('event: message_stop\ndata: {"type":"message_stop"}\n\n');
     });
     servers.push(provider.server);
     process.env.ANTHROPIC_API_KEY = 'anthropic-key';

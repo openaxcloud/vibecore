@@ -1619,6 +1619,15 @@ async function* providerStream(
       });
     }
 
+    /*
+     * Messages ends with message_stop. A message_delta alone is provisional:
+     * an error or a disconnect may still follow. This text-only gateway does
+     * not execute native tool calls or resume paused turns.
+     */
+    const messagesProtocol = config.kind === 'anthropic';
+
+    let reportFinished = false;
+
     function* parseLine(rawLine: string): Generator<string, boolean> {
       const line = rawLine.trim();
 
@@ -1628,7 +1637,7 @@ async function* providerStream(
 
       const jsonLine = line.startsWith('data:') ? line.slice(5).trim() : line;
 
-      if (jsonLine === '[DONE]') {
+      if (!messagesProtocol && jsonLine === '[DONE]') {
         return true;
       }
 
@@ -1649,6 +1658,19 @@ async function* providerStream(
 
       if (payload.error || payload.type === 'error' || choice?.error || choice?.finish_reason === 'error') {
         throw streamFailure(payload.error?.code ?? choice?.error?.code);
+      }
+
+      if (messagesProtocol && payload.type === 'message_delta' && payload.delta?.stop_reason != null) {
+        const reason = payload.delta.stop_reason;
+        reportFinished = reason === 'end_turn' || reason === 'stop_sequence';
+      }
+
+      if (messagesProtocol && payload.type === 'message_stop') {
+        if (!reportFinished) {
+          throw streamFailure();
+        }
+
+        return true;
       }
 
       const candidate = payload.candidates?.[0];
@@ -1701,8 +1723,12 @@ async function* providerStream(
          */
         buffer += decoder.decode();
 
-        if (buffer.trim()) {
-          yield* parseLine(buffer);
+        if (buffer.trim() && (yield* parseLine(buffer))) {
+          return;
+        }
+
+        if (messagesProtocol) {
+          throw streamFailure();
         }
 
         break;

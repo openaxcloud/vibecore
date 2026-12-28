@@ -13,13 +13,29 @@ afterEach(() => {
 });
 
 // Exercise the actual Fastify route, routing, HTTP reader and lane aggregation.
-async function run(primary: string, backup = delta + done) {
+async function run(
+  primary: string,
+  backup = delta + done,
+  providerId: 'openai' | 'anthropic' | 'google-gemini' = 'openai',
+) {
   vi.stubEnv('DATABASE_URL', undefined);
 
   const calls: string[] = [];
+  const anthropic = providerId === 'anthropic';
+  const requests: unknown[] = [];
 
-  const server = createServer((req, res) => {
-    req.resume();
+  const server = createServer(async (req, res) => {
+    let body = '';
+
+    for await (const chunk of req) {
+      body += chunk;
+    }
+    requests.push({
+      method: req.method,
+      url: req.url?.split('?')[0],
+      version: req.headers['anthropic-version'],
+      body: JSON.parse(body),
+    });
 
     const provider = req.url?.split('/')[1] ?? '';
     calls.push(provider);
@@ -35,6 +51,10 @@ async function run(primary: string, backup = delta + done) {
   }
 
   const base = 'http://127.0.0.1:' + address.port;
+  vi.stubEnv('GOOGLE_GEMINI_BASE_URL', base + '/primary');
+  vi.stubEnv('GOOGLE_GEMINI_API_KEY', 'fixture');
+  vi.stubEnv('ANTHROPIC_BASE_URL', base + '/primary');
+  vi.stubEnv('ANTHROPIC_API_KEY', 'fixture');
   vi.stubEnv('OPENAI_BASE_URL', base + '/primary');
   vi.stubEnv('OPENAI_API_KEY', 'fixture');
   vi.stubEnv('GROQ_BASE_URL', base + '/backup');
@@ -51,13 +71,31 @@ async function run(primary: string, backup = delta + done) {
       payload: {
         mode: 'parallel-subagents',
         organizationId: 'org_test',
-        provider: 'openai',
-        model: 'gpt-4.1',
+        provider: providerId,
+        model: { anthropic: 'claude-3-5-sonnet-latest', openai: 'gpt-4.1', 'google-gemini': 'gemini-2.5-pro' }[
+          providerId
+        ],
         plan: 'pro',
         roles: [{ id: 'architect', title: 'Architect', responsibility: 'Plan architecture', output: 'JSON' }],
         messages: [{ role: 'user', content: 'Design a dashboard' }],
       },
     });
+
+    if (providerId === 'google-gemini') {
+      expect(requests).toContainEqual(
+        expect.objectContaining({ method: 'POST', url: '/primary/models/gemini-2.5-pro:streamGenerateContent' }),
+      );
+    }
+
+    if (anthropic) {
+      expect(requests[0]).toMatchObject({
+        method: 'POST',
+        url: '/primary/v1/messages',
+        version: '2023-06-01',
+        body: { stream: true, model: 'claude-3-5-sonnet-latest', messages: expect.any(Array) },
+      });
+    }
+
     expect(response.statusCode).toBe(200);
     expect(response.payload).not.toContain('private-provider-detail');
 
@@ -143,4 +181,82 @@ it('does not start another generation for an unclassified rejection', async () =
 it('stops after both providers refuse before output', async () => {
   const busy = frame({ error: { code: 503 } });
   expect(await run(busy, busy)).toMatchObject({ calls: ['primary', 'backup'], status: 'failed', text: '' });
+});
+
+const event = (type: string, fields: Record<string, unknown> = {}) =>
+  'event: ' + type + '\n' + frame({ type, ...fields });
+const start = event('message_start', {
+  message: {
+    id: 'msg_test',
+    role: 'assistant',
+    type: 'message',
+    content: [],
+    stop_reason: null,
+    usage: { input_tokens: 3, output_tokens: 0 },
+  },
+});
+const textBlock =
+  start +
+  event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }) +
+  event('content_block_delta', { index: 0, delta: { type: 'text_delta', text: report } });
+
+const blockEnd = event('content_block_stop', { index: 0 });
+
+const reason = (stopReason: string) =>
+  event('message_delta', { delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 12 } });
+
+const stop = event('message_stop');
+const error = event('error', { error: { type: 'overloaded_error', message: 'private-provider-detail' } });
+const messages = (stream: string) => run(stream, undefined, 'anthropic');
+
+it.each([
+  ['event error after final text', error],
+  ['error after end_turn', blockEnd + reason('end_turn') + error],
+  ['EOF after text', ''],
+  ['EOF after end_turn', blockEnd + reason('end_turn')],
+  ['missing stop reason', blockEnd + stop],
+  ['foreign terminal', blockEnd + reason('end_turn') + done],
+  ...['max_tokens', 'model_context_window_exceeded', 'pause_turn', 'tool_use', 'refusal'].map((value) => [
+    value,
+    blockEnd + reason(value) + stop,
+  ]),
+])('Anthropic Messages cannot complete a report on %s', async (_name, suffix) => {
+  expect(await messages(textBlock + suffix)).toMatchObject({
+    calls: ['primary'],
+    status: 'partial',
+    result: { outputState: 'interrupted' },
+    text: report,
+  });
+});
+it.each(['end_turn', 'stop_sequence'])(
+  'Anthropic Messages completes only once on %s and message_stop',
+  async (value) => {
+    expect(await messages(textBlock + blockEnd + reason(value) + stop)).toMatchObject({
+      calls: ['primary'],
+      status: 'complete',
+      text: report,
+    });
+  },
+);
+it('ignores events after the Messages terminal', async () => {
+  expect(await messages(textBlock + blockEnd + reason('end_turn') + stop + error)).toMatchObject({
+    calls: ['primary'],
+    status: 'complete',
+    text: report,
+  });
+});
+it('does not replay an empty interrupted Messages stream', async () => {
+  expect(await messages(start)).toMatchObject({ calls: ['primary'], status: 'failed', text: '' });
+});
+it('preserves the gateway compatibility path for EOF without a sentinel', async () => {
+  expect(await run(delta.trim())).toMatchObject({ calls: ['primary'], status: 'complete', text: report });
+});
+
+it('accepts Gemini candidate STOP followed by EOF without a separate sentinel', async () => {
+  const candidate = frame({ candidates: [{ content: { parts: [{ text: report }] }, finishReason: 'STOP' }] });
+  expect(await run(candidate, undefined, 'google-gemini')).toMatchObject({
+    calls: ['primary'],
+    status: 'complete',
+    text: report,
+  });
 });
