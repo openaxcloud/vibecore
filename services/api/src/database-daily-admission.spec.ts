@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function fixture() {
+async function fixture(healthySource = true) {
   vi.stubEnv('DB_ROLLBACK_ENABLED', 'true');
   vi.stubEnv('DB_BACKUP_BUCKET', 'fixture');
   vi.stubEnv('WORKSPACE_MANAGER_URL', 'https://manager.invalid');
@@ -39,6 +39,8 @@ async function fixture() {
   });
 
   const take = vi.spyOn(CnpgProvisioner.prototype, 'takeSnapshot').mockResolvedValue({ applied: true });
+
+  if (healthySource) vi.spyOn(CnpgProvisioner.prototype, 'dailyBackupSourceUid').mockResolvedValue('fixture-uid');
 
   const run = async () => {
     const response = await app.inject({
@@ -181,4 +183,23 @@ it('surfaces a rejected schedule deletion and attempts the remaining existing te
   const p = new CnpgProvisioner(new ManagerK8sPort('https://manager.invalid'), 'fixture');
   await expect(p.teardown({ projectId: 'p' })).rejects.toThrow('ScheduledBackup');
   expect(methods).toHaveLength(6);
+});
+
+it.each(['False', 'Unknown', undefined])('withholds the daily reservation when WAL archiving is %s', async status => {
+  const f = await fixture(false);
+  try {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(
+      String(url).includes('/databases/resource?') ? {
+        apiVersion: 'postgresql.cnpg.io/v1', kind: 'Cluster',
+        metadata: { name: f.cluster, namespace: 'project-databases', uid: 'fixture-uid',
+          labels: { 'vibecore.ai/project-id': f.db.projectId, 'vibecore.ai/org-id': f.db.organizationId } },
+        status: { conditions: [{ type: 'Ready', status: 'True' }, { type: 'ContinuousArchiving', status }] },
+      } : { backups: [] },
+    )));
+    expect(await f.run()).toMatchObject({ blocked: 1, submitted: 0 });
+    expect(await f.store.listDatabaseSnapshots(f.db.id)).toHaveLength(0);
+    expect(f.take).not.toHaveBeenCalled();
+  } finally {
+    await f.app.close();
+  }
 });

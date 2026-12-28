@@ -115,6 +115,11 @@ export async function dailyAdmission(
     }
   }
 
+  const expectedDailySourceUid = await provisioner.dailyBackupSourceUid?.(
+    instance.projectId, instance.organizationId, instance.environment,
+  ).catch(() => undefined);
+  if (!expectedDailySourceUid) return blocked('BACKUP_SOURCE_HEALTH_UNCONFIRMED');
+
   // Compare the observed rows under the existing database-instance lock. No remote I/O inside that transaction.
   const snapshot = await store.createDatabaseSnapshot({
     databaseInstanceId: instance.id,
@@ -126,6 +131,7 @@ export async function dailyAdmission(
     provisioner.takeSnapshot({
       projectId: instance.projectId,
       snapshotId: snapshot.id,
+      expectedDailySourceUid,
       environment: instance.environment,
     }),
   );

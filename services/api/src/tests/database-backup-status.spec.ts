@@ -114,6 +114,31 @@ function fixture() {
 }
 
 describe('durably identified CNPG backup adapter (controlled ports)', () => {
+  it.each(['unchanged', 'replaced', 'not-ready', 'archiving-failed'] as const)(
+    'rechecks the daily source immediately before provenance reservation (%s)',
+    async change => {
+      const f = fixture();
+      f.source.status = { conditions: [
+        { type: 'Ready', status: 'True' },
+        { type: 'ContinuousArchiving', status: 'True' },
+      ] };
+      const expectedDailySourceUid = await f.provisioner.dailyBackupSourceUid(
+        f.input.projectId, 'org', f.input.environment,
+      );
+      if (change === 'replaced') f.source.metadata.uid = 'later-uid';
+      if (change === 'not-ready') f.source.status.conditions[0].status = 'False';
+      if (change === 'archiving-failed') f.source.status.conditions[1].status = 'False';
+      const action = f.provisioner.takeSnapshot({ ...f.input, expectedDailySourceUid });
+      if (change === 'unchanged') {
+        await expect(action).resolves.toEqual({ applied: true });
+        expect(f.creates).toBe(1);
+      } else {
+        await expect(action).rejects.toThrow('BACKUP_PROVENANCE_UNCONFIRMED');
+        expect(f.creates).toBe(0);
+        expect(f.intent).toBeUndefined();
+      }
+    },
+  );
   it('uses DNS-safe complete-scope names for generated IDs and separates environments/colliding suffixes', () => {
     const f = fixture();
     const name = provenBackupName(f.input.projectId, f.input.snapshotId, 'production');

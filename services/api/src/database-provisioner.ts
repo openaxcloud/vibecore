@@ -538,6 +538,7 @@ export const RESTORE_APPLICATION_CUTOVER_UNAVAILABLE = 'RESTORE_APPLICATION_CUTO
 
 export interface DatabaseProvisioner {
   backupActivity?(): Promise<unknown>;
+  dailyBackupSourceUid?(projectId: string, organizationId: string, environment: DatabaseEnvironment): Promise<string>;
   readonly active: boolean;
   /** Implementation capability, not a flag: no provider currently performs a verified application cutover. */
   readonly restoreAvailable: boolean;
@@ -555,6 +556,7 @@ export interface DatabaseProvisioner {
   takeSnapshot(input: {
     projectId: string;
     snapshotId: string;
+    expectedDailySourceUid?: string;
     environment?: DatabaseEnvironment;
   }): Promise<{ applied: boolean }>;
   /**
@@ -783,6 +785,7 @@ export class CnpgProvisioner implements DatabaseProvisioner {
     projectId: string,
     organizationId: string,
     environment: DatabaseEnvironment,
+    requireArchiving = false,
   ): Promise<string> {
     const name = clusterName(projectId, environment);
     const completeSourceName = `db-${projectId}${environment === 'production' ? '-prod' : ''}`;
@@ -810,7 +813,19 @@ export class CnpgProvisioner implements DatabaseProvisioner {
       throw backupProofError();
     }
 
+    if (requireArchiving) {
+      const conditions = backupRecord(resource.status).conditions;
+      for (const type of ['Ready', 'ContinuousArchiving']) {
+        const matching = Array.isArray(conditions) ? conditions.filter(item => backupRecord(item).type === type) : [];
+        if (matching.length !== 1 || matching[0].status !== 'True') throw backupProofError();
+      }
+    }
+
     return metadata.uid;
+  }
+
+  dailyBackupSourceUid(projectId: string, organizationId: string, environment: DatabaseEnvironment) {
+    return this.#readBackupSource(projectId, organizationId, environment, true);
   }
 
   async backupActivity() {
@@ -820,6 +835,7 @@ export class CnpgProvisioner implements DatabaseProvisioner {
   async takeSnapshot(input: {
     projectId: string;
     snapshotId: string;
+    expectedDailySourceUid?: string;
     environment?: DatabaseEnvironment;
   }): Promise<{ applied: boolean }> {
     const repository = this.backupProvenance;
@@ -835,7 +851,10 @@ export class CnpgProvisioner implements DatabaseProvisioner {
       throw backupProofError();
     }
 
-    const sourceUid = await this.#readBackupSource(input.projectId, context.organizationId, environment);
+    const sourceUid = await this.#readBackupSource(
+      input.projectId, context.organizationId, environment, input.expectedDailySourceUid !== undefined,
+    );
+    if (input.expectedDailySourceUid !== undefined && input.expectedDailySourceUid !== sourceUid) throw backupProofError();
 
     const intent = await repository.reserve({
       ...context,
