@@ -26,6 +26,7 @@ import { totalAiUsage } from '~/lib/ai-usage-totals';
 import { latestTurnModelOutput } from '~/lib/model-output-evidence';
 import { SkillResources, type SkillResourceSnapshot } from './SkillResources';
 import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
+import { focusSelectedTab } from './selector-focus';
 import { useDesktopTabHandoff, useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
 import { MobileToolMenuMode, ToolMenuModeButton, useToolMenuMode } from './ToolMenuMode';
 import { groupToolRows, useToolGroup } from './ide-tool-groups';
@@ -6471,6 +6472,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }
 
         if (
+          (normalizedToolId === 'agent' || normalizedToolId === 'preview') &&
+          mobileTabsFocusRef.current?.contains(document.activeElement) &&
+          document.activeElement?.matches(':focus-visible')
+        ) {
+          focusSelectedTab(mobileFocusRootRef.current, normalizedToolId);
+        }
+
+        if (
           normalizedToolId === 'agent' ||
           normalizedToolId === 'assistant' ||
           normalizedToolId === 'actions' ||
@@ -6541,6 +6550,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         openProjectFile,
         closeMobileOverlays,
         ensureMobileOpenTab,
+        mobileFocusRootRef,
+        mobileTabsFocusRef,
         mobilePanelsFocusRef,
         mobileToolsFocusRef,
         openCommandPalette,
@@ -15043,7 +15054,11 @@ function IdeTabBar({
                   className="bolt-project-tool-item"
                   style={{ border: '1px solid var(--vc-ide-border-subtle)' }}
                   data-testid={'tool-item-' + item.id}
-                  onClick={() => {
+                  onClick={(event) => {
+                    if (event.detail === 0 && item.id === 'preview') {
+                      focusSelectedTab(tabStripRef.current, 'desktop-preview');
+                    }
+
                     if (navigate(item.id)) {
                       return;
                     }
@@ -15153,7 +15168,11 @@ function IdeTabBar({
                     type="button"
                     className="bolt-project-tool-item"
                     data-testid={`feature-${id}`}
-                    onClick={() => {
+                    onClick={(event) => {
+                      if (event.detail === 0 && id === 'preview') {
+                        focusSelectedTab(tabStripRef.current, 'desktop-preview');
+                      }
+
                       onOpenTool?.(id);
                       closeToolMenu();
                     }}
