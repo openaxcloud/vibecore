@@ -1801,7 +1801,8 @@ export class WorkbenchStore {
         }
 
         const hasRuntimeDeps = Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }).some(
-          (dep) => dep !== 'vite' && dep !== 'typescript',
+          // npm scripts resolve their tools from the project's installed dependencies.
+          (dep) => command.command === 'npm' || (dep !== 'vite' && dep !== 'typescript'),
         );
 
         /*

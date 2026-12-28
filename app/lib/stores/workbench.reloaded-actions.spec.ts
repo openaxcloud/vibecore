@@ -1315,6 +1315,28 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     },
   );
 
+  it('installs local Vite before running an imported Procfile npm script', async () => {
+    runtimeFiles.set('Procfile', 'web: npm run dev');
+    runtimeFiles.set(
+      'package.json',
+      JSON.stringify({ scripts: { dev: 'node prepare.js && vite' }, devDependencies: { vite: '6.4.6' } }),
+    );
+
+    const store = new WorkbenchStore();
+    await store.loadRuntimeFiles('.');
+    await store.startPreviewServer();
+    await vi.waitFor(() =>
+      expect(runtimeAdapterMock.streamCommand).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ command: 'npm', args: ['run', 'dev'] }),
+      ),
+    );
+    expect(runtimeAdapterMock.streamCommand).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ command: 'npm', args: ['install', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'] }),
+    );
+  });
+
   it('does not prepare a sibling package for a root Procfile npm start', async () => {
     runtimeFiles.set('Procfile', 'web: npm start');
     runtimeFiles.set('package.json', JSON.stringify({ scripts: { start: 'node server.js' } }));
