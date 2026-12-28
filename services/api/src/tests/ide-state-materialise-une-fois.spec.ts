@@ -299,6 +299,7 @@ it('keeps refused and unconfirmed remote actions out of the manifest on save, re
     const before = await copieServeur();
     const file = messageAgent('blocked', 'import Billing from "./Missing";');
     const state = { chat: { messages: [file] } };
+
     const response = await app.inject({
       method: 'PUT',
       url: `/projects/${projectId}/ide-state`,
