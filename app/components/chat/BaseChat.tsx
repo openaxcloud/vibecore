@@ -42,7 +42,8 @@ import {
   pointsDeRestaurationParMessage,
   type PointDeRestauration,
 } from '~/components/chat/fin-de-tour';
-import { PreviewLanding, PreviewRecoveryProvider, PreviewStatusButton } from '~/components/workbench/PreviewRecovery';
+import { PreviewRuntimeBadge } from '~/components/workbench/PreviewRuntimeBadge';
+import { PreviewLanding, PreviewRecoveryProvider } from '~/components/workbench/PreviewRecovery';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { getFinDeTourCopy } from '~/lib/i18n/catalogs/fin-de-tour';
 import {
@@ -1104,62 +1105,6 @@ function runtimeWorkspaceFromPanelData(data: any) {
   }
 
   return data?.workspace ?? null;
-}
-
-function previewPortText(
-  t: TFunction,
-  input: {
-    previews: Array<{ port: number; ready?: boolean }>;
-    workspaceLoading: boolean;
-    workspaceError?: string;
-    previewServerState: { status: string };
-  },
-) {
-  const activePreview = input.previews.find((preview) => preview.ready !== false) ?? input.previews[0];
-
-  if (activePreview) {
-    return t('baseChatAst.port.number', { port: activePreview.port });
-  }
-
-  if (input.workspaceError) {
-    return t('baseChatAst.port.unavailable');
-  }
-
-  if (input.previewServerState.status === 'static') {
-    return t('baseChatAst.port.static');
-  }
-
-  return input.workspaceLoading || input.previewServerState.status === 'starting'
-    ? t('baseChatAst.port.detecting')
-    : t('baseChatAst.port.none');
-}
-
-function previewPortCompactText(
-  t: TFunction,
-  input: {
-    previews: Array<{ port: number; ready?: boolean }>;
-    workspaceLoading: boolean;
-    workspaceError?: string;
-    previewServerState: { status: string };
-  },
-) {
-  const activePreview = input.previews.find((preview) => preview.ready !== false) ?? input.previews[0];
-
-  if (activePreview) {
-    return String(activePreview.port);
-  }
-
-  if (input.workspaceError) {
-    return t('baseChatAst.port.compactUnavailable');
-  }
-
-  if (input.previewServerState.status === 'static') {
-    return t('baseChatAst.port.compactStatic');
-  }
-
-  return input.workspaceLoading || input.previewServerState.status === 'starting'
-    ? t('baseChatAst.port.compactDetecting')
-    : t('baseChatAst.port.compactNone');
 }
 
 /*
@@ -4629,35 +4574,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }),
       [projectRuntimeState.workspace, runtimePorts, t, workspaceError, workspaceLoading],
     );
-    const runtimePortSummary = useMemo(
-      () =>
-        previewPortText(t, {
-          previews: runtimePreviews,
-          workspaceLoading,
-          workspaceError,
-          previewServerState,
-        }),
-      [previewServerState, runtimePreviews, t, workspaceError, workspaceLoading],
-    );
-    const runtimePortCompactSummary = useMemo(
-      () =>
-        previewPortCompactText(t, {
-          previews: runtimePreviews,
-          workspaceLoading,
-          workspaceError,
-          previewServerState,
-        }),
-      [previewServerState, runtimePreviews, t, workspaceError, workspaceLoading],
-    );
     const runtimeDevServerSummary = useMemo(
       () =>
         devServerStatusText(t, {
           previews: runtimePreviews,
           workspaceLoading,
           workspaceError,
-          previewServerState,
+
+          // A launch command can mention another port. Keep failure details in the badge.
+          previewServerState: { status: previewServerState.status, error: previewServerState.error },
         }),
-      [previewServerState, runtimePreviews, t, workspaceError, workspaceLoading],
+      [previewServerState.status, previewServerState.error, runtimePreviews, t, workspaceError, workspaceLoading],
     );
     const workspaceStatusLabel = useMemo(() => {
       // A live serving port means Running — beats a stale error or a lagging status.
@@ -11902,19 +11829,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   <span className="bolt-project-statusbar-count">{workspaceLogs.length}</span>
                 </button>
               ) : null}
-              <PreviewStatusButton
+              <PreviewRuntimeBadge
+                projectId={projectId}
                 language={language}
-                type="button"
-                className="bolt-project-statusbar-pill bolt-project-statusbar-runtime"
-                aria-label={
-                  workspaceError
-                    ? t('chat.copy.crashedRuntime_28a31e36')
-                    : workspaceLoading
-                      ? t('chat.copy.buildingRuntime_054f1799')
-                      : isRuntimeReallyRunning
-                        ? t('chat.copy.runningOnValue0_0f8bc1d7', { value0: runtimePortSummary })
-                        : t('chat.copy.stoppedRuntime_94f5c638')
-                }
+                previews={runtimePreviews}
+                stopped={previewStoppedByUser}
+                workspaceError={workspaceError}
+                workspaceLoading={workspaceLoading}
+                previewServerState={previewServerState}
+                isRuntimeReallyRunning={isRuntimeReallyRunning}
+                runtimeStatusSummary={runtimeStatusSummary}
+                runtimeDevServerSummary={runtimeDevServerSummary}
                 onClick={() => {
                   if (useMobileIde) {
                     setMobileIdePanel('preview');
@@ -11924,19 +11849,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
                   openWorkspacePanel('preview');
                 }}
-                title={t('chat.copy.openPreviewValue0Value1Value2_a2664c5a', {
-                  value0: runtimeStatusSummary,
-                  value1: runtimePortSummary,
-                  value2: runtimeDevServerSummary,
-                })}
-              >
-                <span className="i-ph:monitor-play" aria-hidden />
-                <span className="bolt-project-statusbar-label">{t('chat.copy.preview_f1fbb2b4')}</span>
-                <span className="bolt-project-statusbar-muted">{runtimePortCompactSummary}</span>
-                <span className="bolt-project-statusbar-muted bolt-project-statusbar-optional">
-                  {runtimeDevServerSummary}
-                </span>
-              </PreviewStatusButton>
+              />
             </div>
             <div className="bolt-project-statusbar-secondary" aria-label={t('chat.copy.editorStatus_93f582c4')}>
               {(() => {

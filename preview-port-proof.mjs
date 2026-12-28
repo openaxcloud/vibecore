@@ -10,13 +10,34 @@ const client = `
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {Preview} from './app/components/workbench/Preview';
+import {useStore} from '@nanostores/react';
+import {PreviewRuntimeBadge} from './app/components/workbench/PreviewRuntimeBadge';
+import {PreviewRecoveryProvider} from './app/components/workbench/PreviewRecovery';
+import i18next from 'i18next';
+import {initReactI18next} from 'react-i18next';
+import {chatFr,chatEn} from './app/lib/i18n/catalogs/chat';
+import {baseChatAstFr,baseChatAstEn} from './app/lib/i18n/catalogs/base-chat-ast';
+const language=navigator.language.startsWith('fr')?'fr':'en';
+i18next.use(initReactI18next).init({lng:language,initImmediate:false,keySeparator:false,interpolation:{prefix:'{',suffix:'}'},resources:{
+fr:{translation:{...chatFr,...baseChatAstFr}},en:{translation:{...chatEn,...baseChatAstEn}}}});
+function Host({projectId}) {
+  const previews=useStore(store.previews);
+  const stopped=useStore(workbenchStore.previewStoppedByUser);
+  return <PreviewRecoveryProvider scope={projectId} state={workbenchStore.previewServerState}>
+    <Preview projectId={projectId} autoStart={false} setSelectedElement={()=>{}}/>
+    <PreviewRuntimeBadge projectId={projectId} language={language} previews={previews}
+      stopped={stopped} workspaceLoading={false} previewServerState={{status:'running'}}
+      isRuntimeReallyRunning={!stopped} runtimeStatusSummary="Runtime" runtimeDevServerSummary="Dev"
+      onClick={()=>{}}/>
+  </PreviewRecoveryProvider>;
+}
 import {workbenchStore, store, adapter} from '~/lib/stores/workbench';
 const root = createRoot(document.querySelector('main'));
 window.stopPreview = () => {
   workbenchStore.previewStoppedByUser.set(true);
   store.setObservationEnabled(false);
 };
-window.renderProject = projectId => root.render(<Preview projectId={projectId} autoStart={false} setSelectedElement={()=>{}}/>);
+window.renderProject = projectId => root.render(<Host projectId={projectId}/>);
 window.openProject = async projectId => {
   store.setRuntime(adapter(projectId),projectId);
   window.renderProject(projectId);
@@ -182,6 +203,23 @@ try {
 
     const frame = page.frameLocator('[data-testid=preview-iframe]');
     const label = page.locator('.bolt-preview-port-label');
+    const badge = page.locator('.bolt-project-statusbar-runtime');
+
+    const checkBadge = async (port) => {
+      await page.waitForTimeout(100);
+
+      const expected = port ? String(port) : '';
+
+      const texts = await badge.evaluate((button) => [
+        button.innerText,
+        button.title,
+        button.getAttribute('aria-label'),
+      ]);
+
+      for (const text of texts) {
+        assert.equal(text.match(/\d+/)?.[0] ?? '', expected, JSON.stringify({ width, expected, texts }));
+      }
+    };
     await page.goto(origin(proxy));
     await label.getByText('3000').waitFor({ state: 'attached' });
     await page.waitForFunction(() =>
@@ -198,6 +236,8 @@ try {
     await frame.getByText('alpha app').waitFor();
     assert.equal(await label.textContent(), '4166');
 
+    await checkBadge(4166);
+
     // Both servers respond. The legacy index is not an explicit preference.
     const second = await launch('other app');
     const port = second.address().port;
@@ -205,6 +245,16 @@ try {
     ports.alpha.push(port);
     await push('alpha', port);
     await page.locator('[data-testid=preview-iframe]').waitFor({ state: 'detached' });
+    await checkBadge();
+    assert.match(await badge.innerText(), width === 390 ? /Choisir le port/ : /Choose port/);
+    await page.locator('.bolt-preview-port-button').click();
+    await page.getByRole('dialog').getByText('4166', { exact: true }).click();
+    await frame.getByText('alpha app').waitFor();
+    await checkBadge(4166);
+    await page.locator('.bolt-preview-port-button').click();
+    await page.getByRole('dialog').getByText(String(port), { exact: true }).click();
+    await frame.getByText('other app').waitFor();
+    await checkBadge(port);
     await page.locator('.bolt-preview-port-button').click();
     await page.getByRole('dialog').getByText('4166', { exact: true }).click();
     await frame.getByText('alpha app').waitFor();
@@ -212,6 +262,8 @@ try {
     ports.alpha = [port, 3000, 4166];
     await page.reload();
     await frame.getByText('alpha app').waitFor();
+
+    await checkBadge(4166);
 
     // Only the other server remains after transport loss. No close arrives.
     ports.alpha = [port];
@@ -223,6 +275,7 @@ try {
     }
     await frame.getByText('other app').waitFor();
     assert.equal(await label.textContent(), String(port));
+    await checkBadge(port);
     console.log(width, 'manual, reorder and reconnect OK');
 
     const third = await launch('beta app');
@@ -232,16 +285,19 @@ try {
     await page.evaluate(() => window.renderProject('beta'));
     await page.waitForTimeout(250);
     assert.ok(!page.frames().some((f) => f.url().includes('/frame/alpha/')), 'previous project shown during next bind');
+    await checkBadge();
     await page.evaluate(() => window.openProject('beta'));
     await frame.getByText('beta app').waitFor();
     await push('alpha', 4166);
     await page.waitForTimeout(100);
     assert.equal(await label.textContent(), String(betaPort));
+    await checkBadge(betaPort);
     await page.evaluate(() => window.stopPreview());
     await push('beta', betaPort);
     await page.evaluate(() => window.poll());
     await page.locator('.bolt-preview-port-label').waitFor({ state: 'detached' });
     assert.ok(!page.frames().some((f) => f.url().includes('/frame/')));
+    await checkBadge();
     console.log(width, 'project switch and Stop OK');
     assert.deepEqual(errors, []);
     await page.close();
