@@ -4297,6 +4297,29 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [scrollPositions, setScrollPositions] = useState<Record<string, number>>({});
     const [recentTabIds, setRecentTabIds] = useState<string[]>([]);
     const [closedTabs, setClosedTabs] = useState<IdePaneTab[]>([]);
+
+    const onPathRenamed = useCallback(
+      (from: string, to: string) => {
+        function retarget(tab: IdePaneTab): IdePaneTab {
+          const path = tab.filePath;
+
+          return path && (path === from || path.startsWith(from + '/'))
+            ? { ...tab, filePath: to + path.slice(from.length) }
+            : tab;
+        }
+
+        const leaf = (pane: IdePaneLeaf): IdePaneLeaf => ({ ...pane, tabs: pane.tabs.map(retarget) });
+
+        const tree = (node: IdePaneNode): IdePaneNode =>
+          node.type === 'leaf' ? leaf(node) : { ...node, first: tree(node.first), second: tree(node.second) };
+
+        setPaneTree(tree);
+        setFloatingPanes((panes) => panes.map((entry) => ({ ...entry, pane: leaf(entry.pane) })));
+        setClosedTabs((tabs) => tabs.map(retarget));
+      },
+      [setPaneTree],
+    );
+
     const [agentToolAction, setAgentToolAction] = useState<AgentToolAction | null>(null);
     const [projectStateReady, setProjectStateReady] = useState(!projectIdeMode || !projectId);
 
@@ -4565,10 +4588,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const isMobilePreviewRunActive = isCompactPreviewRunActive(mobilePreviewRunState);
     const isMobilePreviewStopping = mobilePreviewRunState === 'stopping';
     const isMobilePreviewTransitioning = mobilePreviewRunState === 'starting' || mobilePreviewRunState === 'stopping';
+
     const mobilePreviewRunLabel =
       isMobilePreviewRunActive && !isMobilePreviewStopping
         ? getProjectIdeCopy(language)['projectIde.stopPreview']
         : compactPreviewRunAriaLabel(mobilePreviewRunState, language);
+
     const mobilePreviewRunIcon = compactPreviewRunIcon(mobilePreviewRunState);
 
     useEffect(() => {
@@ -9280,6 +9305,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         if (panel === 'files') {
           return (
             <ProjectFilesTool
+              onPathRenamed={onPathRenamed}
               files={projectFiles}
               selectedFile={selectedFile}
               unsavedFiles={unsavedFiles}
@@ -10057,6 +10083,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     >
                       {rightPanelMode === 'files' ? (
                         <ProjectFilesTool
+                          onPathRenamed={onPathRenamed}
                           files={projectFiles}
                           selectedFile={selectedFile}
                           unsavedFiles={unsavedFiles}
@@ -14219,6 +14246,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 }
 
 function ProjectFilesTool({
+  onPathRenamed,
   files,
   selectedFile,
   unsavedFiles,
@@ -14234,6 +14262,7 @@ function ProjectFilesTool({
   openEditors?: Array<{ id: string; filePath?: string; dirty?: boolean; pinned?: boolean }>;
   changedFiles?: unknown[];
   openFilesOnSelect?: boolean;
+  onPathRenamed?: (from: string, to: string) => void;
   onFilePreview: (filePath: string) => void;
   onFileOpen: (filePath: string) => void;
 }) {
@@ -14421,6 +14450,7 @@ function ProjectFilesTool({
         />
       </label>
       <FileTree
+        onPathRenamed={onPathRenamed}
         key={collapsed ? 'collapsed' : 'expanded'}
         className="bolt-project-file-tree"
         files={filteredFiles}
