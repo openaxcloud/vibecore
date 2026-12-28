@@ -689,6 +689,15 @@ jobs:
           GATED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
         run: bash scripts/ci/stage-build-source.sh "$GATED_SHA"
 
+      # Historic targets may predate this verifier. Use the already checked main graph.
+      - name: Load build receipt verifier from the workflow commit
+        env:
+          GRAPH_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GRAPH_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git show "$GRAPH_SHA:scripts/ci/cloud-build-receipt.py" > "$RUNNER_TEMP/cloud-build-receipt.py"
+
       - name: Authenticate to Google Cloud (Workload Identity Federation)
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
@@ -708,13 +717,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "::group::gcloud builds submit — runtime-tier"
-          # Capture the id of THIS submission directly. It used to be recovered
-          # afterwards by listing builds and matching on the 10-char short sha, which
-          # attributes a build by coincidence of prefix: a re-run, a concurrent
-          # submission, or another tier sharing the sha could all match, and the
-          # manifest would then name a build that did not produce the image.
-          # Logs still stream; --format only shapes the final resource line.
-          RUNTIME_BUILD_ID="$(gcloud builds submit \
+          RUNTIME_BUILD_ID="$(python3 -I "$RUNNER_TEMP/cloud-build-receipt.py" submit runtime gcloud builds submit \
             --format='value(id)' \
             --project="${GCP_PROJECT_ID}" \
             --region="${GAR_LOCATION}" \
@@ -754,13 +757,7 @@ jobs:
           # so the workspace never provisions ("No backend workspace" / "Failed
           # to spawn bolt shell"). The /api/runtime/* routes live on the API
           # service (services/api/src/app.ts), exposed at api.e-code.ai.
-          # Capture the id of THIS submission directly. It used to be recovered
-          # afterwards by listing builds and matching on the 10-char short sha, which
-          # attributes a build by coincidence of prefix: a re-run, a concurrent
-          # submission, or another tier sharing the sha could all match, and the
-          # manifest would then name a build that did not produce the image.
-          # Logs still stream; --format only shapes the final resource line.
-          WEB_BUILD_ID="$(gcloud builds submit \
+          WEB_BUILD_ID="$(python3 -I "$RUNNER_TEMP/cloud-build-receipt.py" submit web gcloud builds submit \
             --format='value(id)' \
             --project="${GCP_PROJECT_ID}" \
             --region="${GAR_LOCATION}" \
@@ -786,13 +783,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "::group::gcloud builds submit — workspace-agent"
-          # Capture the id of THIS submission directly. It used to be recovered
-          # afterwards by listing builds and matching on the 10-char short sha, which
-          # attributes a build by coincidence of prefix: a re-run, a concurrent
-          # submission, or another tier sharing the sha could all match, and the
-          # manifest would then name a build that did not produce the image.
-          # Logs still stream; --format only shapes the final resource line.
-          WSAGENT_BUILD_ID="$(gcloud builds submit \
+          WSAGENT_BUILD_ID="$(python3 -I "$RUNNER_TEMP/cloud-build-receipt.py" submit wsagent gcloud builds submit \
             --format='value(id)' \
             --project="${GCP_PROJECT_ID}" \
             --region="${GAR_LOCATION}" \
@@ -839,7 +830,7 @@ jobs:
             DEPS_TAG="latest"
           fi
           echo "::group::gcloud builds submit — admin-tier (deps:${DEPS_TAG})"
-          ADMIN_BUILD_ID="$(gcloud builds submit \
+          ADMIN_BUILD_ID="$(python3 -I "$RUNNER_TEMP/cloud-build-receipt.py" submit admin gcloud builds submit \
             --format='value(id)' \
             --project="${GCP_PROJECT_ID}" \
             --region="${GAR_LOCATION}" \
@@ -875,16 +866,13 @@ jobs:
       - name: Assert every rebuilt tier has a traceable build id
         run: |
           set -euo pipefail
-          # The ids are captured directly by the submit steps above. This only checks
-          # none is empty: a rebuilt tier with no id produces a manifest that cannot be
-          # audited, and the manifest builder would reject it later with a less useful
-          # message.
+          # The verifier also binds each rebuilt image to this id during resolution.
           for pair in "runtime:${{ steps.tiers.outputs.runtime }}:${RUNTIME_BUILD_ID:-}" \
                       "web:${{ steps.tiers.outputs.web }}:${WEB_BUILD_ID:-}" \
                       "wsagent:${{ steps.tiers.outputs.wsagent }}:${WSAGENT_BUILD_ID:-}" \
                       "admin:${{ steps.tiers.outputs.admin }}:${ADMIN_BUILD_ID:-}"; do
             tier="${pair%%:*}"; rest="${pair#*:}"; built="${rest%%:*}"; id="${rest#*:}"
-            if [ "${built}" = "true" ] && [ -z "${id}" ]; then
+            if [ "${built}" = "true" ] && [[ ! "$id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
               echo "::error::the ${tier} tier was rebuilt but its Cloud Build id was not captured"
               exit 1
             fi
@@ -1176,6 +1164,10 @@ jobs:
                 exit 1
               fi
               echo "${key}: ${image}:${TAG} -> ${DIGEST}"
+            fi
+
+            if [ "$rebuilt" = true ]; then
+              python3 -I "$RUNNER_TEMP/cloud-build-receipt.py" check "$tier" "$BUILD_ID" "${REG}/${image}:${TAG}" "$DIGEST"
             fi
 
             jq --arg service "${key}" --arg image "${image}" --arg tag "${TAG}" \
@@ -2483,6 +2475,14 @@ jobs:
           path: |
             ${{ runner.temp }}/rollout-status.jsonl
             ${{ runner.temp }}/manager-stage.json
+          if-no-files-found: warn
+
+      - name: Preserve Cloud Build receipts even on submission failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-receipts/
           if-no-files-found: warn
 
       - name: Upload release manifest and SBOMs
