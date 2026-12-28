@@ -108,3 +108,37 @@ describe('une action annulée ne repasse jamais « en cours »', () => {
     expect(runner.actions.get()[data.actionId]?.status).toBe('aborted');
   });
 });
+
+it('ignores a build acknowledgement released after Stop', async () => {
+  const adapter = runtime();
+
+  let release!: (value: { exitCode: number; output: string }) => void;
+
+  const command = new Promise((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(adapter.runCommand).mockImplementationOnce(() => command as ReturnType<RuntimeAdapter['runCommand']>);
+
+  const alert = vi.fn();
+  const runner = new ActionRunner(adapter, () => shell() as never, undefined, undefined, alert);
+
+  const data: ActionCallbackData = {
+    artifactId: 'artifact',
+    messageId: 'message',
+    actionId: 'build',
+    action: { type: 'build', content: '' },
+  };
+  runner.addAction(data);
+
+  const pending = runner.runAction(data);
+  await vi.waitFor(() => expect(adapter.runCommand).toHaveBeenCalledTimes(1));
+  runner.abortAll();
+  runner.abortAll();
+  await pending;
+  release({ exitCode: 0, output: 'late' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(alert).toHaveBeenCalledTimes(1);
+  expect(adapter.listFiles).not.toHaveBeenCalled();
+  expect(runner.buildOutput).toBeUndefined();
+  expect(runner.actions.get().build.status).toBe('aborted');
+});
