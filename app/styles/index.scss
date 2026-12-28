@@ -33280,6 +33280,49 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   border-color: var(--vc-ide-border-visible);
   background: var(--vc-ide-bg-card);
 
+  .bolt-project-agent-patch-review-details > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding-inline: 4px;
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+    &::before {
+      content: '';
+      flex: none;
+      width: 7px;
+      height: 7px;
+      border-block-end: 1.5px solid;
+      border-inline-end: 1.5px solid;
+      transform: rotate(-45deg);
+    }
+    > span[role='status'] {
+      color: var(--vc-ide-text-primary);
+      font-size: 13px;
+      font-weight: 600;
+    }
+  }
+  .bolt-project-agent-patch-review-details[open] > summary::before {
+    transform: rotate(45deg);
+  }
+  .bolt-project-agent-patch-hunks-toggle > summary {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .bolt-project-agent-patch-card {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  .bolt-project-agent-patch-review-details p {
+    margin: 0 0 4px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
   .bolt-project-agent-patch-review-list {
     max-height: min(35dvh, 380px);
     overflow-y: auto;
@@ -33673,7 +33716,7 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
     padding-inline: 6px;
   }
   .bolt-project-agent-patch-review--automatic {
-    padding: 4px 8px;
+    padding: 0 8px;
     gap: 0;
     > p {
       margin: 0;

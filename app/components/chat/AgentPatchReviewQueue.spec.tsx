@@ -87,13 +87,24 @@ describe('AI patch review presentation', () => {
     async (flags) => {
       const { container } = renderQueue([proposal(flags)]);
       fireEvent.click(container.querySelector('summary')!);
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Retry this change' })).toBeTruthy());
-      expect((screen.getByRole('button', { name: 'Retry this change' }) as HTMLButtonElement).disabled).toBe(true);
+      await waitFor(() => expect(screen.getByRole('article')).toBeTruthy());
+      expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
       expect(screen.getByText(/cannot be retried safely/)).toBeTruthy();
       expect(screen.queryByText(/accept|reject/i)).toBeNull();
       expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
     },
   );
+
+  it('offers only the safe retry in a mixed queue', async () => {
+    const { container } = renderQueue([proposal({ id: 'safe' }), proposal({ id: 'blocked', relueDeLaBase: true })]);
+    fireEvent.click(container.querySelector('summary')!);
+
+    const retry = await screen.findByRole('button', { name: 'Retry this change' });
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByText(/cannot be retried safely/)).toBeTruthy();
+    fireEvent.click(retry);
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).toHaveBeenCalledExactlyOnceWith(['safe']);
+  });
 
   it('offers Undo only for confirmed results and retains their proposal identities in a mixed batch', async () => {
     const changes = ['confirmed', 'failed', 'ignored'].map((id) => proposal({ id, relativePath: `${id}.ts` }));

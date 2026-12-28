@@ -8132,6 +8132,23 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const shouldRenderAgentComposer = !projectIdeMode || !useMobileIde || mobilePanel === 'chat';
 
+    const showAgentSuggestions =
+      projectIdeMode &&
+      !requestToEdit &&
+      !shouldShowMobileAgentStartState &&
+      !llmErrorAlert &&
+      !actionAlert &&
+      !projectHistoryLoadFailed &&
+      !isAgentRunning &&
+      !input;
+
+    const showMobileLivePreview = projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview;
+
+    const duplicatePreviewAction =
+      useMobileIde &&
+      agentToolAction?.panel === 'preview' &&
+      (showMobileLivePreview || (showAgentSuggestions && !recoverReply && hasPreviewSource));
+
     const agentPanel = (
       <div
         data-testid="ide-agent-panel"
@@ -8485,7 +8502,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               })}
             >
               <div className="flex flex-col gap-2 bolt-project-agent-notice-stack">
-                {projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview ? (
+                {showMobileLivePreview ? (
                   <button
                     type="button"
                     data-testid="agent-open-live-preview"
@@ -8542,7 +8559,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     alternativeModels={[]}
                   />
                 )}
-                {projectIdeMode && agentToolAction && (
+                {projectIdeMode && agentToolAction && !duplicatePreviewAction && (
                   <div className="bolt-project-agent-action-card" role="region" aria-label={agentToolAction.title}>
                     <div>
                       <span className={agentToolAction.icon} aria-hidden />
@@ -8594,14 +8611,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     </button>
                   </div>
                 )}
-              {projectIdeMode &&
-                !requestToEdit &&
-                !shouldShowMobileAgentStartState &&
-                !llmErrorAlert &&
-                !actionAlert &&
-                !projectHistoryLoadFailed &&
-                !isAgentRunning &&
-                !input &&
+              {showAgentSuggestions &&
                 (recoverReply ? (
                   visibleSuggestions.length > 0 && (
                     <div className="bolt-project-agent-suggestions">
@@ -8620,16 +8630,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   )
                 ) : (
                   <div className="vc-agent-next">
-                    {hasPreviewSource && (useMobileIde || activeWorkspacePanel !== 'preview') && (
-                      <button
-                        type="button"
-                        data-testid="agent-open-preview"
-                        onClick={() => (useMobileIde ? activateMobileTool('preview') : openWorkspacePanel('preview'))}
-                      >
-                        <span className="i-ph:monitor" aria-hidden />
-                        {t('baseChatAst.agent.openPreview')}
-                      </button>
-                    )}
+                    {hasPreviewSource &&
+                      !showMobileLivePreview &&
+                      (useMobileIde || activeWorkspacePanel !== 'preview') && (
+                        <button
+                          type="button"
+                          data-testid="agent-open-preview"
+                          onClick={() => (useMobileIde ? activateMobileTool('preview') : openWorkspacePanel('preview'))}
+                        >
+                          <span className="i-ph:monitor" aria-hidden />
+                          {t('baseChatAst.agent.openPreview')}
+                        </button>
+                      )}
                     {!useMobileIde && visibleSuggestions.length > 0 && (
                       <details>
                         <summary>{t('baseChatAst.agent.ideas')}</summary>

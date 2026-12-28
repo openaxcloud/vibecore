@@ -10,7 +10,7 @@ export const baseChatAstEn = {
   'baseChatAst.patch.failed_other': '{count} changes could not be applied. Open the details to retry.',
   'baseChatAst.patch.review_one': '1 AI change to review',
   'baseChatAst.patch.regenerateSafely':
-    'This change cannot be retried safely. Ask the agent to generate a complete change from your current files. Your edits are preserved.',
+    'These edits cannot be retried safely. Ask the agent to regenerate them from your current files.',
   'baseChatAst.patch.decisionRequired': 'Changes need your review',
   'baseChatAst.agent.openPreview': 'Open preview',
   'baseChatAst.agent.ideas': 'Ideas to edit',
@@ -783,7 +783,7 @@ export const baseChatAstFr: BaseChatAstCopy = {
     '{count} modifications n’ont pas pu être appliquées. Ouvrez les détails pour réessayer.',
   'baseChatAst.patch.review_one': '1 modification de l’IA à vérifier',
   'baseChatAst.patch.regenerateSafely':
-    'Cette modification ne peut pas être réessayée sans risque. Demandez à l’agent une modification complète à partir des fichiers actuels. Vos éditions sont conservées.',
+    'Nouvelle tentative risquée. Demandez à l’agent de repartir des fichiers actuels.',
   'baseChatAst.patch.decisionRequired': 'Des modifications attendent votre avis',
   'baseChatAst.agent.openPreview': 'Voir l’aperçu',
   'baseChatAst.agent.ideas': 'Idées à adapter',
