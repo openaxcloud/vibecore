@@ -95,3 +95,21 @@ describe('BUG-AGENT-005 — un redémarrage de génération ne doit rien laisser
     expect(fichier.content).toBe('.b{color:blue}\n');
   });
 });
+
+it('garde les lots fermés et les actions historiques isolées sans publier le lot en cours', () => {
+  const file = (path: string, text: string) => `<boltAction type="file" filePath="${path}">${text}</boltAction>`;
+
+  const input = [
+    file('legacy', 'ok'),
+    '<boltArtifact id="B">',
+    file('B', 'ok'),
+    '</boltArtifact>',
+    '<boltArtifact id="C">',
+    file('late', 'const example = "</boltArtifact>";'),
+    file('later', 'ok'),
+    '</boltArt',
+  ].join('\n');
+
+  expect(boltFileActionsFromContent(input, identite).map((entry) => entry.path)).toEqual(['legacy', 'B']);
+  expect(boltFileActionsFromContent(input + 'ifact>', identite)).toHaveLength(4);
+});

@@ -273,3 +273,21 @@ describe('ide-state — un message de l’agent n’est matérialisé qu’une f
     await app.close();
   });
 });
+
+it('ne livre pas un lot encore ouvert via la sauvegarde du fil, même après un Stop et une mise à jour UI', async () => {
+  const { app, poserEtat, copieServeur } = await banc();
+
+  try {
+    const complete = messageAgent('c', '// C');
+    const pending = { ...complete, content: complete.content.replace('</boltArtifact>', '') };
+    const before = await copieServeur();
+    await poserEtat({ chat: { messages: [pending] } });
+    expect(await copieServeur()).toBe(before);
+    await poserEtat({ ui: { activePanel: 'preview' } });
+    expect(await copieServeur()).toBe(before);
+    await poserEtat({ chat: { messages: [complete] } });
+    expect(await copieServeur()).toBe('// C\n');
+  } finally {
+    await app.close();
+  }
+});
