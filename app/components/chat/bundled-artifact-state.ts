@@ -32,7 +32,10 @@ export function deriveBundledArtifactState(actions: ActionState[]): BundledArtif
     (action) => action.status === 'pending' || (action.status === 'running' && action.type !== 'start'),
   );
 
-  if (stillWorking) return 'running';
+  if (stillWorking) {
+    return 'running';
+  }
+
   return actions.some((action) => action.status === 'unconfirmed') ? 'unconfirmed' : 'complete';
 }
 

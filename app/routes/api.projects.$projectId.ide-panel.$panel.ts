@@ -5215,7 +5215,10 @@ async function runWorkspaceSshGit(input: {
   );
 
   if (run.exitCode === null) {
-    throw json({ error: run.output, code: run.status === 'unconfirmed' ? 'GIT_OPERATION_UNCONFIRMED' : 'GIT_OPERATION_REFUSED' }, { status: 422 });
+    throw json(
+      { error: run.output, code: run.status === 'unconfirmed' ? 'GIT_OPERATION_UNCONFIRMED' : 'GIT_OPERATION_REFUSED' },
+      { status: 422 },
+    );
   }
 
   if (run.exitCode !== 0) {
@@ -5244,9 +5247,12 @@ async function runPanelGit(
   language?: string | null,
 ) {
   const copy = getApiRuntimeRoutesCopy(language);
+
   const unknown = () =>
     json({ error: copy['apiRuntime.panel.executionUnconfirmed'], code: 'GIT_OPERATION_UNCONFIRMED' }, { status: 422 });
+
   let receipt;
+
   try {
     receipt = await apiRequest<{ pulled?: boolean; pushed?: boolean; branch?: string }>(
       request,
@@ -5257,14 +5263,26 @@ async function runPanelGit(
       },
     );
   } catch (error) {
-    if (error instanceof Response && error.status < 500 && error.status !== 408 && error.status !== 499) throw error;
+    if (error instanceof Response && error.status < 500 && error.status !== 408 && error.status !== 499) {
+      throw error;
+    }
+
     throw unknown();
   }
-  if (receipt?.branch !== branch) throw unknown();
+
+  if (receipt?.branch !== branch) {
+    throw unknown();
+  }
+
   const acknowledged = operation === 'pull' ? receipt.pulled : receipt.pushed;
-  if (acknowledged === false)
+
+  if (acknowledged === false) {
     throw json({ error: copy['apiRuntime.panel.executionFailed'], code: 'GIT_OPERATION_FAILED' }, { status: 422 });
-  if (acknowledged !== true) throw unknown();
+  }
+
+  if (acknowledged !== true) {
+    throw unknown();
+  }
 }
 
 async function dispatchPanelScript(request: Request, workspaceId: string, command: string) {
@@ -5343,6 +5361,7 @@ async function runPanelCommand(
     const result = await dispatchPanelScript(request, workspaceId, command);
 
     const confirmed = result?.exitCodeConfirmed !== false && Number.isInteger(result?.exitCode);
+
     return {
       id: randomUUID(),
       name,
@@ -5355,7 +5374,10 @@ async function runPanelCommand(
     };
   } catch (error) {
     const rejected = error instanceof Response && [400, 401, 403, 404].includes(error.status);
-    if (error instanceof Response && error.status >= 300 && error.status < 400) throw error;
+
+    if (error instanceof Response && error.status >= 300 && error.status < 400) {
+      throw error;
+    }
 
     return {
       id: randomUUID(),

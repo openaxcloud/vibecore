@@ -13676,11 +13676,24 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         return;
       }
 
-      const hasSuccessfulRun = result?.ok === true && result?.run?.exitCode === 0 && result?.run?.status === 'succeeded';
-      if (command && (result?.code === 'PANEL_EXECUTION_UNCONFIRMED' || response.status >= 500 ||
-          [408, 499].includes(response.status) || (response.ok && !hasSuccessfulRun))) {
-        if (result?.run) await loadPanel();
-        if (current()) setError(t('chatRenderers.artifact.status.unconfirmed'));
+      const hasSuccessfulRun =
+        result?.ok === true && result?.run?.exitCode === 0 && result?.run?.status === 'succeeded';
+
+      if (
+        command &&
+        (result?.code === 'PANEL_EXECUTION_UNCONFIRMED' ||
+          response.status >= 500 ||
+          [408, 499].includes(response.status) ||
+          (response.ok && !hasSuccessfulRun))
+      ) {
+        if (result?.run) {
+          await loadPanel();
+        }
+
+        if (current()) {
+          setError(t('chatRenderers.artifact.status.unconfirmed'));
+        }
+
         return;
       }
 
@@ -13730,7 +13743,10 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
       await loadPanel();
     } catch (requestError) {
       console.error('Terminal action request failed', requestError);
-      if (current()) setError(command ? t('chatRenderers.artifact.status.unconfirmed') : t('baseChatAst.terminal.actionFailed'));
+
+      if (current()) {
+        setError(command ? t('chatRenderers.artifact.status.unconfirmed') : t('baseChatAst.terminal.actionFailed'));
+      }
     } finally {
       setBusy(false);
     }
@@ -13918,7 +13934,13 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
               {sshConnections.map((connection: any) => (
                 <article key={connection.id} data-testid={`ssh-connection-${connection.id}`}>
                   <span
-                    className={connection.status === 'unconfirmed' ? 'i-ph:question' : connection.status === 'connected' ? 'i-ph:wifi-high' : 'i-ph:wifi-slash'}
+                    className={
+                      connection.status === 'unconfirmed'
+                        ? 'i-ph:question'
+                        : connection.status === 'connected'
+                          ? 'i-ph:wifi-high'
+                          : 'i-ph:wifi-slash'
+                    }
                     aria-hidden
                   />
                   <div>
@@ -14119,7 +14141,9 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
                 {scriptRuns.map((run: any) => (
                   <details key={run.id} open={run.id === scriptRuns[0]?.id}>
                     <summary>
-                      <span data-status={run.status}>{run.status === 'unconfirmed' ? t('chatRenderers.artifact.status.unconfirmed') : run.status}</span>
+                      <span data-status={run.status}>
+                        {run.status === 'unconfirmed' ? t('chatRenderers.artifact.status.unconfirmed') : run.status}
+                      </span>
                       <strong>{run.name}</strong>
                       <small>
                         {run.finishedAt

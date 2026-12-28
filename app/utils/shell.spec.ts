@@ -1,7 +1,7 @@
 import type { CommandEvent, RuntimeAdapter, TerminalSession } from '@vibecore/runtime-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActionRunner } from '~/lib/runtime/action-runner';
 import { BoltShell, newShellProcess } from './shell';
+import { ActionRunner } from '~/lib/runtime/action-runner';
 import type { ITerminal } from '~/types/terminal';
 
 vi.mock('~/lib/stores/qrCodeStore', () => ({ expoUrlAtom: { set: vi.fn() } }));
@@ -463,17 +463,29 @@ it.each(['lost write acknowledgement', 'stream ended', 'exit missing code'])(
     const { shell, session, terminal } = await newReadyShell();
     const input = terminal.input.bind(terminal);
     const effects: string[] = [];
+
     terminal.input = (data) => {
       input(data);
-      if (data === '\x03') session.emit(PROMPT);
-      else {
+
+      if (data === '\x03') {
+        session.emit(PROMPT);
+      } else {
         effects.push(data);
-        if (fault === 'lost write acknowledgement') throw new Error('synthetic acknowledgement loss');
-        if (fault === 'stream ended') session.end();
-        else session.emit('\x1b]654;exit\x07');
+
+        if (fault === 'lost write acknowledgement') {
+          throw new Error('synthetic acknowledgement loss');
+        }
+
+        if (fault === 'stream ended') {
+          session.end();
+        } else {
+          session.emit('\x1b]654;exit\x07');
+        }
       }
     };
+
     const runner = new ActionRunner({} as RuntimeAdapter, () => shell);
+
     const command = {
       artifactId: 'art',
       messageId: 'msg',
@@ -491,13 +503,20 @@ it.each(['lost write acknowledgement', 'stream ended', 'exit missing code'])(
 it('retries a pre-dispatch prompt failure without doubling the command effect', async () => {
   const { shell, session, terminal } = await newReadyShell();
   const input = terminal.input.bind(terminal);
+
   let prompts = 0;
+
   terminal.input = (data) => {
-    if (data === '\x03' && ++prompts === 1) throw new Error('fixture: prompt not yet available');
+    if (data === '\x03' && ++prompts === 1) {
+      throw new Error('fixture: prompt not yet available');
+    }
+
     input(data);
     session.emit(data === '\x03' ? PROMPT : EXIT(0));
   };
+
   const runner = new ActionRunner({} as RuntimeAdapter, () => shell);
+
   const command = {
     artifactId: 'art',
     messageId: 'msg',

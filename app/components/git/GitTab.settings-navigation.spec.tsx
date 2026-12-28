@@ -197,6 +197,7 @@ it('keeps sync unconfirmed when the panel acknowledgement is missing', async () 
         sent++;
         return new Response(null, { status: 204 });
       }
+
       return Response.json(String(input).includes('/ide-panel/git') ? envelope('A') : {});
     }),
   );

@@ -503,19 +503,26 @@ class UnconfirmedGitAction extends Error {}
 
 async function sendGitPanelAction(projectId: string, formData: FormData, intent: string) {
   const requiresReceipt = ['pull', 'push', 'sync', 'commit-push'].includes(intent);
+
   let response: Response;
+
   try {
     response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ide-panel/git`, {
       method: 'POST',
       body: formData,
     });
   } catch (error) {
-    if (requiresReceipt) throw new UnconfirmedGitAction();
+    if (requiresReceipt) {
+      throw new UnconfirmedGitAction();
+    }
+
     throw error;
   }
+
   if (requiresReceipt) {
     const raw: unknown = await response.json().catch(() => null);
     const receipt = raw !== null && typeof raw === 'object' ? raw : null;
+
     if (
       (receipt && 'code' in receipt && receipt.code === 'GIT_OPERATION_UNCONFIRMED') ||
       (response.ok && !(receipt && 'ok' in receipt && receipt.ok === true)) ||
@@ -525,7 +532,10 @@ async function sendGitPanelAction(projectId: string, formData: FormData, intent:
       throw new UnconfirmedGitAction();
     }
   }
-  if (!response.ok) throw new Error();
+
+  if (!response.ok) {
+    throw new Error();
+  }
 }
 
 export function GitTab({ projectId }: GitTabProps) {
@@ -966,7 +976,10 @@ export function GitTab({ projectId }: GitTabProps) {
           return;
         }
 
-        const message = error instanceof UnconfirmedGitAction ? t('chatRenderers.artifact.status.unconfirmed') : t('idePanels.git.actionFailed');
+        const message =
+          error instanceof UnconfirmedGitAction
+            ? t('chatRenderers.artifact.status.unconfirmed')
+            : t('idePanels.git.actionFailed');
         setError(message);
         toast.error(message);
       } finally {
@@ -1026,7 +1039,10 @@ export function GitTab({ projectId }: GitTabProps) {
           return;
         }
 
-        const message = error instanceof UnconfirmedGitAction ? t('chatRenderers.artifact.status.unconfirmed') : t('idePanels.git.actionFailed');
+        const message =
+          error instanceof UnconfirmedGitAction
+            ? t('chatRenderers.artifact.status.unconfirmed')
+            : t('idePanels.git.actionFailed');
         setError(message);
         toast.error(message);
       } finally {

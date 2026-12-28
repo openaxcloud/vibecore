@@ -322,7 +322,8 @@ export const apiRuntimeRoutesFr: ApiRuntimeRoutesCopy = {
   'apiRuntime.panel.workflowDisabled': 'Le workflow est désactivé.',
   'apiRuntime.panel.workflowDepthLimit': 'La limite de profondeur des workflows imbriqués a été atteinte.',
   'apiRuntime.panel.workflowTargetMissing': 'Le workflow cible ({target}) est introuvable.',
-  'apiRuntime.panel.executionUnconfirmed': 'Résultat non confirmé. Vérifiez l’espace de travail avant de répéter cette opération.',
+  'apiRuntime.panel.executionUnconfirmed':
+    'Résultat non confirmé. Vérifiez l’espace de travail avant de répéter cette opération.',
   'apiRuntime.panel.executionFailed':
     'L’exécution a échoué. Consultez les détails de l’exécution ou du scan enregistrés.',
   'apiRuntime.panel.workflowNestedFailed': 'Le workflow imbriqué « {name} » a échoué.',

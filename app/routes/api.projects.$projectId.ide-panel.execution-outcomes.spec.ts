@@ -277,6 +277,7 @@ it('records a lost terminal or SSH acknowledgement without inventing an exit cod
   };
   result = new Error('synthetic response lost after handoff');
   failureIndex = -1;
+
   for (const intent of ['run-script', 'connect-ssh', 'git-ssh']) {
     const response = await execute('terminal', { intent, connectionId: 'test', repoUrl: 'ssh://fixture.invalid/repo' });
     expect(response.body).toMatchObject({
@@ -303,9 +304,16 @@ it.each([{}, { pulled: false, branch: 'main' }, { pulled: true, branch: 'other' 
   async (receipt) => {
     const calls: string[] = [];
     apiRequest.mockImplementation(async (_request, path) => {
-      if (path === '/projects/fixture') return { project: { gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+      if (path === '/projects/fixture') {
+        return { project: { gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+      }
+
       calls.push(path);
-      if (receipt instanceof Error) throw receipt;
+
+      if (receipt instanceof Error) {
+        throw receipt;
+      }
+
       return receipt;
     });
     await expect(execute('git', { intent: 'sync' })).rejects.toMatchObject({
@@ -326,8 +334,12 @@ it('preserves the distinction between a legacy signal sentinel and an explicit e
 it('continues sync once after a matching positive pull receipt', async () => {
   const calls: string[] = [];
   apiRequest.mockImplementation(async (_request, path) => {
-    if (path === '/projects/fixture') return { project: { gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+    if (path === '/projects/fixture') {
+      return { project: { gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+    }
+
     calls.push(path);
+
     return path.endsWith('/pull') ? { pulled: true, branch: 'main' } : { pushed: true, branch: 'main' };
   });
   expect((await execute('git', { intent: 'sync' })).body.ok).toBe(true);
@@ -337,9 +349,11 @@ it('continues sync once after a matching positive pull receipt', async () => {
 it('performs one captive SSH pull and no push after its acknowledgement is lost', async () => {
   const calls: string[] = [];
   apiRequest.mockImplementation(async (_request, path, init) => {
-    if (path.endsWith('/workspaces'))
+    if (path.endsWith('/workspaces')) {
       return { workspaces: [{ id: 'w', gitRepositoryUrl: 'ssh://fixture.invalid/repo' }] };
-    if (path.endsWith('/env-vars'))
+    }
+
+    if (path.endsWith('/env-vars')) {
       return {
         envVars: [
           {
@@ -348,10 +362,13 @@ it('performs one captive SSH pull and no push after its acknowledgement is lost'
           },
         ],
       };
+    }
+
     if (path.endsWith('/commands')) {
       calls.push(JSON.parse(init.body).args[1]);
       throw new Error('synthetic lost receipt');
     }
+
     throw new Error('unexpected fixture call');
   });
   await expect(execute('git', { intent: 'sync', workspaceId: 'w' })).rejects.toMatchObject({

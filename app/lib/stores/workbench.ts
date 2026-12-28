@@ -4691,6 +4691,7 @@ export class WorkbenchStore {
       } else {
         artifact.runner.skipAction(data.actionId);
       }
+
       return;
     }
 

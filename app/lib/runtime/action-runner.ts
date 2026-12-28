@@ -523,7 +523,12 @@ export class ActionRunner {
     const actions = this.actions.get();
 
     Object.entries(actions).forEach(([actionId, action]) => {
-      if (action.status === 'unconfirmed' || action.status === 'complete' || action.status === 'failed' || action.status === 'aborted') {
+      if (
+        action.status === 'unconfirmed' ||
+        action.status === 'complete' ||
+        action.status === 'failed' ||
+        action.status === 'aborted'
+      ) {
         return;
       }
 
@@ -615,6 +620,7 @@ export class ActionRunner {
 
   restoreShellOutcome(actionId: string) {
     const action = this.actions.get()[actionId];
+
     if (action?.type === 'shell' && !action.executed) {
       this.#updateAction(actionId, { status: 'unconfirmed', executed: true });
     }
@@ -1047,11 +1053,7 @@ export class ActionRunner {
     }
 
     if (resp.exitCode !== 0) {
-      const enhancedError = this.#createEnhancedShellError(
-        action.content,
-        resp.exitCode,
-        resp.output,
-      );
+      const enhancedError = this.#createEnhancedShellError(action.content, resp.exitCode, resp.output);
       throw new ActionCommandError(enhancedError.title, enhancedError.details);
     }
   }
@@ -1912,7 +1914,11 @@ export class ActionRunner {
         merged.startedAt = now;
       }
 
-      const terminal = newState.status === 'unconfirmed' || newState.status === 'complete' || newState.status === 'failed' || newState.status === 'aborted';
+      const terminal =
+        newState.status === 'unconfirmed' ||
+        newState.status === 'complete' ||
+        newState.status === 'failed' ||
+        newState.status === 'aborted';
 
       if (terminal && !merged.finishedAt) {
         merged.finishedAt = now;
