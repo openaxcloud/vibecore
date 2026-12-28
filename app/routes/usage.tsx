@@ -152,6 +152,18 @@ export default function UsagePage() {
     data.quotaUsage?.[key] ??
     data.usage.filter((event) => event.type === key).reduce((sum, event) => sum + event.quantity, 0);
 
+  // Recent events are capped and can span different periods. Only quotaUsage is monthly.
+  const tokenCount = (key: string) => {
+    const count = data.quotaUsage?.[key];
+    return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+  };
+
+  const input = tokenCount('ai.inputTokens');
+  const output = tokenCount('ai.outputTokens');
+
+  const tokens =
+    input !== undefined && output !== undefined && Number.isSafeInteger(input + output) ? { input, output } : null;
+
   const overrides = data.overrides ?? [];
   const overrideFor = (key: string) => overrides.find((override) => override.key === key);
   const effectiveLimitFor = (key: string) => overrideFor(key)?.limit ?? data.quotas[key] ?? 0;
@@ -163,7 +175,10 @@ export default function UsagePage() {
   const revalidator = useRevalidator();
   const retrying = revalidator.state !== 'idle';
   const savingLimit = navigation.state !== 'idle' && navigation.formData?.get('intent') === 'member-limit';
-  const money = (cents: number) => formatBillingCurrency(cents, 'EUR', data.language);
+
+  const money = (cents: number) =>
+    Number.isSafeInteger(cents) ? formatBillingCurrency(cents, 'USD', data.language) : t('billing.common.unavailable');
+
   const limitFor = (userId: string) => memberLimits?.limits.find((limit) => limit.userId === userId)?.limitCents;
   const actionSuccess = actionData?.successKey ? t(actionData.successKey) : undefined;
   const actionError = actionData?.errorKey ? t(actionData.errorKey) : undefined;
@@ -248,11 +263,15 @@ export default function UsagePage() {
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-bolt-elements-textPrimary">{t('usage.breakdown.title')}</h2>
             <div className="flex flex-wrap items-center gap-2">
-              {breakdown.shadow || !breakdown.creditsEnabled ? (
-                <span className="rounded-full bg-[var(--status-warning-bg)] px-3 py-1 text-xs font-medium text-[var(--status-warning-text)]">
-                  {t('usage.breakdown.projected')}
-                </span>
-              ) : null}
+              <span className="rounded-full bg-[var(--status-warning-bg)] px-3 py-1 text-xs font-medium text-[var(--status-warning-text)]">
+                {t(
+                  breakdown.creditsEnabled === false
+                    ? 'usage.breakdown.projected'
+                    : breakdown.creditsEnabled === true
+                      ? 'usage.breakdown.estimate'
+                      : 'usage.breakdown.unknown',
+                )}
+              </span>
               <span className="text-sm font-semibold text-bolt-elements-textPrimary">
                 {money(breakdown.totalCents)}
               </span>
@@ -334,8 +353,15 @@ export default function UsagePage() {
               },
               {
                 label: t('usage.stats.aiTokens'),
-                value: formatBillingNumber(used('ai.inputTokens') + used('ai.outputTokens'), data.language),
-                detail: t('usage.stats.aiTokensDetail'),
+                value: tokens
+                  ? formatBillingNumber(tokens.input + tokens.output, data.language)
+                  : t('billing.common.unavailable'),
+                detail: tokens
+                  ? t('usage.stats.aiTokensDetail', {
+                      input: formatBillingNumber(tokens.input, data.language),
+                      output: formatBillingNumber(tokens.output, data.language),
+                    })
+                  : t('billing.label.statusUnavailable'),
                 icon: Sparkles,
               },
               {
@@ -372,7 +398,11 @@ export default function UsagePage() {
               {Object.entries(data.quotas).map(([quota]) => {
                 const override = overrideFor(quota);
                 const effectiveLimit = effectiveLimitFor(quota);
-                const usedValue = used(quota);
+
+                const count =
+                  quota === 'ai.inputTokens' || quota === 'ai.outputTokens' ? tokenCount(quota) : used(quota);
+
+                const usedValue = count ?? 0;
                 const percent = effectiveLimit > 0 ? Math.round((usedValue / effectiveLimit) * 100) : 0;
                 const tone = percent >= 100 ? 'error' : percent >= 80 ? 'warning' : 'ok';
                 const quotaLabel = label(quota, 'billing.label.planAllowance');
@@ -392,33 +422,37 @@ export default function UsagePage() {
                         ) : null}
                       </span>
                       <span className="min-w-0 break-words text-right text-bolt-elements-textSecondary">
-                        {formatBillingNumber(usedValue, data.language)}
+                        {count === undefined
+                          ? t('billing.common.unavailable')
+                          : formatBillingNumber(usedValue, data.language)}
                       </span>
                       <span className="min-w-0 break-words text-right text-bolt-elements-textSecondary">
                         {formatBillingNumber(effectiveLimit, data.language)}
                       </span>
                     </div>
-                    <div
-                      role="progressbar"
-                      aria-label={t('usage.table.progressAria', { quota: quotaLabel })}
-                      aria-valuemin={0}
-                      aria-valuemax={effectiveLimit}
-                      aria-valuenow={Math.min(usedValue, effectiveLimit)}
-                      className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-bolt-elements-background-depth-3"
-                    >
+                    {count !== undefined ? (
                       <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.min(100, percent)}%`,
-                          background:
-                            tone === 'error'
-                              ? 'var(--vc-ide-accent-error)'
-                              : tone === 'warning'
-                                ? 'var(--vc-ide-accent-warning)'
-                                : 'var(--vc-ide-accent-action)',
-                        }}
-                      />
-                    </div>
+                        role="progressbar"
+                        aria-label={t('usage.table.progressAria', { quota: quotaLabel })}
+                        aria-valuemin={0}
+                        aria-valuemax={effectiveLimit}
+                        aria-valuenow={Math.min(usedValue, effectiveLimit)}
+                        className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-bolt-elements-background-depth-3"
+                      >
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.min(100, percent)}%`,
+                            background:
+                              tone === 'error'
+                                ? 'var(--vc-ide-accent-error)'
+                                : tone === 'warning'
+                                  ? 'var(--vc-ide-accent-warning)'
+                                  : 'var(--vc-ide-accent-action)',
+                          }}
+                        />
+                      </div>
+                    ) : null}
                     {tone !== 'ok' ? (
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span
@@ -527,7 +561,7 @@ export default function UsagePage() {
                   <Form method="post" className="flex flex-wrap items-center gap-1.5">
                     <input type="hidden" name="intent" value="member-limit" />
                     <input type="hidden" name="userId" value={member.userId} />
-                    <span className="text-sm text-bolt-elements-textSecondary">€</span>
+                    <span className="text-sm text-bolt-elements-textSecondary">USD</span>
                     <input
                       type="number"
                       name="limitDollars"

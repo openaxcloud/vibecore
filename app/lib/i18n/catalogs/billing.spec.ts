@@ -22,9 +22,11 @@ describe('billing translation catalog', () => {
   });
 
   it('interpolates typed server-safe messages', () => {
-    expect(billingMessage('en', 'billing.spend.used', { spent: '€2.00', cap: '€5.00' })).toBe('€2.00 of €5.00 used');
-    expect(billingMessage('fr', 'billing.spend.used', { spent: '2,00 €', cap: '5,00 €' })).toBe(
-      '2,00 € utilisés sur 5,00 €',
+    expect(billingMessage('en', 'billing.spend.used', { spent: 'US$2.00', cap: 'US$5.00' })).toBe(
+      'Recorded PAYG usage of US$2.00 against a US$5.00 limit',
+    );
+    expect(billingMessage('fr', 'billing.spend.used', { spent: '2,00 $US', cap: '5,00 $US' })).toBe(
+      'Compteur à l’usage de 2,00 $US pour une limite de 5,00 $US',
     );
   });
 

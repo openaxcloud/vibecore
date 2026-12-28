@@ -114,11 +114,11 @@ export function spendUsageState(
    * the UI claim 'limit reached / services paused' across the whole 99.5–99.99%
    * band (Math.round(99.5%) → 100) while the server had not actually paused
    * anything, and similarly mis-fired 'critical'/'warn' a half-percent early.
-   * The rounded `pct` is used only for the bar width and the displayed label.
+   * Display only whole percentages reached. Multiply integer cents before division.
    */
   const ratio = spentCents / capCents;
   const tone: SpendTone = ratio >= 1 ? 'reached' : ratio >= 0.8 ? 'critical' : ratio >= 0.5 ? 'warn' : 'ok';
-  const pct = Math.min(100, Math.max(0, Math.round(ratio * 100)));
+  const pct = Math.min(100, Math.max(0, Math.floor((spentCents * 100) / capCents)));
 
   return { tone, pct };
 }
@@ -154,8 +154,8 @@ function SpendUsageIndicator({
       <div className="flex items-center justify-between text-xs text-bolt-elements-textSecondary">
         <span>
           {t('billing.spend.used', {
-            spent: formatEuro(spentCents, language),
-            cap: formatEuro(capCents ?? 0, language),
+            spent: formatBillingCurrency(spentCents, 'USD', language),
+            cap: formatBillingCurrency(capCents ?? 0, 'USD', language),
           })}
         </span>
         <span className={tone === 'ok' ? '' : 'text-bolt-elements-textPrimary'}>{pct}%</span>
@@ -410,7 +410,10 @@ export default function BillingPage() {
   }, [actionData, actionError]);
 
   const actionSuccess = actionData?.successKey ? t(actionData.successKey) : undefined;
-  const money = (cents: number) => formatEuro(cents, language);
+
+  const money = (cents: number) =>
+    Number.isSafeInteger(cents) ? formatBillingCurrency(cents, 'USD', language) : t('billing.common.unavailable');
+
   const date = (value: string) => formatBillingDate(value, language);
   const dateTime = (value: string) => formatBillingDate(value, language, true);
   const planName = billingDisplayLabel(billing.plan.key || billing.plan.name, language);
@@ -420,9 +423,11 @@ export default function BillingPage() {
     ? []
     : billing.upgradePrompts;
 
-  const subscriptionStatus = billing.subscription?.status
-    ? billingDisplayLabel(billing.subscription.status, language)
-    : t('billing.label.noSubscription');
+  const subscriptionStatus = billingAccessLimited
+    ? t('billing.label.statusUnavailable')
+    : billing.subscription?.status
+      ? billingDisplayLabel(billing.subscription.status, language)
+      : t('billing.label.noSubscription');
 
   /*
    * Disable every checkout/portal button while any submission is in flight so a
@@ -440,15 +445,13 @@ export default function BillingPage() {
   // Included-credit burndown and the billing-cycle window.
   const monthlyGrantCents = credits.monthlyGrantCents ?? 0;
 
-  const includedUsedCents =
-    monthlyGrantCents > 0 ? Math.max(0, Math.min(monthlyGrantCents, monthlyGrantCents - credits.balanceCents)) : 0;
   const cycleLabel =
     credits.periodStart && credits.periodEnd ? `${date(credits.periodStart)} – ${date(credits.periodEnd)} (UTC)` : null;
   const overviewStats = [
     {
       label: t('billing.stats.currentPlan'),
       value: planName,
-      detail: t('billing.stats.currentPlanDetail', { amount: money(billing.plan.monthlyCents) }),
+      detail: t('billing.stats.currentPlanDetail', { amount: formatEuro(billing.plan.monthlyCents, language) }),
       icon: CreditCard,
     },
     {
@@ -461,7 +464,9 @@ export default function BillingPage() {
     },
     {
       label: t('billing.stats.usageEvents'),
-      value: formatBillingNumber(billing.usage.length, language),
+      value: billingAccessLimited
+        ? t('billing.common.unavailable')
+        : formatBillingNumber(billing.usage.length, language),
       detail: t('billing.stats.usageEventsDetail'),
       icon: TrendingUp,
     },
@@ -478,7 +483,7 @@ export default function BillingPage() {
       value: money(credits.balanceCents),
       detail:
         monthlyGrantCents > 0
-          ? t('billing.stats.includedUsed', { used: money(includedUsedCents), total: money(monthlyGrantCents) })
+          ? t('billing.stats.includedGrant', { total: money(monthlyGrantCents) })
           : t('billing.stats.monthlyCredits'),
       icon: CreditCard,
     },
@@ -496,7 +501,7 @@ export default function BillingPage() {
     },
     {
       label: t('billing.stats.budgetCap'),
-      value: credits.budgetCapCents != null ? money(credits.budgetCapCents) : t('billing.common.none'),
+      value: credits.budgetCapCents === null ? t('billing.common.none') : money(credits.budgetCapCents),
       detail: t('billing.stats.budgetCapDetail'),
       icon: FileText,
     },
@@ -509,7 +514,7 @@ export default function BillingPage() {
     },
     {
       label: t('billing.mobile.monthlyPrice'),
-      value: money(billing.plan.monthlyCents),
+      value: billingAccessLimited ? t('billing.common.unavailable') : formatEuro(billing.plan.monthlyCents, language),
       detail: t('billing.common.perMonth'),
     },
     {
@@ -519,11 +524,12 @@ export default function BillingPage() {
     },
     {
       label: t('billing.mobile.spendLimit'),
-      value: creditsUnavailable
-        ? t('billing.common.unavailable')
-        : credits.budgetCapCents != null
-          ? money(credits.budgetCapCents)
-          : t('billing.common.noLimit'),
+      value:
+        creditsUnavailable || credits.budgetCapCents === undefined
+          ? t('billing.common.unavailable')
+          : credits.budgetCapCents != null
+            ? money(credits.budgetCapCents)
+            : t('billing.common.noLimit'),
       detail: t(creditsUnavailable ? 'billing.mobile.limitUnavailable' : 'billing.mobile.payg'),
     },
 
@@ -539,7 +545,9 @@ export default function BillingPage() {
     },
     {
       label: t('billing.stats.usageEvents'),
-      value: formatBillingNumber(billing.usage.length, language),
+      value: billingAccessLimited
+        ? t('billing.common.unavailable')
+        : formatBillingNumber(billing.usage.length, language),
       detail: t('billing.stats.usageEventsDetail'),
     },
   ];
@@ -624,16 +632,14 @@ export default function BillingPage() {
             </div>
           ))}
         </dl>
-        <div className="hidden sm:block">
-          <StatGrid stats={overviewStats} />
-        </div>
+        <div className="hidden sm:block">{!billingAccessLimited ? <StatGrid stats={overviewStats} /> : null}</div>
         <section className="rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5 shadow-sm sm:p-6">
           <div className="mb-4 flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-bolt-elements-textPrimary">{t('billing.credits.title')}</h2>
               <p className="text-sm text-bolt-elements-textSecondary">{t('billing.credits.description')}</p>
             </div>
-            {!creditsUnavailable && credits.shadow ? (
+            {!creditsUnavailable && credits.creditsEnabled === false && credits.shadow === true ? (
               <span className="shrink-0 rounded-full bg-[var(--status-warning-bg)] px-3 py-1 text-xs font-medium text-[var(--status-warning-text)]">
                 {t('billing.credits.preview')}
               </span>
@@ -665,17 +671,22 @@ export default function BillingPage() {
                   ) : null}
                 </div>
                 <p className="mb-3 text-xs text-bolt-elements-textSecondary">{t('billing.spend.description')}</p>
-                {!credits.creditsEnabled ? (
+                {typeof credits.creditsEnabled !== 'boolean' ? <p>{t('usage.breakdown.unknown')}</p> : null}
+                {credits.creditsEnabled === false ? (
                   <p className="mb-3 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-2 text-xs text-[var(--status-warning-text)]">
                     {t('billing.spend.disabled')}
                   </p>
                 ) : null}
-                <SpendUsageIndicator
-                  spentCents={credits.paygSpentCents ?? 0}
-                  capCents={credits.budgetCapCents}
-                  thresholds={credits.spendAlertThresholds ?? [50, 80, 100]}
-                  language={language}
-                />
+                {credits.creditsEnabled === true &&
+                typeof credits.paygSpentCents === 'number' &&
+                Number.isSafeInteger(credits.paygSpentCents) ? (
+                  <SpendUsageIndicator
+                    spentCents={credits.paygSpentCents}
+                    capCents={credits.budgetCapCents}
+                    thresholds={credits.spendAlertThresholds ?? [50, 80, 100]}
+                    language={language}
+                  />
+                ) : null}
                 <div role="status" aria-live="polite">
                   {actionSuccess ? (
                     <div className="mb-3 rounded-md border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-2 text-xs text-[var(--status-success-text)]">
@@ -685,7 +696,7 @@ export default function BillingPage() {
                 </div>
                 <Form method="post" className="flex flex-wrap items-center gap-2">
                   <input type="hidden" name="intent" value="set-limits" />
-                  <span className="text-sm text-bolt-elements-textSecondary">€</span>
+                  <span className="text-sm text-bolt-elements-textSecondary">USD</span>
                   <input
                     type="number"
                     name="budgetCapDollars"
@@ -730,22 +741,26 @@ export default function BillingPage() {
                   <div>
                     <h3 className="text-sm font-medium text-bolt-elements-textPrimary">{t('billing.ai.title')}</h3>
                     <p className="text-xs text-bolt-elements-textSecondary">
-                      {t(credits.blockExternalAi ? 'billing.ai.blocked' : 'billing.ai.allowed')}
+                      {typeof credits.blockExternalAi === 'boolean'
+                        ? t(credits.blockExternalAi ? 'billing.ai.blocked' : 'billing.ai.allowed')
+                        : t('billing.label.statusUnavailable')}
                     </p>
                   </div>
-                  <Form method="post">
-                    <input type="hidden" name="intent" value="ai-policy" />
-                    <input type="hidden" name="blockExternalAi" value={credits.blockExternalAi ? 'false' : 'true'} />
-                    <Button type="submit" variant="outline" disabled={submitting} className="min-h-[44px]">
-                      {t(
-                        submitting && navigation.formData?.get('intent') === 'ai-policy'
-                          ? 'billing.common.saving'
-                          : credits.blockExternalAi
-                            ? 'billing.ai.allow'
-                            : 'billing.ai.block',
-                      )}
-                    </Button>
-                  </Form>
+                  {typeof credits.blockExternalAi === 'boolean' ? (
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="ai-policy" />
+                      <input type="hidden" name="blockExternalAi" value={credits.blockExternalAi ? 'false' : 'true'} />
+                      <Button type="submit" variant="outline" disabled={submitting} className="min-h-[44px]">
+                        {t(
+                          submitting && navigation.formData?.get('intent') === 'ai-policy'
+                            ? 'billing.common.saving'
+                            : credits.blockExternalAi
+                              ? 'billing.ai.allow'
+                              : 'billing.ai.block',
+                        )}
+                      </Button>
+                    </Form>
+                  ) : null}
                 </div>
               </div>
               <div className="mt-4 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4">
@@ -758,7 +773,7 @@ export default function BillingPage() {
                   ) : null}
                 </div>
                 <p className="mb-3 text-xs text-bolt-elements-textSecondary">{t('billing.packs.description')}</p>
-                {!credits.creditsEnabled ? (
+                {credits.creditsEnabled === false ? (
                   <p className="mb-3 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-2 text-xs text-[var(--status-warning-text)]">
                     {t('billing.packs.disabled')}
                   </p>
@@ -900,7 +915,7 @@ export default function BillingPage() {
             </Form>
           </div>
         ) : null}
-        {billing.usage.length ? (
+        {billingAccessLimited ? null : billing.usage.length ? (
           <ActivityList
             items={billing.usage.slice(0, 8).map((event) => ({
               title: billingDisplayLabel(event.type, language),

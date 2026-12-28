@@ -150,3 +150,101 @@ describe('billing plan commands', () => {
     }
   });
 });
+
+describe.each(['fr', 'en'] as const)('credit balances in %s', (language) => {
+  it.each([true, false, undefined])(
+    'separates the E-Code wallet, provider and plan when creditsEnabled=%s',
+    async (creditsEnabled) => {
+      vi.stubGlobal('Request', FetchRequest);
+
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/billing',
+            Component: BillingPage,
+            HydrateFallback: () => null,
+            loader: () => ({
+              ...fixture,
+              language,
+              billing: { ...fixture.billing, plan: { ...fixture.billing.plan, monthlyCents: 1900 } },
+              credits: {
+                ...fixture.credits,
+                shadow: true,
+                creditsEnabled,
+                blockExternalAi: creditsEnabled === undefined ? undefined : false,
+                budgetCapCents: creditsEnabled ? 50000 : null,
+                paygSpentCents: 2962,
+              },
+            }),
+          },
+        ],
+        { initialEntries: ['/billing'] },
+      );
+      render(
+        <I18nextProvider i18n={createI18nInstance(language)}>
+          <RouterProvider router={router} />
+        </I18nextProvider>,
+      );
+
+      const fr = language === 'fr';
+      await screen.findByText(fr ? 'Crédits E-Code (USD)' : 'E-Code credits (USD)');
+
+      const text = document.body.textContent!.replace(/\s/g, ' ');
+      expect(text).toContain(
+        fr
+          ? 'Le solde de votre fournisseur IA est distinct, même avec votre propre clé (BYOK).'
+          : 'Your AI provider manages its own balance separately, including when you use your own key (BYOK).',
+      );
+      expect(text).toContain(fr ? '19,00 €' : '€19.00');
+      expect(text).toContain(fr ? '0,00 $US' : 'US$0.00');
+      expect(text.includes(fr ? 'Mode simulation' : 'Preview mode')).toBe(creditsEnabled === false);
+      expect(Boolean(screen.queryByRole('progressbar'))).toBe(creditsEnabled === true);
+      expect(text.includes(fr ? '29,62 $US' : 'US$29.62')).toBe(creditsEnabled === true);
+
+      if (creditsEnabled === undefined) {
+        expect(text).toContain(fr ? 'État de facturation inconnu' : 'Billing status unknown');
+      }
+
+      router.dispose();
+    },
+  );
+});
+
+it.each(['fr', 'en'] as const)(
+  'never renders fallback zero balances or plan prices as known in %s',
+  async (language) => {
+    vi.stubGlobal('Request', FetchRequest);
+
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/billing',
+          Component: BillingPage,
+          HydrateFallback: () => null,
+          loader: () => ({
+            ...fixture,
+            language,
+            creditsUnavailable: true,
+            billingAccessLimited: true,
+            billing: { ...fixture.billing, plan: { key: 'unavailable', name: 'Unavailable', monthlyCents: 0 } },
+          }),
+        },
+      ],
+      { initialEntries: ['/billing'] },
+    );
+    render(
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <RouterProvider router={router} />
+      </I18nextProvider>,
+    );
+    await screen.findByText(
+      language === 'fr' ? 'Impossible de charger les crédits et l’utilisation' : 'Credits and usage could not load',
+    );
+
+    const text = document.body.textContent!.replace(/\s/g, ' ');
+    expect(text).toContain(language === 'fr' ? 'Statut indisponible' : 'Status unavailable');
+    expect(text).not.toMatch(/0,00 (?:€|\$US)|(?:€|US\$)0\.00/);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    router.dispose();
+  },
+);

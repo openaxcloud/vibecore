@@ -6,6 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action, billingDisplayLabel, formatEuro, spendUsageState } from './billing';
 import { toResponse } from '~/lib/test/rr7-data';
 
+function actionResponse(value: Awaited<ReturnType<typeof action>>) {
+  const result = toResponse(value);
+
+  if (!(result instanceof Response)) {
+    throw new Error('Expected a billing action response');
+  }
+
+  return result;
+}
+
 const ENV_KEYS = ['SAAS_API_URL', 'API_BASE_URL'] as const;
 
 describe('spendUsageState — tone derives from the raw ratio, not the rounded pct', () => {
@@ -24,8 +34,8 @@ describe('spendUsageState — tone derives from the raw ratio, not the rounded p
     const { tone, pct } = spendUsageState(995, 1000);
     expect(tone).toBe('critical');
 
-    // The displayed/bar pct still rounds to 100 for the label.
-    expect(pct).toBe(100);
+    // The label and the progress bar must agree with the threshold.
+    expect(pct).toBe(99);
 
     expect(spendUsageState(9999, 10000).tone).toBe('critical');
   });
@@ -38,11 +48,11 @@ describe('spendUsageState — tone derives from the raw ratio, not the rounded p
 
   it('does not fire "critical"/"warn" a half-percent early', () => {
     // 79.5% rounds to 80 but raw ratio < 0.8 → stays 'warn', not 'critical'.
-    expect(spendUsageState(795, 1000).tone).toBe('warn');
+    expect(spendUsageState(795, 1000)).toEqual({ tone: 'warn', pct: 79 });
     expect(spendUsageState(800, 1000).tone).toBe('critical');
 
     // 49.5% rounds to 50 but raw ratio < 0.5 → stays 'ok', not 'warn'.
-    expect(spendUsageState(495, 1000).tone).toBe('ok');
+    expect(spendUsageState(495, 1000)).toEqual({ tone: 'ok', pct: 49 });
     expect(spendUsageState(500, 1000).tone).toBe('warn');
   });
 
@@ -53,7 +63,7 @@ describe('spendUsageState — tone derives from the raw ratio, not the rounded p
 });
 
 describe('billing display language', () => {
-  it('uses one EUR formatter for every visible amount', () => {
+  it('formats subscription prices in EUR', () => {
     expect(formatEuro(0)).toBe('€0.00');
     expect(formatEuro(123456)).toBe('€1,234.56');
   });
@@ -141,7 +151,7 @@ describe('billing form actions', () => {
       .mockResolvedValueOnce(Response.json({ [`${intent}Url`]: destination }));
     vi.stubGlobal('fetch', fetch);
 
-    const result = toResponse(await action(args(actionRequest({ intent, planKey }))));
+    const result = actionResponse(await action(args(actionRequest({ intent, planKey }))));
     expect(result.status).toBe(302);
     expect(result.headers.get('location')).toBe(destination);
 
@@ -159,7 +169,7 @@ describe('billing form actions', () => {
     const calls: string[] = [];
     stubFetch(calls);
 
-    const response = toResponse(await action(args(actionRequest({ intent: 'set-limits', budgetCapDollars: '0' }))));
+    const response = actionResponse(await action(args(actionRequest({ intent: 'set-limits', budgetCapDollars: '0' }))));
 
     expect(response.status).toBe(400);
     expect(((await response.json()) as { errorKey: string }).errorKey).toBe('billing.feedback.zeroSpendLimit');
@@ -170,7 +180,7 @@ describe('billing form actions', () => {
     const calls: string[] = [];
     stubFetch(calls);
 
-    const response = toResponse(await action(args(actionRequest({ intent: 'set-limits', budgetCapDollars: '' }))));
+    const response = actionResponse(await action(args(actionRequest({ intent: 'set-limits', budgetCapDollars: '' }))));
 
     expect(response.status).toBe(200);
     expect(calls.some((c) => c.includes('POST') && c.includes('/credits/limits'))).toBe(true);
@@ -180,7 +190,9 @@ describe('billing form actions', () => {
     const calls: string[] = [];
     stubFetch(calls);
 
-    const response = toResponse(await action(args(actionRequest({ intent: 'set-limits', budgetCapDollars: '0.01' }))));
+    const response = actionResponse(
+      await action(args(actionRequest({ intent: 'set-limits', budgetCapDollars: '0.01' }))),
+    );
 
     expect(response.status).toBe(200);
     expect(calls.some((c) => c.includes('POST') && c.includes('/credits/limits'))).toBe(true);
