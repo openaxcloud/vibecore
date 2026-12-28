@@ -1605,41 +1605,80 @@ async function* providerStream(
   const streamIdleTimeoutMs = Number(process.env.AI_GATEWAY_STREAM_IDLE_TIMEOUT_MS) || 120_000;
 
   try {
-    const parseLine = (rawLine: string): string => {
+    /*
+     * HTTP 200 only acknowledges the start of a stream. A provider can
+     * subsequently reject the request, even after a valid-looking report.
+     * Never expose its raw diagnostic or replay an unclassified rejection.
+     */
+    function streamFailure(status?: unknown) {
+      const transient = typeof status === 'number' && (status === 429 || (status >= 500 && status < 600));
+
+      return aiGatewayError('providerStreamFailed', {
+        statusCode: 502,
+        code: transient ? 'PROVIDER_STREAM_FAILED' : 'PROVIDER_STREAM_REJECTED',
+      });
+    }
+
+    function* parseLine(rawLine: string): Generator<string, boolean> {
       const line = rawLine.trim();
 
-      if (!line || line === 'data: [DONE]') {
-        return '';
+      if (/^event:\s*error$/.test(line)) {
+        throw streamFailure();
       }
 
       const jsonLine = line.startsWith('data:') ? line.slice(5).trim() : line;
 
-      try {
-        const payload = JSON.parse(jsonLine);
-
-        /*
-         * Le `?? ''` sur les parts Google est CORRECT ICI, contrairement aux
-         * trois sites de `extractContent` : `parseLine` traite UN fragment SSE,
-         * ou l'absence de texte est legitime (metadonnee, `tool_use`, marqueur
-         * de fin). Lever y casserait tous les flux. La garde sur le TOTAL
-         * accumule appartient au consommateur qui persiste le message.
-         */
-        return (
-          payload.choices?.[0]?.delta?.content ??
-          payload.delta?.text ??
-          payload.contentBlockDelta?.delta?.text ??
-          payload.candidates?.[0]?.content?.parts?.map((part: any) => part.text ?? '').join('') ??
-          payload.message?.content ??
-          ''
-        );
-      } catch {
-        /*
-         * A malformed SSE chunk is not assistant content — yielding the raw JSON would
-         * splice literal `{"choices":...}` text into the streamed message. Skip it.
-         */
-        return '';
+      if (jsonLine === '[DONE]') {
+        return true;
       }
-    };
+
+      let payload;
+
+      try {
+        payload = JSON.parse(jsonLine);
+      } catch {
+        // Comments, event names and malformed frames are not assistant text.
+        return false;
+      }
+
+      if (!payload || typeof payload !== 'object') {
+        return false;
+      }
+
+      const choice = payload.choices?.[0];
+
+      if (payload.error || payload.type === 'error' || choice?.error || choice?.finish_reason === 'error') {
+        throw streamFailure(payload.error?.code ?? choice?.error?.code);
+      }
+
+      const candidate = payload.candidates?.[0];
+
+      const delta =
+        choice?.delta?.content ??
+        payload.delta?.text ??
+        payload.contentBlockDelta?.delta?.text ??
+        (Array.isArray(candidate?.content?.parts)
+          ? candidate.content.parts.map((part: { text?: string }) => part?.text ?? '').join('')
+          : undefined) ??
+        payload.message?.content;
+
+      if (typeof delta === 'string' && delta) {
+        yield delta;
+      }
+
+      // The last useful text and a truncation reason can share one frame.
+      if (
+        choice?.finish_reason === 'length' ||
+        choice?.finish_reason === 'content_filter' ||
+        payload.delta?.stop_reason === 'max_tokens' ||
+        candidate?.finishReason === 'MAX_TOKENS' ||
+        payload.done_reason === 'length'
+      ) {
+        throw streamFailure();
+      }
+
+      return false;
+    }
 
     while (true) {
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1663,11 +1702,7 @@ async function* providerStream(
         buffer += decoder.decode();
 
         if (buffer.trim()) {
-          const delta = parseLine(buffer);
-
-          if (delta) {
-            yield delta;
-          }
+          yield* parseLine(buffer);
         }
 
         break;
@@ -1681,10 +1716,8 @@ async function* providerStream(
       for (const rawLine of lines) {
         scanStreamCacheUsage(rawLine);
 
-        const delta = parseLine(rawLine);
-
-        if (delta) {
-          yield delta;
+        if (yield* parseLine(rawLine)) {
+          return;
         }
       }
     }
@@ -2106,7 +2139,7 @@ export class AiGateway {
         const isNonRetryable4xx =
           typeof upstreamStatus === 'number' && upstreamStatus >= 400 && upstreamStatus < 500 && upstreamStatus !== 429;
 
-        if (isNonRetryable4xx) {
+        if (isNonRetryable4xx || (error as { code?: string }).code === 'PROVIDER_STREAM_REJECTED') {
           yield {
             type: 'error',
             provider: provider.id,
