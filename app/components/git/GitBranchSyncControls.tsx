@@ -6,6 +6,7 @@ import { classNames } from '~/utils/classNames';
 interface GitBranchSyncControlsProps {
   branch: string;
   busy?: boolean;
+  pullDisabledReason?: string;
   idPrefix: string;
   onSubmit: FormEventHandler<HTMLFormElement>;
 
@@ -43,6 +44,7 @@ function shortRepoLabel(url: string) {
 export function GitBranchSyncControls({
   branch,
   busy = false,
+  pullDisabledReason,
   idPrefix,
   onSubmit,
   repoUrl,
@@ -124,12 +126,18 @@ export function GitBranchSyncControls({
         </span>
       </div>
 
+      {pullDisabledReason ? (
+        <p id={`${idPrefix}-pull-disabled`} className="text-xs text-bolt-elements-textSecondary">
+          {pullDisabledReason}
+        </p>
+      ) : null}
       <form onSubmit={onSubmit}>
         <input name="intent" value="sync" type="hidden" />
         <input name="branch" value={branch} type="hidden" />
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || Boolean(pullDisabledReason)}
+          aria-describedby={pullDisabledReason ? `${idPrefix}-pull-disabled` : undefined}
           data-testid="git-sync-changes"
           className={classNames(
             'inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-normal rounded-[6px] px-3 py-2 text-center text-[13.3px] font-semibold text-white disabled:opacity-60',
@@ -148,9 +156,10 @@ export function GitBranchSyncControls({
           <input name="branch" value={branch} type="hidden" />
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || Boolean(pullDisabledReason)}
             className={secondaryButton}
-            title={t('idePanels.git.pullTitle', { branch })}
+            aria-describedby={pullDisabledReason ? `${idPrefix}-pull-disabled` : undefined}
+            title={pullDisabledReason ?? t('idePanels.git.pullTitle', { branch })}
             aria-label={t('idePanels.git.pullAria', { branch })}
           >
             <span className="i-ph:arrow-down text-sm" aria-hidden />

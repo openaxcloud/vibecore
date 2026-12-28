@@ -11,6 +11,7 @@ import { MemoryRouter, StaticRouter, useSearchParams } from 'react-router';
 import ts from 'typescript';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import {
   __resetProjectPanelCacheForTests,
   PROJECT_PANEL_CACHE_MAX,
@@ -126,6 +127,7 @@ function wrapper(fetcher: typeof fetch): Extracted {
   const bindings = {
     React,
     DatabaseHeading,
+    usePanelActionFocus,
     useSearchParams,
     useState: React.useState,
     useRef: React.useRef,

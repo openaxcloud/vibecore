@@ -356,6 +356,49 @@ describe('connected accounts loader and action', () => {
     );
   });
 
+  it.each([{}, { deleted: false }, null])('does not announce unlink without a deletion receipt', async (receipt) => {
+    apiRequestMock.mockResolvedValueOnce(receipt);
+    await expect(runAction({ intent: 'unlink-identity', provider: 'google' })).resolves.toEqual({
+      status: 502,
+      body: { errorCode: 'unlinkFailed' },
+    });
+  });
+
+  it('does not label a revoked integration or a linked login as a live connection', async () => {
+    apiRequestMock
+      .mockResolvedValueOnce({ connections: [{ ...integrationConnection, revokedAt: '2026-01-01T00:00:00Z' }] })
+      .mockResolvedValueOnce({ connections: [identityConnection] })
+      .mockResolvedValueOnce({ alerts: [] });
+
+    const result = await loader({
+      request: new Request('https://fixture.invalid/account-settings/connected', {
+        headers: { 'Accept-Language': 'en' },
+      }),
+    } as never);
+    renderPage(result);
+    expect(screen.getByText('Linked')).toBeTruthy();
+    expect(screen.queryByText('Connected')).toBeNull();
+    expect(screen.queryByText(/CI_COMMIT_BOT/)).toBeNull();
+  });
+
+  it('shows an expired integration as needing reconnection, independently of the linked login', async () => {
+    apiRequestMock
+      .mockResolvedValueOnce({ connections: [{ ...integrationConnection, tokenExpiresAt: '2020-01-01T00:00:00Z' }] })
+      .mockResolvedValueOnce({ connections: [identityConnection] })
+      .mockResolvedValueOnce({ alerts: [] });
+
+    const result = await loader({
+      request: new Request('https://fixture.invalid/account-settings/connected', {
+        headers: { 'Accept-Language': 'fr' },
+      }),
+    } as never);
+    renderPage(result);
+    expect(screen.getByText('À reconnecter')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Déconnecter GitHub' })).toBeTruthy();
+    expect(screen.getByText('Associé')).toBeTruthy();
+    expect(screen.queryByText('Connecté')).toBeNull();
+  });
+
   it('maps anti-lockout, missing, upstream and network failures without leaking prose', async () => {
     apiRequestMock.mockRejectedValueOnce(
       apiResponse(400, { code: 'LAST_LOGIN_METHOD', error: 'Cannot unlink internal account 42' }),
@@ -405,14 +448,17 @@ describe('connected accounts French surface', () => {
     expect(screen.getByRole('heading', { name: 'Comptes connectés' })).toBeTruthy();
     expect(screen.getByText(/intégrations utilisées par l’agent/u)).toBeTruthy();
     expect(
-      screen.getByText('Connecté pour importer des dépôts, effectuer des push et créer des pull requests.'),
+      screen.getByText(
+        'Utilisez GitHub pour importer des dépôts, envoyer des modifications et créer des pull requests.',
+      ),
     ).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'GitHub (connexion)' })).toBeTruthy();
     expect(screen.getByText('Connectez-vous avec Google et vérifiez les domaines de l’entreprise.')).toBeTruthy();
     expect(screen.getByText(/configuration OIDC.*paramètres SSO/u)).toBeTruthy();
     expect(screen.getByText('Compte CI_COMMIT_BOT').textContent).toBe('Compte CI_COMMIT_BOT');
     expect(screen.getByText('Associé depuis le 4 août 2026')).toBeTruthy();
-    expect(screen.getAllByText('Connecté')).toHaveLength(2);
+    expect(screen.getByText('Connecté')).toBeTruthy();
+    expect(screen.getByText('Associé')).toBeTruthy();
     expect(screen.getAllByText('Non connecté')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Déconnecter GitHub' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Dissocier GitHub (connexion) de ce compte' })).toBeTruthy();
@@ -444,7 +490,7 @@ describe('connected accounts French surface', () => {
     expect(screen.getByText('GitHub a été associé à votre compte.')).toBeTruthy();
     expect(screen.getByText(/Impossible d’associer Fournisseur d’identité/u)).toBeTruthy();
     expect(screen.getByText(/Impossible de terminer la demande/u)).toBeTruthy();
-    expect(screen.getByText(/Il s’agit de votre seule méthode de connexion/u)).toBeTruthy();
+    expect(screen.getByText(/Aucune autre méthode de connexion confirmée/u)).toBeTruthy();
     expect(document.body.textContent).not.toContain('RAW_INTERNAL_STACK_TRACE');
     expect(document.body.textContent).not.toContain('Raw upstream English');
   });

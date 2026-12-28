@@ -261,7 +261,7 @@ export function Search({ paneId }: { paneId?: string }) {
     void handleSearchRef.current(demande);
   }, [demande]);
 
-  const handleResultClick = (filePath: string, line?: number) => {
+  const handleResultClick = (filePath: string, line: number, column: number) => {
     workbenchStore.setSelectedFile(resolveWorkbenchPath(filePath) ?? filePath);
 
     /*
@@ -270,7 +270,7 @@ export function Search({ paneId }: { paneId?: string }) {
      */
     const adjustedLine = typeof line === 'number' ? Math.max(0, line - 1) : undefined;
 
-    workbenchStore.setCurrentDocumentScrollPosition({ line: adjustedLine, column: 0 });
+    workbenchStore.setCurrentDocumentScrollPosition({ line: adjustedLine, column });
   };
 
   const resolveWorkbenchPath = useCallback((filePath: string) => {
@@ -603,11 +603,11 @@ export function Search({ paneId }: { paneId?: string }) {
                           line: match.lineNumber,
                         })}
                         className="hover:bg-bolt-elements-background-depth-3 cursor-pointer transition-colors pl-6 py-1"
-                        onClick={() => handleResultClick(match.path, match.lineNumber)}
+                        onClick={() => handleResultClick(match.path, match.lineNumber, match.matchCharStart)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
-                            handleResultClick(match.path, match.lineNumber);
+                            handleResultClick(match.path, match.lineNumber, match.matchCharStart);
                           }
                         }}
                       >

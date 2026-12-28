@@ -14,7 +14,7 @@ export const databaseRestoreEn = {
   'databaseRestore.description':
     "Roll this project's managed database back to an exact moment within your plan's retention window.",
   'databaseRestore.success.restore': 'Restore requested — track its progress in the history below.',
-  'databaseRestore.success.snapshot': 'Snapshot requested — it will appear among the recovery points when ready.',
+  'databaseRestore.success.snapshot': 'Snapshot requested. Completion and recovery are unverified.',
   'databaseRestore.success.provision': 'Database provisioning requested.',
   'databaseRestore.notAvailable.title': 'Point-in-time restore is not available',
   'databaseRestore.notAvailable.cutover': 'Database restoration is currently unavailable. No restoration was started.',
@@ -37,15 +37,14 @@ export const databaseRestoreEn = {
   'databaseRestore.instance.empty':
     'No managed database is provisioned for this project yet. Provision one to start capturing recovery points.',
   'databaseRestore.instance.provision': 'Provision database',
-  'databaseRestore.recovery.title': 'Recovery points',
+  'databaseRestore.recovery.title': 'Backup requests',
   'databaseRestore.recovery.takeSnapshot': 'Take snapshot',
   'databaseRestore.recovery.dateUnavailable': 'Date unavailable',
-  'databaseRestore.recovery.continuousArchive': 'Continuous WAL archive',
+  'databaseRestore.recovery.continuousArchive': 'WAL coverage unverified',
   'databaseRestore.recovery.confirm': 'Restore the database to this recovery point? This replaces the current data.',
   'databaseRestore.recovery.restore': 'Restore to this point',
-  'databaseRestore.recovery.emptyTitle': 'No recovery points yet',
-  'databaseRestore.recovery.emptyDescription':
-    'Automatic snapshots appear here as they are captured, or take one manually.',
+  'databaseRestore.recovery.emptyTitle': 'No backup requests yet',
+  'databaseRestore.recovery.emptyDescription': 'Automatic and manual backup requests appear here.',
   'databaseRestore.panel.title': 'Restore to a point in time',
   'databaseRestore.panel.window_one': 'Choose any moment in your {count}-day window, from {from} to {to}.',
   'databaseRestore.panel.window_other': 'Choose any moment in your {count}-day window, from {from} to {to}.',
@@ -92,7 +91,7 @@ export const databaseRestoreFr: DatabaseRestoreCopy = {
     'Rétablissez la base de données gérée de ce projet à un instant précis compris dans la fenêtre de conservation de votre forfait.',
   'databaseRestore.success.restore': 'Restauration demandée — suivez sa progression dans l’historique ci-dessous.',
   'databaseRestore.success.snapshot':
-    'Instantané demandé — il apparaîtra parmi les points de restauration dès qu’il sera prêt.',
+    'Instantané demandé. La fin de la sauvegarde et la restauration restent à vérifier.',
   'databaseRestore.success.provision': 'Provisionnement de la base de données demandé.',
   'databaseRestore.notAvailable.title': 'La restauration à un instant précis n’est pas disponible',
   'databaseRestore.notAvailable.cutover':
@@ -117,16 +116,15 @@ export const databaseRestoreFr: DatabaseRestoreCopy = {
   'databaseRestore.instance.empty':
     'Aucune base de données gérée n’est encore provisionnée pour ce projet. Provisionnez-en une pour commencer à capturer des points de restauration.',
   'databaseRestore.instance.provision': 'Provisionner la base de données',
-  'databaseRestore.recovery.title': 'Points de restauration',
+  'databaseRestore.recovery.title': 'Demandes de sauvegarde',
   'databaseRestore.recovery.takeSnapshot': 'Créer un instantané',
   'databaseRestore.recovery.dateUnavailable': 'Date indisponible',
-  'databaseRestore.recovery.continuousArchive': 'Archive WAL continue',
+  'databaseRestore.recovery.continuousArchive': 'Couverture WAL non vérifiée',
   'databaseRestore.recovery.confirm':
     'Restaurer la base de données à ce point de restauration ? Les données actuelles seront remplacées.',
   'databaseRestore.recovery.restore': 'Restaurer à ce point',
-  'databaseRestore.recovery.emptyTitle': 'Aucun point de restauration pour le moment',
-  'databaseRestore.recovery.emptyDescription':
-    'Les instantanés automatiques apparaissent ici à mesure de leur capture. Vous pouvez aussi en créer un manuellement.',
+  'databaseRestore.recovery.emptyTitle': 'Aucune demande de sauvegarde pour le moment',
+  'databaseRestore.recovery.emptyDescription': 'Les demandes de sauvegarde automatiques et manuelles apparaissent ici.',
   'databaseRestore.panel.title': 'Restaurer à un instant précis',
   'databaseRestore.panel.window_one':
     'Choisissez un instant dans votre fenêtre de {count} jour, entre le {from} et le {to}.',

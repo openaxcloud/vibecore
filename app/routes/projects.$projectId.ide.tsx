@@ -173,6 +173,8 @@ export default function ProjectIdeRoute() {
    */
   const optimisticShell = (
     <PendingComposerShell
+      key={JSON.stringify([projectId, viewerId])}
+      viewerId={viewerId}
       chatStarted
       projectIdeMode
       projectId={projectId}

@@ -184,8 +184,7 @@ export const en = {
   'auth.verify.metaDescription': 'Verify the email address connected to your E-Code account.',
   'auth.verify.eyebrow': 'Verify your email',
   'auth.verify.title': 'Confirm your email',
-  'auth.verify.description':
-    'Paste the verification token from the email we sent you, or click the verification link directly.',
+  'auth.verify.description': 'Paste the verification token from your email, or click the verification link directly.',
   'auth.verify.heroEyebrow': 'One last step',
   'auth.verify.heroTitle': 'Unlock your full workspace',
   'auth.verify.heroBody': 'Verifying your email enables team invites, deploy notifications and billing receipts.',
@@ -194,7 +193,7 @@ export const en = {
   'auth.verify.footerMiddle': 'above, or',
   'auth.verify.footerSignIn': 'sign in',
   'auth.verify.footerSuffix': 'from another device.',
-  'auth.verify.tokenHint': 'The token expires 24 hours after registration.',
+  'auth.verify.tokenHint': 'Each verification link expires after 24 hours.',
   'auth.verify.submit': 'Verify email',
   'auth.verify.submitting': 'Verifying…',
   'auth.verify.resend': 'Resend verification email',
@@ -223,7 +222,8 @@ export const en = {
   'auth.feedback.emailExists': 'An account with this email already exists. Try signing in instead.',
   'auth.feedback.signupFailed': 'Could not create your account. Check your details and try again.',
   'auth.feedback.signupUnavailable': 'Account creation is temporarily unavailable. Please try again in a moment.',
-  'auth.feedback.resetRequested': 'If an account exists for that email, we just sent reset instructions.',
+  'auth.feedback.resetRequested':
+    'Request received. If you have an account, check your inbox and spam folder. If no email arrives, try again in a few minutes.',
   'auth.feedback.resetRequestFailed': 'Could not start the password reset. Please try again.',
   'auth.feedback.resetRequestUnavailable': 'Password reset is temporarily unavailable. Please try again in a moment.',
   'auth.feedback.resetComplete': 'Your password was reset and existing sessions were revoked. You can now sign in.',
@@ -231,11 +231,12 @@ export const en = {
   'auth.feedback.resetFailed': 'Could not reset your password. Request a new link or try again.',
   'auth.feedback.resetUnavailable': 'Password reset is temporarily unavailable. Please try again in a moment.',
   'auth.feedback.emailAlreadyVerified': 'This email is already verified — you can continue using E-Code.',
-  'auth.feedback.verificationSentDev': 'A new verification email was sent. Dev token: {token}',
-  'auth.feedback.verificationSent': 'A new verification email is on its way. Check your inbox and spam folder.',
+  'auth.feedback.verificationSentDev': 'Development verification token: {token}',
+  'auth.feedback.verificationSent': 'Verification request accepted. Check your inbox and spam folder.',
   'auth.feedback.emailVerified': 'Email verified. You can close this tab and continue using E-Code.',
   'auth.feedback.invalidVerificationToken': 'This verification link is invalid or has expired. Request a new one.',
   'auth.feedback.verificationFailed': 'Verification failed. Check the token or request a new email.',
+  'auth.feedback.verificationRecent': 'Please wait a minute before requesting another verification link.',
   'auth.feedback.verificationUnavailable':
     'Email verification is temporarily unavailable. Please try again in a moment.',
 
