@@ -187,3 +187,22 @@ it('keeps reopened settings independent from a save started before Close', async
   await act(async () => pending[1](Response.json({ status: 'ok' })));
   expect(screen.getByRole('button', { name: 'Update' })).toHaveProperty('disabled', false);
 });
+
+it('keeps sync unconfirmed when the panel acknowledgement is missing', async () => {
+  let sent = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input, init) => {
+      if (init?.method === 'POST') {
+        sent++;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(String(input).includes('/ide-panel/git') ? envelope('A') : {});
+    }),
+  );
+  render(panel('A'));
+  await screen.findByText('Commit A');
+  fireEvent.submit(screen.getByTestId('git-sync-changes').closest('form')!);
+  expect(await screen.findByText('Result unconfirmed')).toBeTruthy();
+  expect(sent).toBe(1);
+});

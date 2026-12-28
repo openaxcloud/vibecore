@@ -499,6 +499,35 @@ function GitAheadBehindBadge({
   );
 }
 
+class UnconfirmedGitAction extends Error {}
+
+async function sendGitPanelAction(projectId: string, formData: FormData, intent: string) {
+  const requiresReceipt = ['pull', 'push', 'sync', 'commit-push'].includes(intent);
+  let response: Response;
+  try {
+    response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ide-panel/git`, {
+      method: 'POST',
+      body: formData,
+    });
+  } catch (error) {
+    if (requiresReceipt) throw new UnconfirmedGitAction();
+    throw error;
+  }
+  if (requiresReceipt) {
+    const raw: unknown = await response.json().catch(() => null);
+    const receipt = raw !== null && typeof raw === 'object' ? raw : null;
+    if (
+      (receipt && 'code' in receipt && receipt.code === 'GIT_OPERATION_UNCONFIRMED') ||
+      (response.ok && !(receipt && 'ok' in receipt && receipt.ok === true)) ||
+      response.status >= 500 ||
+      [408, 499].includes(response.status)
+    ) {
+      throw new UnconfirmedGitAction();
+    }
+  }
+  if (!response.ok) throw new Error();
+}
+
 export function GitTab({ projectId }: GitTabProps) {
   const { t, i18n } = useTranslation();
   const astCopy = getClientAstResidualCopy(i18n.resolvedLanguage ?? i18n.language);
@@ -922,14 +951,7 @@ export function GitTab({ projectId }: GitTabProps) {
       setError(undefined);
 
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ide-panel/git`, {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (!response.ok) {
-          throw new Error();
-        }
+        await sendGitPanelAction(projectId, formData, intent);
 
         if (!scope.active || scope !== scopeRef.current) {
           return;
@@ -939,12 +961,12 @@ export function GitTab({ projectId }: GitTabProps) {
         setStaged(new Set());
         toast.success(t('idePanels.git.actionCompleted'));
         await loadPanel({ silent: true });
-      } catch {
+      } catch (error) {
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
 
-        const message = t('idePanels.git.actionFailed');
+        const message = error instanceof UnconfirmedGitAction ? t('chatRenderers.artifact.status.unconfirmed') : t('idePanels.git.actionFailed');
         setError(message);
         toast.error(message);
       } finally {
@@ -990,14 +1012,7 @@ export function GitTab({ projectId }: GitTabProps) {
       setError(undefined);
 
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ide-panel/git`, {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (!response.ok) {
-          throw new Error();
-        }
+        await sendGitPanelAction(projectId, formData, intent);
 
         if (!scope.active || scope !== scopeRef.current) {
           return;
@@ -1006,12 +1021,12 @@ export function GitTab({ projectId }: GitTabProps) {
         setStaged(new Set());
         toast.success(t('idePanels.git.actionCompleted'));
         await loadPanel({ silent: true });
-      } catch {
+      } catch (error) {
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
 
-        const message = t('idePanels.git.actionFailed');
+        const message = error instanceof UnconfirmedGitAction ? t('chatRenderers.artifact.status.unconfirmed') : t('idePanels.git.actionFailed');
         setError(message);
         toast.error(message);
       } finally {
