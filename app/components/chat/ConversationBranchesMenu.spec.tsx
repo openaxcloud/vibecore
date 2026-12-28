@@ -29,6 +29,7 @@ let hookReturn: {
 
 vi.mock('~/lib/hooks/useProjectChatBranches', () => ({
   useProjectChatBranches: () => ({
+    activeId: 'project:p-1',
     conversations: hookReturn.conversations,
     tree: hookReturn.tree,
     fork: vi.fn(),
