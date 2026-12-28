@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
@@ -101,6 +102,189 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
 
     return { email, password, id: user.id as string, token: token as string, org: organization.id as string };
   }
+
+  it.each(['github', 'google'])('reopens the first workspace after the %s profile email changes', async (provider) => {
+    let subject = randomUUID();
+    let verified: boolean | undefined = true;
+    let verifiedAddress: string | null | undefined;
+
+    let email = subject + '@example.test';
+
+    const codeSet = new Set<string>();
+    const profiles = new Map<string, { id: string; email: string; name: string; email_verified?: boolean }>();
+
+    const upstream = createServer(async (req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+
+      if (req.url === '/token') {
+        const chunks = [];
+
+        for await (const chunk of req) {
+          chunks.push(chunk);
+        }
+
+        const code = new URLSearchParams(Buffer.concat(chunks).toString()).get('code');
+
+        if (code && codeSet.delete(code)) {
+          res.end(JSON.stringify({ access_token: code }));
+          return;
+        }
+
+        res.writeHead(400);
+      } else if (req.url === '/profile/emails') {
+        const profile = profiles.get(req.headers.authorization?.slice(7) ?? '');
+        const address = verifiedAddress === undefined ? profile?.email : verifiedAddress;
+        res.end(JSON.stringify([{ primary: true, verified: Boolean(address), email: address ?? profile?.email }]));
+
+        return;
+      } else if (req.url === '/profile') {
+        res.end(JSON.stringify(profiles.get(req.headers.authorization?.slice(7) ?? '')));
+        return;
+      }
+
+      res.end('{}');
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const address = upstream.address();
+
+      if (!address || typeof address === 'string') {
+        throw new Error('missing loopback listener');
+      }
+
+      const issuer = 'http://127.0.0.1:' + address.port;
+      const api = await app.listen({ host: '127.0.0.1', port: 0 });
+
+      for (const [key, value] of Object.entries({
+        CLIENT_ID: 'fixture',
+        CLIENT_SECRET: 'fixture',
+        TOKEN_URL: issuer + '/token',
+        USERINFO_URL: issuer + '/profile',
+        OAUTH_AUTHORIZATION_URL: issuer + '/authorize',
+        REDIRECT_URI: 'https://app.example.invalid/auth/oauth/' + provider + '/callback',
+      })) {
+        vi.stubEnv(provider.toUpperCase() + '_' + key, value);
+      }
+
+      async function exchange(expectedStatus = 200, profileEmail = email) {
+        const start = await fetch(api + '/auth/oauth/' + provider + '/start');
+        const { authorizationUrl } = (await start.json()) as { authorizationUrl: string };
+        const parameters = new URL(authorizationUrl).searchParams;
+        expect(parameters.get('redirect_uri')).toBe('https://app.example.invalid/auth/oauth/' + provider + '/callback');
+
+        const state = parameters.get('state');
+        const code = randomUUID();
+        codeSet.add(code);
+        profiles.set(code, { id: subject, email: profileEmail, name: 'Fixture', email_verified: verified });
+
+        const callback = (returnedState = state) =>
+          fetch(api + '/auth/oauth/' + provider + '/callback', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code, state: returnedState }),
+          });
+
+        const badState = await callback('invalid');
+        expect(badState.status).toBe(401);
+        expect(badState.headers.get('set-cookie')).toBeNull();
+
+        const response = await callback();
+        expect(response.status).toBe(expectedStatus);
+
+        if (expectedStatus !== 200) {
+          expect(response.headers.get('set-cookie')).toBeNull();
+          expect(await response.clone().json()).not.toHaveProperty('token');
+        }
+
+        const replay = await callback();
+        expect(replay.status).toBe(401);
+        expect(replay.headers.get('set-cookie')).toBeNull();
+
+        return (await response.json()) as { token: string; user: { id: string } };
+      }
+
+      const [first, concurrent] = await Promise.all([exchange(), exchange(200, randomUUID() + '@example.test')]);
+      expect(concurrent.user.id).toBe(first.user.id);
+
+      const orgs = await request('GET', '/orgs', first.token);
+      const org = orgs.json().organizations[0].id;
+      const created = await request('POST', '/orgs/' + org + '/projects', first.token, { name: 'Test project' });
+      expect(created.statusCode).toBe(201);
+
+      const path = '/projects/' + created.json().project.id + '/workspaces';
+      const workspace = await request('POST', path, first.token, { name: 'Fixture workspace' });
+      expect(workspace.statusCode).toBe(201);
+
+      const other = await register();
+      email = other.email;
+
+      const next = await exchange();
+      expect(next.user.id).toBe(first.user.id);
+
+      verified = undefined;
+
+      if (provider === 'google') {
+        await exchange(401);
+      } else {
+        expect((await exchange()).user.id).toBe(first.user.id);
+      }
+
+      verified = true;
+
+      const lookup = vi.spyOn(store, 'findUserById').mockResolvedValueOnce(undefined);
+
+      try {
+        await exchange(409);
+      } finally {
+        lookup.mockRestore();
+      }
+
+      const reopened = await request('GET', path, next.token);
+      expect(reopened.statusCode).toBe(200);
+      expect(reopened.json().workspaces).toContainEqual(expect.objectContaining({ id: workspace.json().workspace.id }));
+      expect((await observer.findUserByEmail(email))?.id).toBe(other.id);
+      subject = randomUUID();
+      verified = false;
+      await exchange(401);
+      expect(await observer.findOAuthConnectionByExternalId(provider, subject)).toBeNull();
+      verified = undefined;
+
+      if (provider === 'github') {
+        verifiedAddress = null;
+        await exchange(400);
+        verifiedAddress = first.user.id + '@example.test';
+        expect((await exchange()).user.id).not.toBe(other.id);
+        subject = randomUUID();
+        verifiedAddress = undefined;
+      } else {
+        await exchange(401);
+      }
+
+      verified = true;
+      expect((await exchange()).user.id).toBe(other.id);
+    } finally {
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it('keeps a single owner for simultaneous social identity claims', async () => {
+    const a = await register();
+    const b = await register();
+    const externalId = randomUUID();
+
+    const claim = (client: PrismaApiStore, userId: string) =>
+      client.upsertOAuthConnection({ provider: 'github', externalId, userId, accessToken: 'fixture' });
+
+    const results = await Promise.allSettled([claim(store, a.id), claim(observer, b.id)]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { statusCode: 409, code: 'OAUTH_ALREADY_LINKED' },
+    });
+
+    const owner = (await observer.findOAuthConnectionByExternalId('github', externalId))!.userId;
+    await expect(claim(store, owner)).resolves.toMatchObject({ userId: owner });
+  });
 
   async function zipFixture(limit = 1) {
     const owner = await register();

@@ -6914,12 +6914,8 @@ async function resolveOAuthProfile(
    * we read email + email_verified from the signed token, and reject if the
    * userinfo email disagrees with it (substitution between the two responses).
    *
-   * Verification handling:
-   *  - explicit `false` from any provider → reject (was already the case).
-   *  - OMITTED verification claim → treated as UNVERIFIED for generic OIDC
-   *    (omission is not proof). github/google establish verification by other
-   *    means (google always sends it; github only uses verified /user/emails),
-   *    so for them an omitted flag stays permissive as before.
+   * Google attests email via email_verified. GitHub attests individual
+   * addresses in /user/emails, including when /user has a public email.
    */
   const claimEmail = typeof idTokenClaims?.email === 'string' ? idTokenClaims.email : undefined;
 
@@ -6937,7 +6933,7 @@ async function resolveOAuthProfile(
 
   const effectiveEmail = provider === 'oidc' && claimEmail ? claimEmail : profile.email;
 
-  if (effectiveEmail && claimEmailVerified === false) {
+  if ((effectiveEmail && claimEmailVerified === false) || (provider === 'google' && profile.email_verified !== true)) {
     throw Object.assign(new Error(appPublicEnglish('OAUTH_EMAIL_UNVERIFIED')), {
       statusCode: 401,
       code: 'OAUTH_EMAIL_UNVERIFIED',
@@ -6955,12 +6951,12 @@ async function resolveOAuthProfile(
     });
   }
 
-  let email = effectiveEmail ?? undefined;
+  let email = provider === 'github' ? undefined : (effectiveEmail ?? undefined);
 
   const externalId =
     profile.id !== undefined && profile.id !== null ? String(profile.id) : (profile.sub ?? profile.login);
 
-  if (!email && provider === 'github' && tokens.access_token) {
+  if (provider === 'github' && tokens.access_token) {
     /*
      * GitHub omits the primary email from /user when the user marks it
      * private (the default for many accounts). The user:email scope grants
@@ -6988,7 +6984,8 @@ async function resolveOAuthProfile(
        * takeover when no verified address exists.
        */
       const candidate =
-        emails.find((entry) => entry.primary && entry.verified) ?? emails.find((entry) => entry.verified);
+        emails.find((entry) => entry.primary === true && entry.verified === true) ??
+        emails.find((entry) => entry.verified === true);
 
       if (candidate?.email) {
         email = candidate.email;
@@ -11915,7 +11912,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           .send({ error: appPublicEnglish('OAUTH_PROVIDER_DISABLED'), code: 'OAUTH_PROVIDER_DISABLED' });
       }
 
-      let profile;
+      let profile: Awaited<ReturnType<typeof resolveOAuthProfile>>;
 
       try {
         profile = await resolveOAuthProfile(provider, body, {
@@ -11930,44 +11927,59 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       try {
-        let isNewUser = false;
-        let user = await store.findUserByEmail(profile.email);
+        const { user, organizationId } = await store.withSerializedMutation(
+          `social-login:${provider}:${profile.externalId}`,
+          async () => {
+            // A linked provider identity survives changes to its profile email.
+            const linked = await store.findOAuthConnectionByExternalId(provider, profile.externalId);
 
-        if (!user) {
-          user = await store.createUser({
-            email: profile.email,
-            name: profile.name,
-            passwordHash: hashPassword(createOpaqueToken('oauth')),
-            language: transactionalLocaleForRequest(request),
-          });
-          isNewUser = true;
-        }
+            let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
 
-        await store.upsertOAuthConnection({
-          userId: user.id,
-          provider,
-          externalId: profile.externalId,
-          accessToken: profile.accessToken,
-          refreshToken: profile.refreshToken,
-        });
+            if (linked && !user) {
+              throw Object.assign(new Error(appPublicEnglish('OAUTH_SESSION_FAILED')), {
+                statusCode: 409,
+                code: 'OAUTH_SESSION_FAILED',
+              });
+            }
 
-        // Auto-create organization for users who don't have one (new OAuth users)
-        let organizationId = orgIdFromRequest(request);
+            if (!user) {
+              user = await store.createUser({
+                email: profile.email,
+                name: profile.name,
+                passwordHash: hashPassword(createOpaqueToken('oauth')),
+                language: transactionalLocaleForRequest(request),
+              });
+            }
 
-        if (!organizationId) {
-          const existingOrgs = await store.listOrganizations(user.id);
-
-          if (existingOrgs.length > 0) {
-            organizationId = existingOrgs[0].id;
-          } else {
-            const org = await store.createOrganization({
-              name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
-              slug: `org-${user.id.slice(-8)}`,
-              ownerUserId: user.id,
+            await store.upsertOAuthConnection({
+              userId: user.id,
+              provider,
+              externalId: profile.externalId,
+              accessToken: profile.accessToken,
+              refreshToken: profile.refreshToken,
             });
-            organizationId = org.id;
-          }
-        }
+
+            // Auto-create organization for users who don't have one (new OAuth users)
+            let organizationId = orgIdFromRequest(request);
+
+            if (!organizationId) {
+              const existingOrgs = await store.listOrganizations(user.id);
+
+              if (existingOrgs.length > 0) {
+                organizationId = existingOrgs[0].id;
+              } else {
+                const org = await store.createOrganization({
+                  name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
+                  slug: `org-${user.id.slice(-8)}`,
+                  ownerUserId: user.id,
+                });
+                organizationId = org.id;
+              }
+            }
+
+            return { user, organizationId };
+          },
+        );
 
         const token = createOpaqueToken('session');
         await createLoginSession({ store, userId: user.id, organizationId, token, request, markReauthenticated: true });
@@ -11979,8 +11991,22 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
 
         return { token, user: { id: user.id, email: user.email, name: user.name } };
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && 'statusCode' in error && error.statusCode === 409 && 'code' in error) {
+          if (error.code === 'OAUTH_ALREADY_LINKED') {
+            return reply.code(409).send({
+              error: appPublicEnglish('OAUTH_ACCOUNT_ALREADY_LINKED', { value1: provider }),
+              code: error.code,
+            });
+          }
+
+          if (error.code === 'OAUTH_SESSION_FAILED') {
+            return reply.code(409).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: error.code });
+          }
+        }
+
         request.log.error({ provider, code: 'OAUTH_SESSION_FAILED' }, 'oauth session persistence failed');
+
         return reply.code(500).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
       }
     },

@@ -5142,6 +5142,33 @@ export class PrismaApiStore implements ApiStore {
     accessToken: string;
     refreshToken?: string;
   }) {
+    if (input.provider === 'github' || input.provider === 'google') {
+      const identity = { provider: input.provider, externalId: input.externalId };
+      const owner = { ...identity, userId: input.userId };
+
+      const tokens = {
+        accessHash: hashToken(input.accessToken),
+        refreshHash: input.refreshToken ? hashToken(input.refreshToken) : undefined,
+      };
+
+      return this.prisma.$transaction(async (tx) => {
+        await tx.oAuthConnection.createMany({ data: [{ ...owner, ...tokens }], skipDuplicates: true });
+
+        const updated = await tx.oAuthConnection.updateMany({ where: owner, data: tokens });
+
+        if (!updated.count) {
+          throw Object.assign(new Error(appPublicEnglish('OAUTH_ACCOUNT_ALREADY_LINKED', { value1: input.provider })), {
+            statusCode: 409,
+            code: 'OAUTH_ALREADY_LINKED',
+          });
+        }
+
+        return mapOAuthConnection(
+          await tx.oAuthConnection.findUniqueOrThrow({ where: { provider_externalId: identity } }),
+        );
+      });
+    }
+
     return mapOAuthConnection(
       await this.prisma.oAuthConnection.upsert({
         where: { provider_externalId: { provider: input.provider, externalId: input.externalId } },
