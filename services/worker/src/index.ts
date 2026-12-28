@@ -175,6 +175,8 @@ async function deliverSiemAuditEvents() {
 export async function enforceDataRetention(prisma = getPrisma()) {
   const settings = await prisma.enterpriseOrganizationSettings.findMany({ where: { legalHoldEnabled: false } });
 
+  let failed = 0;
+
   for (const setting of settings) {
     /*
      * Isolate each organization: a single failing deleteMany (FK contention,
@@ -227,8 +229,17 @@ export async function enforceDataRetention(prisma = getPrisma()) {
         },
       });
     } catch (error) {
+      failed++;
       console.error(`Data retention enforcement failed for org ${setting.organizationId}; continuing`, error);
     }
+  }
+
+  /*
+   * Finish the other organizations first. BullMQ can retry idempotent deletes
+   * with fresh legal-hold settings and delivery watermarks on every attempt.
+   */
+  if (failed > 0) {
+    throw new Error(`Data retention incomplete for ${failed} organization(s)`);
   }
 }
 

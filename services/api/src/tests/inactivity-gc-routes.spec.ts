@@ -1,5 +1,5 @@
 import { hashPassword } from '@vibecore/auth';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApiApp } from '../app.js';
 import type { EmailProvider } from '../email.js';
@@ -47,6 +47,47 @@ async function setup() {
 }
 
 describe('internal inactivity GC', () => {
+  it.each(['listOrganizations', 'getSubscription', 'listMembers', 'secondOrganizationRead'] as const)(
+    'does not classify a failed %s read as eligibility',
+    async (method) => {
+      const { app, store, inactivePaid } = await setup();
+      const deleteUser = vi.spyOn(store, 'deleteUser');
+
+      vi.spyOn(store, 'listInactiveUserCandidates').mockResolvedValue([
+        { id: inactivePaid.id, email: inactivePaid.email, lastActiveAtMs: Date.now() - 400 * DAY },
+      ]);
+
+      if (method === 'listMembers' || method === 'secondOrganizationRead') {
+        vi.spyOn(store, 'getSubscription').mockResolvedValue(undefined);
+      }
+
+      const failure = new Error('SQL unavailable');
+
+      if (method === 'secondOrganizationRead') {
+        const orgs = await store.listOrganizations(inactivePaid.id);
+
+        vi.spyOn(store, 'listOrganizations').mockResolvedValueOnce(orgs).mockRejectedValueOnce(failure);
+      } else {
+        vi.spyOn(store, method).mockRejectedValue(failure);
+      }
+
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/internal/inactivity-gc',
+          headers: internalAuth,
+          payload: { enabled: true },
+        });
+
+        expect.soft(res.statusCode).toBeGreaterThanOrEqual(500);
+        expect.soft(deleteUser).not.toHaveBeenCalled();
+        expect(await store.findUserById(inactivePaid.id)).toBeTruthy();
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
   it('rejects calls without the internal secret', async () => {
     const { app } = await setup();
     const res = await app.inject({ method: 'POST', url: '/internal/inactivity-gc', payload: {} });

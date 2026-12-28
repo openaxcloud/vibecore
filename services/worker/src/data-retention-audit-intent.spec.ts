@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { enforceDataRetention } from './index.js';
 
@@ -17,7 +17,7 @@ import { enforceDataRetention } from './index.js';
  */
 type Call = { kind: string; detail?: unknown };
 
-function fakePrisma(calls: Call[]) {
+function fakePrisma(calls: Call[], failFirst = false) {
   const auditDelete = {
     async deleteMany(args: unknown) {
       calls.push({ kind: 'auditLog.deleteMany', detail: args });
@@ -29,11 +29,17 @@ function fakePrisma(calls: Call[]) {
   return {
     enterpriseOrganizationSettings: {
       async findMany() {
-        return [{ organizationId: 'org1', dataRetentionDays: 30, legalHoldEnabled: false }];
+        const ids = failFirst ? ['org1', 'org2'] : ['org1'];
+
+        return ids.map((organizationId) => ({ organizationId, dataRetentionDays: 30, legalHoldEnabled: false }));
       },
     },
     siemWebhook: {
-      async findMany() {
+      async findMany({ where }: { where: { organizationId: string } }) {
+        if (failFirst && where.organizationId === 'org1') {
+          throw new Error('lock timeout');
+        }
+
         return [];
       },
     },
@@ -97,6 +103,22 @@ describe('AUDX-011 retention sweep declares its audit-delete intent', () => {
 
     const declaration = calls[declaredAt].detail as string;
     expect(declaration).toMatch(/SET LOCAL vibecore\.audit_retention\s*=\s*'on'/);
+  });
+
+  it('continues with the next organization and signals partial failure to BullMQ', async () => {
+    const calls: Call[] = [];
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      await expect(enforceDataRetention(fakePrisma(calls, true))).rejects.toThrow('Data retention incomplete for 1');
+      expect(calls.filter((call) => call.kind === 'auditLog.deleteMany')).toEqual([
+        expect.objectContaining({
+          detail: { where: { organizationId: 'org2', createdAt: { lt: expect.any(Date) } } },
+        }),
+      ]);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('still scopes the delete to the organization being swept', async () => {

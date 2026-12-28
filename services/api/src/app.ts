@@ -35806,11 +35806,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const candidates = await store.listInactiveUserCandidates({ cutoffMs, take: body.take ?? 500 });
 
+    /*
+     * A failed eligibility read must abort this attempt. An empty fallback
+     * could incorrectly treat a paid or shared account as safe to delete.
+     */
     const resolveIsPaid = async (userId: string): Promise<boolean> => {
-      const orgs = await store.listOrganizations(userId).catch(() => []);
+      const orgs = await store.listOrganizations(userId);
 
       for (const org of orgs) {
-        const sub = await store.getSubscription(org.id).catch(() => undefined);
+        const sub = await store.getSubscription(org.id);
 
         if (sub && ['ACTIVE', 'TRIALING', 'PAST_DUE'].includes(sub.status) && sub.planKey !== 'free') {
           return true;
@@ -35821,10 +35825,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     };
 
     const sharesOrgWithOthers = async (userId: string): Promise<boolean> => {
-      const orgs = await store.listOrganizations(userId).catch(() => []);
+      const orgs = await store.listOrganizations(userId);
 
       for (const org of orgs) {
-        const members = await store.listMembers(org.id).catch(() => []);
+        const members = await store.listMembers(org.id);
 
         if (members.length > 1) {
           return true;
