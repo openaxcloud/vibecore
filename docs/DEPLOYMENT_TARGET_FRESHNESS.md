@@ -4,11 +4,15 @@ The continuous deployment workflow keeps every build and required check bound to
 one exact commit. A queued push must not later overwrite a newer release merely
 because its own older commit also has green checks.
 
-Two checks compare the complete target-to-main tree diff with the exact
+The following checks compare the complete target-to-main tree diff with the exact
 `paths-ignore` used by this workflow:
 
 1. At the end of the release gate, before the job with cloud credentials.
-2. Immediately before the first production mutation, the staged migration and
+2. Immediately before each selected Cloud Build submission (runtime, web,
+   workspace-agent, admin). Each step shares the first guard's environment and
+   shell via YAML aliases. A failure prevents subsequent submissions. A build
+   already submitted runs to completion and can still publish images.
+3. Immediately before the first production mutation, the staged migration and
    manager upgrade. This covers a main advance during the long image builds.
 
 A newer deployable change fails closed. Updates confined to the officially
@@ -29,7 +33,7 @@ vulnerability gates, readiness checks, rollout waits, or rollback conditions.
 A `workflow_dispatch` with `target_sha` alone is **not** an intentional historical
 redeploy: the automatic delivery-chain workflow also uses that payload. Targeted
 automatic dispatches, older callers that omit the new option, default dispatches,
-and pushes all receive the same material freshness checks at both guards.
+and pushes all receive the same material freshness checks at every guard.
 
 To intentionally redeploy a historical commit, run `deploy-main.yml` on `main`,
 set `target_sha` to its full 40-hex SHA, and explicitly enable the boolean

@@ -373,13 +373,13 @@ jobs:
           echo "::endgroup::"
 
       - name: Reject obsolete automatic deployment before cloud access
-        env:
+        env: &freshness-env
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           EXPLICIT_TARGET: ${{ inputs.target_sha }}
           ALLOW_HISTORICAL_TARGET: ${{ toJSON(inputs.allow_historical_target) }}
           TARGET_SHA: ${{ needs.resolve-target.outputs.target_sha }}
-        run: |
+        run: &freshness-check |
           set -euo pipefail
           if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::deployment target must be a full commit SHA"
@@ -712,7 +712,13 @@ jobs:
       # ---- Build 1/2: runtime tier (six serialized backend service images) ----
       # Builds the deps base and runtime images first; publishes deps:<sha> +
       # deps:latest so the web build can pin _DEPS_TAG. Blocking by design.
+      - name: Reject obsolete automatic deployment before runtime build
+        if: steps.tiers.outputs.runtime == 'true'
+        env: *freshness-env
+        run: *freshness-check
+
       - name: Build runtime tier (Cloud Build)
+        id: submit_runtime
         if: steps.tiers.outputs.runtime == 'true'
         run: |
           set -euo pipefail
@@ -733,7 +739,13 @@ jobs:
       # ---- Build 2/2: web tier ----
       # Runs only after the runtime build above succeeds (sequential — single
       # worker slot). Pins _DEPS_TAG to this commit's freshly built deps image.
+      - name: Reject obsolete automatic deployment before web build
+        if: steps.tiers.outputs.web == 'true'
+        env: *freshness-env
+        run: *freshness-check
+
       - name: Build web tier (Cloud Build)
+        id: submit_web
         if: steps.tiers.outputs.web == 'true'
         run: |
           set -euo pipefail
@@ -778,7 +790,13 @@ jobs:
       # fresh agent immediately; already-running workspaces keep their baked
       # image until they are reprovisioned (reopen / GC), which is expected.
       # Blocking on purpose: shipping a broken agent image should fail the deploy.
+      - name: Reject obsolete automatic deployment before wsagent build
+        if: steps.tiers.outputs.wsagent == 'true'
+        env: *freshness-env
+        run: *freshness-check
+
       - name: Build workspace-agent (Cloud Build)
+        id: submit_wsagent
         if: steps.tiers.outputs.wsagent == 'true'
         run: |
           set -euo pipefail
@@ -817,7 +835,13 @@ jobs:
       # Bloquant, comme les autres etages : une console qui ne se construit pas
       # doit faire echouer le deploiement, pas repartir en silence sur l'image
       # d'il y a deux mois. C'est ce silence qui a coute les 56 jours.
+      - name: Reject obsolete automatic deployment before admin build
+        if: steps.tiers.outputs.admin == 'true'
+        env: *freshness-env
+        run: *freshness-check
+
       - name: Build admin tier (Cloud Build)
+        id: submit_admin
         if: steps.tiers.outputs.admin == 'true'
         run: |
           set -euo pipefail
@@ -1185,6 +1209,29 @@ jobs:
           echo "::group::resolved digests"
           jq -r '.[] | "\(.service)\t\(.digest)\t\(if .rebuilt then "rebuilt" else "carried forward" end)\t\(if .rolled then "rolled" else "not rolled" end)"' /tmp/services.json
           echo "::endgroup::"
+
+      # Only transfer structured evidence. Never include the source archive, build
+      # configuration, raw Cloud Build responses, or authentication files.
+      - name: Preserve Cloud Build receipts even on submission failure
+        if: >-
+          always() && (
+            steps.submit_runtime.outcome == 'success' || steps.submit_runtime.outcome == 'failure' ||
+            steps.submit_web.outcome == 'success' || steps.submit_web.outcome == 'failure' ||
+            steps.submit_wsagent.outcome == 'success' || steps.submit_wsagent.outcome == 'failure' ||
+            steps.submit_admin.outcome == 'success' || steps.submit_admin.outcome == 'failure')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/build-receipts/runtime/events.jsonl
+            ${{ runner.temp }}/build-receipts/runtime/receipt.json
+            ${{ runner.temp }}/build-receipts/web/events.jsonl
+            ${{ runner.temp }}/build-receipts/web/receipt.json
+            ${{ runner.temp }}/build-receipts/wsagent/events.jsonl
+            ${{ runner.temp }}/build-receipts/wsagent/receipt.json
+            ${{ runner.temp }}/build-receipts/admin/events.jsonl
+            ${{ runner.temp }}/build-receipts/admin/receipt.json
 
       - name: Install Trivy and cosign
         run: |
@@ -2475,14 +2522,6 @@ jobs:
           path: |
             ${{ runner.temp }}/rollout-status.jsonl
             ${{ runner.temp }}/manager-stage.json
-          if-no-files-found: warn
-
-      - name: Preserve Cloud Build receipts even on submission failure
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: build-receipts-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/build-receipts/
           if-no-files-found: warn
 
       - name: Upload release manifest and SBOMs

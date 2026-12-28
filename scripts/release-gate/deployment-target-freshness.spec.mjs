@@ -144,6 +144,7 @@ function executeGuard(guard, options = {}) {
         CAPTURE: capture,
         LOCAL_REPO: dir,
         OLD_SHA: target,
+        NEW_SHA: head,
         FETCH_STATUS: String(options.fetchStatus ?? 0),
         DIFF_STATUS: String(options.diffStatus ?? 0),
         HEAD_OUTPUT_OVERRIDE: options.headOutput !== undefined ? '1' : '0',
@@ -160,6 +161,76 @@ function executeGuard(guard, options = {}) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+const tiers = ['runtime', 'web', 'wsagent', 'admin'];
+const submissions = buildSteps.filter((step) => step.run?.includes(' gcloud builds submit \\'));
+const beforeTier = submissions.map((step) => buildSteps[buildSteps.indexOf(step) - 1]);
+
+describe('freshness at Cloud Build boundaries', () => {
+  it('checks each selected tier immediately before submission using the original policy', () => {
+    expect(submissions).toHaveLength(tiers.length);
+
+    for (const [index, tier] of tiers.entries()) {
+      const condition = 'steps.tiers.outputs.' + tier + " == 'true'";
+      expect(submissions[index].if).toBe(condition);
+      expect(submissions[index].id).toBe('submit_' + tier);
+      expect(submissions[index].run).toContain('cloud-build-receipt.py" submit ' + tier + ' gcloud builds submit');
+      expect(beforeTier[index]).toEqual({
+        name: 'Reject obsolete automatic deployment before ' + tier + ' build',
+        if: condition,
+        env: guards[0].env,
+        run: guards[0].run,
+      });
+    }
+  });
+
+  /*
+   * Run the actual Bash checks against one Git graph. Advance the local main ref
+   * between checks. Only record the tiers reached, never invoke a cloud client.
+   */
+  function replay(advance, options = {}) {
+    const lines = ['set -eu', 'git update-ref refs/heads/observed-main "$OLD_SHA"'];
+
+    for (const [index, guard] of beforeTier.entries()) {
+      if (index === advance) {
+        lines.push('git update-ref refs/heads/observed-main "$NEW_SHA"');
+      }
+
+      lines.push('(\n' + guard.run + '\n)', 'echo reached-' + tiers[index]);
+    }
+
+    const result = executeGuard({ run: lines.join('\n') }, { changedPaths: ['app/newer.ts'], ...options });
+
+    return {
+      status: result.status,
+      reached: [...result.stdout.matchAll(/^reached-(.+)$/gm)].map((match) => match[1]),
+      reads: result.calls.filter((call) => call.args[0] === 'fetch').length,
+    };
+  }
+
+  it.each([0, 1, 2, 3])('stops when main advances before submission %i', (index) => {
+    expect(replay(index)).toEqual({ status: 1, reached: tiers.slice(0, index), reads: index + 1 });
+  });
+
+  it('does not exempt an automatic dispatch with only target_sha', () => {
+    expect(replay(1, { eventName: 'workflow_dispatch', explicitTarget: oldSha })).toEqual({
+      status: 1,
+      reached: ['runtime'],
+      reads: 2,
+    });
+  });
+
+  it('preserves intentional historical deployments while requiring fresh ancestry', () => {
+    const pinned = { eventName: 'workflow_dispatch', explicitTarget: oldSha, allowHistoricalTarget: 'true' };
+    expect(replay(1, pinned)).toEqual({ status: 0, reached: tiers, reads: 4 });
+    expect(replay(1, { ...pinned, offMain: true })).toEqual({ status: 1, reached: ['runtime'], reads: 2 });
+  });
+
+  it('continues for ignored changes and fails closed on transport errors', () => {
+    expect(replay(2, { changedPaths: ['docs/notes.md'] })).toEqual({ status: 0, reached: tiers, reads: 4 });
+    expect(replay(0, { fetchStatus: 17 })).toEqual({ status: 17, reached: [], reads: 1 });
+  });
+});
 
 describe('obsolete automatic deployment guard wiring', () => {
   it('runs after all release policy checks and before the job holding cloud credentials', () => {

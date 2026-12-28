@@ -45,26 +45,40 @@ def outputs(build, expected):
     return found
 
 
+def unique_object(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "duplicate JSON field")
+    return obj
+
+
 def reconcile(intent, ack, log):
     project, region = intent["project"], intent["region"]
     known = ack
+    scope = ["--project=" + project, "--region=" + region, "--format=json"]
+    # A direct acknowledgement needs only builds.get. Only a lost acknowledgement
+    # uses builds.list, always by the random invocation tag, never by short SHA.
+    if ack:
+        command = ["gcloud", "builds", "describe", ack, *scope]
+    else:
+        command = ["gcloud", "builds", "list", *scope,
+                   "--filter=tags='" + intent["attempt"] + "'", "--limit=2"]
     for number, delay in enumerate((0, 5, 15), start=1):
         time.sleep(delay)
-        # Two matches are already ambiguous. Never search by source prefix or take newest.
         try:
-            result = subprocess.run([
-                "gcloud", "builds", "list", "--project=" + project, "--region=" + region,
-                "--filter=tags='" + intent["attempt"] + "'", "--limit=2", "--format=json",
-            ], capture_output=True, text=True, timeout=15, check=True)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=True)
         except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
             journal(log, "read_error", number=number)
             continue
-        matches = json.loads(result.stdout)
+        response = json.loads(result.stdout, object_pairs_hook=unique_object)
+        # The CLI emits a Build object for describe and an array for list.
+        # Never unwrap a REST page here, which could conceal another match.
+        matches = [response] if ack else response
         require(isinstance(matches, list) and len(matches) <= 1, "ambiguous response")
         if not matches:
             journal(log, "not_visible", number=number)
             continue
         build = matches[0]
+        require(isinstance(build, dict), "invalid build resource")
         bid = build["id"]
         require(re.fullmatch(ID, bid) and (not known or known == bid), "build id changed")
         known = bid
@@ -75,13 +89,17 @@ def reconcile(intent, ack, log):
         require(all(build["substitutions"].get(k) == v for k, v in intent["inputs"].items()),
                 "build substitutions mismatch")
         status = build["status"]
+        require(status in ("PENDING", "QUEUED", "WORKING", "SUCCESS", "FAILURE", "INTERNAL_ERROR",
+                           "TIMEOUT", "CANCELLED", "EXPIRED", "STATUS_UNKNOWN"), "unknown build status")
         journal(log, "observed", number=number, id=bid, status=status)
         if status in ("PENDING", "QUEUED", "WORKING"):
             continue
         require(status == "SUCCESS", "terminal failure or unknown status, no resubmission")
         sign = "sign-images" if intent["tier"] == "runtime" else "sign-image"
-        require([s.get("status") for s in build["steps"] if s.get("id") == sign] == ["SUCCESS"],
-                "missing or unsuccessful signing step")
+        required = ("push-images" if intent["tier"] == "runtime" else "push-image", "fetch-cosign", sign)
+        require(all([s.get("status") for s in build["steps"] if s.get("id") == key] == ["SUCCESS"]
+                    for key in required),
+                "missing, duplicate or unsuccessful push or signing step")
         return dict(**intent, id=bid, digests=outputs(build, intent["images"]))
     require(False, "read budget exhausted, no resubmission")
 
@@ -117,7 +135,9 @@ def submit(context, directory, args):
         args[config_index] = "--config=" + cfg.name
         result = subprocess.run(args, stdout=subprocess.PIPE, text=True, check=False)
     ack = result.stdout.strip()
-    require(not ack or re.fullmatch(ID, ack), "malformed submission id")
+    if ack and not re.fullmatch(ID, ack):
+        journal(log, "malformed_ack", code=result.returncode)
+        raise SystemExit("::error::Malformed Cloud Build id")
     journal(log, "submit_returned", code=result.returncode, id=ack or None)
     try:
         receipt = reconcile(intent, ack, log)
@@ -158,7 +178,9 @@ def main(action, tier, *args):
     receipt = json.loads((directory / "receipt.json").read_text())
     require(all(receipt.get(k) == v for k, v in context.items()) and receipt["id"] == bid,
             "receipt does not belong to this run and build")
-    matches = ref in images and ref.endswith(":" + tag) and receipt["digests"].get(ref) == digest
+    require(ref in images and ref.endswith(":" + tag) and re.fullmatch(DIGEST, digest),
+            "unexpected registry reference or digest")
+    matches = receipt["digests"].get(ref) == digest
     journal(directory / "events.jsonl", "registry", ref=ref, digest=digest, matches=matches)
     require(matches, "registry and build output disagree for " + ref)
 
