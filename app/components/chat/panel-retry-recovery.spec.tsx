@@ -924,3 +924,57 @@ describe('panel cache arriving between render and effect', () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Activity availability', () => {
+  it('treats missing activity as unavailable even with HTTP 200', async () => {
+    const { Panel } = wrapper(async () => Response.json({ status: 'ok', data: {} }));
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="activity" />));
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+  });
+
+  it('keeps HTTP 503 separate from an empty feed and recovers on Retry', async () => {
+    let offline = true;
+
+    const { Panel } = wrapper(async () =>
+      offline
+        ? new Response('{}', { status: 503, headers: { 'retry-after': '0' } })
+        : Response.json({ status: 'ok', data: { activity: [] } }),
+    );
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="activity" />));
+    await until(() => Boolean(document.querySelector('[role="alert"]')), 3500);
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+
+    offline = false;
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector('[data-panel-content]')).not.toBeNull();
+  });
+
+  it('hides stale results on failure until a successful poll confirms an empty feed', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'DOWN' } }))
+      .mockResolvedValueOnce(Response.json({ status: 'empty' }));
+
+    const { Panel } = wrapper(transport);
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+
+    const initialPayload = { status: 'ok', data: { activity: [{ id: 'fixture' }] } };
+    await act(async () =>
+      renderInRouter(<Panel projectId="fixture" panel="activity" initialPayload={initialPayload} />),
+    );
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(projectPanelRefreshIntervalMs('activity'));
+    });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector('[data-empty]')).not.toBeNull();
+  });
+});

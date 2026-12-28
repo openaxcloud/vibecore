@@ -12372,7 +12372,7 @@ function ProjectIdeApiServicePanel({
     hasCommittedPayloadRef.current = Boolean(payload);
   }, [payload]);
 
-  const [error, setError] = useState<string>();
+  const [loadError, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const publicationRequest = useRef(0);
@@ -12473,8 +12473,10 @@ function ProjectIdeApiServicePanel({
        * Ordinary loads/polls still join the current request without cancelling it.
        */
       if (options?.retry) {
-        // A failed envelope is not database content to preserve during Retry.
-        if (panel === 'database') {
+        // Discard unavailable Activity data and failed database envelopes during Retry.
+        if (panel === 'activity') {
+          setPayload(undefined);
+        } else if (panel === 'database') {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
@@ -12492,10 +12494,10 @@ function ProjectIdeApiServicePanel({
       }
 
       /*
-       * A background database retry must not erase the only recovery action
+       * A background retry must not erase the only recovery action
        * while its replacement response is still pending.
        */
-      if (!['database', 'debugger', 'deployments'].includes(panel) || !options?.silent) {
+      if (!['activity', 'database', 'debugger', 'deployments'].includes(panel) || !options?.silent) {
         setError(undefined);
       }
 
@@ -12578,7 +12580,7 @@ function ProjectIdeApiServicePanel({
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
           console.warn('IDE panel returned an error envelope', { panel, serverError: result.error });
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
-        } else if (panel === 'database' && options?.silent) {
+        } else if ((panel === 'database' || panel === 'activity') && options?.silent) {
           setError(undefined);
         }
 
@@ -12948,6 +12950,20 @@ function ProjectIdeApiServicePanel({
   const data = payload?.data ?? {};
   const project = payload?.project ?? {};
 
+  // Only a confirmed feed or an explicit empty response can establish Activity counts.
+  const activityUnavailable =
+    panel === 'activity' &&
+    payload?.status !== 'empty' &&
+    (payload?.status === 'error' || !Array.isArray(data.activity));
+
+  const error =
+    loadError ??
+    (panel === 'activity' && !projectId
+      ? t('chat.copy.missingProjectIdReloadTheIde_66a40459')
+      : activityUnavailable && payload
+        ? t('baseChatAst.panel.loadFailed')
+        : undefined);
+
   return (
     <div
       className="bolt-project-service-panel"
@@ -12987,7 +13003,7 @@ function ProjectIdeApiServicePanel({
               variant="danger"
               size="sm"
               onClick={() => void loadPanel({ retry: true })}
-              disabled={busy}
+              disabled={busy || (panel === 'activity' && !projectId)}
             >
               {t('chat.copy.retry_9f5cd8a2')}
             </PanelButton>
@@ -13042,7 +13058,9 @@ function ProjectIdeApiServicePanel({
         ) : null}
         {/* No response is not an empty database. Keep context from the first
             render, without mounting a second loader or offering provisioning. */}
-        {(panel === 'database' && (!payload || payload.status === 'error')) || (busy && !payload) ? (
+        {(panel === 'activity' && (activityUnavailable || error)) ||
+        (panel === 'database' && (!payload || payload.status === 'error')) ||
+        (busy && !payload) ? (
           <div className="flex flex-col gap-3">
             {panel === 'database' ? <DatabaseHeading /> : null}
             {/* Discreet skeleton while the first fetch is in flight — no raw
