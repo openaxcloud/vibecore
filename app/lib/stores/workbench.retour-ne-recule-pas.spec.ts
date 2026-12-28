@@ -238,10 +238,10 @@ describe('réouverture — un artefact rejoué ne remplace pas la copie serveur 
     return store;
   }
 
-  async function fermerUnArtefact(store: WorkbenchStore, messageId: string) {
+  async function fermerUnArtefact(store: WorkbenchStore, messageId: string, batchReview = false) {
     const artefact = artifactData(messageId);
 
-    store.addArtifact(artefact);
+    store.addArtifact(artefact, { batchReview });
     await store.loadRuntimeFiles('.');
     store.updateArtifact(artefact, { closed: true });
 
@@ -341,6 +341,16 @@ describe('réouverture — un artefact rejoué ne remplace pas la copie serveur 
     await fermerUnArtefact(store, 'assistant-neuf');
 
     expect(imports).toEqual(['/api/projects/projet-1/files/import/zip']);
+  });
+
+  it('premier tour sans revue active — la sauvegarde ZIP automatique préserve la conversation', async () => {
+    const store = nouveauMagasin();
+    store.setAgentPatchReviewRequired(false);
+    await fermerUnArtefact(store, 'assistant-neuf', true);
+
+    const upload = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/files/import/zip'));
+
+    expect(JSON.parse(String(upload?.[1]?.body)).replaceExisting).toBe(false);
   });
 
   it('contre-épreuve — un message RATTRAPÉ après une coupure est enregistré : ses fichiers interrompus viennent d’être écrits', async () => {
