@@ -20,6 +20,8 @@
  * La directive reste une ligne `//` et non un bloc : en bloc, tsc l'ignore
  * silencieusement.
  */
+import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import { totalAiUsage } from '~/lib/ai-usage-totals';
@@ -12375,6 +12377,7 @@ function ProjectIdeApiServicePanel({
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const captureActionFocus = usePanelActionFocus(busy);
   const publicationRequest = useRef(0);
   const [selectionParams, setSelectionParams] = useSearchParams();
   const [verifiedPublicationPayload, setVerifiedPublicationPayload] = useState<unknown>();
@@ -12463,9 +12466,9 @@ function ProjectIdeApiServicePanel({
   }, []);
 
   const loadPanel = useCallback(
-    async (options?: { silent?: boolean; retry?: boolean }) => {
+    async (options?: { silent?: boolean; retry?: boolean; afterWrite?: boolean }) => {
       if (!projectId) {
-        return;
+        return undefined;
       }
 
       /*
@@ -12481,8 +12484,14 @@ function ProjectIdeApiServicePanel({
         panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
       }
 
-      if (loadingPanelRef.current) {
-        return;
+      if (options?.afterWrite) {
+        /*
+         * Replace any poll that started before the mutation. The existing
+         * consumers and the submitter await the same fresh GET.
+         */
+        panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
+      } else if (loadingPanelRef.current) {
+        return undefined;
       }
 
       loadingPanelRef.current = true;
@@ -12526,7 +12535,7 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' ? { cache: 'no-store' as const } : {}),
+              ...(panel === 'deployments' || options?.afterWrite ? { cache: 'no-store' as const } : {}),
               signal,
             },
           );
@@ -12557,7 +12566,7 @@ function ProjectIdeApiServicePanel({
             window.location.assign(panelAuthRedirectTarget(window.location.href));
           }
 
-          return;
+          return undefined;
         }
 
         if (!response.ok) {
@@ -12572,7 +12581,7 @@ function ProjectIdeApiServicePanel({
             setPayload(undefined);
           }
 
-          return;
+          return undefined;
         }
 
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
@@ -12601,6 +12610,8 @@ function ProjectIdeApiServicePanel({
         if (projectId) {
           writeProjectPanelCache(panelCacheKey!, { payload: result, lastLoadedAt: loadedAt });
         }
+
+        return result;
       } catch (requestError) {
         console.error('IDE panel request failed', { panel, requestError });
         setError(t('baseChatAst.panel.loadFailed'));
@@ -12615,6 +12626,8 @@ function ProjectIdeApiServicePanel({
           setBusy(false);
         }
       }
+
+      return undefined;
     },
     [fetchPanel, panel, projectId, requestedWorkspaceId, panelCacheKey, t],
   );
@@ -12817,19 +12830,7 @@ function ProjectIdeApiServicePanel({
       // Require a receipt even if the HTTP status arrived before a truncated body.
       const needsReceipt = ['secrets', 'env', 'database', 'workflows', 'deployments'].includes(panel);
 
-      if (needsReceipt && response.ok && typeof result?.ok !== 'boolean') {
-        const message = t('chatRenderers.artifact.status.unconfirmed');
-
-        setError(message);
-        setActionNotice(undefined);
-        window.dispatchEvent(
-          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
-        );
-
-        return false;
-      }
-
-      if (!response.ok || result.ok === false) {
+      if (!response.ok || result?.ok === false) {
         console.warn('IDE panel action failed', {
           panel,
           intent,
@@ -12856,6 +12857,40 @@ function ProjectIdeApiServicePanel({
           await loadPanel({ silent: true });
           setError(message);
         }
+
+        return false;
+      }
+
+      const checkWrite =
+        ((panel === 'secrets' || panel === 'env') && intent === 'upsert') ||
+        (panel === 'database' && intent === 'upsert-secret') ||
+        (panel === 'workflows' && intent === 'create-workflow') ||
+        requestNumber !== undefined;
+
+      const invalidReceipt = needsReceipt && result?.ok !== true;
+      const readback = checkWrite && !invalidReceipt ? await loadPanel({ silent: true, afterWrite: true }) : undefined;
+
+      if (
+        invalidReceipt ||
+        (checkWrite &&
+          !confirmsPanelWrite(
+            readback,
+            projectId,
+            panel,
+            panel,
+            formData,
+            payload,
+            result.deploymentId,
+            requestedWorkspaceId,
+          ))
+      ) {
+        const message = t('chatRenderers.artifact.status.unconfirmed');
+
+        setError(message);
+        setActionNotice(undefined);
+        window.dispatchEvent(
+          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
+        );
 
         return false;
       }
@@ -12925,7 +12960,10 @@ function ProjectIdeApiServicePanel({
       }
 
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
-      void loadPanel({ silent: true });
+
+      if (!checkWrite) {
+        void loadPanel({ silent: true });
+      }
 
       return true;
     } catch (requestError) {
@@ -12967,6 +13005,7 @@ function ProjectIdeApiServicePanel({
     <div
       className="bolt-project-service-panel"
       data-testid="ide-service-panel"
+      onClickCapture={captureActionFocus}
       data-panel={panel}
       role="region"
       aria-label={title}
@@ -13661,7 +13700,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
   const loadPanel = useCallback(async () => {
     if (!projectId || paused || workbenchStore.stoppedWorkspace.get()?.projectId === projectId) {
-      return;
+      return undefined;
     }
 
     setBusy(true);
@@ -13681,7 +13720,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         });
         setError(t('baseChatAst.terminal.loadFailedHttp', { status: response.status }));
 
-        return;
+        return undefined;
       }
 
       if (result.status === 'error' && result.error) {
@@ -13693,6 +13732,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
       if (workbenchStore.stoppedWorkspace.get()?.projectId !== projectId) {
         setPayload(result);
+        return result;
       }
     } catch (requestError) {
       console.error('Terminal panel request failed', requestError);
@@ -13700,6 +13740,8 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
     } finally {
       setBusy(false);
     }
+
+    return undefined;
   }, [projectId, t, paused]);
 
   useEffect(() => {
@@ -13727,9 +13769,11 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
       setMessage('');
 
       try {
+        const formData = donneesDuFormulaire(event);
+
         const response = await fetch(`/api/projects/${projectId}/ide-panel/${panel}`, {
           method: 'POST',
-          body: donneesDuFormulaire(event),
+          body: formData,
         });
 
         const result = (await response.json().catch(() => ({}))) as any;
@@ -13751,6 +13795,17 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           return false;
         }
 
+        const readback = await loadPanel();
+
+        if (
+          panel !== 'ports' &&
+          formData.get('intent') === 'upsert' &&
+          !confirmsPanelWrite(readback, projectId, 'terminal', panel, formData)
+        ) {
+          setError(t('chatRenderers.artifact.status.unconfirmed'));
+          return false;
+        }
+
         form.reset();
 
         /*
@@ -13762,7 +13817,6 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent: 'upsert', ok: true } }),
         );
         setMessage(t('baseChatAst.terminal.actionApplied'));
-        await loadPanel();
 
         return true;
       } catch (requestError) {

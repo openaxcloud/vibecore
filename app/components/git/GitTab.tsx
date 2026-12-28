@@ -24,6 +24,7 @@ import { GitMergeEditor } from '~/components/git/GitMergeEditor';
 import { GitProviderConnectPanel } from '~/components/git/GitProviderConnectPanel';
 import { GitSettingsPanel } from '~/components/git/GitSettingsPanel';
 import { GitStatusBadge, GitStatusLegend } from '~/components/git/GitStatusBadge';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
@@ -92,6 +93,7 @@ type GitPanelData = GitData & {
   status?: GitData['status'];
   workspaces?: GitWorkspaceSummary[];
   activeWorkspaceId?: string;
+  selectedWorkspaceId?: string;
   primaryWorkspaceId?: string;
 
   /*
@@ -545,6 +547,7 @@ export function GitTab({ projectId }: GitTabProps) {
   const [envelope, setEnvelope] = useState<Envelope | undefined>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const captureActionFocus = usePanelActionFocus(busy);
   const [error, setError] = useState<string | undefined>();
 
   /*
@@ -665,10 +668,15 @@ export function GitTab({ projectId }: GitTabProps) {
   }, [projectId, showSettings]);
 
   const activeWorkspaceId = data.activeWorkspaceId;
-  const resolvedWorkspaceId = currentWorkspaceId ?? activeWorkspaceId;
+  const resolvedWorkspaceId = currentWorkspaceId ?? data.selectedWorkspaceId ?? activeWorkspaceId;
 
   const loadPanel = useCallback(
-    async (options?: { silent?: boolean; blameFile?: string; diffFile?: string }) => {
+    async (options?: {
+      silent?: boolean;
+      blameFile?: string;
+      diffFile?: string;
+      onRead?: (result: Envelope) => void;
+    }) => {
       if (!projectId) {
         return;
       }
@@ -785,6 +793,7 @@ export function GitTab({ projectId }: GitTabProps) {
           setDegradedNotice(t('idePanels.git.degraded'));
         } else if (!isErrorEnvelope) {
           setDegradedNotice(undefined);
+          options?.onRead?.(payload);
         }
       } catch {
         if (requestId !== loadRequestRef.current) {
@@ -904,6 +913,32 @@ export function GitTab({ projectId }: GitTabProps) {
   const stagedFiles = useMemo(() => Array.from(staged), [staged]);
   const unserializableStagedFiles = useMemo(() => findUnserializableStagedFiles(stagedFiles), [stagedFiles]);
 
+  const verifyCreatedBranch = useCallback(
+    async (form: FormData) => {
+      let confirmed = false;
+
+      const name = String(form.get('branch') ?? '').trim();
+      const workspaceId = form.get('workspaceId');
+      await loadPanel({
+        silent: true,
+        onRead: (result) => {
+          confirmed =
+            result.status === 'ok' &&
+            result.project?.id === projectId &&
+            (!workspaceId || (result.data?.selectedWorkspaceId ?? result.data?.activeWorkspaceId) === workspaceId) &&
+            Boolean(name) &&
+            result.data?.status?.branch === name &&
+            !result.data.status.detached;
+        },
+      });
+
+      if (!confirmed) {
+        throw new UnconfirmedGitAction();
+      }
+    },
+    [loadPanel, projectId],
+  );
+
   const submitAction = useCallback(
     async (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
@@ -963,6 +998,10 @@ export function GitTab({ projectId }: GitTabProps) {
       try {
         await sendGitPanelAction(projectId, formData, intent);
 
+        if (intent === 'create-branch' && scope.active && scope === scopeRef.current) {
+          await verifyCreatedBranch(formData);
+        }
+
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
@@ -970,7 +1009,10 @@ export function GitTab({ projectId }: GitTabProps) {
         form.reset();
         setStaged(new Set());
         toast.success(t('idePanels.git.actionCompleted'));
-        await loadPanel({ silent: true });
+
+        if (intent !== 'create-branch') {
+          await loadPanel({ silent: true });
+        }
       } catch (error) {
         if (!scope.active || scope !== scopeRef.current) {
           return;
@@ -990,7 +1032,7 @@ export function GitTab({ projectId }: GitTabProps) {
         }
       }
     },
-    [loadPanel, projectId, resolvedWorkspaceId, stagedFiles, t],
+    [loadPanel, projectId, resolvedWorkspaceId, stagedFiles, t, verifyCreatedBranch],
   );
 
   /*
@@ -1027,13 +1069,20 @@ export function GitTab({ projectId }: GitTabProps) {
       try {
         await sendGitPanelAction(projectId, formData, intent);
 
+        if (intent === 'create-branch' && scope.active && scope === scopeRef.current) {
+          await verifyCreatedBranch(formData);
+        }
+
         if (!scope.active || scope !== scopeRef.current) {
           return;
         }
 
         setStaged(new Set());
         toast.success(t('idePanels.git.actionCompleted'));
-        await loadPanel({ silent: true });
+
+        if (intent !== 'create-branch') {
+          await loadPanel({ silent: true });
+        }
       } catch (error) {
         if (!scope.active || scope !== scopeRef.current) {
           return;
@@ -1053,7 +1102,7 @@ export function GitTab({ projectId }: GitTabProps) {
         }
       }
     },
-    [loadPanel, projectId, resolvedWorkspaceId, t],
+    [loadPanel, projectId, resolvedWorkspaceId, t, verifyCreatedBranch],
   );
 
   const loadInspection = useCallback(
@@ -1286,7 +1335,7 @@ export function GitTab({ projectId }: GitTabProps) {
   }
 
   return (
-    <div className="bolt-git-tab h-full overflow-auto">
+    <div className="bolt-git-tab h-full overflow-auto" tabIndex={-1} onClickCapture={captureActionFocus}>
       <div className="grid gap-4 p-4">
         {error && (
           <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500">

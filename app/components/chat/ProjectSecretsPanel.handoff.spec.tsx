@@ -8,6 +8,7 @@ import { afterAll, afterEach, it, vi } from 'vitest';
 import { IdePaletteProvider } from './IdePaletteState';
 import { ProjectSecretsPanel } from './ProjectSecretsPanel';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
+import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -323,6 +324,7 @@ it('does not close a canceled/reopened form on stale success even with identical
 function actualSubmit(
   kind: 'service' | 'terminal',
   response: Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>,
+  visible = true,
 ) {
   const source = readFileSync('app/components/chat/BaseChat.tsx', 'utf8');
   const ast = ts.createSourceFile('BaseChat.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -378,7 +380,15 @@ function actualSubmit(
     setActionNotice: noop,
     setMessage: noop,
     setCreatedShareLink: noop,
-    loadPanel: async () => undefined,
+    confirmsPanelWrite,
+    payload: undefined,
+    requestedWorkspaceId: undefined,
+    loadPanel: async () => ({
+      status: 'ok',
+      panel: kind === 'terminal' ? 'terminal' : 'secrets',
+      project: { id: 'p1' },
+      data: { secrets: visible ? [{ key: 'SYNTHETIC_KEY' }] : [] },
+    }),
     t: (key: string) => key,
     donneesDuFormulaire,
     panelActionFailureMessage,
@@ -398,6 +408,7 @@ function actualSubmit(
 for (const kind of ['service', 'terminal'] as const) {
   for (const outcome of [
     'success',
+    'stale',
     'http-failure',
     'error-envelope',
     'network-failure',
@@ -433,7 +444,7 @@ for (const kind of ['service', 'terminal'] as const) {
               });
       });
 
-      const caller = actualSubmit(kind, response);
+      const caller = actualSubmit(kind, response, outcome !== 'stale');
       const view = await mount({ submit: caller.submit });
       await draft(view);
       await view.submit();

@@ -127,6 +127,41 @@ describe('Git panel async recovery', () => {
     },
   );
 
+  it.each(['main', 'fixture-topic'])('waits for the reloaded branch before reporting creation (%s)', async (branch) => {
+    const reload = deferred<Response>();
+
+    let submitted = false;
+    vi.mocked(fetch).mockImplementation(async (_url, options) => {
+      if (options?.method === 'POST') {
+        submitted = true;
+        return Response.json({ ok: true });
+      }
+
+      return submitted ? reload.promise : Response.json(state);
+    });
+
+    const view = render(mount());
+    await screen.findByText('Isolated test commit');
+
+    const input = view.container.querySelector<HTMLInputElement>('#git-tab-new-branch')!;
+    fireEvent.change(input, { target: { value: 'fixture-topic' } });
+    await act(async () => {
+      fireEvent.submit(input.closest('form')!);
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(input.value).toBe('fixture-topic');
+    await act(async () => {
+      reload.resolve(
+        Response.json({
+          ...state,
+          data: { ...state.data, activeWorkspaceId: 'w2', selectedWorkspaceId: 'w1', status: { branch } },
+        }),
+      );
+    });
+    expect(toast.success).toHaveBeenCalledTimes(branch === 'main' ? 0 : 1);
+    expect(input.value).toBe(branch === 'main' ? 'fixture-topic' : '');
+  });
+
   it('serializes rapid submissions before React renders busy state', async () => {
     const mutation = deferred<Response>();
     vi.mocked(fetch).mockImplementation(async (_url, options) =>
