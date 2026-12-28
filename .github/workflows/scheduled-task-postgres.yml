@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   scheduled-task-postgres:
-    name: Scheduled task PostgreSQL (13 real scenarios, no skips)
+    # Preserve the historical check name for branch protection. The receipt requires 7 original + 6 workflow scenarios.
+    name: Scheduled task PostgreSQL (7 real scenarios, no skips)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
