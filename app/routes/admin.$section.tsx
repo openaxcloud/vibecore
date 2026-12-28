@@ -1824,6 +1824,8 @@ function topGroups<T>(
 
 function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
   const { t: adminT, language } = useAdminRouteTranslation();
+  const navigation = useNavigation();
+  const unavailable = payload.costsError === true ? adminT('admin.route.statusUnknown') : undefined;
   const aiCosts = (Array.isArray(payload.aiCosts) ? payload.aiCosts : []) as AiCost[];
   const usageEvents = (Array.isArray(payload.usage) ? payload.usage : []) as Array<{ quantity?: number }>;
   const providers = (Array.isArray(payload.providers) ? payload.providers : []) as ProviderHealthRow[];
@@ -1891,10 +1893,17 @@ function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
 
   return (
     <>
-      {payload.costsError ? (
+      {unavailable ? (
         <div className="flex items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--status-warning-text)_30%,transparent)] bg-[color-mix(in_srgb,var(--status-warning-text)_10%,transparent)] px-4 py-3 text-sm font-medium text-[var(--status-warning-text)]">
           <span className="i-ph:warning-circle text-base" aria-hidden />
           {adminT('admin.route.costMetricsAreTemporarilyUnavailableProviderHealthBelow_64e44c')}
+          {navigation.state === 'loading' ? (
+            <span role="status">{adminT('admin.route.loading_8f26c6')}</span>
+          ) : (
+            <Link to="/admin/monitoring" replace className="ml-auto underline">
+              {adminT('admin.route.retryCosts')}
+            </Link>
+          )}
         </div>
       ) : null}
 
@@ -1907,18 +1916,21 @@ function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
 
       {/* KPI cards — collapse 4 → 2 → 1 col on narrower viewports. */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label={adminT('admin.route.totalAiCost_7c7d1b')} value={euros(totalCostCents, language)} />
+        <MetricCard
+          label={adminT('admin.route.totalAiCost_7c7d1b')}
+          value={unavailable ?? euros(totalCostCents, language)}
+        />
         <MetricCard
           label={adminT('admin.route.totalTokens_e6dad1')}
-          value={formatUserAreaNumber(totalTokens, undefined, language)}
+          value={unavailable ?? formatUserAreaNumber(totalTokens, undefined, language)}
         />
         <MetricCard
           label={adminT('admin.route.costRecords_89a21d')}
-          value={formatUserAreaNumber(aiCosts.length, undefined, language)}
+          value={unavailable ?? formatUserAreaNumber(aiCosts.length, undefined, language)}
         />
         <MetricCard
           label={adminT('admin.route.usageEvents_3b5d1b')}
-          value={formatUserAreaNumber(totalUsage, undefined, language)}
+          value={unavailable ?? formatUserAreaNumber(totalUsage, undefined, language)}
         />
       </div>
 
@@ -1932,7 +1944,7 @@ function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
               </React.Suspense>
             </div>
           ) : (
-            <MonitoringEmpty />
+            <MonitoringEmpty message={unavailable} />
           )}
         </SectionCard>
 
@@ -1948,7 +1960,7 @@ function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
               </React.Suspense>
             </div>
           ) : (
-            <MonitoringEmpty />
+            <MonitoringEmpty message={unavailable} />
           )}
         </SectionCard>
 
@@ -1963,7 +1975,7 @@ function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
               </React.Suspense>
             </div>
           ) : (
-            <MonitoringEmpty />
+            <MonitoringEmpty message={unavailable} />
           )}
         </SectionCard>
 
@@ -1975,7 +1987,7 @@ function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
               </React.Suspense>
             </div>
           ) : (
-            <MonitoringEmpty />
+            <MonitoringEmpty message={unavailable} />
           )}
         </SectionCard>
       </div>
@@ -1993,7 +2005,7 @@ function MonitoringPanel({ payload }: { payload: Record<string, JsonValue> }) {
             </React.Suspense>
           </div>
         ) : (
-          <MonitoringEmpty />
+          <MonitoringEmpty message={unavailable} />
         )}
       </SectionCard>
 
@@ -2472,11 +2484,11 @@ function ProviderHealthCard({ provider }: { provider: ProviderHealthRow }) {
   );
 }
 
-function MonitoringEmpty() {
+function MonitoringEmpty({ message }: { message?: string }) {
   const { t: adminT } = useAdminRouteTranslation();
   return (
     <div className="flex h-40 items-center justify-center text-sm text-bolt-elements-textTertiary">
-      {adminT('admin.route.noDataRecordedYet_9aacf0')}
+      {message ?? adminT('admin.route.noDataRecordedYet_9aacf0')}
     </div>
   );
 }

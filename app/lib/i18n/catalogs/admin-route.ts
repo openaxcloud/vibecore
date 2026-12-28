@@ -392,6 +392,7 @@ export const adminRouteCatalog = {
     'admin.route.livePlatformMetricsAreTemporarilyUnavailableTheAdmin_e598db':
       'Live platform metrics are temporarily unavailable (the /admin/platform-metrics probe did not respond). Cost and provider health below are unaffected.',
     'admin.route.loading_8f26c6': 'Loading',
+    'admin.route.retryCosts': 'Retry',
     'admin.route.loadingChart_b9eab5': 'Loading chart…',
     'admin.route.localData_08a332': 'Local data',
     'admin.route.localProviders_3dce0a': 'Local Providers',
@@ -1026,6 +1027,7 @@ export const adminRouteCatalog = {
     'admin.route.livePlatformMetricsAreTemporarilyUnavailableTheAdmin_e598db':
       'Les indicateurs de plateforme en direct sont temporairement indisponibles (le test /admin/platform-metrics n’a pas répondu). Les coûts et l’état des fournisseurs ci-dessous ne sont pas affectés.',
     'admin.route.loading_8f26c6': 'Chargement',
+    'admin.route.retryCosts': 'Réessayer',
     'admin.route.loadingChart_b9eab5': 'Chargement du graphique…',
     'admin.route.localData_08a332': 'Données locales',
     'admin.route.localProviders_3dce0a': 'Fournisseurs locaux',
