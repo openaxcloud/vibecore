@@ -114,13 +114,13 @@ export default function InvoicesPage() {
             compact
           />
         )
-      ) : invoices.length ? (
+      ) : invoices.some((invoice) => invoice.invoicePdf?.trim()) ? (
         <div className="mb-4 flex justify-end">
           <a
             href="/invoices/download"
             className="inline-flex min-h-[44px] items-center rounded-md border border-bolt-elements-borderColor px-3 text-xs font-medium text-bolt-elements-textPrimary transition-colors hover:bg-bolt-elements-background-depth-3"
           >
-            {t('invoices.downloadAll')}
+            {t('invoices.downloadPdfs')}
           </a>
         </div>
       ) : null}

@@ -15,3 +15,11 @@ The token card uses the two monthly quota counters. It never infers tokens from 
 - Compare the spend bar immediately below and at each alert threshold. The label displays whole percentages reached. Organization thresholds do not establish a per-generation cap.
 
 These presentation changes do not alter metering, checkout, limits, entitlements or ledger history.
+
+## Invoice links
+
+The invoice list offers a ZIP when at least one listed invoice has a PDF link.
+The label refers to available PDFs because hosted-only invoices are excluded
+from the archive. The list can still offer a hosted invoice link without a PDF.
+An empty, unavailable or restricted list offers no archive. Link availability
+does not confirm that a remote file can still be downloaded.

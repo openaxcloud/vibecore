@@ -279,7 +279,7 @@ export const billingEn = {
   'invoices.errorDescription':
     'Invoice history is hidden because the latest request failed. Your billing data was not changed.',
   'invoices.reload': 'Reload invoices',
-  'invoices.downloadAll': 'Download all (.zip)',
+  'invoices.downloadPdfs': 'Download available PDFs (.zip)',
   'invoices.failed': 'Failed',
   'invoices.unpaid': 'Unpaid',
   'invoices.datePending': 'Date pending',
@@ -628,7 +628,7 @@ export const billingFr = {
   'invoices.errorDescription':
     'L’historique des factures est masqué car la dernière requête a échoué. Vos données de facturation n’ont pas été modifiées.',
   'invoices.reload': 'Recharger les factures',
-  'invoices.downloadAll': 'Tout télécharger (.zip)',
+  'invoices.downloadPdfs': 'Télécharger les PDF disponibles (.zip)',
   'invoices.failed': 'Échec',
   'invoices.unpaid': 'Impayée',
   'invoices.datePending': 'Date en attente',
