@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { FormEventHandler, ReactNode } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -88,6 +88,33 @@ describe('account profile settings i18n', () => {
     expect(screen.getByLabelText('Email address')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Discard changes?' })).toBeTruthy();
+  });
+
+  it('keeps a cleared name on failure and restores the unchanged loader value after a successful retry', () => {
+    routeState.actionData = undefined;
+
+    const i18n = createI18nInstance('en');
+
+    const profile = () => (
+      <I18nextProvider i18n={i18n}>
+        <AccountSettingsIndex />
+      </I18nextProvider>
+    );
+
+    const { rerender } = render(profile());
+    const name = screen.getByLabelText('Name') as HTMLInputElement;
+    const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
+
+    fireEvent.change(name, { target: { value: '' } });
+    routeState.actionData = { errorCode: 'saveFailed' };
+    rerender(profile());
+    expect(name.value).toBe('');
+    expect(save.disabled).toBe(false);
+
+    routeState.actionData = { feedbackCode: 'saved' };
+    rerender(profile());
+    expect(name.value).toBe('Avi');
+    expect(save.disabled).toBe(true);
   });
 
   it('emits French account-profile SEO, canonical and hreflang metadata', () => {
