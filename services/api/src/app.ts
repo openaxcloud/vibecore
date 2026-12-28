@@ -306,6 +306,7 @@ import {
   pollProviderDeploymentStatus,
   removeStaticDeploymentSnapshot,
   restoreStaticSnapshotInto,
+  verifyRestoredSnapshot,
   runStaticBuild,
   sanitizeDeploymentEnvVars,
   serverDeployHost,
@@ -10689,7 +10690,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const ownerStatus = await store.getDeploymentOwnerStatus(deploymentId);
 
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    if (
+      !ownerStatus ||
+      ownerStatus.projectDeletedAt ||
+      ownerStatus.status === 'CANCELED' ||
+      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
+    ) {
       return reply.code(404).send({ error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'), code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND' });
     }
 
@@ -10819,7 +10825,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * that lands mid-build still produces a snapshot on disk; gate the serve on
      * the deployment's terminal status so a canceled build isn't publicly served.
      */
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    if (
+      !ownerStatus ||
+      ownerStatus.projectDeletedAt ||
+      ownerStatus.status === 'CANCELED' ||
+      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
+    ) {
       return reply.code(404).send({
         error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'),
         code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND',
@@ -37863,11 +37874,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return reply.code(404).send({ error: appPublicEnglish('DEPLOYMENT_NOT_FOUND'), code: 'DEPLOYMENT_NOT_FOUND' });
     }
 
-    return {
-      deployment: annotateRollbackAvailability(
-        await reconcileDeploymentStatus(store, deployment).catch(() => deployment),
-      ),
-    };
+    const locale = transactionalLocaleForRequest(request);
+    const current = await reconcileDeploymentStatus(store, deployment).catch(() => deployment);
+    setAppLocaleResponseHeaders(reply, locale);
+
+    return { deployment: annotateRollbackAvailability(localizeDeploymentRecord(current, locale)) };
   });
 
   /*
@@ -41993,11 +42004,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * hash travels as-is, so the existing password keeps working; the cookie is
        * bound to the hash, so previously-issued cookies keep working too.
        */
-      const currentAccess = (
-        (await store.getDeployment(project.id, current.deploymentId).catch(() => undefined))?.metadata as
-          | Record<string, unknown>
-          | undefined
-      )?.access;
+      const currentDeployment = await store.getDeployment(project.id, current.deploymentId);
+
+      if (!currentDeployment) {
+        return reply.code(409).send({ code: 'ROLLBACK_ACCESS_UNCONFIRMED' });
+      }
+
+      const currentAccess = currentDeployment.metadata?.access;
 
       const rollback = await store.withSerializedMutation(`deploy-org:${project.organizationId}`, async () => {
         await ensureQuota(request, project.organizationId, 'deployments.count');
@@ -42019,11 +42032,45 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
       });
 
+      const url = buildDeploymentUrl(project, rollback);
+
+      let ready: DeploymentRecord;
+
       try {
         await restoreStaticSnapshotInto(previous.deploymentId, rollback.id);
+
+        const digest = await verifyRestoredSnapshot(previous.deploymentId, rollback.id, previous.artifactDigest);
+        ready = await store.finalizeStaticRollback({
+          manifest: {
+            projectId: project.id,
+            deploymentId: rollback.id,
+            environment,
+            provider: 'static',
+            artifactKind: 'static-snapshot',
+            artifactRef: `static-deployments/${rollback.id}`,
+            artifactDigest: digest,
+            storeGeneration: previous.storeGeneration,
+            configDigest: previous.configDigest,
+            dbMigrationPoint: previous.dbMigrationPoint,
+          },
+          expectedCurrentId: current.deploymentId,
+          url,
+          logs: [
+            ...rollback.logs,
+            {
+              timestamp: new Date().toISOString(),
+              level: 'info',
+              message: appPublicEnglish('ROLLBACK_STATIC_SUCCESS_LOG', {
+                version: previous.version,
+                deploymentId: previous.deploymentId,
+                artifactDigest: digest,
+              }),
+            },
+          ],
+        });
       } catch (error) {
         request.log.error(
-          { err: error, deploymentId: rollback.id, sourceDeploymentId: previous.deploymentId },
+          { deploymentId: rollback.id, sourceDeploymentId: previous.deploymentId },
           'static rollback restore failed',
         );
         await store
@@ -42034,50 +42081,25 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
               {
                 timestamp: new Date().toISOString(),
                 level: 'error',
-                message: `${appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG')} ${(error as Error).message}`,
+                message: appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'),
               },
             ],
             finishedAt: new Date().toISOString(),
           })
           .catch(() => undefined);
 
-        const code = (error as { code?: string }).code ?? 'ROLLBACK_RESTORE_FAILED';
+        const code =
+          (error as { code?: string }).code === 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
+            ? 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
+            : 'ROLLBACK_RESTORE_FAILED';
+
         const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
 
         return reply.code(statusCode).send({
-          error: localizeBackendErrorForResponse((error as Error).message, locale, 'ROLLBACK_REQUEST_FAILED'),
+          error: appPublicCopy('ROLLBACK_REQUEST_FAILED', locale),
           code,
         });
       }
-
-      const url = buildDeploymentUrl(project, rollback);
-
-      const ready = await store.updateDeployment(project.id, rollback.id, {
-        status: 'READY',
-        url,
-        previewUrl: environment !== 'production' ? url : undefined,
-        productionUrl: environment === 'production' ? url : undefined,
-        finishedAt: new Date().toISOString(),
-        logs: [
-          ...rollback.logs,
-          {
-            timestamp: new Date().toISOString(),
-            level: 'info',
-            message: appPublicEnglish('ROLLBACK_STATIC_SUCCESS_LOG', {
-              version: previous.version,
-              deploymentId: previous.deploymentId,
-              artifactDigest: previous.artifactDigest,
-            }),
-          },
-        ],
-      });
-
-      /*
-       * The restored copy is a first-class release too — record its OWN manifest
-       * (new monotonic version), digested from the freshly-materialised bytes.
-       */
-      const restoredDigest = (await computeStaticSnapshotDigest(rollback.id)) ?? previous.artifactDigest;
-      await appendRollbackManifest(rollback.id, 'static-snapshot', `static-deployments/${rollback.id}`, restoredDigest);
 
       return reply.code(201).send({
         deployment: localizeDeploymentRecord(ready, locale),
