@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import {
@@ -710,6 +710,11 @@ export class WorkspaceManager {
       throw Object.assign(admissionUnavailable('WORKSPACE_ADMISSION_IN_PROGRESS'), { statusCode: 409 });
     }
 
+    if (record.admission.state === 'ACTIVE' && !restart) {
+      const live = await this.k8s.getPod(input.namespace, record.podName);
+      if (live) assertReusablePod(live, workspacePod(await this.#runtimeInput(input)));
+    }
+
     const attempt: WorkspaceAdmission = { ...record.admission, state: 'PROVISIONING', attemptId: randomUUID() };
     const claimed = await this.store.compareAdmission(record.id, record.admission, attempt, { status: 'STARTING' });
 
@@ -723,7 +728,7 @@ export class WorkspaceManager {
       throw Object.assign(admissionUnavailable('WORKSPACE_ADMISSION_STALE'), { statusCode: 409 });
     }
 
-    const mutation = { uncertain: false };
+    const mutation = { uncertain: false, podUid: undefined as string | undefined };
 
     try {
       if (record.admission.state === 'ACTIVE') {
@@ -754,11 +759,9 @@ export class WorkspaceManager {
 
       if (!mutation.uncertain) {
         try {
-          await this.k8s.delete('Pod', input.namespace, record.podName);
-          await this.k8s.delete('Service', input.namespace, record.serviceName);
-          safelyStopped = !(await this.k8s.getPod(input.namespace, record.podName));
+          safelyStopped = await this.#cleanupFailedPod(input.namespace, record.podName, error, mutation.podUid);
         } catch {
-          /* The generation remains held after an uncertain cleanup. */
+          // A failed read or delete leaves admission held.
         }
       }
 
@@ -949,27 +952,7 @@ export class WorkspaceManager {
     return current;
   }
 
-  private async _provisionWorkspace(
-    input: StartWorkspaceInput,
-    attempt?: WorkspaceAdmission,
-    mutation?: { uncertain: boolean },
-  ) {
-    const generation = attempt?.generation;
-
-    const apply = async (object: Parameters<WorkspaceK8sClient['apply']>[0]) => {
-      if (mutation) {
-        mutation.uncertain = true;
-      }
-
-      const result = await this.k8s.apply(object);
-
-      if (mutation) {
-        mutation.uncertain = false;
-      }
-
-      return result;
-    };
-
+  async #runtimeInput(input: StartWorkspaceInput) {
     const pvcName = `pvc-${input.workspaceId}`;
     const agentTokenSecretName = `agent-token-${input.workspaceId}`;
     const allowedSecrets = input.allowedSecrets ?? {};
@@ -991,7 +974,7 @@ export class WorkspaceManager {
       await this.workspaceDataZone(input.namespace, pvcName),
     );
 
-    const runtimeInput = {
+    return {
       ...input,
       pvcName,
       agentTokenSecretName,
@@ -1001,6 +984,32 @@ export class WorkspaceManager {
       env: { ...input.env, WORKSPACE_ID: input.workspaceId },
       ...nixPlacement,
     };
+  }
+
+  private async _provisionWorkspace(
+    input: StartWorkspaceInput,
+    attempt?: WorkspaceAdmission,
+    mutation?: { uncertain: boolean; podUid?: string },
+  ) {
+    const generation = attempt?.generation;
+
+    const apply = async (object: Parameters<WorkspaceK8sClient['apply']>[0]) => {
+      if (mutation) {
+        mutation.uncertain = true;
+      }
+
+      const result = await this.k8s.apply(object);
+
+      if (mutation) {
+        mutation.uncertain = false;
+      }
+
+      return result;
+    };
+
+    const runtimeInput = await this.#runtimeInput(input);
+    const { pvcName, agentTokenSecretName } = runtimeInput;
+    const desiredPod = workspacePod(runtimeInput);
     const baseRecord = {
       id: input.workspaceId,
       orgId: input.orgId,
@@ -1044,6 +1053,10 @@ export class WorkspaceManager {
      * is idempotent (claimMeterWindow CAS) and advances the marker to the current
      * lastActiveAt, so the fresh now-stamp below no longer discards anything.
      */
+    if (existing) assertWorkspaceOwner(existing, input);
+    const existingPod = await this.k8s.getPod(input.namespace, baseRecord.podName);
+    if (existingPod) assertReusablePod(existingPod, desiredPod);
+
     if (existing && existing.status === 'RUNNING') {
       await this.#meterRuntimeOnStop(existing);
     }
@@ -1091,6 +1104,7 @@ export class WorkspaceManager {
       }
     }
 
+    let createdPodUid: string | undefined;
     try {
       /*
        * Create the PVC only if it doesn't already exist. startWorkspace is
@@ -1122,34 +1136,31 @@ export class WorkspaceManager {
        * root value here handed every tenant the key that signs for every OTHER
        * workspace.
        */
-      await apply({
-        ...workspaceAgentSecret(runtimeInput),
-        stringData: {
-          tokenSecret: deriveWorkspaceAgentSecret(this.tokenSecret, input.workspaceId),
-          ...allowedSecrets,
-        },
-      });
-
-      /*
-       * A Secret change does NOT propagate into a pod that is already running:
-       * env from `secretKeyRef` is resolved once, at pod start. So the derived
-       * secret we just wrote only reaches the pod if the pod is actually being
-       * CREATED here. If a pod is already up (reopen without reprovision), it is
-       * still running with whatever secret it started with, and the workspace
-       * must keep being signed under its recorded scheme — hence this probe
-       * rather than an unconditional "we wrote it, so it must be derived now".
-       */
-      const podExistedBeforeApply = Boolean(await this.k8s.getPod(input.namespace, record.podName).catch(() => null));
-
-      if (mutation) {
-        mutation.uncertain = true;
+      desiredPod.metadata.annotations = { ...desiredPod.metadata.annotations, [templateKey]: podTemplateFingerprint(desiredPod.spec) };
+      let createdPod = false;
+      if (!existingPod) {
+        await apply({
+          ...workspaceAgentSecret(runtimeInput),
+          stringData: {
+            tokenSecret: deriveWorkspaceAgentSecret(this.tokenSecret, input.workspaceId),
+            ...input.allowedSecrets,
+          },
+        });
+        if (!this.k8s.createResource) throw new Error('Atomic workspace pod creation unavailable');
+        if (mutation) mutation.uncertain = true;
+        try {
+          createdPodUid = (await this.k8s.createResource(desiredPod)).metadata.uid;
+          if (mutation) mutation.podUid = createdPodUid;
+          createdPod = true;
+        } catch (error) {
+          if (!/\bAlreadyExists\b/.test(String(error))) throw error;
+        }
+        if (mutation) mutation.uncertain = false;
       }
-
-      const recreated = await this.#applyWorkspacePod(workspacePod(runtimeInput), input.namespace, record.podName);
-      const createdPod = !podExistedBeforeApply || recreated;
-
-      if (mutation) {
-        mutation.uncertain = false;
+      if (!createdPod && !existingPod) {
+        const winner = await this.k8s.getPod(input.namespace, record.podName);
+        if (!winner) throw new Error('Workspace pod creation unconfirmed');
+        assertReusablePod(winner, desiredPod);
       }
 
       await apply(workspaceService(runtimeInput));
@@ -1242,10 +1253,7 @@ export class WorkspaceManager {
        * (DB error, or the row was concurrently deleted), the cleanup must still
        * happen — otherwise the Pod/Service leak until GC.
        */
-      await Promise.allSettled([
-        this.k8s.delete('Pod', input.namespace, record.podName),
-        this.k8s.delete('Service', input.namespace, record.serviceName),
-      ]);
+      await this.#cleanupFailedPod(input.namespace, record.podName, error, createdPodUid).catch(() => false);
 
       const publicKey = (error as WorkspaceManagerPublicError | undefined)?.publicMessageKey ?? 'workspaceStartFailed';
 
@@ -2085,69 +2093,14 @@ export class WorkspaceManager {
     }
   }
 
-  /*
-   * Apply the workspace Pod, recreating it when its spec changed in a way
-   * Kubernetes forbids editing in place. On a cold start the pod is absent and
-   * this is a plain create; on an unchanged reopen `kubectl apply` is a no-op and
-   * the warm pod is left running untouched (preserving the live dev server). Only
-   * a real immutable change — the user added a project secret / DATABASE_URL, the
-   * plan resources changed — makes apply fail; we then delete and recreate the pod
-   * so the new spec takes effect. The PVC (and therefore all project data) is
-   * never touched, so this is non-destructive to files.
-   */
-  async #applyWorkspacePod(pod: Parameters<WorkspaceK8sClient['apply']>[0], namespace: string, podName: string) {
-    try {
-      await this.k8s.apply(pod);
-
-      return false;
-    } catch (error) {
-      if (!isImmutablePodUpdateError(error)) {
-        throw error;
-      }
-
-      console.warn(
-        JSON.stringify({
-          level: 'warn',
-          service: 'workspace-manager',
-          event: 'workspace.pod.recreate_for_immutable_change',
-          namespace,
-          podName,
-          message: 'Pod spec changed in an immutable field (e.g. added secret / DATABASE_URL); recreating the pod.',
-        }),
-      );
+  async #cleanupFailedPod(namespace: string, name: string, error: unknown, createdUid?: string) {
+    // A Service routes by stable workspace labels and may already serve a new pod.
+    // Leave it for explicit lifecycle cleanup. Never delete either object by name here.
+    const uid = createdUid ?? (error instanceof Error ? terminalPodErrors.get(error) : undefined);
+    if (uid && this.k8s.deletePodByUid) {
+      await this.k8s.deletePodByUid(namespace, name, uid);
     }
-
-    await this.k8s.delete('Pod', namespace, podName);
-    await this.#waitForPodGone(namespace, podName);
-    await this.k8s.apply(pod);
-
-    // The replacement reads the new Secret even if the original pod was legacy.
-    return true;
-  }
-
-  /*
-   * Poll until the pod is fully gone after a delete, so the subsequent re-apply
-   * doesn't race a still-terminating pod ("object is being deleted"). Bounded so a
-   * stuck termination surfaces as a clean start failure rather than hanging.
-   */
-  async #waitForPodGone(namespace: string, podName: string) {
-    const parsed = Number(process.env.WORKSPACE_POD_DELETE_TIMEOUT_MS);
-    const timeoutMs = Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
-    const startedAt = Date.now();
-
-    while (Date.now() - startedAt < timeoutMs) {
-      const pod = await this.k8s.getPod(namespace, podName).catch(() => null);
-
-      if (!pod) {
-        return;
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
-    }
-
-    throw Object.assign(new Error(`Timed out waiting for pod ${podName} to terminate before recreation`), {
-      code: 'WORKSPACE_POD_DELETE_TIMEOUT',
-    });
+    return !(await this.k8s.getPod(namespace, name));
   }
 
   private async waitForReadiness(namespace: string, podName: string) {
@@ -2188,7 +2141,9 @@ export class WorkspaceManager {
         const failure = detectPodTerminalFailure(typedPod);
 
         if (failure) {
-          throw workspaceManagerError(failure.messageKey, { code: failure.code });
+          const error = workspaceManagerError(failure.messageKey, { code: failure.code });
+          if (pod.metadata.uid) terminalPodErrors.set(error, pod.metadata.uid);
+          throw error;
         }
 
         /*
@@ -2481,6 +2436,50 @@ export function isImmutablePodUpdateError(error: unknown): boolean {
 
   return /pod updates may not change fields other than|field is immutable|spec:\s*Forbidden/i.test(text);
 }
+
+const templateKey = 'vibecore.ai/workspace-template-v2-sha256';
+
+function assertReusablePod(live: ReturnType<typeof workspacePod>, desired: ReturnType<typeof workspacePod>) {
+  for (const [key, value] of Object.entries(desired.metadata.labels ?? {})) {
+    if (live.metadata.labels?.[key] !== value) throw new Error('Workspace pod identity mismatch');
+  }
+  const annotations = live.metadata.annotations;
+  const previous = annotations?.['kubectl.kubernetes.io/last-applied-configuration'];
+  let existingFingerprint = annotations?.[templateKey];
+  if (!existingFingerprint) {
+    try {
+      existingFingerprint = podTemplateFingerprint(previous === undefined ? live.spec : JSON.parse(previous).spec);
+    } catch {
+      // Never expose annotation contents (including environment values) in a parse error.
+    }
+  }
+  if (existingFingerprint !== podTemplateFingerprint(desired.spec)) {
+    throw Object.assign(new Error('Workspace configuration changed; controlled restart required'), { statusCode: 409 });
+  }
+}
+
+// Compare the manager-authored template before API-server defaults. Ignore only agent image rollouts.
+export function podTemplateFingerprint(spec: Record<string, unknown> | undefined) {
+  if (!spec) throw new Error('Missing workspace pod template');
+  const normalized = structuredClone(spec);
+  const agent = Array.isArray(normalized.containers) && normalized.containers.find(c => c.name === 'workspace-agent');
+  if (agent) {
+    // The Nix guard is generated from the same agent image. Independent init images remain pinned.
+    if (Array.isArray(normalized.initContainers)) {
+      for (const init of normalized.initContainers) {
+        if (init.name === 'nix-store-guard' && init.image === agent.image) delete init.image;
+      }
+    }
+    delete agent.image;
+  }
+  const canonical = JSON.stringify(normalized, (_key, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+const terminalPodErrors = new WeakMap<Error, string>();
 
 export function detectPodTerminalFailure(
   pod: PodStatusView,

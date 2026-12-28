@@ -58,7 +58,10 @@ class TestWorkspaceStore implements WorkspaceStore {
 }
 
 class TestK8sClient implements WorkspaceK8sClient {
-  createResource?: (object: K8sObject) => Promise<K8sObject>;
+  createResource?: (object: K8sObject) => Promise<K8sObject> = async (object) => {
+    if (object.kind !== 'Pod') throw new Error('Unsupported test resource');
+    return this.apply(object);
+  };
   readonly namespaces: string[] = [];
   readonly objects = new Map<string, K8sObject>();
 
@@ -408,6 +411,7 @@ describe('workspace-manager app', () => {
 
     it('refuses when atomic create capability is absent, without apply fallback', async () => {
       const runtime = manager();
+      runtime.k8s.createResource = undefined;
       const app = buildWorkspaceManagerApp(runtime.manager);
       try {
         const response = await app.inject({ method: 'POST', url: '/databases/backups', payload: { manifest: backup } });
