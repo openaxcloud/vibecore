@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { compile } from 'sass-embedded';
+import { compileAsync } from 'sass-embedded';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -29,7 +29,11 @@ import { describe, expect, it } from 'vitest';
  * casser.
  */
 
-const CSS = compile(join(join(__dirname), 'index.scss'), { style: 'expanded' }).css.replace(/\/\*[\s\S]*?\*\//g, '');
+const CSS = (await compileAsync(join(__dirname, 'index.scss'), { style: 'expanded' })).css.replace(
+  /\/\*[\s\S]*?\*\//g,
+  '',
+);
+
 const RACINE = join(__dirname, '..');
 
 /** Classes réellement utilisées avec un préfixe de point de rupture. */

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { compile } from 'sass-embedded';
+import { compileAsync } from 'sass-embedded';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -31,7 +31,10 @@ import { describe, expect, it } from 'vitest';
 /* Empreinte relevée le 2026-09-01 sur `origin/main`, référence IMG_9149. */
 const EMPREINTE = 'a5820de881495d65';
 
-const CSS = compile(join(__dirname, 'index.scss'), { style: 'expanded' }).css.replace(/\/\*[\s\S]*?\*\//g, '');
+const CSS = (await compileAsync(join(__dirname, 'index.scss'), { style: 'expanded' })).css.replace(
+  /\/\*[\s\S]*?\*\//g,
+  '',
+);
 
 /** Propriétés qui décident de ce que l'œil voit. */
 const APPARENCE =

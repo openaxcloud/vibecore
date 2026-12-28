@@ -348,6 +348,111 @@ describe('WorkspaceManager', () => {
     expect(k8s.events.filter((event) => event === 'delete:PersistentVolumeClaim:pvc-workspace_1')).toHaveLength(0);
   });
 
+  it('preserves a Ready legacy pod on image-only reopen across managers, then uses the new image after Stop', async () => {
+    const k8s = new TestWorkspaceK8sClient();
+    const store = new TestWorkspaceStore();
+    const manager = () => new WorkspaceManager(store, k8s, new TestEventBus(), 'local-fixture');
+    await manager().startWorkspace(input);
+
+    const key = 'workspaces:Pod:workspace-workspace_1';
+    const original = k8s.objects.get(key)!;
+    const annotation = JSON.stringify(original);
+    original.metadata.uid = 'pod-one';
+    original.metadata.annotations = { 'kubectl.kubernetes.io/last-applied-configuration': annotation };
+
+    const read = k8s.getPod.bind(k8s);
+    vi.spyOn(k8s, 'getPod').mockImplementation(async (namespace, name) => {
+      const pod = await read(namespace, name);
+      return (
+        pod && {
+          ...pod,
+          spec: {
+            ...pod.spec,
+            dnsPolicy: 'ClusterFirst',
+            containers: (original.spec!.containers as Array<{ resources: { limits: Record<string, string> } }>).map(
+              (container) => ({
+                ...container,
+                resources: { ...container.resources, limits: { ...container.resources.limits, memory: '3Gi' } },
+              }),
+            ),
+          },
+          status: { ...pod.status, phase: 'Running' },
+        }
+      );
+    });
+
+    const next = { ...input, image: 'agent:new' };
+    k8s.events.length = 0;
+
+    const results = await Promise.all([manager().startWorkspace(next), manager().startWorkspace(next)]);
+    expect(results.map((result) => result.status)).toEqual(['RUNNING', 'RUNNING']);
+    expect(k8s.events.filter((event) => event.includes(':Pod:'))).toEqual([]);
+    expect(k8s.objects.get(key)).toBe(original);
+    await manager().stopWorkspace(input.namespace, input.workspaceId);
+    await manager().startWorkspace(next);
+    expect(k8s.objects.get(key)?.spec?.containers).toEqual([expect.objectContaining({ image: next.image })]);
+  });
+
+  it.each([
+    'missing annotation',
+    'invalid annotation',
+    'wrong owner',
+    'not Ready',
+    'terminating',
+    'changed resources',
+    'live memory drift',
+    'invalid live memory',
+    'changed init image',
+    'changed secret keys',
+  ])('retains ordinary reconciliation for %s', async (scenario) => {
+    const k8s = new TestWorkspaceK8sClient();
+    const manager = new WorkspaceManager(new TestWorkspaceStore(), k8s, new TestEventBus(), 'local-fixture');
+    await manager.startWorkspace(input);
+
+    const original = k8s.objects.get('workspaces:Pod:workspace-workspace_1')!;
+    const applied = structuredClone(original);
+
+    if (scenario === 'changed init image') {
+      applied.spec!.initContainers = [{ name: 'guard', image: 'guard:old' }];
+    }
+
+    const annotation = scenario === 'invalid annotation' ? '{' : JSON.stringify(applied);
+
+    const observed = {
+      ...original,
+      spec: applied.spec,
+      metadata: {
+        ...original.metadata,
+        uid: 'old',
+        annotations:
+          scenario === 'missing annotation'
+            ? undefined
+            : { 'kubectl.kubernetes.io/last-applied-configuration': annotation },
+        ...(scenario === 'wrong owner' ? { labels: {} } : {}),
+        ...(scenario === 'terminating' ? { deletionTimestamp: '2026-01-01T00:00:00Z' } : {}),
+      },
+      status: {
+        phase: 'Running',
+        conditions: [{ type: 'Ready', status: scenario === 'not Ready' ? 'False' : 'True' }],
+      },
+    };
+
+    if (scenario === 'live memory drift' || scenario === 'invalid live memory') {
+      const containers = observed.spec!.containers as Array<{ resources: { limits: Record<string, string> } }>;
+      containers[0].resources.limits.memory = scenario === 'live memory drift' ? '3G' : '3GB';
+    }
+
+    vi.spyOn(k8s, 'getPod').mockResolvedValueOnce(observed);
+    k8s.events.length = 0;
+    await manager.startWorkspace({
+      ...input,
+      image: 'agent:new',
+      ...(scenario === 'changed resources' ? { resourceLimits: { ...input.resourceLimits, ramMb: 1024 } } : {}),
+      ...(scenario === 'changed secret keys' ? { allowedSecretKeys: [] } : {}),
+    });
+    expect(k8s.events.filter((event) => event.startsWith('apply:Pod:'))).toHaveLength(1);
+  });
+
   it('leaves the warm pod untouched on an unchanged reopen (apply is a no-op, no recreate)', async () => {
     const k8s = new TestWorkspaceK8sClient();
     const manager = new WorkspaceManager(

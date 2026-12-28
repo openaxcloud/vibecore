@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
-import { compile } from 'sass-embedded';
+import { compileAsync } from 'sass-embedded';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -43,7 +43,7 @@ describe('menu de message : cible mesurée dans la feuille réellement compilée
   });
 
   it.skipIf(!existsSync(executable))('atteint le plancher sur mobile/tablette et garde la densité bureau', async () => {
-    const css = compile(join(__dirname, 'index.scss'), { style: 'expanded' }).css;
+    const css = (await compileAsync(join(__dirname, 'index.scss'), { style: 'expanded' })).css;
 
     const javascript = ts.transpileModule(`const detector = ${detectors[0].getText(ast)};`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },

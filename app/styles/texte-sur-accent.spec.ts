@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { compile } from 'sass-embedded';
+import { compileAsync } from 'sass-embedded';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -21,7 +21,11 @@ import { describe, expect, it } from 'vitest';
  */
 
 const AA = 4.5;
-const CSS = compile(join(__dirname, 'index.scss'), { style: 'expanded' }).css.replace(/\/\*[\s\S]*?\*\//g, '');
+
+const CSS = (await compileAsync(join(__dirname, 'index.scss'), { style: 'expanded' })).css.replace(
+  /\/\*[\s\S]*?\*\//g,
+  '',
+);
 
 /** Déclarations `--x: valeur` du PREMIER niveau d'un bloc dont le sélecteur est exactement `selecteur`. */
 function jetons(selecteur: string): Map<string, string> {
