@@ -15835,8 +15835,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
   };
 
-  const agentToken = async (workspaceId: string) => {
-    const result = await managerRequest<{ token: string }>(`/workspaces/${workspaceId}/agent-token`);
+  // Only trusted server call sites mark observations. Never forward a browser-supplied activity header.
+  type WorkspaceActivity = 'interactive' | 'observe';
+
+  const agentToken = async (workspaceId: string, activity: WorkspaceActivity = 'interactive') => {
+    const result = await managerRequest<{ token: string }>(`/workspaces/${workspaceId}/agent-token`, {
+      headers: activity === 'observe' ? { 'x-workspace-activity': activity } : undefined,
+    });
     return result.token;
   };
 
@@ -15862,11 +15867,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   const agentRequest = async <T = unknown>(
     workspaceId: string,
     path: string,
-    init: RequestInit = {},
+    options: RequestInit & { activity?: WorkspaceActivity } = {},
     contexteRequete?: any,
     maxAttempts = AGENT_REQUEST_ATTEMPTS,
   ) => {
-    const token = await agentToken(workspaceId);
+    const { activity, ...init } = options;
+    const method = (init.method ?? 'GET').toUpperCase();
+
+    // A background panel must not re-provision a pod right after idle GC.
+    const passive = activity === 'observe' && method === 'GET';
+    const token = await agentToken(workspaceId, passive ? 'observe' : 'interactive');
     const headers = new Headers(init.headers);
     headers.set('authorization', `Bearer ${token}`);
     headers.set('accept', headers.get('accept') ?? 'application/json');
@@ -15875,7 +15885,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       headers.set('content-type', 'application/json');
     }
 
-    const method = (init.method ?? 'GET').toUpperCase();
     const mutation = !agentReadMethod(method);
     const url = `${agentBaseUrl(workspaceId)}${path}`;
 
@@ -15941,7 +15950,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
            * `agentMutateEnsuring`, qui ATTEND le démarrage au lieu de le
            * déclencher en arrière-plan.
            */
-          if (method === 'GET' || method === 'HEAD') {
+          if (!passive && (method === 'GET' || method === 'HEAD')) {
             declencherDemarrageDepuisLecture(contexteRequete, workspaceId);
           }
 
@@ -15964,7 +15973,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
          * absent ou éteint », pas « fichier illisible ». Le pod ne se rallumera
          * jamais tout seul si personne ne le demande.
          */
-        if (method === 'GET' || method === 'HEAD') {
+        if (!passive && (method === 'GET' || method === 'HEAD')) {
           declencherDemarrageDepuisLecture(contexteRequete, workspaceId);
         }
 
@@ -16053,18 +16062,21 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   );
 
   // A single cheap, token-authed GET /health. true iff the agent answered 2xx.
-  const probeAgentHealth = async (workspaceId: string, timeoutMs = 2_500): Promise<boolean> => {
+  const probeAgentHealth = async (
+    workspaceId: string,
+    activity: WorkspaceActivity = 'interactive',
+  ): Promise<boolean> => {
     let token: string;
 
     try {
-      token = await agentToken(workspaceId);
+      token = await agentToken(workspaceId, activity);
     } catch {
       // agent-token mint can fail while the manager record is mid-provision.
       return false;
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), 2_500);
 
     try {
       const response = await fetch(`${agentBaseUrl(workspaceId)}/health`, {
@@ -17077,11 +17089,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    */
   const PORT_READY_PROBE_TIMEOUT_MS = 2500;
 
-  const probePortReady = async (workspaceId: string, port: number): Promise<boolean> => {
+  const probePortReady = async (
+    workspaceId: string,
+    port: number,
+    activity: WorkspaceActivity = 'interactive',
+  ): Promise<boolean> => {
     let probe: PortProbeResult;
 
     try {
-      const token = await agentToken(workspaceId);
+      const token = await agentToken(workspaceId, activity);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), PORT_READY_PROBE_TIMEOUT_MS);
 
@@ -20283,6 +20299,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       result = await agentRequest<{ processes: Array<{ id: string; command: string; startedAt: string }> }>(
         authorized.workspaceId,
         '/processes',
+        { activity: 'observe' },
       );
     } catch (error) {
       if (!shouldUseLocalRuntimeFallback(error)) {
@@ -20344,7 +20361,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         memory: { usedBytes: number; limitBytes: number | null; source: string } | null;
         cpu: { usedPercent: number; limitCores: number | null; sampleMs: number; source: string } | null;
         storage: { usedBytes: number; totalBytes: number; path: string } | null;
-      }>(authorized.workspaceId, '/resources');
+      }>(authorized.workspaceId, '/resources', { activity: 'observe' });
     } catch (error) {
       request.log.warn({ err: error, workspaceId: authorized.workspaceId }, 'workspace resources unavailable');
 
@@ -20373,6 +20390,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       result = await agentRequest<{ ports: Array<{ port: number; processId?: string }> }>(
         authorized.workspaceId,
         '/ports',
+        { activity: 'observe' },
       );
     } catch (error) {
       if (!shouldUseLocalRuntimeFallback(error)) {
@@ -20428,7 +20446,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           };
         }
 
-        const portReady = await probePortReady(authorized.workspaceId, port.port);
+        const portReady = await probePortReady(authorized.workspaceId, port.port, 'observe');
 
         const clientBeacon = diagnosticsDb
           ? await readClientBeacon(diagnosticsDb, authorized.workspaceId, port.port).catch(() => 'none' as const)
@@ -30302,7 +30320,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let reachable: boolean;
 
     try {
-      reachable = await probeAgentHealth(workspace.id);
+      reachable = await probeAgentHealth(workspace.id, 'observe');
     } catch {
       /*
        * Une sonde qui échoue pour une raison qui ne la regarde pas ne doit pas
