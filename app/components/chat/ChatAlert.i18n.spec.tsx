@@ -10,6 +10,29 @@ import { createI18nInstance } from '~/lib/i18n/runtime';
 afterEach(cleanup);
 
 describe('<ChatAlert /> i18n', () => {
+  it.each([false, true])('keeps an unconfirmed project save distinct from a terminal error (busy=%s)', (busy) => {
+    const clearAlert = vi.fn();
+    const title = 'Project save unconfirmed';
+    const description = 'Keep this project open and check the saved files before resuming.';
+
+    render(
+      <I18nextProvider i18n={createI18nInstance('en')}>
+        <ChatAlert
+          busy={busy}
+          alert={{ type: 'error', source: 'storage', title, description, content: '' }}
+          clearAlert={clearAlert}
+          postMessage={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByRole('alert').getAttribute('aria-label')).toBe(title);
+    expect(screen.getByText(description).closest('details')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ask the agent' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(clearAlert).toHaveBeenCalledOnce();
+  });
+
   it('localizes the preview wrapper while preserving technical output', () => {
     const postMessage = vi.fn();
 

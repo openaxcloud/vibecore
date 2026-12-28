@@ -62,6 +62,7 @@ vi.mock('./Artifact', () => ({
 }));
 import { AssistantMessage, type AssistantMessageProps } from './AssistantMessage';
 import { Messages } from './Messages.client';
+import { PatchEvidenceProvider, PatchEvidenceTarget } from './PatchEvidence';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 
 const rawFile =
@@ -513,4 +514,31 @@ it.each([
   );
   expect(screen.getByTestId('agent-stream-terminal').textContent).toContain(notice);
   expect(screen.getByText('Portfolio ready').closest('details')).not.toBeNull();
+});
+
+it('moves the refused reply evidence into the report only for the lifetime of its open target', () => {
+  const claim = 'Tout est prêt et publié.';
+
+  const report = (open: boolean) => (
+    <PatchEvidenceProvider enabled>
+      <section data-testid="thread">
+        {view({ projectIdeMode: true, chatMode: 'build', content: claim, writeRefused: true })}
+      </section>
+      {open && (
+        <aside>
+          <PatchEvidenceTarget />
+        </aside>
+      )}
+    </PatchEvidenceProvider>
+  );
+
+  const { rerender } = render(report(false));
+  expect(screen.getByTestId('agent-attention').textContent).toContain('refusées');
+  expect(screen.queryByText(claim)).toBeNull();
+  rerender(report(true));
+  expect(screen.getByText(claim).closest('aside')).not.toBeNull();
+  expect(screen.getByText(claim).closest('details')).toBe(screen.getByTestId('agent-technical-details'));
+  expect(screen.getByTestId('thread').textContent).not.toContain(claim);
+  rerender(report(false));
+  expect(screen.queryByText(claim)).toBeNull();
 });

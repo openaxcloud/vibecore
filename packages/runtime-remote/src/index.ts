@@ -551,6 +551,23 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     return { content: result.content, encoding: result.encoding };
   }
 
+  async writeFileIfCurrent(path: string, content: string, previous: string, receipt?: FileWriteReceipt): Promise<void> {
+    if (receipt) {
+      delete receipt.persistence;
+    }
+
+    const workspaceId = await this.#identifiantPourMuter();
+    const bytes = new TextEncoder().encode(previous);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const expected = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    await this.#request(
+      `/workspaces/${workspaceId}/files/write-if-current`,
+      { method: 'PUT', body: JSON.stringify({ path, content, expected }) },
+      { receipt, ensureWorkspace: false },
+    );
+    this.#lastWrittenContent.set(path, content);
+  }
+
   /*
    * BUG-AGENT-001 — dernier contenu écrit par chemin, pour ne PUT que sur un
    * changement réel pendant le flux. Une sauvegarde hors flux atteint toujours
@@ -1190,6 +1207,16 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
       { signal: AbortSignal.timeout(RemoteKubernetesRuntimeAdapter.#ZIP_TRANSFER_TIMEOUT_MS) },
     );
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async seedProjectZip(data: Uint8Array): Promise<void> {
+    // A distinct URL fails closed against older APIs that only support destructive imports.
+    await this.#request(`/workspaces/${this.#requireWorkspaceId()}/seed`, {
+      method: 'POST',
+      body: data,
+      headers: { 'content-type': 'application/zip' },
+      signal: AbortSignal.timeout(RemoteKubernetesRuntimeAdapter.#ZIP_TRANSFER_TIMEOUT_MS),
+    });
   }
 
   async importZip(data: Uint8Array, targetPath = '.'): Promise<void> {

@@ -886,6 +886,8 @@ function IdeProjectTopBar({
             <button
               type="button"
               data-testid="button-run-stop"
+              aria-label={previewRunning ? copy['projectIde.stopPreview'] : undefined}
+              title={previewRunning ? copy['projectIde.stopPreview'] : undefined}
               disabled={previewRunState === 'stopping'}
               data-preview-state={previewRunState}
               className={previewRunning ? 'bolt-project-run-button is-running' : 'bolt-project-run-button'}

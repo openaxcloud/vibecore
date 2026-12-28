@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { RemoteKubernetesRuntimeAdapter } from '@vibecore/runtime-remote';
 import JSZip from 'jszip';
@@ -37,6 +38,23 @@ async function demarrerRuntime() {
 
         if (!charge.directory) {
           fichiers.set(charge.path!, charge.content ?? '');
+        }
+
+        reponse.end(JSON.stringify({ ok: true }));
+      } else if (requete.method === 'POST' && url.pathname === '/files/write-if-current') {
+        const current = fichiers.get(charge.path!);
+        const written = current !== undefined && createHash('sha256').update(current).digest('hex') === charge.expected;
+
+        if (written) {
+          fichiers.set(charge.path!, charge.content!);
+        }
+
+        reponse.end(JSON.stringify({ written }));
+      } else if (requete.method === 'POST' && url.pathname === '/files/retire') {
+        const current = fichiers.get(charge.path!);
+
+        if (current !== undefined && createHash('sha256').update(current).digest('hex') === charge.digest) {
+          fichiers.delete(charge.path!);
         }
 
         reponse.end(JSON.stringify({ ok: true }));
@@ -680,4 +698,94 @@ describe('checkpoint restore with a persisted editor manifest', () => {
       await close();
     }
   });
+});
+
+describe('explicit ZIP replacement on a warm runtime', () => {
+  it.each(['empty', 'retired', 'edited', 'successive', 'recreated'])('protects %s paths', async (scenario) => {
+    const c = await context();
+
+    const replace = async (zip: JSZip) =>
+      c.app.inject({
+        method: 'POST',
+        url: `/projects/${c.projectId}/files/import/zip`,
+        headers: c.headers,
+        payload: { zipBase64: await zip.generateAsync({ type: 'base64' }), replaceExisting: true },
+      });
+
+    try {
+      expect((await replace(new JSZip().file('old.js', 'first'))).statusCode).toBe(200);
+      c.runtime.fichiers.set('old.js', scenario === 'edited' ? 'edited' : 'first');
+      c.runtime.fichiers.set('private.js', 'local');
+
+      if (scenario === 'empty') {
+        expect((await replace(new JSZip())).statusCode).toBe(400);
+
+        const directories = new JSZip();
+        directories.folder('no-files');
+        expect((await replace(directories)).statusCode).toBe(400);
+        expect(await c.exportFiles()).toEqual({ 'old.js': 'first' });
+
+        return;
+      }
+
+      if (scenario === 'successive') {
+        expect((await replace(new JSZip().file('intermediate.js', 'middle'))).statusCode).toBe(200);
+      }
+
+      const replacement = new JSZip().file('index.html', 'new');
+      expect((await replace(replacement)).statusCode).toBe(200);
+      c.runtime.fichiers.set('index.html', 'new');
+
+      const seed = async () =>
+        c.app.inject({
+          method: 'POST',
+          url: `/api/runtime/workspaces/${c.projectId}/seed`,
+          headers: { ...c.headers, 'content-type': 'application/zip' },
+          payload: await replacement.generateAsync({ type: 'nodebuffer' }),
+        });
+
+      expect((await seed()).statusCode).toBe(204);
+      expect(c.runtime.fichiers.get('old.js')).toBe(scenario === 'edited' ? 'edited' : undefined);
+      expect(c.runtime.fichiers.get('private.js')).toBe('local');
+      expect(await c.exportFiles()).toEqual({ 'index.html': 'new' });
+
+      if (scenario === 'recreated') {
+        c.runtime.fichiers.set('old.js', 'first');
+        expect((await seed()).statusCode).toBe(204);
+        expect(c.runtime.fichiers.get('old.js')).toBe('first');
+      }
+    } finally {
+      await c.close();
+    }
+  });
+});
+
+it('refuses a delayed editor save after a peer has committed', async () => {
+  const c = await context();
+  const path = 'counter.js';
+  const expected = createHash('sha256').update('before').digest('hex');
+
+  const save = (content: string) =>
+    c.app.inject({
+      method: 'PUT',
+      url: `/api/runtime/workspaces/${c.projectId}/files/write-if-current`,
+      headers: c.headers,
+      payload: { path, content, expected },
+    });
+
+  try {
+    expect((await c.save('PUT', path, 'before')).statusCode).toBe(204);
+
+    const accepted = await save('A');
+    expect(accepted.statusCode).toBe(204);
+    expect(accepted.headers['x-vc-file-persistence']).toBe('manifest');
+
+    const refused = await save('B');
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().code).toBe('REMOTE_FILE_CHANGED');
+    expect(c.runtime.fichiers.get(path)).toBe('A');
+    expect((await c.exportFiles())[path]).toBe('A');
+  } finally {
+    await c.close();
+  }
 });

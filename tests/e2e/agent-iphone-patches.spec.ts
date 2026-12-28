@@ -46,39 +46,54 @@ for (const [width, height, language] of [
     ]);
 
     let count = 1;
-    await page.route('**/agent-patch-proposals', (route) =>
-      route.fulfill({
-        json: {
-          proposals: Array.from({ length: count }, (_, i) => {
-            const relativePath = 'src/pages/checkout/confirmation-' + (i + 1) + '.tsx';
-            return {
-              id: 'qa:' + i,
-              actionId: String(i),
-              artifactId: 'qa',
-              messageId: 'prior',
-              filePath: '/home/project/' + relativePath,
-              relativePath,
-              status: 'failed',
-              error: fr ? 'Écriture non confirmée.' : 'Write not confirmed.',
-              originalContent: '',
-              proposedContent: 'export default 1;',
-              hunks: [
-                {
-                  id: 'h',
-                  oldStart: 0,
-                  oldLines: 0,
-                  newStart: 1,
-                  newLines: 1,
-                  lines: [{ id: 'l', type: 'add', content: 'export default 1;' }],
-                },
-              ],
-              createdAt: '2026-10-22T00:00:00Z',
-              updatedAt: '2026-10-22T00:00:00Z',
-            };
-          }),
-        },
-      }),
-    );
+
+    // WebKit can restore proposals directly from the API on reload.
+    const endpoint = api + '/projects/' + project.id + '/agent-patch-proposals';
+
+    const proposal = (i: number) => {
+      const relativePath = 'src/pages/checkout/confirmation-' + (i + 1) + '.tsx';
+      return {
+        id: project.id + ':qa:' + i,
+        actionId: String(i),
+        artifactId: 'qa',
+        messageId: 'prior',
+        filePath: '/home/project/' + relativePath,
+        relativePath,
+        status: 'failed',
+        error: fr ? 'Écriture non confirmée.' : 'Write not confirmed.',
+        originalContent: '',
+        proposedContent: 'export default 1;',
+        hunks: [
+          {
+            id: 'h',
+            oldStart: 0,
+            oldLines: 0,
+            newStart: 1,
+            newLines: 1,
+            lines: [{ id: 'l', type: 'add', content: 'export default 1;' }],
+          },
+        ],
+      };
+    };
+
+    const persistFailures = async (start: number) => {
+      for (let i = start; i < count; i++) {
+        const data = proposal(i);
+        const saved = await request.put(endpoint + '/' + encodeURIComponent(data.id), { headers, data });
+        expect(saved.status()).toBe(200);
+      }
+
+      const restored = await request.get(endpoint, { headers });
+      expect(restored.status()).toBe(200);
+
+      const { proposals } = await restored.json();
+      expect(proposals).toHaveLength(count);
+      expect(proposals).toEqual(
+        expect.arrayContaining(Array.from({ length: count }, (_, i) => expect.objectContaining(proposal(i)))),
+      );
+    };
+
+    await persistFailures(0);
     await page.addInitScript(
       ({ id, viewer }) => {
         sessionStorage.setItem(JSON.stringify(['ide.chat.draft', viewer, id]), 'QA draft');
@@ -98,6 +113,7 @@ for (const [width, height, language] of [
                     controller.enqueue(new TextEncoder().encode(type + ':' + JSON.stringify(value) + '\n'));
                   frame('f', { messageId: crypto.randomUUID() });
                   frame('0', 'QA response');
+
                   let artifactOpen = false;
                   window.addEventListener(
                     'qa-file',
@@ -133,11 +149,57 @@ for (const [width, height, language] of [
     );
 
     const log = page.getByRole('log');
-    const queue = log.locator('.bolt-project-agent-patch-review');
-    const summary = queue.locator('summary').first();
-    const cards = queue.locator('article');
+    const queue = log.getByTestId('agent-change-status');
+    const summary = queue.getByRole('button', { name: fr ? 'Détails' : 'Details', exact: true });
+    const dialog = page.getByRole('dialog', { name: fr ? 'Détails des modifications' : 'Change details' });
+    const cards = dialog.locator('article');
     const box = page.locator('.bolt-project-chatbox textarea');
-    const draftButton = page.getByRole('button', { name: fr ? 'Brouillon local' : 'Local draft', exact: true });
+
+    // The modal hides the transcript from the accessibility tree while we measure its layout.
+    const draftLabel = fr ? 'Brouillon local' : 'Local draft';
+    const draftButton = page.locator('button').filter({ hasText: fr ? /^Brouillon local$/ : /^Local draft$/ });
+
+    const expectCompactStatus = async () => {
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('button', { name: draftLabel, exact: true })).toBeVisible({ timeout: 20000 });
+      await expect(log.locator('.bolt-project-agent-patch-review, .bolt-project-agent-patch-card')).toHaveCount(0);
+      await expect(queue.getByRole('status')).toHaveText(
+        fr
+          ? 'Je n’ai pas pu terminer. Demandez-moi de repartir des fichiers actuels.'
+          : 'I couldn’t finish. Ask me to continue from your current files.',
+      );
+    };
+
+    const inspect = async () => {
+      // Sample the rendered target at mount, before an entrance animation can settle.
+      const [initial] = await Promise.all([
+        page.evaluate(
+          () =>
+            new Promise<{ height: number; scale: string }>((resolve) => {
+              const observer = new MutationObserver(() => {
+                const diff = document.querySelector('[role="dialog"] .bolt-project-agent-patch-card summary');
+
+                if (diff) {
+                  observer.disconnect();
+                  resolve({
+                    height: diff.getBoundingClientRect().height,
+                    scale: getComputedStyle(diff.closest('[role="dialog"]')!).scale,
+                  });
+                }
+              });
+              observer.observe(document.body, { childList: true, subtree: true });
+            }),
+        ),
+        summary.click(),
+      ]);
+      console.log('Initial diff target', width, count, initial);
+      expect(initial.height).toBeGreaterThanOrEqual(44);
+      await expect(dialog).toBeVisible();
+      expect(await dialog.evaluate((node) => node.closest('[role="log"]') === null)).toBe(true);
+      await expect(dialog.locator('.bolt-project-agent-patch-review-list')).toBeVisible();
+      await expect(dialog.locator('summary [role="status"]')).toContainText(String(count));
+      await expect(cards).toHaveCount(count);
+    };
 
     const measure = async (stage: string) => {
       // Settle the transcript follow-scroll animation before sampling position.
@@ -150,8 +212,8 @@ for (const [width, height, language] of [
         const h = (x: Element | null) => Math.round(rect(x)?.height ?? 0);
         const composer = q('.bolt-project-agent-composer');
         const scroll = q('.bolt-project-agent-transcript')!.parentElement!;
-        const list = el.querySelector('.bolt-project-agent-patch-review-list')!;
-        const card = el.querySelector('article');
+        const list = q('.bolt-project-agent-patch-review-list') ?? el;
+        const card = list.querySelector('article');
 
         const draft = [...document.querySelectorAll('button')].find((x) =>
           /Local draft|Brouillon local/.test(x.textContent || ''),
@@ -185,12 +247,16 @@ for (const [width, height, language] of [
 
         return {
           queue: h(el),
-          summary: h(el.querySelector('summary')),
+          summary: h(el.querySelector('button')),
           card: h(card),
           diff: h(card?.querySelector('summary') ?? null),
           list: h(list),
           overflow: list.scrollWidth - list.clientWidth,
-          buttons: [...el.querySelectorAll('button')].filter((x) => x.disabled && h(x) > 0).length,
+          buttons: [
+            ...document.querySelectorAll<HTMLButtonElement>(
+              '[data-testid=agent-change-status] button, .bolt-project-agent-patch-review button',
+            ),
+          ].filter((x) => x.disabled && h(x) > 0).length,
           composer: h(composer),
           top: round(rect(composer)!.top),
           gap: round(rect(composer)!.top - rect(scroll)!.bottom),
@@ -214,35 +280,39 @@ for (const [width, height, language] of [
     };
     await page.goto('/projects/' + project.id + '/ide?lang=' + language, { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('agent-mode-advanced')).toBeVisible({ timeout: 30000 });
+    await expect(summary).toBeVisible({ timeout: 12000 });
+    await expectCompactStatus();
     await box.fill('QA https://example.test/menu');
-    await page.locator('.bolt-composer-send-button-toolbar').click();
+    await page.getByRole('button', { name: fr ? 'Envoyer le message' : 'Send message', exact: true }).click();
     await expect(log.getByText('QA response', { exact: true })).toBeVisible({ timeout: 20000 });
     await expect(summary).toBeVisible({ timeout: 12000 });
-    await expect(queue.locator('details').first()).not.toHaveAttribute('open', '');
+    await expectCompactStatus();
 
     const closed = await measure('stream');
-    await summary.click();
+    await inspect();
     await expect(cards.first()).toBeVisible();
 
     const open = await measure('open');
     await cards.first().locator('summary').click();
     await expect(cards.first().locator('pre')).toBeVisible();
     await measure('diff');
+    await page.keyboard.press('Escape');
+    await expect(summary).toBeFocused();
+    await expectCompactStatus();
     await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
     await expect(
       page.getByRole('button', { name: fr ? 'Arrêter la génération' : 'Stop generation', exact: true }),
     ).toBeHidden({ timeout: 15000 });
     await measure('terminal');
     count = 40;
+    await persistFailures(1);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(summary).toBeVisible({ timeout: 30000 });
-    await expect(queue.getByRole('status')).toContainText('40');
-    await expect(queue.locator('details').first()).not.toHaveAttribute('open', '');
+    await expectCompactStatus();
 
     const restored = await measure('restored');
     expect(restored.queue).toBeLessThanOrEqual(64);
-    await summary.click();
-    await expect(cards).toHaveCount(40);
+    await inspect();
     await expect(cards.locator('.bolt-project-agent-patch-error')).toHaveCount(40);
 
     const forty = await measure('forty');
@@ -252,21 +322,26 @@ for (const [width, height, language] of [
     await cards.last().locator('pre').scrollIntoViewIfNeeded();
     await expect(cards.last().locator('pre')).toBeInViewport();
     await measure('last');
+    await dialog.getByRole('button', { name: fr ? 'Fermer' : 'Close', exact: true }).click();
+    await expectCompactStatus();
 
     /*
      * Introduce the preview only after restoring the 40 failed writes. Replaying a
      * file action during hydration could otherwise produce a separate 41st entry.
      */
     await box.fill('QA preview');
-    await page.locator('.bolt-composer-send-button-toolbar').click();
+    await page.getByRole('button', { name: fr ? 'Envoyer le message' : 'Send message', exact: true }).click();
     await expect(log.getByText('QA response', { exact: true })).toHaveCount(2, { timeout: 20000 });
     await page.evaluate(() => window.dispatchEvent(new Event('qa-file')));
+
     // A deferred file is still pending while the artifact is open. It cannot signal a completed write.
     const activity = log.getByTestId('project-activity').last();
     await expect(activity).toHaveAttribute('data-phase', 'preparing', { timeout: 15000 });
     await expect(activity).toHaveText(fr ? 'Préparation du projet…' : 'Preparing your project…');
     await expect(log.locator('.bolt-action-row[data-status="pending"]')).toHaveCount(1);
-    await expect(cards).toHaveCount(40);
+    await inspect();
+    await page.keyboard.press('Escape');
+    await expectCompactStatus();
     await measure('file');
     await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
     await expect(

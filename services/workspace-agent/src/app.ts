@@ -1,7 +1,19 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -1121,18 +1133,78 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
   });
 
   let inFlightWorkspaceOperations = 0;
+  let fileMutations = Promise.resolve();
 
   function registerWorkspaceOperation<T>(path: string, handler: (request: FastifyRequest) => Promise<T>) {
     app.post(path, async (request) => {
       inFlightWorkspaceOperations++;
 
       try {
+        if (path.startsWith('/files/')) {
+          // Keep comparison and mutation together across concurrent editor calls.
+          const result = fileMutations.then(() => handler(request));
+          fileMutations = result.then(
+            () => undefined,
+            () => undefined,
+          );
+
+          return await result;
+        }
+
         return await handler(request);
       } finally {
         inFlightWorkspaceOperations--;
       }
     });
   }
+
+  registerWorkspaceOperation('/files/retire', async (request) => {
+    const { path, digest } = filePathSchema.extend({ digest: z.string().regex(/^[a-f0-9]{64}$/) }).parse(request.body);
+    const target = resolveWorkspacePath(root, path);
+    await assertRealPathContained(root, target);
+
+    const info = await lstat(target).catch(() => undefined);
+
+    if (!info?.isFile() || info.size > maxFileBytes || (await realpath(target)) !== target) {
+      return { removed: false };
+    }
+
+    const bytes = await readFile(target);
+
+    if (createHash('sha256').update(bytes).digest('hex') !== digest) {
+      return { removed: false };
+    }
+
+    await rm(target, { force: true });
+
+    return { removed: true };
+  });
+
+  registerWorkspaceOperation('/files/write-if-current', async (request) => {
+    const body = writeSchema.extend({ expected: z.string().regex(/^[a-f0-9]{64}$/) }).parse(request.body);
+    assertContentSize(body.content, maxFileBytes, body.encoding);
+
+    const target = resolveWorkspacePath(root, body.path);
+    await assertRealPathContained(root, target);
+
+    const info = await lstat(target).catch(() => undefined);
+
+    if (!info?.isFile() || info.size > maxFileBytes) {
+      return { written: false };
+    }
+
+    if (
+      createHash('sha256')
+        .update(await readFile(target))
+        .digest('hex') !== body.expected
+    ) {
+      return { written: false };
+    }
+
+    await writeFile(target, decodeWriteContent(body.content, body.encoding)).catch(rethrowFsError);
+
+    return { written: true };
+  });
 
   registerWorkspaceOperation('/files/write', async (request) => {
     const body = writeSchema.parse(request.body);
@@ -1154,6 +1226,36 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     await writeFile(safePath, writeBuffer).catch(rethrowFsError);
 
     return { path: body.path, bytes: writeBuffer.byteLength };
+  });
+
+  /*
+   * Publish complete bytes only if the path is still absent. A plain 'wx'
+   * followed by a write would expose an empty file to a concurrent editor.
+   */
+  registerWorkspaceOperation('/files/seed', async (request) => {
+    const body = writeSchema.parse(request.body);
+    assertContentSize(body.content, maxFileBytes, body.encoding);
+
+    const target = resolveWorkspacePath(root, body.path);
+    await assertRealPathContained(root, target);
+    await mkdir(dirname(target), { recursive: true });
+    await assertRealPathContained(root, target);
+
+    const staging = join(dirname(target), `.vc-seed-${randomUUID()}`);
+    await writeFile(staging, decodeWriteContent(body.content, body.encoding), { flag: 'wx' });
+
+    try {
+      await link(staging, target);
+      return { created: true };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        return { created: false };
+      }
+
+      throw error;
+    } finally {
+      await rm(staging, { force: true });
+    }
   });
 
   registerWorkspaceOperation('/files/create', async (request) => {

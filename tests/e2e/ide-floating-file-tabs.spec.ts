@@ -81,14 +81,25 @@ test('opening a file in a floating pane updates its tabs and survives docking', 
   const floating = page.getByTestId(`floating-pane-${targetPaneId}`);
   await expect(floating).toBeVisible();
   await floating.getByTestId('tab-add').click();
-  await page.getByTestId('ide-add-tab-command-palette').getByRole('button').filter({ hasText: 'other.txt' }).click();
+
+  const palette = page.getByTestId('ide-add-tab-command-palette');
+
+  const openRecent = async (name: string) => {
+    await palette.getByTestId('tool-item-group-code').click();
+    await expect(palette.getByText('RECENT FILES', { exact: true })).toBeVisible();
+    await palette.getByRole('button').filter({ hasText: name }).click();
+    await expect(palette).toBeHidden();
+  };
+  await openRecent('other.txt');
   await expect(floating.getByRole('tab').filter({ hasText: 'other.txt' })).toHaveCount(1);
   await expect(floating.locator('.monaco-editor .view-lines')).toContainText('SECOND-DOCUMENT');
 
   const openedTabId = await floating.getByRole('tab').filter({ hasText: 'other.txt' }).getAttribute('data-tab-id');
   await page.screenshot({ path: testInfo.outputPath('floating-file.png') });
   await panes.first().getByTestId('tab-add').click();
-  await page.getByTestId('ide-add-tab-command-palette').getByRole('button').filter({ hasText: 'audit.txt' }).click();
+  await palette.getByRole('textbox').fill('audit.txt');
+  await palette.getByRole('button').filter({ hasText: 'audit.txt' }).click();
+  await expect(palette).toBeHidden();
   await expect(panes.first().locator('.monaco-editor .view-lines')).toContainText('PERSISTENCE-ORIGINAL-20261012');
   await page.screenshot({ path: testInfo.outputPath('independent-files.png') });
   await expect(floating.locator('.monaco-editor .view-lines')).toContainText('SECOND-DOCUMENT');
@@ -133,7 +144,7 @@ test('opening a file in a floating pane updates its tabs and survives docking', 
   await expect(target.locator('.monaco-editor .view-lines')).toContainText('SECOND-DOCUMENT');
 
   await panes.first().getByTestId('tab-add').click();
-  await page.getByTestId('ide-add-tab-command-palette').getByRole('button').filter({ hasText: 'other.txt' }).click();
+  await openRecent('other.txt');
 
   const editors = page.locator('.monaco-editor .view-lines');
   await expect(editors).toHaveCount(2);

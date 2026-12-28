@@ -329,26 +329,57 @@ test.describe('panneau Agent en mobile — liste d’actions, pastille « descen
       }).toPass({ timeout: 30_000, intervals: [1_000] });
 
       /*
-       * Mesuré jusqu'au CADRE VISIBLE de la zone de saisie, pas jusqu'au
-       * conteneur du composeur : le conteneur porte un rembourrage transparent
-       * (et payait un `gap` de flex pour une pile d'avis vide). Une première
-       * version mesurait 12 px « au conteneur » pendant que l'iPhone d'Avi en
-       * montrait 28 — la mesure ne visait pas ce que l'œil voit.
+       * « Voir l’aperçu » peut occuper 44 px entre le fil et le cadre de saisie.
+       * Seule une action réellement utilisable compte. Une rangée vide, masquée
+       * ou décalée ne justifie aucun espace supplémentaire.
        */
-      const ecart = await pastille.evaluate((element) => {
-        const chatbox = document.querySelector('.bolt-project-chatbox');
+      const cadre = page.locator('.bolt-project-chatbox');
+      const apercu = page.getByTestId('agent-open-preview');
 
-        if (!chatbox) {
-          return null;
+      const mesurerEcart = async () => {
+        const bouton = (await pastille.boundingBox())!;
+        const saisie = (await cadre.boundingBox())!;
+        const bas = bouton.y + bouton.height;
+
+        if (!(await apercu.isVisible())) {
+          return saisie.y - bas;
         }
 
-        return chatbox.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
-      });
+        await apercu.click({ trial: true });
 
-      // 63px mesurés avant le premier correctif, 28px visibles après : la pastille flottait au-dessus.
-      expect(ecart, 'zone de saisie introuvable').not.toBeNull();
-      expect(ecart!, 'la pastille recouvre la zone de saisie').toBeGreaterThanOrEqual(4);
-      expect(ecart!, 'la pastille n’est pas juste au-dessus de la zone de saisie').toBeLessThanOrEqual(14);
+        const action = (await apercu.boundingBox())!;
+        expect(action.height).toBe(44);
+        expect(action.y).toBeGreaterThanOrEqual(bas);
+        expect(action.y + action.height).toBeLessThanOrEqual(saisie.y);
+
+        return saisie.y - bas - action.height;
+      };
+
+      const ecart = await mesurerEcart();
+      expect(ecart, 'la pastille recouvre la zone de saisie').toBeGreaterThanOrEqual(4);
+      expect(ecart, 'espace vide entre la pastille et la saisie').toBeLessThanOrEqual(14);
+
+      // Avec un brouillon, mesurer directement jusqu’au cadre, sans déduction.
+      const champ = cadre.locator('textarea');
+      const fil = page.locator('.bolt-project-agent-transcript').locator('..');
+      const position = await fil.evaluate((el) => el.scrollTop);
+      const brouillon = 'Brouillon été';
+      await champ.fill(brouillon);
+      await expect(apercu).toBeHidden();
+      await expect(pastille).toBeVisible();
+
+      const sansAction = await mesurerEcart();
+      expect(sansAction).toBeGreaterThanOrEqual(4);
+      expect(sansAction).toBeLessThanOrEqual(14);
+      await expect(champ).toBeFocused();
+      expect(await fil.evaluate((el) => el.scrollTop)).toBe(position);
+      await pastille.click();
+      await expect(pastille).toHaveCount(0);
+      await expect(champ).toBeFocused();
+      await expect(champ).toHaveValue(brouillon);
+      await expect
+        .poll(() => fil.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+        .toBeLessThanOrEqual(2);
     });
   }
 });

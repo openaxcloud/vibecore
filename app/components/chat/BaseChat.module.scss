@@ -18,6 +18,20 @@
   opacity: 1;
 }
 
+:global(.bolt-responsive-ide-mobile) .Chat {
+  // An empty suggestions row must not reserve a flex gap above the prompt.
+  :global(.vc-agent-next:empty) {
+    display: none;
+  }
+
+  // Phones already use 3px. Keep the tablet preview action at its full touch height.
+  @media (min-width: 481px) {
+    :global(.bolt-project-agent-composer:has(> .vc-agent-next > button)) {
+      row-gap: 4px;
+    }
+  }
+}
+
 .PromptEffectContainer {
   --prompt-container-offset: 50px;
   --prompt-line-stroke-width: 1px;

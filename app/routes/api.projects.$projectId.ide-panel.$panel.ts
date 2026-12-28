@@ -713,10 +713,8 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
        * primary/visibility config (VIBECORE_PORTS_STATE).
        */
       const [runtimePorts, envVars] = await Promise.all([
-        apiRequest(request, `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/ports`).catch(() => ({
-          ports: [],
-        })),
-        apiRequest(request, `/projects/${projectId}/env-vars`).catch(() => ({ envVars: [] })),
+        apiRequest(request, `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/ports`),
+        apiRequest(request, `/projects/${projectId}/env-vars`),
       ]);
 
       const ports = normalizeRuntimePorts(runtimePorts);
@@ -724,7 +722,7 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
       return json(
         panelEnvelope(panel, project.project, {
           ports,
-          portsState: readPortsState(envVars),
+          portsState: readPortsState(envVars, language),
           workspaces: workspaceCtx.workspaceList,
           selectedWorkspaceId: workspaceCtx.selectedWorkspaceId,
           workspaceId,
@@ -1350,7 +1348,7 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
            * primary until the next full reload — the toggle would write
            * correctly while displaying the wrong thing.
            */
-          portsState: readPortsState(envVars),
+          portsState: readPortsState(envVars, language),
           terminalState: readTerminalState(envVars, language),
           workspaces: workspaceCtx.workspaceList,
           primaryWorkspaceId: workspaceCtx.primaryWorkspaceId,
@@ -2605,16 +2603,25 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
      * Persist the primary port + per-port public/private visibility to
      * VIBECORE_PORTS_STATE (the runtime detects the ports; this is the config).
      */
-    const envVars = await apiRequest(request, `/projects/${projectId}/env-vars`).catch(() => ({ envVars: [] }));
-    const state = readPortsState(envVars);
-    const port = Number.parseInt(body.port ?? '', 10);
+    const port = Number(body.port);
 
-    if (Number.isFinite(port)) {
-      if (intent === 'set-primary') {
-        state.primaryPort = port;
-      } else if (intent === 'set-visibility') {
-        state.visibility[String(port)] = body.visibility === 'private' ? 'private' : 'public';
-      }
+    if (
+      !['set-primary', 'set-visibility'].includes(intent) ||
+      !/^[1-9]\d{0,4}$/.test(String(body.port)) ||
+      port > 65535 ||
+      (intent === 'set-visibility' && !['public', 'private'].includes(body.visibility))
+    ) {
+      throw json({ error: copy['apiRuntime.panel.unsupportedAction'], code: 'INVALID_PORT_ACTION' }, { status: 400 });
+    }
+
+    // An unavailable read must never replace another port's private setting with a default.
+    const envVars = await apiRequest(request, `/projects/${projectId}/env-vars`);
+    const state = readPortsState(envVars, language);
+
+    if (intent === 'set-primary') {
+      state.primaryPort = port;
+    } else {
+      state.visibility[String(port)] = body.visibility;
     }
 
     await apiRequest(request, `/projects/${projectId}/env-vars`, {
@@ -4394,23 +4401,48 @@ export function normalizeRuntimePorts(payload: unknown): unknown[] {
 }
 
 /** Persisted Ports config: primary port + per-port public/private visibility. */
-function readPortsState(envVarsResponse: unknown): { primaryPort?: number; visibility: Record<string, string> } {
-  const envVars = (envVarsResponse as any)?.envVars ?? [];
-  const raw = envVars.find((item: any) => item.key === PORTS_STATE_ENV_KEY)?.value;
+function readPortsState(
+  envVarsResponse: unknown,
+  language: string,
+): { primaryPort?: number; visibility: Record<string, string> } {
+  const envVars = (envVarsResponse as { envVars?: Array<{ key: string; value: unknown }> })?.envVars;
 
-  if (typeof raw !== 'string' || !raw.trim()) {
+  const invalid = () =>
+    json(
+      { error: getApiRuntimeRoutesCopy(language)['apiRuntime.panel.loadFailed'], code: 'INVALID_PORT_STATE' },
+      { status: 502 },
+    );
+
+  if (!Array.isArray(envVars)) {
+    throw invalid();
+  }
+
+  const entry = envVars.find((item) => item.key === PORTS_STATE_ENV_KEY);
+
+  if (!entry) {
     return { visibility: {} };
   }
 
   try {
-    const parsed = JSON.parse(raw) as { primaryPort?: number; visibility?: Record<string, string> };
+    const parsed = JSON.parse(String(entry.value));
+    const visibility = parsed.visibility === undefined ? {} : parsed.visibility;
 
-    return {
-      primaryPort: typeof parsed.primaryPort === 'number' ? parsed.primaryPort : undefined,
-      visibility: parsed.visibility && typeof parsed.visibility === 'object' ? parsed.visibility : {},
-    };
+    if (
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      !visibility ||
+      typeof visibility !== 'object' ||
+      Array.isArray(visibility) ||
+      Object.values(visibility).some((value) => value !== 'public' && value !== 'private') ||
+      (parsed.primaryPort !== undefined &&
+        (!Number.isInteger(parsed.primaryPort) || parsed.primaryPort < 1 || parsed.primaryPort > 65535))
+    ) {
+      throw invalid();
+    }
+
+    return { ...parsed, visibility };
   } catch {
-    return { visibility: {} };
+    throw invalid();
   }
 }
 

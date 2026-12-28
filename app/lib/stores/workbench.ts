@@ -214,7 +214,7 @@ export interface AgentPatchProposal {
   enFlux?: boolean;
   awaitingBatch?: boolean;
 
-  /** This failed proposal belongs to a stopped batch. Keep the diff for inspection only. */
+  /** This proposal belongs to a stopped batch. Keep the diff for inspection only. */
   stopped?: boolean;
   tronquee?: boolean;
 
@@ -3368,6 +3368,10 @@ export class WorkbenchStore {
   }
 
   async saveFile(filePath: string, options?: SaveFileOptions) {
+    return this.#saveDocument(filePath, options);
+  }
+
+  async #saveDocument(filePath: string, options?: SaveFileOptions, proposalContent?: string) {
     const pendingAutosave = this.#autosaveTimers.get(filePath);
 
     if (pendingAutosave) {
@@ -3398,7 +3402,7 @@ export class WorkbenchStore {
     let effectiveContent: string;
 
     try {
-      effectiveContent = await this.#filesStore.saveFile(filePath, document.value, options);
+      effectiveContent = await this.#filesStore.saveFile(filePath, proposalContent ?? document.value, options);
     } finally {
       const remaining = (this.#pendingFileSaves.get(saveKey) ?? 1) - 1;
 
@@ -3436,6 +3440,7 @@ export class WorkbenchStore {
     const newUnsavedFiles = new Set(this.unsavedFiles.get());
 
     if (
+      proposalContent === undefined &&
       currentDocument?.value === document.value &&
       !this.#pendingFileSaves.has(saveKey) &&
       !this.#unconfirmedEditorFiles.has(filePath)
@@ -4111,7 +4116,11 @@ export class WorkbenchStore {
         const fileExistsInEditor = Boolean(this.#editorStore.documents.get()[proposal.filePath]);
 
         if (fileExistsInEditor) {
-          this.#editorStore.updateFile(proposal.filePath, acceptedContent);
+          const previousDocument = this.#editorStore.documents.get()[proposal.filePath];
+
+          if (!options.automatic) {
+            this.#editorStore.updateFile(proposal.filePath, acceptedContent);
+          }
 
           /*
            * onRemoteConflict:'reconcile' — if the file still changed under us (the
@@ -4121,7 +4130,13 @@ export class WorkbenchStore {
           this.#enregistrementsDeLAgent.add(proposal.filePath);
 
           try {
-            const saved = await this.saveFile(proposal.filePath, { onRemoteConflict: 'reconcile' });
+            const saved = options.automatic
+              ? await this.#saveDocument(
+                  proposal.filePath,
+                  { onRemoteConflict: 'reconcile', deferUntilWritten: true },
+                  acceptedContent,
+                )
+              : await this.saveFile(proposal.filePath, { onRemoteConflict: 'reconcile' });
 
             if (!scopeIsCurrent()) {
               return 'ignored';
@@ -4129,6 +4144,14 @@ export class WorkbenchStore {
 
             if (saved === undefined) {
               throw Object.assign(new Error(), { code: 'AGENT_WRITE_NOT_CONFIRMED' });
+            }
+
+            if (
+              options.automatic &&
+              this.#editorStore.documents.get()[proposal.filePath] === previousDocument &&
+              !this.unsavedFiles.get().has(proposal.filePath)
+            ) {
+              this.#editorStore.updateFile(proposal.filePath, saved);
             }
 
             writtenContent = saved;
@@ -4651,7 +4674,7 @@ export class WorkbenchStore {
     }
   }
 
-  abortAllActions() {
+  abortAllActions({ manualStop = false }: { manualStop?: boolean } = {}) {
     for (const cancel of this.#checkpointWaiters.values()) {
       cancel(true);
     }
@@ -4678,16 +4701,29 @@ export class WorkbenchStore {
     const remaining = { ...this.agentPatchProposals.get() };
     const removed: string[] = [];
 
-    let stoppedFailure = false;
+    let retainedStoppedProposal = false;
 
     for (const row of Object.values(remaining)) {
       if (!cancelled.has(row.artifactId)) {
         continue;
       }
 
-      if (row.status === 'failed' && canRetryAgentPatchAutomatically(row)) {
+      /*
+       * A complete file in an unfinished turn has already been submitted for review.
+       * Keep its draft on manual Stop without applying it or deleting the remote copy.
+       */
+      const closedDraft =
+        manualStop &&
+        row.status === 'pending' &&
+        row.enFlux === false &&
+        !row.tronquee &&
+        !row.relueDeLaBase &&
+        !row.conflit &&
+        this.#getArtifact(row.artifactId)?.closed === false;
+
+      if (closedDraft || (row.status === 'failed' && canRetryAgentPatchAutomatically(row))) {
         remaining[row.id] = { ...row, stopped: true };
-        stoppedFailure = true;
+        retainedStoppedProposal = true;
         continue;
       }
 
@@ -4701,7 +4737,7 @@ export class WorkbenchStore {
       removed.push(row.id);
     }
 
-    if (stoppedFailure || removed.length) {
+    if (retainedStoppedProposal || removed.length) {
       this.agentPatchProposals.set(remaining);
 
       for (const id of removed) {
@@ -5989,6 +6025,7 @@ export class WorkbenchStore {
     this.#deferredRefreshArtifacts.delete(artifactId);
     this.actionAlert.set({
       type: 'error',
+      source: 'storage',
       title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
       description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
       content: '',

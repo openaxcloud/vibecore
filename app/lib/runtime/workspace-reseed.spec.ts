@@ -591,3 +591,67 @@ describe('orphan directory preservation', () => {
     }
   });
 });
+
+it('never replays a late starter over a confirmed remote file or issues durable deletes', async () => {
+  const calls: string[] = [];
+
+  const runtime = {
+    mode: 'remote-kubernetes' as const,
+    listFiles: async () => [{ name: 'index.html', path: 'index.html', type: 'file' as const }],
+    deleteFile: async (path: string) => {
+      calls.push('delete ' + path);
+    },
+    seedProjectZip: async () => {
+      calls.push('merge');
+    },
+  };
+  await reseedProjectTree({
+    runtime,
+    fetchArchive: () => zipOf({ 'package.json': 'old' }),
+    beforeMutation: async () => {
+      calls.push('stop');
+    },
+    applyArchive: async () => {
+      calls.push('overwrite');
+    },
+  });
+  expect(calls).toEqual(['merge']);
+});
+
+it('fails closed without remote merge support or when the caller cancels', async () => {
+  const calls: string[] = [];
+
+  for (const stopped of [false, true]) {
+    const runtime = {
+      mode: 'remote-kubernetes' as const,
+      listFiles: async () => [{ name: 'index.html', path: 'index.html', type: 'file' as const }],
+      deleteFile: async () => {
+        calls.push('delete');
+      },
+      seedProjectZip: stopped
+        ? async () => {
+            calls.push('merge');
+          }
+        : undefined,
+    };
+
+    await expect(
+      reseedProjectTree({
+        runtime,
+        fetchArchive: () => zipOf({ 'package.json': 'old' }),
+        assertCurrent: () => {
+          if (stopped) {
+            throw new Error('stopped');
+          }
+        },
+        beforeMutation: async () => {
+          calls.push('stop');
+        },
+        applyArchive: async () => {
+          calls.push('overwrite');
+        },
+      }),
+    ).rejects.toThrow(stopped ? 'stopped' : 'safe bootstrap unavailable');
+  }
+  expect(calls).toEqual([]);
+});

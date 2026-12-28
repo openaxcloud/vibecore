@@ -306,6 +306,7 @@ import {
   pollProviderDeploymentStatus,
   removeStaticDeploymentSnapshot,
   restoreStaticSnapshotInto,
+  verifyRestoredSnapshot,
   runStaticBuild,
   sanitizeDeploymentEnvVars,
   serverDeployHost,
@@ -395,6 +396,7 @@ import { teardownProjectExternalResources } from './project-teardown.js';
 import {
   decodeFileContent,
   filesFromZip,
+  withProjectLock,
   filesFromZipBase64,
   GitCliProvider,
   LocalProjectStorage,
@@ -5136,6 +5138,12 @@ function projectFilesFromIdeStateRoot(
       ? (root.chat as Record<string, unknown>)
       : {};
 
+  // Remote IDE messages contain proposals, including refused or stopped writes.
+  // Keep this invariant on export/reseed too, even if the manifest is absent.
+  if (chat.fileAuthority === 'workspace') {
+    return [];
+  }
+
   const messages = Array.isArray(chat.messages) ? chat.messages : [];
   const files = new Map<string, string>();
 
@@ -5261,9 +5269,52 @@ function advanceFileWriteClock(existing: ProjectIdeStateRecord | undefined, path
 
   const clock = fileWriteClock(existing);
   return {
+    ...ideStateRecord(ideStateRecord(existing?.state).fileWriteClock),
     replaced: clock.replaced,
     paths: { ...clock.paths, ...Object.fromEntries(Array.from(paths, (path) => [path, next])) },
   };
+}
+
+function manifestDigest(file: ManifestFile) {
+  return createHash('sha256')
+    .update(Buffer.from(file.content, file.encoding ?? 'utf8'))
+    .digest('hex');
+}
+
+/*
+ * Only an explicit replacement may retire tracked paths. A delayed bootstrap
+ * ZIP is never itself evidence of a deletion. Carry pending retirements across
+ * another replacement only for the same workspace and still-untouched paths.
+ */
+function explicitReplacementRetirement(
+  existing: ProjectIdeStateRecord | undefined,
+  files: ManifestFile[],
+  workspace: string,
+) {
+  const next = new Set(files.map((file) => file.path));
+  const previous = projectFileManifestFromPersistedIdeState(existing).files;
+  const clock = ideStateRecord(ideStateRecord(existing?.state).fileWriteClock);
+  const pending = ideStateRecord(clock.retirement);
+  const touched = ideStateRecord(clock.paths);
+  const removed = new Map<string, string>();
+
+  if (pending.workspace === workspace && Array.isArray(pending.removed)) {
+    for (const item of pending.removed) {
+      const { path, digest } = ideStateRecord(item);
+
+      if (!next.has(path) && !Object.hasOwn(touched, path)) {
+        removed.set(path, digest);
+      }
+    }
+  }
+
+  for (const file of previous) {
+    if (!next.has(file.path)) {
+      removed.set(file.path, manifestDigest(file));
+    }
+  }
+
+  return { workspace, removed: Array.from(removed, ([path, digest]) => ({ path, digest })) };
 }
 
 async function persistProjectFileManifest(
@@ -5271,7 +5322,12 @@ async function persistProjectFileManifest(
   projectId: string,
   files: Array<{ path: string; content: string }>,
   updatedByUserId?: string,
-  options: { clearRecoveredChatFiles?: boolean; ecrit?: boolean; writtenPaths?: string[] } = {},
+  options: {
+    clearRecoveredChatFiles?: boolean;
+    ecrit?: boolean;
+    writtenPaths?: string[];
+    replacementWorkspace?: string;
+  } = {},
 ) {
   /*
    * Route through the version-guarded mutate loop instead of a bare read +
@@ -5287,7 +5343,12 @@ async function persistProjectFileManifest(
       files: projectFileManifestState(files, { ecrit: options.ecrit }),
       ...(options.clearRecoveredChatFiles ? { chat: { clearMessages: true, messages: [] } } : {}),
     }),
-    fileWriteClock: advanceFileWriteClock(existing, options.writtenPaths),
+    fileWriteClock: {
+      ...advanceFileWriteClock(existing, options.writtenPaths),
+      ...(options.replacementWorkspace
+        ? { retirement: explicitReplacementRetirement(existing, files, options.replacementWorkspace) }
+        : {}),
+    },
   }));
 }
 
@@ -6914,12 +6975,8 @@ async function resolveOAuthProfile(
    * we read email + email_verified from the signed token, and reject if the
    * userinfo email disagrees with it (substitution between the two responses).
    *
-   * Verification handling:
-   *  - explicit `false` from any provider → reject (was already the case).
-   *  - OMITTED verification claim → treated as UNVERIFIED for generic OIDC
-   *    (omission is not proof). github/google establish verification by other
-   *    means (google always sends it; github only uses verified /user/emails),
-   *    so for them an omitted flag stays permissive as before.
+   * Google attests email via email_verified. GitHub attests individual
+   * addresses in /user/emails, including when /user has a public email.
    */
   const claimEmail = typeof idTokenClaims?.email === 'string' ? idTokenClaims.email : undefined;
 
@@ -6937,7 +6994,7 @@ async function resolveOAuthProfile(
 
   const effectiveEmail = provider === 'oidc' && claimEmail ? claimEmail : profile.email;
 
-  if (effectiveEmail && claimEmailVerified === false) {
+  if ((effectiveEmail && claimEmailVerified === false) || (provider === 'google' && profile.email_verified !== true)) {
     throw Object.assign(new Error(appPublicEnglish('OAUTH_EMAIL_UNVERIFIED')), {
       statusCode: 401,
       code: 'OAUTH_EMAIL_UNVERIFIED',
@@ -6955,12 +7012,12 @@ async function resolveOAuthProfile(
     });
   }
 
-  let email = effectiveEmail ?? undefined;
+  let email = provider === 'github' ? undefined : (effectiveEmail ?? undefined);
 
   const externalId =
     profile.id !== undefined && profile.id !== null ? String(profile.id) : (profile.sub ?? profile.login);
 
-  if (!email && provider === 'github' && tokens.access_token) {
+  if (provider === 'github' && tokens.access_token) {
     /*
      * GitHub omits the primary email from /user when the user marks it
      * private (the default for many accounts). The user:email scope grants
@@ -6988,7 +7045,8 @@ async function resolveOAuthProfile(
        * takeover when no verified address exists.
        */
       const candidate =
-        emails.find((entry) => entry.primary && entry.verified) ?? emails.find((entry) => entry.verified);
+        emails.find((entry) => entry.primary === true && entry.verified === true) ??
+        emails.find((entry) => entry.verified === true);
 
       if (candidate?.email) {
         email = candidate.email;
@@ -10692,7 +10750,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const ownerStatus = await store.getDeploymentOwnerStatus(deploymentId);
 
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    if (
+      !ownerStatus ||
+      ownerStatus.projectDeletedAt ||
+      ownerStatus.status === 'CANCELED' ||
+      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
+    ) {
       return reply.code(404).send({ error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'), code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND' });
     }
 
@@ -10822,7 +10885,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * that lands mid-build still produces a snapshot on disk; gate the serve on
      * the deployment's terminal status so a canceled build isn't publicly served.
      */
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    if (
+      !ownerStatus ||
+      ownerStatus.projectDeletedAt ||
+      ownerStatus.status === 'CANCELED' ||
+      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
+    ) {
       return reply.code(404).send({
         error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'),
         code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND',
@@ -11915,7 +11983,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           .send({ error: appPublicEnglish('OAUTH_PROVIDER_DISABLED'), code: 'OAUTH_PROVIDER_DISABLED' });
       }
 
-      let profile;
+      let profile: Awaited<ReturnType<typeof resolveOAuthProfile>>;
 
       try {
         profile = await resolveOAuthProfile(provider, body, {
@@ -11930,44 +11998,59 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       try {
-        let isNewUser = false;
-        let user = await store.findUserByEmail(profile.email);
+        const { user, organizationId } = await store.withSerializedMutation(
+          `social-login:${provider}:${profile.externalId}`,
+          async () => {
+            // A linked provider identity survives changes to its profile email.
+            const linked = await store.findOAuthConnectionByExternalId(provider, profile.externalId);
 
-        if (!user) {
-          user = await store.createUser({
-            email: profile.email,
-            name: profile.name,
-            passwordHash: hashPassword(createOpaqueToken('oauth')),
-            language: transactionalLocaleForRequest(request),
-          });
-          isNewUser = true;
-        }
+            let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
 
-        await store.upsertOAuthConnection({
-          userId: user.id,
-          provider,
-          externalId: profile.externalId,
-          accessToken: profile.accessToken,
-          refreshToken: profile.refreshToken,
-        });
+            if (linked && !user) {
+              throw Object.assign(new Error(appPublicEnglish('OAUTH_SESSION_FAILED')), {
+                statusCode: 409,
+                code: 'OAUTH_SESSION_FAILED',
+              });
+            }
 
-        // Auto-create organization for users who don't have one (new OAuth users)
-        let organizationId = orgIdFromRequest(request);
+            if (!user) {
+              user = await store.createUser({
+                email: profile.email,
+                name: profile.name,
+                passwordHash: hashPassword(createOpaqueToken('oauth')),
+                language: transactionalLocaleForRequest(request),
+              });
+            }
 
-        if (!organizationId) {
-          const existingOrgs = await store.listOrganizations(user.id);
-
-          if (existingOrgs.length > 0) {
-            organizationId = existingOrgs[0].id;
-          } else {
-            const org = await store.createOrganization({
-              name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
-              slug: `org-${user.id.slice(-8)}`,
-              ownerUserId: user.id,
+            await store.upsertOAuthConnection({
+              userId: user.id,
+              provider,
+              externalId: profile.externalId,
+              accessToken: profile.accessToken,
+              refreshToken: profile.refreshToken,
             });
-            organizationId = org.id;
-          }
-        }
+
+            // Auto-create organization for users who don't have one (new OAuth users)
+            let organizationId = orgIdFromRequest(request);
+
+            if (!organizationId) {
+              const existingOrgs = await store.listOrganizations(user.id);
+
+              if (existingOrgs.length > 0) {
+                organizationId = existingOrgs[0].id;
+              } else {
+                const org = await store.createOrganization({
+                  name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
+                  slug: `org-${user.id.slice(-8)}`,
+                  ownerUserId: user.id,
+                });
+                organizationId = org.id;
+              }
+            }
+
+            return { user, organizationId };
+          },
+        );
 
         const token = createOpaqueToken('session');
         await createLoginSession({ store, userId: user.id, organizationId, token, request, markReauthenticated: true });
@@ -11979,8 +12062,22 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
 
         return { token, user: { id: user.id, email: user.email, name: user.name } };
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && 'statusCode' in error && error.statusCode === 409 && 'code' in error) {
+          if (error.code === 'OAUTH_ALREADY_LINKED') {
+            return reply.code(409).send({
+              error: appPublicEnglish('OAUTH_ACCOUNT_ALREADY_LINKED', { value1: provider }),
+              code: error.code,
+            });
+          }
+
+          if (error.code === 'OAUTH_SESSION_FAILED') {
+            return reply.code(409).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: error.code });
+          }
+        }
+
         request.log.error({ provider, code: 'OAUTH_SESSION_FAILED' }, 'oauth session persistence failed');
+
         return reply.code(500).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
       }
     },
@@ -15798,8 +15895,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
   };
 
-  const agentToken = async (workspaceId: string) => {
-    const result = await managerRequest<{ token: string }>(`/workspaces/${workspaceId}/agent-token`);
+  // Only trusted server call sites mark observations. Never forward a browser-supplied activity header.
+  type WorkspaceActivity = 'interactive' | 'observe';
+
+  const agentToken = async (workspaceId: string, activity: WorkspaceActivity = 'interactive') => {
+    const result = await managerRequest<{ token: string }>(`/workspaces/${workspaceId}/agent-token`, {
+      headers: activity === 'observe' ? { 'x-workspace-activity': activity } : undefined,
+    });
     return result.token;
   };
 
@@ -15825,11 +15927,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   const agentRequest = async <T = unknown>(
     workspaceId: string,
     path: string,
-    init: RequestInit = {},
+    options: RequestInit & { activity?: WorkspaceActivity } = {},
     contexteRequete?: any,
     maxAttempts = AGENT_REQUEST_ATTEMPTS,
   ) => {
-    const token = await agentToken(workspaceId);
+    const { activity, ...init } = options;
+    const method = (init.method ?? 'GET').toUpperCase();
+
+    // A background panel must not re-provision a pod right after idle GC.
+    const passive = activity === 'observe' && method === 'GET';
+    const token = await agentToken(workspaceId, passive ? 'observe' : 'interactive');
     const headers = new Headers(init.headers);
     headers.set('authorization', `Bearer ${token}`);
     headers.set('accept', headers.get('accept') ?? 'application/json');
@@ -15838,7 +15945,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       headers.set('content-type', 'application/json');
     }
 
-    const method = (init.method ?? 'GET').toUpperCase();
     const mutation = !agentReadMethod(method);
     const url = `${agentBaseUrl(workspaceId)}${path}`;
 
@@ -15904,7 +16010,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
            * `agentMutateEnsuring`, qui ATTEND le démarrage au lieu de le
            * déclencher en arrière-plan.
            */
-          if (method === 'GET' || method === 'HEAD') {
+          if (!passive && (method === 'GET' || method === 'HEAD')) {
             declencherDemarrageDepuisLecture(contexteRequete, workspaceId);
           }
 
@@ -15927,7 +16033,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
          * absent ou éteint », pas « fichier illisible ». Le pod ne se rallumera
          * jamais tout seul si personne ne le demande.
          */
-        if (method === 'GET' || method === 'HEAD') {
+        if (!passive && (method === 'GET' || method === 'HEAD')) {
           declencherDemarrageDepuisLecture(contexteRequete, workspaceId);
         }
 
@@ -16016,18 +16122,21 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   );
 
   // A single cheap, token-authed GET /health. true iff the agent answered 2xx.
-  const probeAgentHealth = async (workspaceId: string, timeoutMs = 2_500): Promise<boolean> => {
+  const probeAgentHealth = async (
+    workspaceId: string,
+    activity: WorkspaceActivity = 'interactive',
+  ): Promise<boolean> => {
     let token: string;
 
     try {
-      token = await agentToken(workspaceId);
+      token = await agentToken(workspaceId, activity);
     } catch {
       // agent-token mint can fail while the manager record is mid-provision.
       return false;
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), 2_500);
 
     try {
       const response = await fetch(`${agentBaseUrl(workspaceId)}/health`, {
@@ -17040,11 +17149,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    */
   const PORT_READY_PROBE_TIMEOUT_MS = 2500;
 
-  const probePortReady = async (workspaceId: string, port: number): Promise<boolean> => {
+  const probePortReady = async (
+    workspaceId: string,
+    port: number,
+    activity: WorkspaceActivity = 'interactive',
+  ): Promise<boolean> => {
     let probe: PortProbeResult;
 
     try {
-      const token = await agentToken(workspaceId);
+      const token = await agentToken(workspaceId, activity);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), PORT_READY_PROBE_TIMEOUT_MS);
 
@@ -19749,6 +19862,69 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         retry: 'write',
       });
   };
+  app.put('/api/runtime/workspaces/:workspaceId/files/write-if-current', async (request, reply) => {
+    const { workspaceId } = parse(workspaceParams, request.params);
+    const body = parse(runtimeFileWriteSchema.extend({ expected: z.string().regex(/^[a-f0-9]{64}$/) }), request.body);
+    const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    const { projectId } = authorized;
+
+    if (!projectId) {
+      return filePersistenceFailure(request, reply, false);
+    }
+
+    return withProjectLock(projectId, async () => {
+      if (await rejectIfCheckpointBarrier(reply, projectId)) {
+        return reply;
+      }
+
+      const state = await store.getProjectIdeState(projectId);
+      const manifest = projectFileManifestFromPersistedIdeState(state);
+      const path = normalizeProjectPath(body.path);
+      const previous = manifest.files.find((entry) => entry.path === path);
+      const clock = ideStateRecord(ideStateRecord(state?.state).fileWriteClock);
+      const retirement = ideStateRecord(clock.retirement);
+      const conflict = () => reply.code(409).send({ code: 'REMOTE_FILE_CHANGED' });
+
+      if (!manifest.exists) {
+        return filePersistenceFailure(request, reply, false);
+      }
+
+      if (
+        (previous && manifestDigest(previous) !== body.expected) ||
+        (!previous &&
+          retirement.workspace === authorized.workspaceId &&
+          Array.isArray(retirement.removed) &&
+          retirement.removed.some((item) => ideStateRecord(item).path === path))
+      ) {
+        return conflict();
+      }
+
+      const outcome = await agentRequest<{ written: boolean }>(authorized.workspaceId, '/files/write-if-current', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+
+      if (outcome?.written !== true) {
+        return conflict();
+      }
+
+      try {
+        await persistProjectFileEntry(store, projectId, body, request.currentUser?.id);
+      } catch {
+        return filePersistenceFailure(request, reply, true);
+      }
+
+      await audit(request, store, {
+        organizationId: authorized.organizationId,
+        action: 'runtime.file.write',
+        resourceType: 'workspaceFile',
+        resourceId: body.path,
+      });
+
+      return reply.header('x-vc-file-persistence', 'manifest').code(204).send();
+    });
+  });
+
   app.put('/api/runtime/workspaces/:workspaceId/files/write', async (request, reply) => {
     const { workspaceId } = parse(workspaceParams, request.params);
     const body = parse(runtimeFileWriteSchema, request.body);
@@ -20246,6 +20422,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       result = await agentRequest<{ processes: Array<{ id: string; command: string; startedAt: string }> }>(
         authorized.workspaceId,
         '/processes',
+        { activity: 'observe' },
       );
     } catch (error) {
       if (!shouldUseLocalRuntimeFallback(error)) {
@@ -20307,7 +20484,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         memory: { usedBytes: number; limitBytes: number | null; source: string } | null;
         cpu: { usedPercent: number; limitCores: number | null; sampleMs: number; source: string } | null;
         storage: { usedBytes: number; totalBytes: number; path: string } | null;
-      }>(authorized.workspaceId, '/resources');
+      }>(authorized.workspaceId, '/resources', { activity: 'observe' });
     } catch (error) {
       request.log.warn({ err: error, workspaceId: authorized.workspaceId }, 'workspace resources unavailable');
 
@@ -20336,6 +20513,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       result = await agentRequest<{ ports: Array<{ port: number; processId?: string }> }>(
         authorized.workspaceId,
         '/ports',
+        { activity: 'observe' },
       );
     } catch (error) {
       if (!shouldUseLocalRuntimeFallback(error)) {
@@ -20391,7 +20569,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           };
         }
 
-        const portReady = await probePortReady(authorized.workspaceId, port.port);
+        const portReady = await probePortReady(authorized.workspaceId, port.port, 'observe');
 
         const clientBeacon = diagnosticsDb
           ? await readClientBeacon(diagnosticsDb, authorized.workspaceId, port.port).catch(() => 'none' as const)
@@ -20809,6 +20987,124 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return reply.header('content-type', 'application/zip').send(await zip.generateAsync({ type: 'nodebuffer' }));
   });
+
+  async function validatedRuntimeArchive(body: Buffer) {
+    let zip: JSZip;
+
+    try {
+      zip = await JSZip.loadAsync(body);
+    } catch (error) {
+      throw Object.assign(new Error(appPublicEnglish('RUNTIME_IMPORT_BAD_ZIP')), {
+        statusCode: 400,
+        code: 'RUNTIME_IMPORT_BAD_ZIP',
+        cause: error,
+      });
+    }
+
+    /*
+     * filesFromZip enforces entry-count and decompressed-size caps so a zip bomb
+     * can't fan out unbounded /files/write calls into the workspace agent.
+     */
+    return filesFromZip(zip);
+  }
+
+  /*
+   * Bootstrap is neither a user import nor a user delete. The archive is a
+   * validated list of candidates. Only matching, still-authoritative bytes
+   * may fill a hole, and the agent performs the final absent-path CAS.
+   */
+  app.post('/api/runtime/workspaces/:workspaceId/seed', async (request, reply) => {
+    const { workspaceId } = parse(workspaceParams, request.params);
+    const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    const { projectId } = authorized;
+
+    if (!projectId) {
+      return reply.code(409).send({ code: 'PROJECT_REQUIRED' });
+    }
+
+    if (await rejectIfCheckpointBarrier(reply, projectId)) {
+      return reply;
+    }
+
+    const entries = await validatedRuntimeArchive(request.body as Buffer);
+    const tree = await agentRequest<unknown>(authorized.workspaceId, '/files/tree?path=.');
+    const present = flattenRuntimeTreeFilePaths(tree);
+    const state = await store.getProjectIdeState(projectId);
+    const manifest = projectFileManifestFromPersistedIdeState(state);
+    const files = manifest.exists ? manifest.files : await projectStorage.listFiles(projectId);
+    const current = new Map(files.map((file) => [file.path, file] as const));
+
+    for (const entry of entries) {
+      const file = current.get(entry.path);
+
+      if (!file || present.has(entry.path) || !persistedFileContentMatches(file, entry)) {
+        continue;
+      }
+
+      if ((await store.getProjectIdeState(projectId))?.version !== state?.version) {
+        return reply.code(409).send({ code: 'PROJECT_VERSION_CHANGED' });
+      }
+
+      await agentRequest(authorized.workspaceId, '/files/seed', {
+        method: 'POST',
+        body: JSON.stringify({ path: file.path, content: file.content, encoding: file.encoding }),
+      });
+    }
+
+    const clock = ideStateRecord(ideStateRecord(state?.state).fileWriteClock);
+
+    if (manifest.exists && ideStateRecord(clock.retirement).workspace === authorized.workspaceId) {
+      /*
+       * Serialize with replacement imports and conditional editor writes. UI
+       * state may change version without changing the replacement generation.
+       */
+      await withProjectLock(projectId, async () => {
+        const live = await store.getProjectIdeState(projectId);
+        const latest = ideStateRecord(ideStateRecord(live?.state).fileWriteClock);
+        const retirement = ideStateRecord(latest.retirement);
+        const liveManifest = projectFileManifestFromPersistedIdeState(live);
+
+        if (
+          !liveManifest.exists ||
+          latest.replaced !== clock.replaced ||
+          retirement.workspace !== authorized.workspaceId ||
+          !Array.isArray(retirement.removed) ||
+          !retirement.removed.length
+        ) {
+          return;
+        }
+
+        const retained = new Set(liveManifest.files.map((file) => file.path));
+        const touched = ideStateRecord(latest.paths);
+
+        for (const item of retirement.removed) {
+          const { path, digest } = ideStateRecord(item);
+
+          if (!present.has(path) || retained.has(path) || Object.hasOwn(touched, path)) {
+            continue;
+          }
+
+          await agentRequest(authorized.workspaceId, '/files/retire', {
+            method: 'POST',
+            body: JSON.stringify({ path, digest }),
+          });
+        }
+
+        // Never repeat a removal after a user recreates the same bytes.
+        await mutateProjectIdeState(store, projectId, request.currentUser!.id, (_ctx, existing) => {
+          const currentClock = ideStateRecord(ideStateRecord(existing?.state).fileWriteClock);
+          const merged = mergeProjectIdeState(existing?.state, {});
+
+          return currentClock.replaced === clock.replaced
+            ? { ...merged, fileWriteClock: { ...currentClock, retirement: null } }
+            : merged;
+        });
+      });
+    }
+
+    return reply.code(204).send();
+  });
+
   app.post('/api/runtime/workspaces/:workspaceId/import', async (request, reply) => {
     const { workspaceId } = parse(workspaceParams, request.params);
     const { targetPath = '.' } = parse(z.object({ targetPath: z.string().default('.') }), request.query);
@@ -20826,23 +21122,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         .send({ error: appPublicEnglish('RUNTIME_IMPORT_BAD_TARGET'), code: 'RUNTIME_IMPORT_BAD_TARGET' });
     }
 
-    let zip: JSZip;
-
-    try {
-      zip = await JSZip.loadAsync(request.body as Buffer);
-    } catch (error) {
-      throw Object.assign(new Error(appPublicEnglish('RUNTIME_IMPORT_BAD_ZIP')), {
-        statusCode: 400,
-        code: 'RUNTIME_IMPORT_BAD_ZIP',
-        cause: error,
-      });
-    }
-
-    /*
-     * filesFromZip enforces entry-count and decompressed-size caps so a zip bomb
-     * can't fan out unbounded /files/write calls into the workspace agent.
-     */
-    const entries = await filesFromZip(zip);
+    const entries = await validatedRuntimeArchive(request.body as Buffer);
     const prefix = targetPath === '.' ? '' : `${targetPath.replace(/\/+$/, '')}/`;
 
     for (const file of entries) {
@@ -25378,6 +25658,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       });
     }
 
+    // Save the authority with the chat, so a later UI-only PUT cannot replay it.
+    // WebContainer and legacy clients still depend on transcript recovery.
+    const incomingChat = ideStateRecord(body.state.chat);
+
+    if (request.headers['x-vc-file-authority'] === 'workspace' && Array.isArray(incomingChat.messages)) {
+      body.state.chat = { ...incomingChat, fileAuthority: 'workspace' };
+    }
+
     let state = mergeProjectIdeState(existingState?.state, body.state);
 
     /*
@@ -26592,17 +26880,28 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     } else {
       // Track only the paths supplied by a merge import, including same-byte writes.
       // Parse their names before mutating the storage tree.
-      const writtenPaths = body.replaceExisting
-        ? undefined
-        : Object.values((await JSZip.loadAsync(body.zipBase64, { base64: true })).files)
-            .filter((entry) => !entry.dir)
-            .map((entry) => normalizeProjectPath(entry.name))
-            .filter((path): path is string => Boolean(path));
+      const parsed = await JSZip.loadAsync(body.zipBase64, { base64: true });
+
+      const paths = Object.values(parsed.files)
+        .filter((entry) => !entry.dir)
+        .map((entry) => normalizeProjectPath(entry.name))
+        .filter((path): path is string => Boolean(path));
+
+      if (body.replaceExisting && !paths.length) {
+        return reply.code(400).send({ code: 'EMPTY_REPLACEMENT_ARCHIVE' });
+      }
+
+      const writtenPaths = body.replaceExisting ? undefined : paths;
+
+      const replacementWorkspace = body.replaceExisting
+        ? await resolveProjectWorkspaceId(store, project.id, request.currentUser!.id)
+        : undefined;
 
       let committed = false;
 
       const commitManifest = async (imported: ProjectFile[]) => {
         await persistProjectFileManifest(store, project.id, imported, request.currentUser!.id, {
+          replacementWorkspace,
           clearRecoveredChatFiles: body.replaceExisting === true,
           ecrit: true,
           writtenPaths,
@@ -30265,7 +30564,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let reachable: boolean;
 
     try {
-      reachable = await probeAgentHealth(workspace.id);
+      reachable = await probeAgentHealth(workspace.id, 'observe');
     } catch {
       /*
        * Une sonde qui échoue pour une raison qui ne la regarde pas ne doit pas
@@ -37837,11 +38136,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return reply.code(404).send({ error: appPublicEnglish('DEPLOYMENT_NOT_FOUND'), code: 'DEPLOYMENT_NOT_FOUND' });
     }
 
-    return {
-      deployment: annotateRollbackAvailability(
-        await reconcileDeploymentStatus(store, deployment).catch(() => deployment),
-      ),
-    };
+    const locale = transactionalLocaleForRequest(request);
+    const current = await reconcileDeploymentStatus(store, deployment).catch(() => deployment);
+    setAppLocaleResponseHeaders(reply, locale);
+
+    return { deployment: annotateRollbackAvailability(localizeDeploymentRecord(current, locale)) };
   });
 
   /*
@@ -41967,11 +42266,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * hash travels as-is, so the existing password keeps working; the cookie is
        * bound to the hash, so previously-issued cookies keep working too.
        */
-      const currentAccess = (
-        (await store.getDeployment(project.id, current.deploymentId).catch(() => undefined))?.metadata as
-          | Record<string, unknown>
-          | undefined
-      )?.access;
+      const currentDeployment = await store.getDeployment(project.id, current.deploymentId);
+
+      if (!currentDeployment) {
+        return reply.code(409).send({ code: 'ROLLBACK_ACCESS_UNCONFIRMED' });
+      }
+
+      const currentAccess = currentDeployment.metadata?.access;
 
       const rollback = await store.withSerializedMutation(`deploy-org:${project.organizationId}`, async () => {
         await ensureQuota(request, project.organizationId, 'deployments.count');
@@ -41993,11 +42294,45 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
       });
 
+      const url = buildDeploymentUrl(project, rollback);
+
+      let ready: DeploymentRecord;
+
       try {
         await restoreStaticSnapshotInto(previous.deploymentId, rollback.id);
+
+        const digest = await verifyRestoredSnapshot(previous.deploymentId, rollback.id, previous.artifactDigest);
+        ready = await store.finalizeStaticRollback({
+          manifest: {
+            projectId: project.id,
+            deploymentId: rollback.id,
+            environment,
+            provider: 'static',
+            artifactKind: 'static-snapshot',
+            artifactRef: `static-deployments/${rollback.id}`,
+            artifactDigest: digest,
+            storeGeneration: previous.storeGeneration,
+            configDigest: previous.configDigest,
+            dbMigrationPoint: previous.dbMigrationPoint,
+          },
+          expectedCurrentId: current.deploymentId,
+          url,
+          logs: [
+            ...rollback.logs,
+            {
+              timestamp: new Date().toISOString(),
+              level: 'info',
+              message: appPublicEnglish('ROLLBACK_STATIC_SUCCESS_LOG', {
+                version: previous.version,
+                deploymentId: previous.deploymentId,
+                artifactDigest: digest,
+              }),
+            },
+          ],
+        });
       } catch (error) {
         request.log.error(
-          { err: error, deploymentId: rollback.id, sourceDeploymentId: previous.deploymentId },
+          { deploymentId: rollback.id, sourceDeploymentId: previous.deploymentId },
           'static rollback restore failed',
         );
         await store
@@ -42008,50 +42343,25 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
               {
                 timestamp: new Date().toISOString(),
                 level: 'error',
-                message: `${appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG')} ${(error as Error).message}`,
+                message: appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'),
               },
             ],
             finishedAt: new Date().toISOString(),
           })
           .catch(() => undefined);
 
-        const code = (error as { code?: string }).code ?? 'ROLLBACK_RESTORE_FAILED';
+        const code =
+          (error as { code?: string }).code === 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
+            ? 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
+            : 'ROLLBACK_RESTORE_FAILED';
+
         const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
 
         return reply.code(statusCode).send({
-          error: localizeBackendErrorForResponse((error as Error).message, locale, 'ROLLBACK_REQUEST_FAILED'),
+          error: appPublicCopy('ROLLBACK_REQUEST_FAILED', locale),
           code,
         });
       }
-
-      const url = buildDeploymentUrl(project, rollback);
-
-      const ready = await store.updateDeployment(project.id, rollback.id, {
-        status: 'READY',
-        url,
-        previewUrl: environment !== 'production' ? url : undefined,
-        productionUrl: environment === 'production' ? url : undefined,
-        finishedAt: new Date().toISOString(),
-        logs: [
-          ...rollback.logs,
-          {
-            timestamp: new Date().toISOString(),
-            level: 'info',
-            message: appPublicEnglish('ROLLBACK_STATIC_SUCCESS_LOG', {
-              version: previous.version,
-              deploymentId: previous.deploymentId,
-              artifactDigest: previous.artifactDigest,
-            }),
-          },
-        ],
-      });
-
-      /*
-       * The restored copy is a first-class release too — record its OWN manifest
-       * (new monotonic version), digested from the freshly-materialised bytes.
-       */
-      const restoredDigest = (await computeStaticSnapshotDigest(rollback.id)) ?? previous.artifactDigest;
-      await appendRollbackManifest(rollback.id, 'static-snapshot', `static-deployments/${rollback.id}`, restoredDigest);
 
       return reply.code(201).send({
         deployment: localizeDeploymentRecord(ready, locale),

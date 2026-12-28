@@ -1,6 +1,7 @@
 import { registrationLease } from '../../scripts/qa/runtime-lease';
 import { expect, test, type APIRequestContext, type Browser, type Page, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
+import { showAllTools } from './helpers/show-all-tools';
 
 type AuthPayload = { token: string; organization: { id: string } };
 
@@ -296,6 +297,7 @@ async function openMobileToolsSheet(page: import('@playwright/test').Page, profi
   }
 
   await expect(toolsSheet, `${profileName} tools sheet`).toBeVisible({ timeout: 15_000 });
+  await showAllTools(page);
   await expect(toolsSheet.getByTestId('tool-item-editor'), `${profileName} tools sheet content`).toBeVisible({
     timeout: 15_000,
   });

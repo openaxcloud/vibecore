@@ -1745,7 +1745,7 @@ describe('SaaS API', () => {
       await app.close();
     });
 
-    it('uses the email returned by /user without an extra /user/emails request', async () => {
+    it('uses the verified address even when the public profile lists another email', async () => {
       process.env.GITHUB_CLIENT_ID = 'gh-public-client-id';
       process.env.GITHUB_CLIENT_SECRET = 'gh-public-client-secret';
 
@@ -1769,6 +1769,10 @@ describe('SaaS API', () => {
           );
         }
 
+        if (url === 'https://api.github.com/user/emails') {
+          return Response.json([{ email: 'verified@example.com', verified: true, primary: true }]);
+        }
+
         throw new Error(`Unexpected fetch: ${url}`);
       });
 
@@ -1779,8 +1783,8 @@ describe('SaaS API', () => {
       });
 
       expect(response.statusCode).toBe(200);
-      expect((response.json() as { user: { email: string } }).user.email).toBe('public@example.com');
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect((response.json() as { user: { email: string } }).user.email).toBe('verified@example.com');
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
       await app.close();
     });
 
