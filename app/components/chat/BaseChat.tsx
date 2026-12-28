@@ -116,7 +116,7 @@ import {
   pngHasAlpha,
   renderImageToCanvas,
 } from './image-attachments';
-import { clearComposerDraft, createComposerDraftWriter, readComposerDraft } from './composer-draft';
+import { clearComposerDraft, composerDraftScope, createComposerDraftWriter, readComposerDraft } from './composer-draft';
 import {
   composerHandoffScope,
   peekPendingComposerInput,
@@ -2403,6 +2403,7 @@ interface BaseChatProps {
   /** Prompt d'origine récupéré depuis `ProjectIdeState.chat` (voir GenerateAppCta). */
   promptDeSecours?: string;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, any>;
 }
@@ -2466,6 +2467,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       projectIdeMode = false,
       promptDeSecours,
       projectId,
+      viewerId,
       projectUrl,
       initialIdePanels,
     },
@@ -2712,12 +2714,19 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     /*
      * Composer draft persistence — the typed-but-unsent prompt survives a
-     * reload/tab restore via sessionStorage (per project, per tab; helpers in
+     * reload/tab restore via sessionStorage (per member, project and tab; helpers in
      * composer-draft.ts). Restore runs once, as soon as a projectId is known,
      * and ONLY into an empty composer so prefilled prompts (e.g. the homepage
      * Build-Now handoff) are never clobbered. Writes are debounced 300ms; an
      * actual send clears the draft (see handleSendMessage).
      */
+    const draftScope = composerDraftScope(projectId, viewerId);
+
+    const handoffScope = composerHandoffScope(
+      projectId,
+      typeof window === 'undefined' ? undefined : window.location.pathname,
+      viewerId,
+    );
     const composerDraftWriter = useMemo(() => createComposerDraftWriter(), []);
     const composerDraftRestoreDoneRef = useRef(false);
 
@@ -2738,9 +2747,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       composerHandoffDoneRef.current = true;
 
-      const handedOver = takePendingComposerInput(
-        composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname),
-      );
+      const handedOver = takePendingComposerInput(handoffScope);
 
       if (handedOver === '') {
         textareaRef?.current?.focus({ preventScroll: true });
@@ -2770,10 +2777,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         field.focus();
         field.setSelectionRange(handedOver.length, handedOver.length);
       }
-    }, [handleInputChange, input, projectId, textareaRef]);
+    }, [handleInputChange, handoffScope, input, textareaRef]);
 
     useEffect(() => {
-      if (composerDraftRestoreDoneRef.current || !projectId) {
+      if (composerDraftRestoreDoneRef.current || !draftScope) {
         return;
       }
 
@@ -2787,11 +2794,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
        * Une frappe transmise par la coquille de chargement est plus récente que
        * le brouillon stocké : la restaurer par-dessus l'effacerait.
        */
-      if (peekPendingComposerInput()) {
+      if (peekPendingComposerInput()?.scope === handoffScope) {
         return;
       }
 
-      const draft = readComposerDraft(projectId);
+      const draft = readComposerDraft(draftScope);
 
       if (!draft) {
         return;
@@ -2802,22 +2809,37 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         currentTarget: { value: draft },
       } as unknown as React.ChangeEvent<HTMLTextAreaElement>;
       handleInputChange(syntheticEvent);
-    }, [projectId, input, handleInputChange]);
+    }, [draftScope, handleInputChange, handoffScope, input]);
 
-    useEffect(() => {
+    useComposerHandoffLayoutEffect(() => {
       /*
        * Don't persist before the restore decision ran — an initial empty
        * `input` would otherwise race to delete the very draft being restored.
        */
-      if (!projectId || !composerDraftRestoreDoneRef.current) {
+      if (!draftScope || !composerDraftRestoreDoneRef.current) {
         return;
       }
 
-      composerDraftWriter.schedule(projectId, input);
-    }, [composerDraftWriter, input, projectId]);
+      composerDraftWriter.schedule(draftScope, input);
+    }, [composerDraftWriter, input, draftScope]);
 
-    // Unmount (IDE navigation away) persists the last keystrokes immediately.
-    useEffect(() => () => composerDraftWriter.flush(), [composerDraftWriter]);
+    // Full-page login redirects can skip React unmount and the debounce timer.
+    useComposerHandoffLayoutEffect(() => {
+      const flushWhenHidden = () => {
+        if (document.visibilityState === 'hidden') {
+          composerDraftWriter.flush();
+        }
+      };
+
+      document.addEventListener('visibilitychange', flushWhenHidden);
+      window.addEventListener('pagehide', composerDraftWriter.flush);
+
+      return () => {
+        document.removeEventListener('visibilitychange', flushWhenHidden);
+        window.removeEventListener('pagehide', composerDraftWriter.flush);
+        composerDraftWriter.flush();
+      };
+    }, [composerDraftWriter]);
 
     /*
      * Agentic Git conflict resolution (Replit parity): the Git panel dispatches a
@@ -3991,9 +4013,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       modeHandoffDoneRef.current = true;
 
-      const handedOver = takePendingComposerMode(
-        composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname),
-      );
+      const handedOver = takePendingComposerMode(handoffScope);
 
       const entry = PROJECT_AGENT_EXECUTION_MODES.find((item) => item.id === handedOver);
 
@@ -4004,7 +4024,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setProjectAgentExecutionMode(entry.id);
       setChatMode?.(entry.chatMode);
       onProjectAgentExecutionModeChange?.(entry.id);
-    }, [onProjectAgentExecutionModeChange, projectId, setChatMode]);
+    }, [handoffScope, onProjectAgentExecutionModeChange, setChatMode]);
 
     const isAgentRunning = projectIdeMode && isStreaming;
     const observedModelOutput = latestTurnModelOutput(messages ?? []);
@@ -7736,7 +7756,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         // An actual send consumes the composer draft — drop pending debounced writes too.
         composerDraftWriter.cancel();
-        clearComposerDraft(projectId);
+        clearComposerDraft(draftScope);
 
         if (recognition) {
           recognition.abort(); // Stop current recognition

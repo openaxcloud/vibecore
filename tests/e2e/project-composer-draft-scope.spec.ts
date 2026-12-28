@@ -5,20 +5,22 @@ test('each project restores only its own unsent draft beside a standalone draft'
   request,
   baseURL,
 }) => {
-  test.setTimeout(90000);
+  test.setTimeout(150000);
 
   const api = process.env.SAAS_API_URL ?? 'http://127.0.0.1:3001';
 
+  const email = crypto.randomUUID() + '@local.test';
+  const password = crypto.randomUUID();
   const registration = await request.post(api + '/auth/register', {
     data: {
-      email: crypto.randomUUID() + '@local.test',
-      password: 'Password123!',
+      email,
+      password,
       name: 'Draft scope',
     },
   });
   expect(registration.ok()).toBe(true);
 
-  const { token, organization } = await registration.json();
+  const { token, organization, user } = await registration.json();
   const headers = { authorization: 'Bearer ' + token };
   const standalone = 'Standalone draft';
   await page.context().addCookies([
@@ -64,7 +66,12 @@ test('each project restores only its own unsent draft beside a standalone draft'
     const draft = 'Draft for ' + project.name;
     await composer.fill(draft);
     await expect
-      .poll(() => page.evaluate((id) => sessionStorage.getItem('ecode:composer-draft:' + id), project.id))
+      .poll(() =>
+        page.evaluate(
+          (scope) => sessionStorage.getItem('ecode:composer-draft:' + JSON.stringify(scope)),
+          [project.id, user.id],
+        ),
+      )
       .toBe(draft);
   }
 
@@ -74,6 +81,26 @@ test('each project restores only its own unsent draft beside a standalone draft'
     await expect(page.getByRole('log').getByText(project.name, { exact: true })).toBeVisible();
     await expect(composer).toHaveValue('Draft for ' + project.name);
   }
+
+  // Sign out other devices using a separate, authenticated session.
+  const second = await request.post(api + '/auth/login', { data: { email, password } });
+  expect(second.ok()).toBe(true);
+
+  const revoke = await request.post(api + '/auth/logout-all', {
+    headers: { authorization: 'Bearer ' + (await second.json()).token },
+  });
+  expect(revoke.ok()).toBe(true);
+  expect((await revoke.json()).revoked).toBeGreaterThan(0);
+
+  await composer.fill('Last edit before sign-in');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForURL('**/login?**');
+  expect(new URL(page.url()).searchParams.get('returnTo')?.split('?')[0]).toBe(`/projects/${b.id}/ide`);
+  await page.locator('input[name=email]').fill(email);
+  await page.locator('input[name=password]').fill(password);
+  await page.locator('input[name=password]').press('Enter');
+  await expect(page.getByRole('log').getByText(b.name, { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(composer).toHaveValue('Last edit before sign-in');
 
   const cookies = await page.context().cookies();
   expect(decodeURIComponent(cookies.find((cookie) => cookie.name === 'cachedPrompt')!.value)).toBe(standalone);

@@ -8,6 +8,7 @@ import {
   COMPOSER_DRAFT_DEBOUNCE_MS,
   clearComposerDraft,
   composerDraftStorageKey,
+  composerDraftScope,
   createComposerDraftWriter,
   readComposerDraft,
   writeComposerDraft,
@@ -183,4 +184,19 @@ describe('createComposerDraftWriter', () => {
     vi.advanceTimersByTime(700);
     expect(readComposerDraft(PROJECT_ID)).toBe('slow');
   });
+});
+
+it('isolates private drafts in a shared project and leaves unowned legacy drafts untouched', () => {
+  writeComposerDraft(PROJECT_ID, 'legacy');
+
+  const owner = composerDraftScope(PROJECT_ID, 'one');
+  const member = composerDraftScope(PROJECT_ID, 'two');
+  expect(composerDraftScope(PROJECT_ID, undefined)).toBeUndefined();
+  expect(readComposerDraft(owner)).toBeNull();
+  writeComposerDraft(owner, 'unsent');
+  expect(readComposerDraft(member)).toBeNull();
+  writeComposerDraft(member, 'other');
+  clearComposerDraft(member);
+  expect(readComposerDraft(owner)).toBe('unsent');
+  expect(readComposerDraft(PROJECT_ID)).toBe('legacy');
 });
