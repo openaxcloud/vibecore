@@ -11936,7 +11936,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
 
             if (linked && !user) {
-              throw Object.assign(new Error('OAuth account unavailable'), {
+              throw Object.assign(new Error(appPublicEnglish('OAUTH_SESSION_FAILED')), {
                 statusCode: 409,
                 code: 'OAUTH_SESSION_FAILED',
               });
