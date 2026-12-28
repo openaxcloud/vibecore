@@ -1,3 +1,4 @@
+import type { DatabaseClient } from '@vibecore/database';
 import { decryptJson } from '@vibecore/security';
 
 /*
@@ -37,13 +38,6 @@ interface ConnectorJobsUserConnection {
   user?: { memberships: { organizationId: string }[] } | null;
 }
 
-interface ConnectorJobsReconnectionAlert {
-  id: string;
-  reason: string;
-  detectedAt: Date;
-  userConnection: ConnectorJobsUserConnection | null;
-}
-
 interface ConnectorJobsDatabase {
   userConnection: {
     findMany(args: {
@@ -61,29 +55,6 @@ interface ConnectorJobsDatabase {
   reconnectionAlert: {
     findFirst(args: { where: { userConnectionId: string; resolvedAt: null } }): Promise<unknown | null>;
     create(args: { data: { userConnectionId: string; reason: 'token_revoked' } }): Promise<unknown>;
-    findMany(args: {
-      where: { resolvedAt: null; notifiedAt: null };
-      take: number;
-      orderBy: { detectedAt: 'asc' };
-      include: { userConnection: { include: { user: { include: { memberships: true } } } } };
-    }): Promise<ConnectorJobsReconnectionAlert[]>;
-    update(args: { where: { id: string }; data: { notifiedAt: Date } }): Promise<unknown>;
-  };
-  auditLog: {
-    create(args: {
-      data: {
-        organizationId?: string;
-        actorUserId?: string;
-        action: string;
-        resourceType: 'UserConnection';
-        resourceId: string;
-        metadata: {
-          reason: string;
-          detectedAt: string;
-          accountLabel: string | null;
-        };
-      };
-    }): Promise<unknown>;
   };
   notification: {
     create(args: { data: Record<string, unknown> }): Promise<unknown>;
@@ -321,7 +292,7 @@ export async function runConnectorTokenHealthCheck(
 }
 
 export interface ConnectorReconnectionNotifierInput {
-  prisma: ConnectorJobsDatabase;
+  prisma: Pick<DatabaseClient, 'reconnectionAlert' | '$transaction'>;
   now?: Date;
   maxAlerts?: number;
 }
@@ -370,88 +341,63 @@ export async function runConnectorReconnectionNotifier(
   });
 
   let notified = 0;
+  let incomplete = 0;
   let skipped = 0;
 
   for (const alert of alerts) {
-    if (!alert.userConnection) {
-      /*
-       * Nothing to notify against — mark it handled so it isn't re-scanned. Guard
-       * the write: an unhandled error here would abort the whole sweep and starve
-       * every remaining alert. Leaving notifiedAt null on failure just retries it
-       * next sweep.
-       */
-      try {
-        await input.prisma.reconnectionAlert.update({
-          where: { id: alert.id },
-          data: { notifiedAt: now },
-        });
-      } catch {
-        // Skip this orphan alert; the next sweep will retry it.
-      }
+    const connection = alert.userConnection;
+    const organizationId = resolveReconnectAlertOrganizationId(connection?.user?.memberships);
 
-      continue;
-    }
-
-    /*
-     * Write the notification artifact FIRST, then stamp notifiedAt only on
-     * success. Previously notifiedAt was set before the audit insert and the
-     * failure was swallowed — so a single transient audit-table error
-     * permanently dropped that user's reconnect notification (the alert was
-     * marked notified but nothing was ever delivered). Leaving notifiedAt null
-     * on failure lets the next sweep retry it (idempotent — alert still open).
-     */
-    /*
-     * Stamp the user's organization (and the user as actor) on the audit row.
-     * Without organizationId the SIEM webhook delivery query (which is org-scoped)
-     * never matches, so reconnect notifications silently never reach SIEM. The
-     * connector is user-scoped; use the user's first membership as the owning org.
-     */
-    const organizationId = resolveReconnectAlertOrganizationId(alert.userConnection.user?.memberships);
-
-    if (organizationId === null) {
-      /*
-       * The user has no org membership, so there is no org to scope the SIEM
-       * audit row against. Writing the row with a null organizationId would make
-       * it unmatchable by any (org-scoped) webhook delivery query — the
-       * notification would be silently lost while the alert is marked notified.
-       * Skip without stamping notifiedAt so a later sweep retries once the user
-       * regains a membership.
-       */
+    if (!connection || !organizationId) {
+      // Leave the alert open until an organization can receive the audit.
       skipped += 1;
-
       continue;
     }
 
     try {
-      await input.prisma.auditLog.create({
-        data: {
-          organizationId,
-          actorUserId: alert.userConnection.userId,
-          action: `connector.oauth.${alert.userConnection.provider}.needs_reconnect.notify`,
-          resourceType: 'UserConnection',
-          resourceId: alert.userConnection.id,
-          metadata: {
-            reason: alert.reason,
-            detectedAt: alert.detectedAt.toISOString(),
-            accountLabel: alert.userConnection.externalAccountLabel,
+      const committed = await input.prisma.$transaction(async (tx) => {
+        // The claim and its audit commit together. A concurrent resolver or
+        // notifier can win after the scan. Recheck both flags on the write.
+        const claim = await tx.reconnectionAlert.updateMany({
+          where: { id: alert.id, userConnectionId: connection.id, resolvedAt: null, notifiedAt: null },
+          data: { notifiedAt: now },
+        });
+
+        if (claim.count === 0) {
+          return false;
+        }
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: connection.userId,
+            action: `connector.oauth.${connection.provider}.needs_reconnect.notify`,
+            resourceType: 'UserConnection',
+            resourceId: connection.id,
+            metadata: {
+              reason: alert.reason,
+              detectedAt: alert.detectedAt.toISOString(),
+              accountLabel: connection.externalAccountLabel,
+            },
           },
-        },
+        });
+
+        return true;
       });
 
-      await input.prisma.reconnectionAlert.update({
-        where: { id: alert.id },
-        data: { notifiedAt: now },
-      });
-
-      notified += 1;
+      if (committed) {
+        notified += 1;
+      }
     } catch {
-      // Retry on the next sweep rather than silently losing the notification.
+      incomplete += 1;
     }
   }
 
-  return {
-    scanned: alerts.length,
-    notified,
-    skipped,
-  };
+  // Finish independent alerts, then use the producer's bounded BullMQ retries.
+  // A lost commit acknowledgement is safe: committed alerts leave the scan.
+  if (incomplete > 0) {
+    throw new Error(`Reconnect notification sweep incomplete for ${incomplete} alert(s)`);
+  }
+
+  return { scanned: alerts.length, notified, skipped };
 }

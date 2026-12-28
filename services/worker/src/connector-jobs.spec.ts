@@ -49,7 +49,7 @@ function buildRecorder(
     notifications: [] as Array<Record<string, unknown>>,
   };
 
-  const prisma = {
+  const operations = {
     userConnection: {
       findMany: async ({ take, where }: any) => {
         const allowedProviders: string[] = where?.provider?.in ?? [];
@@ -125,6 +125,19 @@ function buildRecorder(
           })
           .slice(0, take);
       },
+      updateMany: async ({ where, data }: any) => {
+        const alert = state.alerts.find(
+          (entry) =>
+            entry.id === where.id &&
+            entry.userConnectionId === where.userConnectionId &&
+            entry.notifiedAt === where.notifiedAt &&
+            entry.resolvedAt === where.resolvedAt,
+        );
+
+        if (!alert) return { count: 0 };
+        Object.assign(alert, data);
+        return { count: 1 };
+      },
       update: async ({ where, data }: any) => {
         const alert = state.alerts.find((entry) => entry.id === where.id);
 
@@ -150,6 +163,24 @@ function buildRecorder(
 
         return data;
       },
+    },
+  };
+
+  const prisma = {
+    ...operations,
+    async $transaction<T>(work: (tx: typeof operations) => Promise<T>): Promise<T> {
+      const stamps = state.alerts.map((alert) => alert.notifiedAt);
+      const audits = state.auditLogs.length;
+
+      try {
+        return await work(operations);
+      } catch (error) {
+        state.alerts.forEach((alert, i) => {
+          alert.notifiedAt = stamps[i];
+        });
+        state.auditLogs.length = audits;
+        throw error;
+      }
     },
   };
 
@@ -329,6 +360,56 @@ describe('runConnectorTokenHealthCheck', () => {
 });
 
 describe('runConnectorReconnectionNotifier', () => {
+  function pending(id: string): RecordedAlert {
+    return {
+      id,
+      userConnectionId: id,
+      detectedAt: new Date(),
+      reason: 'token_revoked',
+      notifiedAt: null,
+      resolvedAt: null,
+      userConnection: {
+        id,
+        provider: 'github',
+        userId: 'fixture',
+        status: 'needs_reconnect',
+        forAgentUse: false,
+        accessTokenEncrypted: null,
+        lastUsedAt: null,
+        externalAccountLabel: 'fixture',
+        user: { memberships: [{ organizationId: 'org_1' }] },
+      },
+    };
+  }
+
+  it('rejects a partial sweep, commits healthy siblings and retries only the missing audit', async () => {
+    const { prisma, state } = buildRecorder({ alerts: [pending('a'), pending('b')] });
+    vi.spyOn(prisma.auditLog, 'create').mockRejectedValueOnce(new Error('insert failed'));
+    const run = () => runConnectorReconnectionNotifier({ prisma: prisma as any });
+
+    await expect(run()).rejects.toThrow(/incomplete/);
+    expect(state.alerts[0].notifiedAt).toBeNull();
+    expect(state.alerts[1].notifiedAt).toBeInstanceOf(Date);
+    expect(state.auditLogs.map((row) => row.resourceId)).toEqual(['b']);
+    expect((await run()).notified).toBe(1);
+    expect((await run()).notified).toBe(0);
+    expect(state.auditLogs.map((row) => row.resourceId)).toEqual(['b', 'a']);
+  });
+
+  it.each(['resolvedAt', 'notifiedAt'] as const)('does not emit after a concurrent %s update', async (field) => {
+    const { prisma, state } = buildRecorder({ alerts: [pending('a')] });
+    const scan = prisma.reconnectionAlert.findMany;
+    vi.spyOn(prisma.reconnectionAlert, 'findMany').mockImplementationOnce(async (args) => {
+      const snapshot = structuredClone(await scan(args));
+      state.alerts[0][field] = new Date();
+      return snapshot;
+    });
+
+    const result = await runConnectorReconnectionNotifier({ prisma: prisma as any });
+    expect(result.notified).toBe(0);
+    expect(state.auditLogs).toHaveLength(0);
+  });
+
   it('stamps notifiedAt and writes an audit log row per alert', async () => {
     const connection: RecordedConnection = {
       id: 'uconn_notify',
