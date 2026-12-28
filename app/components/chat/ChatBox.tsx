@@ -805,7 +805,8 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                  * preventDefault so an IME-confirm Enter isn't swallowed and
                  * doesn't wrongly trigger handleStop while streaming)
                  */
-                if (event.nativeEvent.isComposing) {
+                // Some IMEs clear isComposing before the confirmation keydown (229).
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
                   return;
                 }
 

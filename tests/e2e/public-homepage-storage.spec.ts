@@ -84,3 +84,50 @@ test('homepage drafts stay in their own tab and a submitted draft is consumed', 
   await second.reload();
   await expect(secondIdea).toHaveValue('');
 });
+
+for (const [locale, width] of [
+  ['fr', 390],
+  ['en', 1440],
+] as const) {
+  test(`homepage guards the draft length before opening the picker (${locale})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/?lang=' + locale);
+    await expect(page.locator('html')).toHaveAttribute('data-ecode-hydrated', 'true');
+
+    const idea = page.getByTestId('input-app-description');
+    const submit = page.getByTestId('button-build-now');
+    const picker = page.getByTestId('build-mode-selector-dialog');
+    await expect(submit).toBeDisabled();
+    await idea.fill(' \t\n\u00a0');
+    await expect(submit).toBeDisabled();
+
+    const full = 'Build a site ' + 'x'.repeat(7987);
+    const oversized = full + '!';
+    await idea.fill(oversized);
+    await expect(submit).toBeDisabled();
+    await expect(idea).toHaveAccessibleDescription(locale === 'fr' ? /8\s001.*8\s000/ : /8,001.*8,000/);
+    await idea.press('Enter');
+    await expect(picker).toBeHidden();
+    await expect(idea).toHaveValue(oversized);
+    await page.reload();
+    await expect(idea).toHaveValue(oversized);
+    await expect(submit).toBeDisabled();
+
+    await idea.fill(full);
+    await expect(idea).toHaveAccessibleDescription('');
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(picker).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    await expect(idea).toHaveValue(full);
+    await idea.fill('A new');
+    await idea.press('End');
+    await idea.press('Shift+Enter');
+    await idea.pressSequentially('site');
+    await expect(idea).toHaveValue('A new\nsite');
+    await expect(picker).toBeHidden();
+    await idea.press('Enter');
+    await expect(picker).toBeVisible();
+  });
+}

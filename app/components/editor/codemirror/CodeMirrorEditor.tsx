@@ -256,6 +256,10 @@ export const CodeMirrorEditor = memo(
             newSelection !== previousSelection &&
             (newSelection === undefined || previousSelection === undefined || !newSelection.eq(previousSelection));
 
+          if (docRef.current && transactions.some((transaction) => transaction.reconfigured)) {
+            editorStatesRef.current!.set(docRef.current.filePath, view.state);
+          }
+
           if (docRef.current && (transactions.some((transaction) => transaction.docChanged) || selectionChanged)) {
             onUpdate(
               {
@@ -277,34 +281,6 @@ export const CodeMirrorEditor = memo(
         viewRef.current = undefined;
       };
     }, []);
-
-    useEffect(() => {
-      if (!viewRef.current) {
-        return;
-      }
-
-      viewRef.current.dispatch({
-        effects: [reconfigureTheme(theme)],
-      });
-    }, [theme]);
-
-    /*
-     * Apply Workspace Settings → Editor changes live to the active view: font
-     * size (via cm-theme's editor-settings compartment), tab size and word-wrap.
-     */
-    useEffect(() => {
-      if (!viewRef.current) {
-        return;
-      }
-
-      viewRef.current.dispatch({
-        effects: [
-          reconfigureEditorSettings(effectiveSettings),
-          tabSizeCompartment.reconfigure(EditorState.tabSize.of(effectiveSettings.tabSize ?? 2)),
-          wrapCompartment.reconfigure(effectiveSettings.wordWrap ? EditorView.lineWrapping : []),
-        ],
-      });
-    }, [effectiveSettings]);
 
     useEffect(() => {
       const insertText = (event: Event) => {
@@ -385,7 +361,6 @@ export const CodeMirrorEditor = memo(
 
       setEditorDocument(
         view,
-        theme,
         editable,
         languageCompartment,
         autoFocusOnDocumentChange,
@@ -409,6 +384,22 @@ export const CodeMirrorEditor = memo(
         });
       }
     }, [doc?.value, editable, doc?.filePath, autoFocusOnDocumentChange]);
+
+    // Restore the current preferences after switching to a cached document state.
+    useEffect(() => {
+      if (!viewRef.current) {
+        return;
+      }
+
+      viewRef.current.dispatch({
+        effects: [
+          reconfigureTheme(theme),
+          reconfigureEditorSettings(effectiveSettings),
+          tabSizeCompartment.reconfigure(EditorState.tabSize.of(effectiveSettings.tabSize ?? 2)),
+          wrapCompartment.reconfigure(effectiveSettings.wordWrap ? EditorView.lineWrapping : []),
+        ],
+      });
+    }, [theme, effectiveSettings, doc?.filePath]);
 
     return (
       <div className={classNames('relative h-full', className)}>
@@ -534,7 +525,6 @@ function setNoDocument(view: EditorView) {
 
 function setEditorDocument(
   view: EditorView,
-  theme: Theme,
   editable: boolean,
   languageCompartment: Compartment,
   autoFocus: boolean,
@@ -572,7 +562,7 @@ function setEditorDocument(
       }
 
       view.dispatch({
-        effects: [languageCompartment.reconfigure([languageSupport]), reconfigureTheme(theme)],
+        effects: [languageCompartment.reconfigure([languageSupport])],
       });
 
       requestAnimationFrame(() => {

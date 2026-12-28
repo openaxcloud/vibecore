@@ -2,7 +2,7 @@
  * Chat composer draft persistence.
  *
  * The typed-but-unsent composer text survives a reload or accidental tab
- * close via sessionStorage, keyed per project (per-tab by design — a draft
+ * close via sessionStorage, keyed per member and project (per-tab by design — a draft
  * in one tab must not leak into another tab's composer).
  *
  * Storage access is SSR/private-mode safe (same pattern as
@@ -14,6 +14,14 @@ export const COMPOSER_DRAFT_STORAGE_PREFIX = 'ecode:composer-draft:';
 
 /** Keystrokes are coalesced into one storage write per pause. */
 export const COMPOSER_DRAFT_DEBOUNCE_MS = 300;
+
+/**
+ * Only the authenticated IDE loader can name a draft owner. Older project-only
+ * keys have no ownership evidence, so leave them untouched during recovery.
+ */
+export function composerDraftScope(projectId?: string, viewerId?: string): string | undefined {
+  return projectId && viewerId?.trim() ? JSON.stringify([projectId, viewerId]) : undefined;
+}
 
 export function composerDraftStorageKey(projectId: string): string {
   return `${COMPOSER_DRAFT_STORAGE_PREFIX}${projectId}`;

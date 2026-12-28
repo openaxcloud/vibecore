@@ -88,3 +88,43 @@ describe('verify-email action — MFA-required redirect handling', () => {
     expect(result.data).toEqual({ errorCode: 'AUTH_VERIFICATION_UNAVAILABLE' });
   });
 });
+
+describe('verification mail receipts', () => {
+  it.each([{}, { accepted: false }, null])('requires an accepted resend receipt', async (receipt) => {
+    apiRequest.mockResolvedValueOnce(receipt);
+    expect(await action({ request: buildRequest({ intent: 'resend' }) } as never)).toMatchObject({
+      data: { errorCode: 'AUTH_VERIFICATION_UNAVAILABLE' },
+      init: { status: 503 },
+    });
+  });
+
+  it('handles a rejected resend without claiming delivery or exposing transport details', async () => {
+    apiRequest.mockRejectedValueOnce(
+      new Response(JSON.stringify({ code: 'AUTH_VERIFICATION_UNAVAILABLE', error: 'synthetic upstream detail' }), {
+        status: 503,
+      }),
+    );
+
+    const result = await action({ request: buildRequest({ intent: 'resend' }) } as never);
+    expect(result.data).toEqual({ errorCode: 'AUTH_VERIFICATION_UNAVAILABLE' });
+  });
+
+  it('distinguishes an accepted message from a verified address', async () => {
+    for (const alreadyVerified of [false, true]) {
+      apiRequest.mockResolvedValueOnce({ accepted: true, alreadyVerified });
+
+      const result = await action({ request: buildRequest({ intent: 'resend' }) } as never);
+      expect(result.data).toEqual({
+        statusCode: alreadyVerified ? 'AUTH_EMAIL_ALREADY_VERIFIED' : 'AUTH_VERIFICATION_SENT',
+      });
+    }
+  });
+});
+
+it('reports a recent verification request without announcing a second email', async () => {
+  apiRequest.mockRejectedValueOnce(new Response('{"code":"AUTH_VERIFICATION_RECENT"}', { status: 429 }));
+  expect(await action({ request: buildRequest({ intent: 'resend' }) } as never)).toMatchObject({
+    data: { errorCode: 'AUTH_VERIFICATION_RECENT' },
+    init: { status: 429 },
+  });
+});

@@ -66,11 +66,21 @@ describe('câblage des écritures en attente', () => {
       'const handleSendMessage = (event: React.UIEvent, messageInput?: string) => {',
     );
 
-    const corps = baseChat.slice(enveloppe);
-    const garde = position(corps, 'demarrageRefusePourQuotaStore.get()');
+    expect(position(baseChat, 'const draftScope = composerDraftScope(projectId, viewerId);')).toBeLessThan(enveloppe);
 
-    expect(garde).toBeLessThan(position(corps, 'sendMessage(event, messageInput);'));
-    expect(garde).toBeLessThan(position(corps, 'clearComposerDraft(projectId);'));
+    const suite = baseChat.slice(enveloppe);
+    const corps = suite.slice(0, position(suite, '\n    };'));
+    const garde = position(corps, 'if (projectIdeMode && demarrageRefusePourQuotaStore.get()) {');
+
+    const refus = position(corps, 'return;');
+    const envoiProjet = position(corps, 'sendMessage(event, agentMessage, rawMessage);');
+    const envoiSimple = position(corps, 'sendMessage(event, messageInput);');
+    const annulation = position(corps, 'composerDraftWriter.cancel();');
+
+    expect(garde).toBeLessThan(refus);
+    expect(refus).toBeLessThan(Math.min(envoiProjet, envoiSimple));
+    expect(Math.max(envoiProjet, envoiSimple)).toBeLessThan(annulation);
+    expect(annulation).toBeLessThan(position(corps, 'clearComposerDraft(draftScope);'));
   });
 
   it('l’avis est monté au-dessus du composeur de l’IDE', () => {

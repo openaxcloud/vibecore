@@ -610,7 +610,12 @@ export const FileTree = memo(
                   return (
                     <File
                       key={fileOrFolder.id}
-                      onPathRenamed={onPathRenamed}
+                      onPathRenamed={
+                        onPathRenamed ??
+                        (selectedFile === fileOrFolder.fullPath
+                          ? (_, to) => (onFilePreview ?? onFileOpen)?.(to)
+                          : undefined)
+                      }
                       selected={selectedFile === fileOrFolder.fullPath}
                       file={fileOrFolder}
                       unsavedChanges={unsavedFiles instanceof Set && unsavedFiles.has(fileOrFolder.fullPath)}
@@ -742,8 +747,8 @@ function InlineInput({ depth, placeholder, initialValue = '', onSubmit, onCancel
 
       const value = inputRef.current?.value?.trim();
 
-      if (value) {
-        onSubmit(value);
+      if (value || initialValue) {
+        onSubmit(value ?? '');
       }
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -1040,6 +1045,11 @@ function FileContextMenu({
   };
 
   const handleRename = async (nextName: string) => {
+    if (!nextName || nextName === '.' || nextName === '..' || /[/\\]/.test(nextName)) {
+      toast.error(copy.toast.invalidName);
+      return;
+    }
+
     const scope = getCurrentChatId();
     const nextPath = path.join(path.dirname(fullPath), nextName);
     const files = workbenchStore.files.get();

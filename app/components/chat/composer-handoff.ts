@@ -40,7 +40,15 @@ type PendingInput = { scope: string; value: string };
 let pending: PendingInput | null = null;
 
 /** Portée stable de part et d'autre de la bascule (aucune navigation entre les deux). */
-export function composerHandoffScope(projectId: string | undefined, pathname: string | undefined): string {
+export function composerHandoffScope(
+  projectId: string | undefined,
+  pathname: string | undefined,
+  viewerId?: string,
+): string {
+  if (projectId && viewerId) {
+    return `member:${JSON.stringify([projectId, viewerId])}`;
+  }
+
   return projectId ? `project:${projectId}` : `path:${pathname ?? ''}`;
 }
 

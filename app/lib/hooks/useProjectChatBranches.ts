@@ -37,6 +37,10 @@ import {
 export interface UseProjectChatBranchesResult {
   conversations: BranchedConversation[];
   tree: BranchNode[];
+  activeId: string | null;
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
   fork: (
     sourceId: string,
     messageId: string,
@@ -66,41 +70,53 @@ function makeId(): string {
 }
 
 export function useProjectChatBranches(projectId: string | undefined): UseProjectChatBranchesResult {
-  const [memory, setMemory] = useState<ProjectIdeMemory | undefined>(undefined);
+  const [snapshot, setSnapshot] = useState<{ projectId: string; memory?: ProjectIdeMemory }>();
+  const [attempt, setAttempt] = useState(0);
+  const currentSnapshot = snapshot?.projectId === projectId ? snapshot : undefined;
+  const memory = currentSnapshot?.memory;
+  const loading = Boolean(projectId && !currentSnapshot);
+  const failed = Boolean(currentSnapshot && !memory);
+
+  const retry = useCallback(() => {
+    setSnapshot(undefined);
+    setAttempt((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     if (!projectId) {
-      setMemory(undefined);
-
       return undefined;
     }
 
     let cancelled = false;
 
-    getProjectIdeMemory(projectId)
-      .then((value) => {
-        if (!cancelled) {
-          setMemory(value);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setMemory(undefined);
-        }
-      });
-
-    const unsubscribe = subscribeProjectIdeMemory(projectId, (next) => {
+    const update = (next?: ProjectIdeMemory) => {
       if (!cancelled) {
-        setMemory(next);
+        setSnapshot({ projectId, memory: next });
       }
-    });
+    };
+
+    getProjectIdeMemory(projectId).then(update, () => update());
+
+    const unsubscribe = subscribeProjectIdeMemory(projectId, update);
 
     return () => {
       cancelled = true;
       unsubscribe();
     };
-  }, [projectId]);
+  }, [projectId, attempt]);
 
+  // Same-tab saves update the cache without firing a cross-tab storage event.
+  const saveBranches = useCallback(async (id: string, patch: ProjectIdeMemory) => {
+    await saveProjectIdeMemory(id, patch);
+
+    const next = getProjectIdeMemorySync(id);
+
+    if (next) {
+      setSnapshot((previous) => (previous?.projectId === id ? { projectId: id, memory: next } : previous));
+    }
+  }, []);
+
+  const activeId = memory?.chat?.messages?.length ? (memory.chat.id ?? `project:${projectId}`) : null;
   const conversations = useMemo(() => readConversations(memory), [memory]);
   const tree = useMemo(() => buildBranchTree(conversations), [conversations]);
 
@@ -132,13 +148,13 @@ export function useProjectChatBranches(projectId: string | undefined): UseProjec
         return undefined;
       }
 
-      await saveProjectIdeMemory(projectId, {
+      await saveBranches(projectId, {
         chat: { conversations: [...current, forked] },
       });
 
       return forked.id;
     },
-    [projectId, memory],
+    [projectId, memory, saveBranches],
   );
 
   const switchTo = useCallback<UseProjectChatBranchesResult['switchTo']>(
@@ -227,7 +243,7 @@ export function useProjectChatBranches(projectId: string | undefined): UseProjec
         return { ...conversation, updatedAt: new Date().toISOString() };
       });
 
-      await saveProjectIdeMemory(projectId, {
+      await saveBranches(projectId, {
         chat: {
           id: target.id,
           messages: target.messages,
@@ -244,7 +260,7 @@ export function useProjectChatBranches(projectId: string | undefined): UseProjec
 
       return true;
     },
-    [projectId, memory],
+    [projectId, memory, saveBranches],
   );
 
   const rename = useCallback<UseProjectChatBranchesResult['rename']>(
@@ -265,9 +281,9 @@ export function useProjectChatBranches(projectId: string | undefined): UseProjec
           : conversation,
       );
 
-      await saveProjectIdeMemory(projectId, { chat: { conversations: next } });
+      await saveBranches(projectId, { chat: { conversations: next } });
     },
-    [projectId, memory],
+    [projectId, memory, saveBranches],
   );
 
   const remove = useCallback<UseProjectChatBranchesResult['remove']>(
@@ -283,10 +299,10 @@ export function useProjectChatBranches(projectId: string | undefined): UseProjec
       const current = readConversations(getProjectIdeMemorySync(projectId) ?? memory);
       const next = pruneBranch(current, conversationId);
 
-      await saveProjectIdeMemory(projectId, { chat: { conversations: next } });
+      await saveBranches(projectId, { chat: { conversations: next } });
     },
-    [projectId, memory],
+    [projectId, memory, saveBranches],
   );
 
-  return { conversations, tree, fork, switchTo, rename, remove };
+  return { conversations, tree, activeId, loading, failed, retry, fork, switchTo, rename, remove };
 }

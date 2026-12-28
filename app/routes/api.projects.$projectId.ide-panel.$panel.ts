@@ -15,6 +15,7 @@ import {
   getApiRuntimeRoutesCopy,
   type ApiRuntimeRoutesCopy,
 } from '~/lib/i18n/catalogs/api-runtime-routes';
+import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { reconcileDebugSessions } from '~/lib/ide/debug-session-status';
 import { messageDEchecDInstallation } from '~/lib/ide/message-echec-installation';
@@ -987,9 +988,9 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
          * pre-MCP installs remain visible.
          */
         const [envVars, catalog, installs] = await Promise.all([
-          apiRequest(request, `/projects/${projectId}/env-vars`).catch(() => ({ envVars: [] })),
-          apiRequest(request, `/mcp/catalog?limit=100`).catch(() => ({ items: [] })),
-          apiRequest(request, `/mcp/installs`).catch(() => ({ installs: [] })),
+          apiRequest(request, `/projects/${projectId}/env-vars`),
+          apiRequest(request, `/mcp/catalog?limit=100`),
+          apiRequest(request, `/mcp/installs`),
         ]);
 
         return json(
@@ -3795,7 +3796,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       }
     } else if (intent === 'push' || intent === 'pull' || intent === 'sync') {
       const branchName = body.branch || 'main';
-      const remoteUrl = await resolveProjectRemoteUrl(request, projectId, workspaceId);
+      const remoteUrl = await resolveProjectRemoteUrl(request, projectId, workspaceId, intent !== 'push');
 
       /*
        * Replit "Option A": when the configured origin speaks SSH, run git INSIDE
@@ -5126,7 +5127,23 @@ async function resolveProjectRemoteUrl(
   request: Request,
   projectId: string,
   workspaceId?: string,
+  includesPull = false,
 ): Promise<string | null> {
+  // Check project provenance before considering a workspace SSH override.
+  const loadProject = () =>
+    apiRequest<{ project: { sourceType?: string; gitRepositoryUrl?: unknown } }>(request, `/projects/${projectId}`);
+
+  const checked = includesPull ? await loadProject() : undefined;
+
+  if (checked?.project.sourceType === 'github-private') {
+    const messages = resolveRequestLocale(request).language === 'fr' ? idePanelsFr : idePanelsEn;
+
+    throw json(
+      { ok: false, code: 'PRIVATE_GIT_PULL_UNAVAILABLE', error: messages['idePanels.git.privatePullUnavailable'] },
+      { status: 409 },
+    );
+  }
+
   if (workspaceId) {
     const workspaces = await apiRequest<{ workspaces?: Array<Record<string, unknown>> }>(
       request,
@@ -5141,10 +5158,7 @@ async function resolveProjectRemoteUrl(
     }
   }
 
-  const project = await apiRequest<{ project?: { gitRepositoryUrl?: unknown } }>(
-    request,
-    `/projects/${projectId}`,
-  ).catch(() => null);
+  const project = checked ?? (await loadProject().catch(() => null));
 
   const url = project?.project?.gitRepositoryUrl;
 
@@ -5295,6 +5309,22 @@ async function runPanelGit(
       },
     );
   } catch (error) {
+    if (operation === 'push' && error instanceof Response && error.status === 409) {
+      const failure = await error
+        .clone()
+        .json()
+        .catch(() => null);
+
+      if (failure && typeof failure === 'object' && 'code' in failure && failure.code === 'GIT_PUSH_NON_FAST_FORWARD') {
+        const messages = language === 'fr' ? idePanelsFr : idePanelsEn;
+
+        throw json(
+          { ok: false, code: failure.code, error: messages['idePanels.git.pushNonFastForward'] },
+          { status: 409 },
+        );
+      }
+    }
+
     if (error instanceof Response && error.status < 500 && error.status !== 408 && error.status !== 499) {
       throw error;
     }

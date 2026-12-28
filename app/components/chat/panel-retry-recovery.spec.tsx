@@ -11,6 +11,7 @@ import { MemoryRouter, StaticRouter, useSearchParams } from 'react-router';
 import ts from 'typescript';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import {
   __resetProjectPanelCacheForTests,
   PROJECT_PANEL_CACHE_MAX,
@@ -126,6 +127,7 @@ function wrapper(fetcher: typeof fetch): Extracted {
   const bindings = {
     React,
     DatabaseHeading,
+    usePanelActionFocus,
     useSearchParams,
     useState: React.useState,
     useRef: React.useRef,
@@ -922,5 +924,30 @@ describe('panel cache arriving between render and effect', () => {
     expect(readProjectPanelCache('fixture:security')?.payload.data.attempt).toBe('returned-first-scope');
     expect(readProjectPanelCache(otherKey)?.payload.data.attempt).toBe('abandoned-other-scope');
     expect(transport).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Extensions panel availability', () => {
+  it.each([503, 200])('keeps failed data out of the marketplace until Retry succeeds (HTTP %i)', async (status) => {
+    let recovered = false;
+
+    const { Panel } = wrapper(async () =>
+      Response.json(
+        recovered
+          ? { status: 'ok', data: { attempt: 'recovered' } }
+          : { status: 'error', error: { code: 'PANEL_REQUEST_FAILED' }, data: null },
+        { status: recovered ? 200 : status },
+      ),
+    );
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="extensions" />));
+    await until(() => Boolean(document.querySelector('[role="alert"]')), 4500);
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+
+    recovered = true;
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 });

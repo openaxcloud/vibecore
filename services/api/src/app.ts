@@ -423,6 +423,7 @@ import { statutConnexion } from './database-connection-status.js';
 import { BackupPaused } from '@vibecore/database';
 import { backupDelivery } from './backup-delivery.js';
 import { dailyAdmission, parseBackupInventory } from './database-daily-admission.js';
+import { backupCatalog } from './database-rollback-status.js';
 import { databaseRowSchema, insertPostgresRow } from './database-row-insert.js';
 import { dedicatedPackageInstall } from './dedicated-package-install.js';
 import {
@@ -502,6 +503,7 @@ import {
   type TransactionalLocale,
 } from './transactional-i18n.js';
 import {
+  accountLinkIntervalSeconds,
   API_KEY_SCOPES,
   type ApiKeyScope,
   type ApiStore,
@@ -5774,6 +5776,83 @@ export function projectFilesRevision(files: ReadonlyArray<{ path: string; update
   const lines = files.map((file) => [file.path, file.updatedAt ?? '', file.content?.length ?? 0].join(SEP)).sort();
 
   return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 32);
+}
+
+/*
+ * A status read restores the IDE manifest to disk. Publish the pull before releasing
+ * the project lock, without adopting unrelated untracked files or stale editor state.
+ */
+async function prepareGitPull(
+  store: ApiStore,
+  storage: ProjectStorage,
+  projectId: string,
+  workspaceId: string | undefined,
+  updatedByUserId: string,
+) {
+  const conflict = () =>
+    Object.assign(new Error(appPublicEnglish('IDE_STATE_CONTENDED')), { code: 'IDE_STATE_CONTENDED', statusCode: 409 });
+
+  const read = () => (workspaceId ? store.getWorkspaceIdeState(workspaceId) : store.getProjectIdeState(projectId));
+  const original = await read();
+  const before = entreesDuManifeste(original?.state);
+
+  if (!before) {
+    // Never write a secondary checkout into the shared fallback manifest.
+    if (workspaceId && !original && entreesDuManifeste((await store.getProjectIdeState(projectId))?.state)) {
+      throw conflict();
+    }
+
+    return undefined;
+  }
+
+  if (!projectFilesMatch(before, await storage.listFiles(projectId, workspaceId))) {
+    throw conflict();
+  }
+
+  return async (paths: string[]) => {
+    const touched = new Set(paths);
+    const changed = (file: ManifestFile) => touched.has(file.path);
+    const pulled = (await storage.listFiles(projectId, workspaceId)).filter(changed);
+    const latest = await read();
+    const current = entreesDuManifeste(latest?.state);
+
+    if (!latest || !current) {
+      throw conflict();
+    }
+
+    if (projectFilesMatch(current.filter(changed), pulled)) {
+      return;
+    }
+
+    if (!projectFilesMatch(current.filter(changed), before.filter(changed))) {
+      throw conflict();
+    }
+
+    const files = projectFileManifestState(pulled, { ecrit: true });
+    const entries = [...current.filter((entry) => !changed(entry)), ...files.entries];
+
+    const state = {
+      ...ideStateRecord(latest.state),
+      files: { ...files, entries },
+      fileWriteClock: advanceFileWriteClock({ ...latest, projectId }, touched),
+    };
+
+    const update = { state, updatedByUserId, expectedVersion: latest.version };
+
+    try {
+      if (workspaceId) {
+        await store.upsertWorkspaceIdeState({ workspaceId, ...update });
+      } else {
+        await store.upsertProjectIdeState({ projectId, ...update });
+      }
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'IDE_STATE_VERSION_CONFLICT') {
+        throw conflict();
+      }
+
+      throw error;
+    }
+  };
 }
 
 async function listProjectFilesIncludingIdeState(
@@ -11450,6 +11529,47 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     return JSON.parse(value) as z.infer<typeof ideaRelayCreateSchema>;
   });
 
+  async function deliverAccountLink(
+    request: FastifyRequest,
+    user: { id: string; email: string },
+    kind: 'verify' | 'new-email' | 'reset',
+    locale: TransactionalLocale,
+  ) {
+    const purpose = kind === 'reset' ? 'reset' : 'verify';
+    const token = createOpaqueToken(purpose);
+
+    try {
+      const issued = await store.issueAccountLink({
+        kind: purpose,
+        userId: user.id,
+        email: user.email,
+        token,
+        expiresAt: new Date(Date.now() + (purpose === 'reset' ? 30 : 24 * 60) * 60_000),
+      });
+
+      if (!issued) {
+        return { status: 'recent' } as const;
+      }
+
+      const input = { baseUrl: appPublicBaseUrl(), token, locale };
+
+      const content =
+        kind === 'reset'
+          ? passwordResetEmailContent(input)
+          : verificationEmailContent({ ...input, kind: kind === 'new-email' ? kind : 'email' });
+      await emailProvider.send({ to: user.email, ...content });
+
+      return { status: 'accepted', token } as const;
+    } catch {
+      request.log.error({ userId: user.id, purpose }, 'failed to issue or send account link');
+      await store.cancelAccountLink(purpose, token).catch(() => {
+        request.log.error({ userId: user.id, purpose }, 'failed to cancel undelivered account link');
+      });
+
+      return { status: 'failed' } as const;
+    }
+  }
+
   app.post(
     '/auth/register',
     {
@@ -11483,14 +11603,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         name: body.name,
         passwordHash: hashPassword(body.password),
         language: locale,
-      });
-
-      const verificationToken = createOpaqueToken('verify');
-      await store.createEmailVerification({
-        userId: user.id,
-        token: verificationToken,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-        email: user.email,
       });
 
       const organizationName = body.organizationName ?? defaultOrganizationName(body.name ?? body.email, locale);
@@ -11532,19 +11644,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * unable to register again (email now taken) or sign in cleanly. Log and
        * continue; the account is usable and verification can be re-requested.
        */
-      try {
-        const content = verificationEmailContent({
-          baseUrl: appPublicBaseUrl(),
-          token: verificationToken,
-          locale,
-        });
-        await emailProvider.send({
-          to: user.email,
-          ...content,
-        });
-      } catch (error) {
-        request.log.error({ err: error, userId: user.id }, 'failed to send registration verification email');
-      }
+      const delivery = await deliverAccountLink(request, user, 'verify', locale);
 
       await audit(request, store, {
         organizationId: organization.id,
@@ -11555,7 +11655,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
       return reply.code(201).send({
         token,
-        verificationToken: isProduction ? undefined : verificationToken,
+        verificationToken: !isProduction && delivery.status === 'accepted' ? delivery.token : undefined,
         user: { id: user.id, email: user.email, name: user.name },
         organization,
       });
@@ -11734,42 +11834,25 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     async (request) => {
       const body = parse(passwordResetRequestSchema, request.body);
       const user = await store.findUserByEmail(body.email);
-      const resetToken = createOpaqueToken('reset');
 
-      if (user) {
-        const locale = transactionalLocaleForRequest(request, user.language, { manualRequestWins: false });
-        await store.createPasswordReset({
-          userId: user.id,
-          token: resetToken,
-          expiresAt: new Date(Date.now() + 1000 * 60 * 30),
-        });
-
-        /*
-         * Best-effort: a mail failure must not reveal whether the address
-         * exists, nor 500 the request (the response is intentionally uniform).
-         */
-        try {
-          const content = passwordResetEmailContent({
-            baseUrl: appPublicBaseUrl(),
-            token: resetToken,
-            locale,
-          });
-          await emailProvider.send({
-            to: user.email,
-            ...content,
-          });
-        } catch (error) {
-          request.log.error({ err: error, userId: user.id }, 'failed to send password reset email');
-        }
-
-        await audit(request, store, {
-          action: 'auth.password_reset.request',
-          resourceType: 'user',
-          resourceId: user.id,
-        });
+      // Public responses remain uniform for unknown users, duplicates and mail failures.
+      if (!user) {
+        return { accepted: true };
       }
 
-      return { accepted: true, resetToken: !isProduction && user ? resetToken : undefined };
+      const locale = transactionalLocaleForRequest(request, user.language, { manualRequestWins: false });
+      const delivery = await deliverAccountLink(request, user, 'reset', locale);
+
+      await audit(request, store, {
+        action: 'auth.password_reset.request',
+        resourceType: 'user',
+        resourceId: user.id,
+      });
+
+      return {
+        accepted: true,
+        resetToken: !isProduction && delivery.status === 'accepted' ? delivery.token : undefined,
+      };
     },
   );
 
@@ -21916,33 +21999,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
 
     if (emailChanged) {
-      const verificationToken = createOpaqueToken('verify');
-      await store.createEmailVerification({
-        userId: user.id,
-        token: verificationToken,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-        email: user.email,
-      });
-
-      /*
-       * A failed send must not roll back the email change (already committed)
-       * — log and continue so the user isn't left in a half-updated state.
-       * They can request another verification later.
-       */
-      try {
-        const content = verificationEmailContent({
-          baseUrl: appPublicBaseUrl(),
-          token: verificationToken,
-          locale: transactionalLocaleForRequest(request, user.language),
-          kind: 'new-email',
-        });
-        await emailProvider.send({
-          to: user.email,
-          ...content,
-        });
-      } catch (error) {
-        request.log.error({ err: error, userId: user.id }, 'failed to send email-change verification');
-      }
+      // The address change is already committed. Allow retry if delivery fails.
+      await deliverAccountLink(request, user, 'new-email', transactionalLocaleForRequest(request, user.language));
     }
 
     /*
@@ -22074,7 +22132,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   app.post(
     '/auth/send-verification',
     { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } },
-    async (request) => {
+    async (request, reply) => {
       const user = await store.findUserById(request.currentUser!.id);
 
       if (!user) {
@@ -22085,26 +22143,34 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         return { accepted: true, alreadyVerified: true };
       }
 
-      const verificationToken = createOpaqueToken('verify');
-      await store.createEmailVerification({
-        userId: user.id,
-        token: verificationToken,
-        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-        email: user.email,
-      });
+      const delivery = await deliverAccountLink(
+        request,
+        user,
+        'verify',
+        transactionalLocaleForRequest(request, user.language),
+      );
 
-      try {
-        const content = verificationEmailContent({
-          baseUrl: appPublicBaseUrl(),
-          token: verificationToken,
-          locale: transactionalLocaleForRequest(request, user.language),
+      if (delivery.status === 'recent') {
+        return reply
+          .header('Retry-After', String(accountLinkIntervalSeconds))
+          .code(429)
+          .send({
+            error: appPublicEnglish('AUTH_VERIFICATION_RECENT'),
+            code: 'AUTH_VERIFICATION_RECENT',
+          });
+      }
+
+      if (delivery.status === 'failed') {
+        await audit(request, store, {
+          action: 'auth.email_verification.send_failed',
+          resourceType: 'user',
+          resourceId: user.id,
         });
-        await emailProvider.send({
-          to: user.email,
-          ...content,
+
+        return reply.code(503).send({
+          error: appPublicEnglish('AUTH_VERIFICATION_UNAVAILABLE'),
+          code: 'AUTH_VERIFICATION_UNAVAILABLE',
         });
-      } catch (error) {
-        request.log.error({ err: error, userId: user.id }, 'failed to resend verification email');
       }
 
       await audit(request, store, {
@@ -22113,7 +22179,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         resourceId: user.id,
       });
 
-      return { accepted: true, verificationToken: isProduction ? undefined : verificationToken };
+      return { accepted: true, verificationToken: isProduction ? undefined : delivery.token };
     },
   );
 
@@ -22262,32 +22328,63 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   app.delete('/auth/connections/:provider', async (request, reply) => {
     const provider = (request.params as { provider: string }).provider;
     const userId = request.currentUser!.id;
-    const connections = await store.listOAuthConnections(userId);
-    const target = connections.find((c) => c.provider === provider);
 
-    if (!target) {
+    /*
+     * Serialize across providers for this account. A provider deletion removes
+     * every identity for that provider, so counting rows can strand the user.
+     */
+    const outcome = await store.withSerializedMutation(`unlink-login:${userId}`, async () => {
+      const connections = await store.listOAuthConnections(userId);
+
+      if (!connections.some((connection) => connection.provider === provider)) {
+        return 'missing';
+      }
+
+      let alternative = false;
+
+      for (const other of new Set(connections.map((connection) => connection.provider))) {
+        if (other !== provider && (other === 'github' || other === 'google') && (await oauthAuthorizationUrl(other))) {
+          alternative = true;
+          break;
+        }
+      }
+
+      if (!alternative) {
+        // Existing social accounts have a random, unusable password hash.
+        const user = await store.findUserById(userId);
+
+        if (
+          !user?.passwordHash ||
+          !(await store.hasPasswordSignInEvidence(userId)) ||
+          (await ssoEnforcedOrgBlockingPasswordLogin(store, userId))
+        ) {
+          return 'last';
+        }
+      }
+
+      return (await store.deleteOAuthConnection(userId, provider)) ? 'deleted' : 'missing';
+    });
+
+    if (outcome === 'missing') {
       return reply
         .code(404)
         .send({ error: appPublicEnglish('AUTH_LINKED_PROVIDER_NOT_FOUND'), code: 'CONNECTION_NOT_FOUND' });
     }
 
-    const user = await store.findUserById(userId);
-
-    if (!user?.passwordHash && connections.length <= 1) {
+    if (outcome === 'last') {
       return reply.code(400).send({
         error: appPublicEnglish('AUTH_ONLY_SIGN_IN_METHOD'),
         code: 'LAST_LOGIN_METHOD',
       });
     }
 
-    const deleted = await store.deleteOAuthConnection(userId, provider);
     await audit(request, store, {
       action: `auth.oauth.${provider}.unlink`,
       resourceType: 'user',
       resourceId: userId,
     });
 
-    return { deleted };
+    return { deleted: true };
   });
 
   app.post(
@@ -37518,7 +37615,21 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const body = parse(gitBranchSchema, request.body ?? {});
     const branch = body.branch ?? 'main';
     const workspaceId = await resolveGitWorkspaceId(store, project.id, body.workspaceId);
-    const result = await gitProvider.pull({ projectId: project.id, workspaceId, branch });
+
+    // The private clone grant expires at import. Never fall back to unauthenticated Git.
+    if (project.sourceType === 'github-private') {
+      throw Object.assign(new Error(appPublicEnglish('PRIVATE_GIT_PULL_UNAVAILABLE')), {
+        code: 'PRIVATE_GIT_PULL_UNAVAILABLE',
+        statusCode: 409,
+      });
+    }
+
+    const result = await gitProvider.pull({
+      projectId: project.id,
+      workspaceId,
+      branch,
+      preparePull: () => prepareGitPull(store, projectStorage, project.id, workspaceId, request.currentUser!.id),
+    });
     await store.recordProjectActivity({
       projectId: project.id,
       actorUserId: request.currentUser!.id,
@@ -38237,109 +38348,24 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     );
     await assertDatabaseRequestScope(project.id, authorizedOrganizationId, instance);
 
-    return { entitlement, restoreCapability, instance, snapshots, restores: publicRestores };
-  });
+    const summary = parse(z.object({ summary: z.string().optional() }), request.query ?? {}).summary === '1';
 
-  app.post('/projects/:projectId/database/restores', async (request, reply) => {
-    if (!isDatabaseRollbackEnabled()) {
-      return reply.code(404).send({ error: appPublicEnglish('ROLLBACK_DISABLED'), code: 'FEATURE_NOT_ENABLED' });
-    }
-
-    const project = await requireProject(
-      request,
-      store,
-      parse(projectParams, request.params).projectId,
-      'projects:write',
+    const catalog = await backupCatalog(
+      snapshots,
+      instance,
+      options.databaseProvisioner ?? resolveDefaultDatabaseProvisioner(),
+      summary,
     );
-    const authorizedOrganizationId = project.organizationId;
-
-    const body = parse(
-      z
-        .object({
-          snapshotId: z.string().min(1).optional(),
-          targetTimestamp: z.string().datetime().optional(),
-          environment: z.enum(['development', 'production']).default('development'),
-        })
-        .refine((value) => Boolean(value.snapshotId || value.targetTimestamp), {
-          message: appPublicEnglish('SNAPSHOT_OR_TIMESTAMP_REQUIRED'),
-        }),
-      request.body ?? {},
-    );
-
-    const instance = await store.getDatabaseInstanceByProject(project.id, body.environment);
     await assertDatabaseRequestScope(project.id, authorizedOrganizationId, instance);
 
-    if (!instance) {
-      return reply.code(409).send({ error: appPublicEnglish('DATABASE_PROJECT_MISSING'), code: 'NO_DATABASE' });
-    }
-
-    const state = await billingState(authorizedOrganizationId).catch(() => undefined);
-    const entitlement = databaseRollbackEntitlement(toCreditPlanKey(state?.plan.key));
-    const nowMs = Date.now();
-
-    /*
-     * A snapshot restore targets the snapshot's creation time; a bare target is
-     * true PITR. Either way the target must sit inside the plan's retention window.
-     */
-    let targetTimestampMs = nowMs;
-
-    if (body.targetTimestamp) {
-      targetTimestampMs = Date.parse(body.targetTimestamp);
-    } else if (body.snapshotId) {
-      const snapshots = await store.listDatabaseSnapshots(instance.id);
-      const snapshot = snapshots.find((entry) => entry.id === body.snapshotId);
-
-      if (!snapshot) {
-        return reply.code(404).send({ error: appPublicEnglish('SNAPSHOT_NOT_FOUND'), code: 'SNAPSHOT_NOT_FOUND' });
-      }
-
-      targetTimestampMs = Date.parse(snapshot.createdAt);
-    }
-
-    const validation = validateRestoreTarget({
-      enabled: true,
+    return {
       entitlement,
-      targetTimestampMs,
-      nowMs,
-      locale: transactionalLocaleForRequest(request),
-    });
-
-    if (!validation.ok) {
-      return reply.code(validation.code === 'PLAN_NOT_ELIGIBLE' ? 403 : 422).send({
-        error: validation.message,
-        code: validation.code,
-      });
-    }
-
-    const coordinator = options.databaseRestoreCoordinator;
-    if (!coordinator || !(await coordinator.available(instance))) {
-      return reply.code(503).send({
-        error: appPublicEnglish('RESTORE_APPLICATION_CUTOVER_UNAVAILABLE'),
-        code: RESTORE_APPLICATION_CUTOVER_UNAVAILABLE,
-      });
-    }
-    // Resolve any snapshot even when the caller also supplied a timestamp.
-    const snapshot = body.snapshotId
-      ? (await store.listDatabaseSnapshots(instance.id)).find((entry) => entry.id === body.snapshotId)
-      : undefined;
-    if (body.snapshotId && !snapshot) {
-      return reply.code(404).send({ error: appPublicEnglish('SNAPSHOT_NOT_FOUND'), code: 'SNAPSHOT_NOT_FOUND' });
-    }
-    const restore = await coordinator.request({
-      expectedOrganizationId: authorizedOrganizationId,
+      restoreCapability,
+      continuousArchiveVerified: false,
       instance,
-      snapshot,
-      targetTimestamp: new Date(targetTimestampMs).toISOString(),
-      requestedByUserId: request.currentUser?.id,
-    });
-
-    // The journal is durable before kickoff; maintenance can claim an unstarted
-    // PENDING job. A claimed/crashed attempt requires explicit fencing to resume.
-    void coordinator.execute(restore.id).catch(() => {
-      request.log?.warn?.({ restoreId: restore.id }, 'database restore requires reconciliation');
-    });
-
-    return reply.code(202).send({ restore });
+      snapshots: catalog,
+      restores: publicRestores,
+    };
   });
 
   /**
@@ -38590,6 +38616,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const instance = await store.getDatabaseInstanceByProject(project.id, environment);
 
+    await assertDatabaseRequestScope(project.id, project.organizationId, instance);
+
     const restoreAvailable = Boolean(
       instance && options.databaseRestoreCoordinator && (await options.databaseRestoreCoordinator.available(instance)),
     );
@@ -38609,16 +38637,26 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * These are retained snapshot records, not verified physical archives.
      * Listing a record must not imply that restoration is available.
      */
-    const recoveryPoints = snapshots
-      .filter((snapshot) => Date.parse(snapshot.createdAt) >= floorMs)
-      .map((snapshot) => ({
-        id: snapshot.id,
-        kind: snapshot.kind,
-        label: snapshot.label,
-        lsn: snapshot.lsn,
-        timestamp: snapshot.createdAt,
-        expiresAt: snapshot.expiresAt,
-      }));
+    const retained = snapshots.filter((snapshot) => Date.parse(snapshot.createdAt) >= floorMs);
+
+    const catalog = await backupCatalog(
+      retained,
+      instance,
+      options.databaseProvisioner ?? resolveDefaultDatabaseProvisioner(),
+    );
+    await assertDatabaseRequestScope(project.id, project.organizationId, instance);
+
+    const recoveryPoints = catalog.map((snapshot) => ({
+      id: snapshot.id,
+      kind: snapshot.kind,
+      label: snapshot.label,
+      lsn: snapshot.lsn,
+      timestamp: snapshot.createdAt,
+      expiresAt: snapshot.expiresAt,
+      backupPhase: snapshot.backupPhase,
+      retryEvents: snapshot.retryEvents,
+      restoreManifestVerified: snapshot.restoreManifestVerified,
+    }));
 
     /*
      * No usable restore window is exposed without an application-cutover
@@ -38628,18 +38666,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     // verified archive catalogue, do not fabricate continuous PITR coverage.
     const window = null;
 
-    return { entitlement, restoreCapability, window, recoveryPoints };
+    return { entitlement, restoreCapability, continuousArchiveVerified: false, window, recoveryPoints };
   });
 
-  /**
-   * Request a point-in-time restore (Phase 2, dormant behind DB_ROLLBACK_ENABLED).
-   * Validates the target against the plan's retention window via
-   * `validateRestoreTarget`, records a PENDING `DatabaseRestore`, then invokes the
-   * provisioner's `startRestore` (real CNPG recovery-cluster bootstrap when the
-   * operator is wired; a Noop otherwise). Returns the restore job for polling.
-   * Alias of `POST …/database/restores`; kept as the canonical singular route.
-   */
-  app.post('/projects/:projectId/database/restore', async (request, reply) => {
+  // Both screens must use the same authorization, journal admission and audit trail.
+  const requestDatabaseRestore = async (request: FastifyRequest, reply: FastifyReply) => {
     if (!isDatabaseRollbackEnabled()) {
       return reply.code(404).send({ error: appPublicEnglish('ROLLBACK_DISABLED'), code: 'FEATURE_NOT_ENABLED' });
     }
@@ -38754,7 +38785,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
 
     return reply.code(202).send({ restore });
-  });
+  };
+
+  app.post('/projects/:projectId/database/restore', requestDatabaseRestore);
+  app.post('/projects/:projectId/database/restores', requestDatabaseRestore);
 
   /* -------- Object Storage (GCS, per-project) — dormant unless OBJECT_STORAGE_ENABLED -------- */
   const sendObjectStorageError = (reply: FastifyReply, error: unknown) => {

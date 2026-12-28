@@ -81,6 +81,18 @@ describe('exact Help Center marketing catalog and surface', () => {
     );
   });
 
+  it.each(['en', 'fr'])('shows article titles as a static list without navigation arrows in %s', (locale) => {
+    language = locale;
+
+    render(<HelpCenter />);
+
+    const list = screen.getByRole('list');
+    const articles = getMarketingExactHelpCenterCopy(locale).exactHelpCenter.popularArticles;
+
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(articles);
+    expect(list.querySelector('.lucide-arrow-right, a, button, summary, [aria-expanded], [tabindex]')).toBeNull();
+  });
+
   it('renders every default Help Center section in French', () => {
     language = 'fr';
 

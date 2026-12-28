@@ -191,7 +191,18 @@ export function TemplatesMarketingPage({ categories, templates }: TemplatesPageP
    * history (replace) and shared URLs restore the same filtered gallery.
    */
   useEffect(() => {
+    if (query.trim() === (searchParams.get('q') ?? '')) {
+      return undefined;
+    }
+
+    const pageUrl = window.location.href;
+
     const handle = window.setTimeout(() => {
+      // Navigation can commit before React cleans up the previous page's timer.
+      if (window.location.href !== pageUrl) {
+        return;
+      }
+
       setSearchParams(
         (params) => {
           const next = new URLSearchParams(params);
@@ -210,7 +221,7 @@ export function TemplatesMarketingPage({ categories, templates }: TemplatesPageP
     }, 250);
 
     return () => window.clearTimeout(handle);
-  }, [query, setSearchParams]);
+  }, [query, searchParams, setSearchParams]);
 
   const setActiveTag = (tag: string | null) => {
     setSearchParams(

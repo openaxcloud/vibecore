@@ -19,7 +19,7 @@ describe('database restoration proxy refusal', () => {
         return { recoveryPoints: [], window: null };
       }
 
-      if (path.endsWith('/database')) {
+      if (path.endsWith('/database?summary=1')) {
         return {
           entitlement: { allowed: true, retentionDays: 28 },
           instance: null,

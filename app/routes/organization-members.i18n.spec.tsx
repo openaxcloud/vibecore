@@ -259,6 +259,27 @@ describe('organization members i18n', () => {
     expect(screen.queryByText('Pending invitations')).toBeNull();
   });
 
+  it('refreshes the editable role when another session changed the stored membership', () => {
+    const page = renderPage(loaderData);
+    const role = () => screen.getByRole('combobox', { name: /Mélanie Durand/u }) as HTMLSelectElement;
+    expect(role().value).toBe('member');
+
+    routeState.loaderData = {
+      ...loaderData,
+      memberships: loaderData.memberships.map((member) =>
+        member.id === 'membership-2' ? { ...member, roleKey: 'viewer' } : member,
+      ),
+    };
+    page.rerender(
+      <I18nextProvider i18n={createI18nInstance('fr')}>
+        <OrganizationMembersPage />
+      </I18nextProvider>,
+    );
+
+    expect(role().value).toBe('viewer');
+    expect(submitMock).not.toHaveBeenCalled();
+  });
+
   it('localizes the ownership transfer dialog without altering names', () => {
     renderPage(loaderData);
 
