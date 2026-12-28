@@ -168,6 +168,8 @@ export const idePanelsEn = {
     "Authenticated with this project's SSH key inside the isolated workspace. Manage it in Settings, then SSH keys.",
   'idePanels.git.sshLabel': 'SSH',
   'idePanels.git.syncChanges': 'Sync changes',
+  'idePanels.git.privatePullUnavailable':
+    'Pull and Sync are unavailable for private imports. Keep your local changes and use an authorized Git client to fetch and integrate remote commits.',
   'idePanels.git.pullTitle': 'Pull origin/{branch} into the workspace. The first pull clones it into an empty tree.',
   'idePanels.git.pullAria': 'Pull remote updates from origin/{branch} into this workspace branch',
   'idePanels.git.pushTitle': 'Push local commits to origin/{branch}',
@@ -673,6 +675,8 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
     'Authentifié avec la clé SSH de ce projet dans l’espace de travail isolé. Gérez-la dans Paramètres, puis Clés SSH.',
   'idePanels.git.sshLabel': 'SSH',
   'idePanels.git.syncChanges': 'Synchroniser les modifications',
+  'idePanels.git.privatePullUnavailable':
+    'Pull et Synchroniser sont indisponibles pour les imports privés. Conservez vos modifications locales et utilisez un client Git autorisé pour récupérer et intégrer les commits distants.',
   'idePanels.git.pullTitle':
     'Effectuer un pull de origin/{branch} dans l’espace de travail. Le premier pull le clone dans une arborescence vide.',
   'idePanels.git.pullAria':

@@ -1647,6 +1647,10 @@
     "en": "API key not found",
     "fr": "Clé API introuvable."
   },
+  "PRIVATE_GIT_PULL_UNAVAILABLE": {
+    "en": "Pull and Sync are unavailable for private imports. Keep your local changes and use an authorized Git client to fetch and integrate remote commits.",
+    "fr": "Pull et Synchroniser sont indisponibles pour les imports privés. Conservez vos modifications locales et utilisez un client Git autorisé pour récupérer et intégrer les commits distants."
+  },
   "PRIVATE_GIT_UNAVAILABLE": {
     "en": "Private GitHub repository access is unavailable. Check the repository connector configuration.",
     "fr": "L’accès aux dépôts GitHub privés est indisponible. Vérifiez la configuration du connecteur de dépôts."

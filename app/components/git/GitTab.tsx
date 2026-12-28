@@ -74,6 +74,7 @@ type GitData = {
 };
 
 type GitProject = {
+  sourceType?: string;
   id: string;
   name?: string;
   gitDefaultBranch?: string | null;
@@ -410,6 +411,7 @@ function GitAheadBehindBadge({
   hasRemote,
   onPush,
   onPull,
+  pullDisabledReason,
 }: {
   ahead: number | undefined;
   behind: number | undefined;
@@ -418,6 +420,7 @@ function GitAheadBehindBadge({
   hasRemote: boolean;
   onPush: () => void;
   onPull: () => void;
+  pullDisabledReason?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -477,7 +480,7 @@ function GitAheadBehindBadge({
             <button
               type="button"
               data-testid="git-badge-pull"
-              disabled={busy || Boolean(disabledReason)}
+              disabled={busy || Boolean(disabledReason || pullDisabledReason)}
               className={actionButton}
               onClick={() => {
                 setOpen(false);
@@ -489,8 +492,10 @@ function GitAheadBehindBadge({
                 ? t('idePanels.git.pullCount', { count: behind })
                 : t('idePanels.git.pull')}
             </button>
-            {disabledReason ? (
-              <p className="px-1 text-xs leading-4 text-bolt-elements-textSecondary">{disabledReason}</p>
+            {disabledReason || pullDisabledReason ? (
+              <p className="px-1 text-xs leading-4 text-bolt-elements-textSecondary">
+                {disabledReason ?? pullDisabledReason}
+              </p>
             ) : null}
           </div>
         </PopoverPrimitive.Content>
@@ -640,6 +645,9 @@ export function GitTab({ projectId }: GitTabProps) {
   const commits = data.commits ?? [];
   const stashes = data.stashes ?? [];
   const hasRemote = Boolean(project?.gitRepositoryUrl?.trim());
+
+  const pullDisabledReason =
+    project?.sourceType === 'github-private' ? t('idePanels.git.privatePullUnavailable') : undefined;
 
   const verified =
     hasRemote &&
@@ -1420,6 +1428,7 @@ export function GitTab({ projectId }: GitTabProps) {
                 busy={busy}
                 detached={detached}
                 hasRemote={hasRemote}
+                pullDisabledReason={pullDisabledReason}
                 onPush={() => void runIntent('push', { branch })}
                 onPull={() => void runIntent('pull', { branch })}
               />
@@ -1543,14 +1552,14 @@ export function GitTab({ projectId }: GitTabProps) {
                   data-testid="git-fetch"
                   disabled={loading}
                   onClick={() => void loadPanel()}
-                  title={t('idePanels.git.refreshFetch')}
+                  title={pullDisabledReason ? t('idePanels.git.refreshStatus') : t('idePanels.git.refreshFetch')}
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 text-xs font-medium text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary disabled:opacity-50"
                 >
                   <span
                     className={classNames('i-ph:arrows-clockwise text-sm', loading && 'animate-spin')}
                     aria-hidden
                   />
-                  {t('idePanels.git.fetch')}
+                  {pullDisabledReason ? t('idePanels.git.refreshStatus') : t('idePanels.git.fetch')}
                 </button>
                 <button
                   type="button"
@@ -1653,6 +1662,7 @@ export function GitTab({ projectId }: GitTabProps) {
               branch={branch}
               busy={busy}
               idPrefix="git-tab"
+              pullDisabledReason={pullDisabledReason}
               onSubmit={submitAction}
               repoUrl={project?.gitRepositoryUrl}
               lastFetched={lastLoadedAt ? timeAgo(lastLoadedAt, activeLanguage, t) : undefined}

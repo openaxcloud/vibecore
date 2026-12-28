@@ -37296,6 +37296,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const body = parse(gitBranchSchema, request.body ?? {});
     const branch = body.branch ?? 'main';
     const workspaceId = await resolveGitWorkspaceId(store, project.id, body.workspaceId);
+
+    // The private clone grant expires at import. Never fall back to unauthenticated Git.
+    if (project.sourceType === 'github-private') {
+      throw Object.assign(new Error(appPublicEnglish('PRIVATE_GIT_PULL_UNAVAILABLE')), {
+        code: 'PRIVATE_GIT_PULL_UNAVAILABLE',
+        statusCode: 409,
+      });
+    }
+
     const result = await gitProvider.pull({
       projectId: project.id,
       workspaceId,

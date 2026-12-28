@@ -231,3 +231,34 @@ it.each([
   expect(await screen.findByText(recovery)).toBeTruthy();
   expect(sent).toBe(1);
 });
+
+it.each([
+  ['en', /authorized Git client/],
+  ['fr', /client Git autorisé/],
+] as const)('disables private pull and sync but keeps push available in %s', async (language, recovery) => {
+  const project = envelope('A');
+  Object.assign(project.project, { sourceType: 'github-private' });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(project)),
+  );
+  render(panel('A', createI18nInstance(language)));
+  await screen.findByText('Commit A');
+
+  const sync = screen.getByTestId('git-sync-changes');
+  expect(sync).toHaveProperty('disabled', true);
+  expect(screen.getByText(recovery)).toBeTruthy();
+  expect(screen.getByTestId('git-fetch').textContent).toMatch(/Refresh git status|Actualiser le statut Git/);
+
+  const action = (intent: string) =>
+    document
+      .querySelector('input[value="' + intent + '"]')
+      ?.closest('form')
+      ?.querySelector('button');
+  expect(action('pull')).toHaveProperty('disabled', true);
+  expect(action('push')).toHaveProperty('disabled', false);
+  fireEvent.click(screen.getByTestId('git-ahead-behind-badge'));
+  expect(await screen.findByTestId('git-badge-pull')).toHaveProperty('disabled', true);
+  expect(screen.getByTestId('git-badge-push')).toHaveProperty('disabled', false);
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+});

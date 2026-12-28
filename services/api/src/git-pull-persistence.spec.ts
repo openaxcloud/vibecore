@@ -8,7 +8,13 @@ import { expect, it, vi } from 'vitest';
 import { buildApiApp } from './app.js';
 import { TestApiStore } from './tests/test-api-store.js';
 
-it('keeps the pulled revision after reconnect, status and an acknowledged retry', async () => {
+it.each(['github', 'github-private'] as const)(
+  'honors %s pull access and preserves revisions after reconnect',
+  checkPull,
+  30000,
+);
+
+async function checkPull(sourceType: 'github' | 'github-private') {
   const root = await mkdtemp(join(tmpdir(), 'ide-pull-'));
   vi.stubEnv('PROJECT_STORAGE_DIR', root);
 
@@ -27,7 +33,11 @@ it('keeps the pulled revision after reconnect, status and an acknowledged retry'
   let app = await start();
   let onFetch: (() => Promise<void>) | undefined;
 
+  let requests = 0;
+
   const server = createServer(async (req, res) => {
+    requests++;
+
     const path = req.url?.split('?')[0] ?? '';
 
     if (req.method !== 'GET' || !/^\/(HEAD|info\/refs|objects\/(info\/packs|[a-f0-9]{2}\/[a-f0-9]{38}))$/.test(path)) {
@@ -73,7 +83,14 @@ it('keeps the pulled revision after reconnect, status and an acknowledged retry'
     expect(reg.statusCode).toBe(201);
 
     const { token, organization } = reg.json();
-    const project = await store.createProject({ organizationId: organization.id, name: 'Pull', slug: 'pull' });
+
+    const project = await store.createProject({
+      organizationId: organization.id,
+      name: 'Pull',
+      slug: 'pull',
+      sourceType,
+    });
+
     const cwd = join(root, project.id);
     const source = join(root, 'seed');
     git(root, 'init', '-b', 'main', 'seed');
@@ -112,6 +129,57 @@ it('keeps the pulled revision after reconnect, status and an acknowledged retry'
     };
     await app.listen({ host: '127.0.0.1', port: 0 });
     await publish('B');
+
+    if (sourceType === 'github-private') {
+      const outsider = await app.inject({
+        method: 'POST',
+        url: '/auth/register',
+        payload: {
+          email: 'other@example.invalid',
+          password: 'synthetic-pass',
+          name: 'Other',
+          organizationName: 'Other',
+        },
+      });
+      expect(outsider.statusCode).toBe(201);
+
+      const forbidden = await app.inject({
+        method: 'POST',
+        url: '/projects/' + project.id + '/git/pull',
+        headers: { authorization: 'Bearer ' + outsider.json().token },
+        payload: { branch: 'main' },
+      });
+      expect([403, 404]).toContain(forbidden.statusCode);
+      expect(forbidden.json().code).not.toBe('PRIVATE_GIT_PULL_UNAVAILABLE');
+
+      const before = await store.getProjectIdeState(project.id);
+      const local = git(cwd, 'rev-parse', 'HEAD');
+      const remote = git(source, 'rev-parse', 'HEAD');
+      const baseline = requests;
+      expect(local).not.toBe(remote);
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt === 1) {
+          await writeFile(join(cwd, 'proof.txt'), 'unsaved');
+        }
+
+        const denied = await request('pull');
+        expect.soft(denied.status).toBe(409);
+        expect.soft(await denied.json()).toMatchObject({ code: 'PRIVATE_GIT_PULL_UNAVAILABLE' });
+        expect(await readFile(join(cwd, 'proof.txt'), 'utf8')).toBe(attempt === 0 ? 'A' : 'unsaved');
+        await app.close();
+        app = await start();
+        await app.listen({ host: '127.0.0.1', port: 0 });
+      }
+
+      expect.soft(requests).toBe(baseline);
+      expect.soft(git(cwd, 'rev-parse', 'HEAD')).toBe(local);
+      expect.soft(git(source, 'rev-parse', 'HEAD')).toBe(remote);
+      expect(await readFile(join(cwd, 'proof.txt'), 'utf8')).toBe('unsaved');
+      expect(await store.getProjectIdeState(project.id)).toEqual(before);
+
+      return;
+    }
 
     const pulled = await request('pull');
     expect(pulled.status).toBe(200);
@@ -182,4 +250,4 @@ it('keeps the pulled revision after reconnect, status and an acknowledged retry'
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   }
-}, 30000);
+}

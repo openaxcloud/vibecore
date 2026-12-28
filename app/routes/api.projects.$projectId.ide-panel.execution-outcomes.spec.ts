@@ -349,6 +349,10 @@ it('continues sync once after a matching positive pull receipt', async () => {
 it('performs one captive SSH pull and no push after its acknowledgement is lost', async () => {
   const calls: string[] = [];
   apiRequest.mockImplementation(async (_request, path, init) => {
+    if (path === '/projects/fixture') {
+      return { project: { sourceType: 'github' } };
+    }
+
     if (path.endsWith('/workspaces')) {
       return { workspaces: [{ id: 'w', gitRepositoryUrl: 'ssh://fixture.invalid/repo' }] };
     }
@@ -398,4 +402,22 @@ it.each([
   await expect(response).rejects.toMatchObject({ data: { code: expected }, init: { status: 409 } });
   await expect(response).rejects.not.toMatchObject({ data: { error: 'fixture-only-provider-detail' } });
   expect(calls).toEqual(['/projects/fixture/git/' + intent]);
+});
+
+it.each(['pull', 'sync'])('refuses private %s before any workspace command or Git mutation', async (intent) => {
+  const calls: string[] = [];
+  apiRequest.mockImplementation(async (_request, path) => {
+    calls.push(path);
+
+    if (path === '/projects/fixture') {
+      return { project: { sourceType: 'github-private', gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+    }
+
+    throw new Error('unexpected fixture operation');
+  });
+  await expect(execute('git', { intent, workspaceId: 'w' })).rejects.toMatchObject({
+    data: { code: 'PRIVATE_GIT_PULL_UNAVAILABLE' },
+    init: { status: 409 },
+  });
+  expect(calls).toEqual(['/projects/fixture']);
 });
