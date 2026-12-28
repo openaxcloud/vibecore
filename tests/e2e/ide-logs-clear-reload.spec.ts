@@ -1,5 +1,6 @@
-import { expect, test, type Page, type Response, type TestInfo } from '@playwright/test';
+import { expect, type Page, type Response, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
+import { test } from './helpers/ide-failure-receipt';
 
 type LogsEnvelope = {
   status: string;
@@ -79,7 +80,11 @@ for (const width of [1440, 1024]) {
   test.describe(`Logs reload at ${width}px`, () => {
     test.use({ viewport: { width, height: width === 1440 ? 900 : 768 }, isMobile: false, hasTouch: false });
 
-    test('Clear then Reload restores real System logs without reloading the page', async ({ page, baseURL }, info) => {
+    test('Clear then Reload restores real System logs without reloading the page', async ({
+      page,
+      baseURL,
+      recordIdeState,
+    }, info) => {
       test.setTimeout(90_000);
       expect(baseURL).toBeTruthy();
 
@@ -128,10 +133,12 @@ for (const width of [1440, 1024]) {
         expect(startupPanel).not.toBeNull();
         await system.click();
         await expect(system).toHaveAttribute('aria-pressed', 'true');
+        await recordIdeState('before-memory-release', projectId);
         releaseMemory();
         await expect.poll(() => startupPanel!.evaluate((node) => !node.isConnected)).toBe(true);
         await expect(logs).toBeVisible();
         await expect(system).toHaveAttribute('aria-pressed', 'true');
+        await recordIdeState('after-panel-handoff', projectId);
         await startupPanel!.dispose();
       } finally {
         releaseMemory();

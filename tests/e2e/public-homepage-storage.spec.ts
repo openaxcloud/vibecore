@@ -44,7 +44,43 @@ for (const width of [390, 1440]) {
       await expect(picker).toBeHidden();
       await expect(idea).toHaveValue('A synthetic idea');
       expect(navigations).toBe(1);
+      await page.reload();
+      await expect(page.locator('html')).toHaveAttribute('data-ecode-hydrated', 'true');
+      await expect(idea).toHaveValue(blocked ? '' : 'A synthetic idea');
+      await expect(idea).toBeEditable();
       expect(errors).toEqual([]);
     });
   }
 }
+
+test('homepage drafts stay in their own tab and a submitted draft is consumed', async ({ page, context }) => {
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-ecode-hydrated', 'true');
+
+  const idea = page.getByTestId('input-app-description');
+  await idea.fill('Synthetic first tab');
+
+  const second = await context.newPage();
+  await second.goto('/');
+  await expect(second.locator('html')).toHaveAttribute('data-ecode-hydrated', 'true');
+
+  const secondIdea = second.getByTestId('input-app-description');
+  await expect(secondIdea).toHaveValue('');
+  await secondIdea.fill('Synthetic second tab');
+  await page.reload();
+  await expect(idea).toHaveValue('Synthetic first tab');
+
+  // An anonymous submission hands off to the login flow without creating a project.
+  await page.getByTestId('button-build-now').click();
+  await page.getByTestId('build-option-full-app').click();
+  await page.waitForURL((url) => url.pathname === '/login');
+  expect(await page.evaluate(() => sessionStorage.getItem('pendingAppDescription'))).toBe('Synthetic first tab');
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-ecode-hydrated', 'true');
+  await expect(idea).toHaveValue('');
+  await second.reload();
+  await expect(secondIdea).toHaveValue('Synthetic second tab');
+  await secondIdea.fill('');
+  await second.reload();
+  await expect(secondIdea).toHaveValue('');
+});
