@@ -212,7 +212,7 @@ export const publicDeploymentsEn: PublicDeploymentsCopy = {
     workflowSteps: [
       {
         title: 'Connect your repo or start in E-Code',
-        description: 'Auto-detect frameworks, install dependencies, and prepare environments instantly.',
+        description: 'Check the framework, dependencies and start command your project requires.',
       },
       {
         title: 'Configure once',
@@ -415,7 +415,7 @@ export const publicDeploymentsFr: PublicDeploymentsCopy = {
     workflowSteps: [
       {
         title: 'Connectez votre dépôt ou démarrez dans E-Code',
-        description: 'Détectez le framework, installez les dépendances et préparez les environnements automatiquement.',
+        description: 'Vérifiez le framework, les dépendances et la commande de démarrage nécessaires à votre projet.',
       },
       {
         title: 'Configurez une seule fois',

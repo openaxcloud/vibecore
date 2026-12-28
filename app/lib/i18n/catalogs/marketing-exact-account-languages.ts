@@ -138,7 +138,7 @@ export const marketingExactAccountLanguagesEn = {
     seo: {
       title: 'Languages — E-Code',
       description: 'Explore programming languages and runtime availability on E-Code.',
-      imageAlt: 'Programming languages, frameworks and runtimes supported by E-Code',
+      imageAlt: 'Programming languages, frameworks and runtimes in the E-Code catalog',
     },
     hero: {
       title: 'Programming languages on E-Code',
@@ -159,22 +159,22 @@ export const marketingExactAccountLanguagesEn = {
         {
           id: 'go',
           name: 'Go',
-          note: 'Go is included in the managed runtime catalog. The link opens the project creation home page with no template or language selected.',
+          note: 'Go is listed in the managed runtime catalog. Check that Go is installed in your workspace before running your project. The link opens the project creation home page with no template or language selected.',
         },
         { id: 'rust', name: 'Rust', note: 'The managed Rust runtime is unavailable.' },
-        { id: 'java', name: 'Java', note: 'Enterprise apps and APIs on a managed JVM.' },
+        { id: 'java', name: 'Java', note: 'Enterprise apps and APIs on the JVM.' },
         { id: 'csharp', name: 'C#', note: 'Build .NET services and tools in the cloud.' },
-        { id: 'ruby', name: 'Ruby', note: 'Rails and scripts with gems pre-wired.' },
+        { id: 'ruby', name: 'Ruby', note: 'Web apps with Rails and Ruby scripts.' },
         { id: 'php', name: 'PHP', note: 'Classic web stacks and modern Laravel apps.' },
         { id: 'swift', name: 'Swift', note: 'Server-side Swift and quick prototyping.' },
         { id: 'kotlin', name: 'Kotlin', note: 'Concise JVM apps and backends.' },
-        { id: 'cplusplus', name: 'C++', note: 'High-performance code with a full compiler toolchain.' },
+        { id: 'cplusplus', name: 'C++', note: 'High-performance systems programming.' },
       ],
     },
     frameworks: {
       title: 'Frameworks and runtimes',
       description:
-        'Spin up the stack you already know. E-Code detects your project and installs dependencies automatically.',
+        'Run can install dependencies for supported npm projects you import. For Python, Run recognizes web: python3 app.py or web: python3 main.py in a Procfile. It does not install Python packages or start Django with manage.py runserver or FastAPI with Uvicorn.',
       items: [
         { id: 'react', name: 'React', note: 'Modern front-ends with hot reload previews.' },
         { id: 'nextjs', name: 'Next.js', note: 'Full-stack React with server rendering.' },
@@ -187,29 +187,28 @@ export const marketingExactAccountLanguagesEn = {
       ],
     },
     benefits: {
-      title: 'One workspace, every stack',
+      title: 'Working with project files',
       items: [
         {
           id: 'ai',
           title: 'AI-native',
-          description: 'Describe what you want and generate working code in any supported language.',
+          description: 'Describe the code you want the AI to generate and specify the language.',
         },
         {
           id: 'environments',
-          title: 'Instant environments',
-          description: 'Compilers, package managers and a full terminal are ready the moment you open a project.',
+          title: 'Project tools',
+          description: 'Check which compilers and package managers are available in your workspace.',
         },
         {
           id: 'mix',
           title: 'Mix and match',
-          description: 'Combine a Python backend with a TypeScript front-end in a single workspace.',
+          description: 'Edit Python and TypeScript files in the same workspace.',
         },
       ],
     },
     cta: {
       title: 'Pick a language and start building',
-      description:
-        'Open a workspace, write a prompt and watch E-Code scaffold your project in the stack of your choice.',
+      description: 'Describe your project and preferred language on the project creation home page.',
       action: 'Start building',
     },
   },
@@ -296,7 +295,7 @@ export const marketingExactAccountLanguagesFr = {
     seo: {
       title: 'Langages — E-Code',
       description: 'Découvrez les principaux langages de programmation et les environnements disponibles sur E-Code.',
-      imageAlt: 'Langages de programmation, frameworks et environnements d’exécution pris en charge par E-Code',
+      imageAlt: 'Langages de programmation, frameworks et environnements d’exécution du catalogue E-Code',
     },
     hero: {
       title: 'Les langages de programmation sur E-Code',
@@ -325,30 +324,30 @@ export const marketingExactAccountLanguagesFr = {
         {
           id: 'go',
           name: 'Go',
-          note: 'Go figure au catalogue des environnements gérés. Le lien ouvre l’accueil de création sans présélection de modèle ni de langage.',
+          note: 'Go figure au catalogue des environnements gérés. Avant de lancer le projet, vérifiez que Go est installé dans votre espace de travail. Le lien ouvre l’accueil de création sans présélection de modèle ni de langage.',
         },
         { id: 'rust', name: 'Rust', note: 'L’environnement d’exécution Rust géré est indisponible.' },
-        { id: 'java', name: 'Java', note: 'Applications d’entreprise et API sur une JVM administrée.' },
+        { id: 'java', name: 'Java', note: 'Applications d’entreprise et API sur la JVM.' },
         { id: 'csharp', name: 'C#', note: 'Créez des services et des outils .NET dans le cloud.' },
-        { id: 'ruby', name: 'Ruby', note: 'Rails et scripts, avec les gems déjà configurées.' },
+        { id: 'ruby', name: 'Ruby', note: 'Applications web avec Rails et scripts Ruby.' },
         { id: 'php', name: 'PHP', note: 'Technologies web classiques et applications Laravel modernes.' },
         { id: 'swift', name: 'Swift', note: 'Swift côté serveur et prototypage rapide.' },
         { id: 'kotlin', name: 'Kotlin', note: 'Applications JVM concises et services applicatifs.' },
         {
           id: 'cplusplus',
           name: 'C++',
-          note: 'Code haute performance avec une chaîne d’outils de compilation complète.',
+          note: 'Programmation système haute performance.',
         },
       ],
     },
     frameworks: {
       title: 'Frameworks et environnements d’exécution',
       description:
-        'Lancez les technologies que vous maîtrisez déjà. E-Code détecte votre projet et installe automatiquement ses dépendances.',
+        'Pour les projets npm compatibles importés, le bouton « Exécuter » peut installer les dépendances. Pour Python, il reconnaît web: python3 app.py ou web: python3 main.py dans un fichier Procfile. Il n’installe pas les paquets Python et ne lance ni Django avec manage.py runserver ni FastAPI avec Uvicorn.',
       items: [
         { id: 'react', name: 'React', note: 'Interfaces web modernes avec aperçu et rechargement à chaud.' },
         { id: 'nextjs', name: 'Next.js', note: 'Applications React complètes avec rendu côté serveur.' },
-        { id: 'django', name: 'Django', note: 'Framework web Python complet, prêt à l’emploi.' },
+        { id: 'django', name: 'Django', note: 'Framework web Python complet.' },
         { id: 'fastapi', name: 'FastAPI', note: 'API Python asynchrones avec documentation automatique.' },
         { id: 'express', name: 'Express', note: 'Serveurs Node.js minimalistes et flexibles.' },
         { id: 'rails', name: 'Rails', note: 'Applications web Ruby guidées par les conventions.' },
@@ -357,31 +356,29 @@ export const marketingExactAccountLanguagesFr = {
       ],
     },
     benefits: {
-      title: 'Un espace de travail, toutes vos technologies',
+      title: 'Travailler sur les fichiers du projet',
       items: [
         {
           id: 'ai',
           title: 'Natif avec l’IA',
-          description: 'Décrivez votre besoin et générez du code fonctionnel dans chaque langage pris en charge.',
+          description: 'Décrivez le code à générer et précisez le langage souhaité à l’IA.',
         },
         {
           id: 'environments',
-          title: 'Environnements instantanés',
+          title: 'Outils du projet',
           description:
-            'Compilateurs, gestionnaires de paquets et terminal complet sont prêts dès l’ouverture d’un projet.',
+            'Vérifiez quels compilateurs et gestionnaires de paquets sont disponibles dans votre espace de travail.',
         },
         {
           id: 'mix',
           title: 'Combinez les technologies',
-          description:
-            'Associez un service applicatif Python à une interface utilisateur TypeScript dans un même espace de travail.',
+          description: 'Modifiez des fichiers Python et TypeScript dans le même espace de travail.',
         },
       ],
     },
     cta: {
       title: 'Choisissez un langage et commencez à créer',
-      description:
-        'Ouvrez un espace de travail, rédigez un prompt et regardez E-Code générer la structure de votre projet avec les technologies de votre choix.',
+      description: 'Sur l’accueil de création, décrivez votre projet et indiquez le langage souhaité.',
       action: 'Commencer à créer',
     },
   },

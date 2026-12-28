@@ -110,12 +110,34 @@ describe('exact account inactivity and languages marketing catalogs', () => {
     expect(markup).toContain('Catalogue des langages');
     expect(markup).toContain('Python 3.12 figure au catalogue des environnements gérés.');
     expect(markup).toContain('Frameworks et environnements d’exécution');
-    expect(markup).toContain('Un espace de travail, toutes vos technologies');
+    expect(markup).toContain('Travailler sur les fichiers du projet');
     expect(markup).toContain('Choisissez un langage et commencez à créer');
     expect(markup).not.toContain('Programming languages on E-Code');
     expect(markup).not.toContain('Language catalog');
-    expect(markup).not.toContain('One workspace, every stack');
+    expect(markup).not.toContain('Working with project files');
     expect(markup).not.toContain('Pick a language and start building');
+  });
+
+  it.each([
+    ['en', 'supported npm projects', 'does not install Python packages or start Django', 'Check that Go is installed'],
+    [
+      'fr',
+      'projets npm compatibles',
+      'n’installe pas les paquets Python et ne lance ni Django',
+      'vérifiez que Go est installé',
+    ],
+  ] as const)('distinguishes catalog entries from Run capabilities (%s)', (language, npm, python, go) => {
+    const page = new DOMParser().parseFromString(renderPage(<Languages />, language, '/languages'), 'text/html');
+    const copy = page.body.textContent;
+
+    expect(copy).toContain(npm);
+    expect(copy).toContain(python);
+    expect(copy).toContain('web: python3 app.py');
+    expect(copy).toContain('web: python3 main.py');
+    expect(copy).toContain('manage.py runserver');
+    expect(copy).toMatch(/FastAPI (with|avec) Uvicorn/);
+    expect(copy).toContain(go);
+    expect(copy).not.toMatch(/installs dependencies automatically|installe automatiquement ses dépendances/i);
   });
 
   it.each([

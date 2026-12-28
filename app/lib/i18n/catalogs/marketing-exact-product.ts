@@ -369,9 +369,9 @@ export const marketingExactProductEn = {
         imageAltPrefix: 'E-Code on mobile',
       },
       stacks: {
-        title: 'Bring any stack',
+        title: 'Cloud development on mobile',
         description:
-          'Mobile workspaces run the same cloud runtime as desktop—the frameworks and languages you already ship.',
+          'Mobile and desktop share the same cloud workspace. Available languages and frameworks depend on the project environment.',
       },
       capabilitiesIntro: {
         title: 'Professional development,',
@@ -729,9 +729,9 @@ export const marketingExactProductFr = {
         imageAltPrefix: 'E-Code sur mobile',
       },
       stacks: {
-        title: 'Utilisez la stack de votre choix',
+        title: 'Développement cloud sur mobile',
         description:
-          'Les espaces mobiles utilisent le même environnement cloud que sur ordinateur, avec les frameworks et langages que vous déployez déjà.',
+          'Sur mobile et sur ordinateur, vous retrouvez le même espace cloud. Les langages et frameworks disponibles dépendent de l’environnement du projet.',
       },
       capabilitiesIntro: {
         title: 'Un développement professionnel,',

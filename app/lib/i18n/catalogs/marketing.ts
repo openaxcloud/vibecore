@@ -500,7 +500,7 @@ export const marketingPageCopyEn = {
     title: 'Polyglot Backends',
     eyebrow: 'Product',
     description:
-      'Generate and run backend services across common languages while keeping previews, logs and deployment checks visible.',
+      'Generate backend code in multiple languages. Running it requires a compatible environment and a supported start command. The managed Rust runtime is unavailable.',
     highlights: ['Node.js', 'Python', 'Go', 'Rust', 'PostgreSQL'],
     sections: [
       {
@@ -2187,7 +2187,7 @@ export const marketingPageCopyFr = {
     title: 'Services applicatifs polyglottes',
     eyebrow: 'Produit',
     description:
-      'Générez et exécutez des services applicatifs dans les langages courants, tout en gardant les aperçus, les journaux et les contrôles de déploiement visibles.',
+      'Générez du code serveur dans plusieurs langages. Son exécution nécessite un environnement compatible et une commande de démarrage prise en charge. L’environnement d’exécution Rust géré est indisponible.',
     primaryActionLabel: 'Parcourir les modèles',
     secondaryActionLabel: 'Lire la documentation',
     highlights: ['Node.js', 'Python', 'Go', 'Rust', 'PostgreSQL'],
