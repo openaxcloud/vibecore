@@ -140,6 +140,27 @@ describe('workbench Search i18n', () => {
     expect(screen.getByText(/Remplacer 1 correspondance dans 1 fichier/u)).toBeTruthy();
   });
 
+  it.each(['Enter', ' ', 'click'])('opens the selected occurrence at its exact column via %s', async (gesture) => {
+    vi.useFakeTimers();
+    runtimeMocks.searchFiles.mockResolvedValue([
+      { path: 'src/App.tsx', lineNumber: 1, line: 'const greeting = "Hello";', startColumn: 6, endColumn: 14 },
+    ]);
+    renderSearch();
+    fireEvent.change(screen.getByLabelText('Rechercher dans les fichiers'), { target: { value: 'greeting' } });
+    await settleSearch();
+
+    const result = screen.getByRole('button', { name: 'Résultat dans src/App.tsx, ligne 1' });
+    if (gesture === 'click') {
+      fireEvent.click(result);
+    } else {
+      result.focus();
+      fireEvent.keyDown(result, { key: gesture });
+    }
+
+    expect(workbenchMocks.setSelectedFile).toHaveBeenCalledWith('/workspace/src/App.tsx');
+    expect(workbenchMocks.setCurrentDocumentScrollPosition).toHaveBeenCalledWith({ line: 0, column: 6 });
+  });
+
   it('never exposes a raw runtime search error in French', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
