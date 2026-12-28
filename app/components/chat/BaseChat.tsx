@@ -8521,16 +8521,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     {shouldRenderAgentPatchReviewQueue && (
                       <div className="w-full max-w-chat mx-auto px-0 pb-4">
                         <AgentPatchReviewQueue
+                          conversation
                           proposals={pendingAgentPatchProposals}
                           autoApplyEnabled={projectAutoApply}
                         />
                       </div>
                     )}
-                    {projectIdeMode && projectId ? (
-                      <div className="w-full max-w-chat mx-auto px-0 empty:hidden">
-                        <AgentRepairHistory projectId={projectId} />
-                      </div>
-                    ) : null}
                   </>
                 ) : null;
               }}
@@ -8547,6 +8543,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             )}
             {!useMobileIde && <ScrollToBottom />}
           </StickToBottom.Content>
+          {useMobileIde && <ScrollToBottom docked />}
           {projectIdeMode && <AppliedFilesNoticeDock />}
           {shouldRenderAgentComposer && (
             <div
@@ -8733,8 +8730,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   onGenerate={(prompt) => handleProjectAgentSendMessage({} as React.UIEvent, prompt)}
                 />
               )}
-              {/* Keep the jump button below preview and recovery actions, next to the input. */}
-              {useMobileIde && <ScrollToBottom docked />}
               <ChatBox
                 runShortcutHint={composerRunHint}
                 isModelSettingsCollapsed={isModelSettingsCollapsed}

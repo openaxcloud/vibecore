@@ -365,6 +365,8 @@ test.describe('pilule « descendre au dernier message »', () => {
        * Témoin positif : si le fil n'a pas réellement défilé, « pas de pilule »
        * ne prouve rien — c'est exactement l'erreur que ma première sonde faisait.
        */
+      const viewport = page.locator('.bolt-project-agent-transcript').locator('..');
+      const before = await viewport.boundingBox();
       const remontee = await remonterLeFil(page);
       expect(
         remontee.ok,
@@ -400,15 +402,26 @@ test.describe('pilule « descendre au dernier message »', () => {
       });
 
       if (vue.width < 1200) {
-        // Mobile/tablet uses a dedicated row outside the scrolling transcript.
         const dock = page.locator('.bolt-agent-scroll-dock');
         await expect(dock.locator('.bolt-agent-scroll-to-bottom')).toHaveCount(1);
+        expect(atteignable.position).toBe('absolute');
+        expect((await dock.boundingBox())?.height).toBe(0);
 
-        const scrollport = await page.locator('.bolt-project-agent-transcript').locator('..').boundingBox();
+        const scrollport = await viewport.boundingBox();
         expect(scrollport).not.toBeNull();
-        expect(boite!.y, 'la pastille recouvre encore le fil').toBeGreaterThanOrEqual(
-          scrollport!.y + scrollport!.height,
+        expect(scrollport!.height).toBe(before!.height);
+        expect(boite!.y).toBeGreaterThanOrEqual(scrollport!.y);
+        expect(boite!.y + boite!.height).toBeLessThanOrEqual(scrollport!.y + scrollport!.height);
+
+        const sidesReachTranscript = await viewport.evaluate(
+          (port, y) => {
+            const bounds = port.getBoundingClientRect();
+
+            return [bounds.left + 12, bounds.right - 12].every((x) => port.contains(document.elementFromPoint(x, y)));
+          },
+          boite!.y + boite!.height / 2,
         );
+        expect(sidesReachTranscript).toBe(true);
       } else {
         expect(atteignable.position, 'la pastille a perdu son ancrage collant').toBe('sticky');
       }

@@ -172,3 +172,41 @@ it.each([
     expect(workbenchStore.retryAutomaticAgentPatchProposals).toHaveBeenCalledExactlyOnceWith(['new']);
   },
 );
+
+describe('conversation status', () => {
+  it.each([
+    ['en', false],
+    ['fr', true],
+  ] as const)('keeps 70 failures and raw diagnostics outside the conversation in %s', async (language, restored) => {
+    const rows = Array.from({ length: 70 }, (_, index) =>
+      proposal({
+        id: String(index),
+        relativePath: 'src/pages/Overview' + index + '.tsx',
+        error: 'Missing import: ./dependency',
+        relueDeLaBase: restored,
+      }),
+    );
+    const { container } = render(
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <AgentPatchReviewQueue proposals={rows} conversation />
+      </I18nextProvider>,
+    );
+    expect(container.querySelectorAll('article,details,pre')).toHaveLength(0);
+    expect(container.textContent).not.toMatch(/70|Overview|Missing import/);
+    expect(screen.getByRole('status').textContent).toMatch(restored ? /fichiers actuels/ : /try again/i);
+
+    const trigger = screen.getByRole('button');
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.querySelectorAll('article')).toHaveLength(70);
+    expect(dialog.textContent).toContain('Overview69.tsx');
+    expect(dialog.textContent).toContain('Missing import');
+    expect(dialog.querySelectorAll('.bolt-project-agent-patch-actions button')).toHaveLength(restored ? 0 : 70);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.querySelector('article')).toBeNull();
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
+  });
+});

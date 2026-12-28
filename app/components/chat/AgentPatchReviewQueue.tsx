@@ -1,21 +1,81 @@
+import * as Dialog from '@radix-ui/react-dialog';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { scheduleAppliedFilesToast } from './schedule-applied-files-toast';
 import { workbenchStore, type AgentPatchProposal } from '~/lib/stores/workbench';
 import { canRetryAgentPatchAutomatically, propositionsAMontrer } from '~/utils/agent-auto-apply';
 
-export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProposal[]; autoApplyEnabled?: boolean }) {
+export function AgentPatchReviewQueue({
+  proposals,
+  conversation = false,
+  expanded = false,
+}: {
+  proposals: AgentPatchProposal[];
+  autoApplyEnabled?: boolean;
+  conversation?: boolean;
+  expanded?: boolean;
+}) {
   const { t } = useTranslation();
 
   // A stored manual-review preference must not resurrect Accept/Reject controls.
   const visibleProposals = useMemo(() => propositionsAMontrer(proposals, true), [proposals]);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(expanded);
 
   if (!visibleProposals.length) {
     return null;
   }
 
   const retryable = visibleProposals.filter(canRetryAgentPatchAutomatically);
+
+  if (conversation) {
+    const safeRetry =
+      retryable.length === visibleProposals.length && !visibleProposals.some((row) => row.missingImport);
+
+    const status = t(safeRetry ? 'baseChatAst.patch.tryAgain' : 'baseChatAst.patch.startFresh');
+
+    return (
+      <Dialog.Root>
+        <div
+          data-testid="agent-change-status"
+          className="flex items-center gap-2 text-sm text-bolt-elements-textPrimary"
+        >
+          <span role="status" className="min-w-0 flex-1">
+            {status}
+          </span>
+          <Dialog.Trigger className="min-h-[44px] min-w-[44px] shrink-0 underline px-1">
+            {t('baseChatAst.patch.inspect')}
+          </Dialog.Trigger>
+        </div>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[9998] bg-black/50" />
+          <Dialog.Content
+            className="bolt-project-ide-shell fixed z-[9999] bg-bolt-elements-background-depth-1 text-bolt-elements-textPrimary rounded-xl shadow-xl"
+            style={{
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 'min(44rem, 96vw)',
+              height: 'auto',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              padding: '0 12px 12px',
+              overscrollBehavior: 'contain',
+              display: 'block',
+            }}
+          >
+            <div className="sticky top-0 z-1 flex items-center justify-between gap-2 bg-bolt-elements-background-depth-1">
+              <Dialog.Title className="text-sm font-semibold">{t('baseChatAst.patch.detailsOnly')}</Dialog.Title>
+              <Dialog.Close className="min-h-[44px] min-w-[44px] text-sm underline">
+                {t('baseChatAst.patch.close')}
+              </Dialog.Close>
+            </div>
+            <Dialog.Description className="sr-only">{status}</Dialog.Description>
+            <AgentPatchReviewQueue proposals={visibleProposals} expanded />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    );
+  }
 
   const retry = async (ids: string[]) => {
     const results = await workbenchStore.retryAutomaticAgentPatchProposals(ids);
