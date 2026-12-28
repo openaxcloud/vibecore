@@ -54,3 +54,15 @@ describe('AGENT-MSG-001 — noms des modes d’agent', () => {
     ]).toEqual(['Lite', 'Power', 'Max']);
   });
 });
+
+it('uses current mode names in the French guidance and warnings', () => {
+  const copy = getChatControlsCopy('fr');
+  expect(copy['chatControls.power.liteGuardrail']).toMatch(/Lite.*Power.*Max/);
+  expect(copy['chatControls.power.highEffortLite']).toContain('Lite');
+});
+
+it.each(['fr', 'en'])('names the required Max tier for Turbo in %s', (language) => {
+  const copy = getChatControlsCopy(language);
+  expect(copy['chatControls.power.turboDescription']).toContain('Max');
+  expect(copy['chatControls.power.turboPower']).toContain('Max');
+});

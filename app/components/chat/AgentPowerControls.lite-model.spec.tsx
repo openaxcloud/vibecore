@@ -45,7 +45,7 @@ it.each([false, true])(
     expect(screen.queryByRole('slider')).toBeNull();
     fireEvent.click(screen.getByTestId('feuille-modele-gpt-5.6-luna-std'));
     expect(lireChoix().lite).toEqual({ modele: 'gpt-5.6-luna' });
-    expect(screen.getByRole('note').textContent).toContain('$20');
+    expect(screen.getByRole('note').textContent).not.toMatch(/\$/);
     first.unmount();
     render(controls);
     fireEvent.click(screen.getByTestId('agent-mode-advanced'));

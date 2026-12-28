@@ -68,6 +68,7 @@ export function ExplicitProjectBudget({ projectId, language }: { projectId: stri
         : current.failed || !current.value
           ? copy['chatControls.power.budgetUnavailable']
           : formatChatControlsCopy(copy['chatControls.power.budgetBalance'], {
+              limit: money(current.value.limitMicros),
               reserved: money(current.value.reservedMicros),
               remaining: money(current.value.remainingMicros),
             })}

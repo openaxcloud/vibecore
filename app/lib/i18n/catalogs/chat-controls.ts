@@ -4,12 +4,13 @@ export const chatControlsEn = {
   'chatControls.power.budgetRefresh': 'Refresh reservation snapshot',
   'chatControls.power.budgetLoading': 'Reading project reservations…',
   'chatControls.power.budgetUnavailable': 'Project reservation balance unavailable. Do not assume zero expenditure.',
-  'chatControls.power.budgetBalance': 'Explicit runs: {reserved} reserved; {remaining} remaining in this allowance.',
+  'chatControls.power.budgetBalance':
+    'Of the {limit} allowance for explicit runs, {reserved} is reserved and {remaining} remains.',
   'chatControls.power.budgetHistoryUnknown':
     'Earlier Auto/provider costs are excluded. Remaining total recipe budget is unknown; this balance does not authorize another run.',
 
   'chatControls.power.explicitBudget':
-    'Explicit selection: Lite / Luna Standard only, without Plan, tools or memory. A $20 project allowance covers explicit runs only; each run is reserved before calling; unused reservations are retained. Live credit billing is unsupported. Provider credits are not guaranteed.',
+    'Explicit selection requires Lite and Luna Standard with Plan, tools and memory off. The project allowance covers only explicit runs. Reservations are made before each call and retained even if unused. Live credit billing is unsupported. Provider credits are not guaranteed.',
 
   'chatControls.model.noProviders':
     'No providers are enabled. Enable at least one provider in Settings to start using chat.',
@@ -92,7 +93,7 @@ export const chatControlsEn = {
   'chatControls.power.tier.max': 'Max',
   'chatControls.power.tier.maxHint': 'For complex tasks.',
   'chatControls.power.liteGuardrail':
-    'Lite suits focused changes to an existing app. For a new app, major architecture change, integration, or database schema change, choose Power or Max.',
+    'Lite suits focused changes to an existing app. For a new app, major architecture change, integration, or database schema change, choose Power or Max if available.',
   'chatControls.power.groupAria': 'Agent mode (press Command-Shift-I to cycle)',
   'chatControls.power.availableTitle': '{label} — {hint} (Command-Shift-I cycles modes)',
   'chatControls.power.unavailableTitle': '{label} is not available on your plan',
@@ -110,8 +111,8 @@ export const chatControlsEn = {
   'chatControls.power.highEffortPaid': 'High effort is available on paid plans',
   'chatControls.power.proBadge': 'Pro',
   'chatControls.power.turbo': 'Turbo',
-  'chatControls.power.turboDescription': 'Power only. Off by default; an organization admin enables it.',
-  'chatControls.power.turboPower': 'Turbo is only available in Power mode',
+  'chatControls.power.turboDescription': 'Max only. Turbo is off by default. An organization admin can enable it.',
+  'chatControls.power.turboPower': 'Turbo is only available in Max mode',
   'chatControls.power.turboAvailable': 'Fastest responses, billed at the advertised multiplier.',
   'chatControls.power.turboOrganization': 'Turbo is enabled by your organization admin',
   'chatControls.power.organizationBadge': 'Org',
@@ -127,12 +128,12 @@ export const chatControlsFr: ChatControlsCopy = {
   'chatControls.power.budgetLoading': 'Lecture des réservations du projet…',
   'chatControls.power.budgetUnavailable': 'Solde des réservations indisponible. Ne pas en déduire une dépense nulle.',
   'chatControls.power.budgetBalance':
-    'Runs explicites : {reserved} réservés ; {remaining} disponibles dans cette enveloppe.',
+    'Sur les {limit} prévus pour les exécutions explicites, {reserved} sont réservés et il reste {remaining}.',
   'chatControls.power.budgetHistoryUnknown':
     'Les anciens coûts Auto/fournisseur sont exclus. Le solde total de la recette est inconnu ; ce solde ne permet pas d’autoriser un autre run.',
 
   'chatControls.power.explicitBudget':
-    'Choix explicite : Lite / Luna Standard uniquement, sans Plan, outils ni mémoire. Une enveloppe de 20 $ par projet couvre seulement les runs explicites ; chaque run est réservé avant appel ; les réservations inutilisées sont conservées. Facturation par crédits active non prise en charge. Les crédits du fournisseur ne sont pas garantis.',
+    'Le choix explicite exige Lite et Luna Standard, sans Plan, outils ni mémoire. L’enveloppe du projet couvre uniquement ces exécutions. Les réservations sont faites avant chaque appel et conservées même si elles restent inutilisées. La facturation en direct par crédits n’est pas prise en charge. Les crédits du fournisseur ne sont pas garantis.',
 
   'chatControls.model.noProviders':
     'Aucun fournisseur n’est activé. Activez-en au moins un dans les paramètres pour utiliser le chat.',
@@ -221,7 +222,7 @@ export const chatControlsFr: ChatControlsCopy = {
   'chatControls.power.tier.max': 'Max',
   'chatControls.power.tier.maxHint': 'Pour les tâches complexes.',
   'chatControls.power.liteGuardrail':
-    'Le mode Léger convient aux modifications ciblées d’une application existante. Pour une nouvelle application, une évolution majeure de l’architecture, une intégration ou un changement de schéma de base de données, choisissez Économique ou Puissance.',
+    'Le mode Lite convient aux modifications ciblées d’une application existante. Pour une nouvelle application, une évolution majeure de l’architecture, une intégration ou un changement de schéma de base de données, choisissez Power ou Max selon votre offre.',
   'chatControls.power.groupAria': 'Mode de l’agent (Commande-Maj-I pour changer)',
   'chatControls.power.availableTitle': '{label} — {hint} (Commande-Maj-I change de mode)',
   'chatControls.power.unavailableTitle': '{label} n’est pas disponible avec votre offre',
@@ -234,15 +235,15 @@ export const chatControlsFr: ChatControlsCopy = {
   'chatControls.power.highEffort': 'Effort élevé',
   'chatControls.power.highEffortDescription':
     'Réserve les modèles plus puissants aux tâches réellement difficiles, sans surcoût systématique.',
-  'chatControls.power.highEffortLite': 'L’effort élevé n’est pas disponible en mode Léger',
+  'chatControls.power.highEffortLite': 'L’effort élevé n’est pas disponible en mode Lite',
   'chatControls.power.highEffortAvailable':
     'Réserve un modèle plus puissant aux tâches réellement difficiles. Les tâches plus simples ne consomment aucun crédit supplémentaire.',
   'chatControls.power.highEffortPaid': 'L’effort élevé est disponible avec les offres payantes',
   'chatControls.power.proBadge': 'Pro',
   'chatControls.power.turbo': 'Turbo',
   'chatControls.power.turboDescription':
-    'Mode Puissance uniquement. Désactivé par défaut ; un administrateur de l’organisation peut l’activer.',
-  'chatControls.power.turboPower': 'Turbo est uniquement disponible en mode Puissance',
+    'Max uniquement. Turbo est désactivé par défaut. Un administrateur de l’organisation peut l’activer.',
+  'chatControls.power.turboPower': 'Turbo est uniquement disponible en mode Max',
   'chatControls.power.turboAvailable': 'Réponses les plus rapides, facturées selon le multiplicateur indiqué.',
   'chatControls.power.turboOrganization': 'Turbo doit être activé par un administrateur de votre organisation',
   'chatControls.power.organizationBadge': 'Org.',

@@ -101,3 +101,11 @@ it('reads the extended project balance and preserves the history disclaimer', as
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls[0][1].method).toBeUndefined();
 });
+
+it.each(['fr', 'en'])('shows the validated limit for explicit runs in %s', async (language) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(summary))));
+  render(<ExplicitProjectBudget projectId="fixture" language={language} />);
+
+  const limit = new Intl.NumberFormat(language, { style: 'currency', currency: 'USD' }).format(20);
+  await waitFor(() => expect(screen.getByRole('status').textContent).toContain(limit));
+});
