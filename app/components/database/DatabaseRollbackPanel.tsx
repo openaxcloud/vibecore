@@ -162,7 +162,7 @@ function ProjectDatabaseRollback({ projectId }: { projectId: string }) {
 
   if (data?.ok === false && data.error && data.enabled !== false) {
     return (
-      <div role="alert">
+      <div role="alert" className="min-w-0 [overflow-wrap:anywhere]">
         {data.error}{' '}
         {data.code === 'DATABASE_PANEL_FAILED' && previousSnapshots.current.length > 0 && (
           <div>
