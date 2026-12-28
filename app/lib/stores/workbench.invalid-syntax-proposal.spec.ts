@@ -1,15 +1,21 @@
 /** @vitest-environment jsdom */
+
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
+import { act, renderHook } from '@testing-library/react';
+import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WorkbenchStore } from './workbench';
+import { workbenchStore, WorkbenchStore } from './workbench';
+import { useMessageParser } from '~/lib/hooks/useMessageParser';
 import {
   StreamingMessageParser,
   type ActionCallbackData,
   type ArtifactCallbackData,
 } from '~/lib/runtime/message-parser';
+import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import * as validator from '~/services/agent/post-validate';
+import { shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
 
 const { runtimeAdapterMock, runtimeFiles } = vi.hoisted(() => {
   const runtimeFiles = new Map<string, string>();
@@ -427,4 +433,188 @@ it('keeps failed portfolio files failed in the runner when the model announces c
     diskWrite.mockRestore();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+it('streams the SaaS dashboard through chat and releases all 40 files together before auto-apply', async () => {
+  const archives: Map<string, string>[] = [];
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (!String(url).endsWith('/files/import/zip')) {
+      return Response.json({ proposals: [] });
+    }
+
+    const zip = await JSZip.loadAsync(JSON.parse(String(options?.body)).zipBase64, { base64: true });
+    const snapshot = new Map<string, string>();
+
+    for (const file of Object.values(zip.files)) {
+      if (!file.dir) {
+        snapshot.set(file.name, await file.async('string'));
+      }
+    }
+    archives.push(snapshot);
+
+    return Response.json({
+      files: [...snapshot].map(([path, content]) => ({ path, sizeBytes: new TextEncoder().encode(content).length })),
+    });
+  });
+
+  const store = workbenchStore;
+  store.configureProject('saas-local');
+  stores.push(store);
+  store.setAgentPatchReviewRequired(true);
+
+  const start = vi.spyOn(store, 'startPreviewServer');
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const hook = renderHook(() => useMessageParser());
+  const directory = mkdtempSync(join(tmpdir(), 'saas-'));
+
+  const write = runtimeAdapterMock.writeFile.mockImplementation(async (path, content) => {
+    const target = resolve(directory, path);
+
+    if (!target.startsWith(directory + sep)) {
+      throw new Error('Invalid fixture path');
+    }
+
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+    runtimeFiles.set(path, readFileSync(target, 'utf8'));
+  });
+  const files = new Map([
+    ['src/server.ts', "import {billing} from './billing';\nexport const total = billing;"],
+    ['src/App.test.tsx', "import App from './App';\nexport const test = App;"],
+    ['README.md', '# Dashboard\n\n```ts\nconst example = ;\n```\n\n```sh\nnpm start\n```'],
+    ['src/App.tsx', "import {total} from './server';\nexport default function App(){return <main>{total}</main>}"],
+    ['src/billing.ts', 'export const billing = 42;'],
+    ['index.html', '<div id="root"></div><script type="module" src="/src/main.tsx"></script>'],
+    [
+      'src/main.tsx',
+      "import App from './App';\nimport {createRoot} from 'react-dom/client';\ncreateRoot(document.getElementById('root')!).render(<App />);",
+    ],
+    [
+      'package.json',
+      JSON.stringify({
+        name: 'dashboard',
+        private: true,
+        scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview' },
+        dependencies: {
+          typescript: '^5.5.0',
+          '@vitejs/plugin-react': '^4.3.0',
+          react: '^18.3.1',
+          'react-dom': '^18.3.1',
+          vite: '^5.4.0',
+        },
+      }),
+    ],
+    ...Array.from({ length: 32 }, (_, i): [string, string] => [`src/page${i}.ts`, `export const page = ${i};`]),
+  ]);
+  const eligible = () =>
+    Object.values(store.agentPatchProposals.get()).filter((p) =>
+      shouldAutoApplyPatch({ ...p, autoApplyEnabled: true }),
+    );
+
+  let content = '<boltArtifact id="saas" title="Dashboard">';
+
+  async function feed(chunk: string, loading = true) {
+    content += chunk;
+    act(() =>
+      hook.result.current.parseMessages(
+        [
+          {
+            role: 'user',
+            id: 'prompt',
+            content: 'Créez un tableau de bord SaaS avec facturation, pages d’administration et analyses de projet',
+          },
+          { role: 'assistant', id: 'dashboard', content },
+        ],
+        loading,
+      ),
+    );
+    await store.attendreLaFinDesTaches();
+  }
+
+  try {
+    for (const [path, source] of files) {
+      await feed(`<boltAction type="file" filePath="${path}">${source}</boltAction>`);
+      expect(eligible().map((p) => p.relativePath)).toEqual([]);
+    }
+    await feed('<boltAction type="start">npm run dev</boltAction></boltArtifact>', false);
+    expect(start).not.toHaveBeenCalled();
+    expect(archives).toHaveLength(0);
+    expect(eligible()).toHaveLength(40);
+
+    for (const { p } of topologicallySortFileActions(
+      eligible().map((p) => ({ p, filePath: p.relativePath, content: p.proposedContent })),
+    ).ordered) {
+      expect(await store.applyAutomaticAgentPatchProposal(p.id)).toBe('accepted');
+      expect(readFileSync(join(directory, p.relativePath), 'utf8')).toBe(files.get(p.relativePath) + '\n');
+    }
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    expect(archives).toHaveLength(1);
+
+    for (const [path, source] of files) {
+      expect(archives[0].get(path)).toBe(source + '\n');
+    }
+    expect(
+      write.mock.calls
+        .filter(([path]) => files.has(path))
+        .map(([path]) => path)
+        .sort(),
+    ).toEqual([...files.keys()].sort());
+    expect(Object.values(store.artifacts.get()).find((a) => a.messageId === 'dashboard')?.confirmedWrites?.size).toBe(
+      40,
+    );
+  } finally {
+    hook.unmount();
+    store.configureProject(undefined);
+    restart.mockRestore();
+    start.mockRestore();
+    write.mockRestore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('keeps early start blocked and isolates real TypeScript errors from fenced documentation', async () => {
+  const store = new WorkbenchStore();
+  stores.push(store);
+  store.setAgentPatchReviewRequired(true);
+
+  const start = vi.spyOn(store, 'startPreviewServer');
+
+  const parser = new StreamingMessageParser({
+    callbacks: {
+      onArtifactOpen: (data) => store.addArtifact(data, { batchReview: true }),
+      onActionOpen: (data) => {
+        if (data.action.type === 'file') {
+          store.addAction(data);
+        }
+      },
+      onActionClose: (data) => {
+        if (data.action.type !== 'file') {
+          store.addAction(data);
+        }
+
+        store.runAction(data);
+      },
+      onArtifactClose: (data) => store.updateArtifact(data, { closed: true }),
+    },
+  });
+
+  const readme = '# Docs\n\n```ts\nconst bad: = 4;\n```';
+  parser.parse(
+    'mixed',
+    `<boltArtifact id="mixed" title="Mixed"><boltAction type="start">npm run dev</boltAction><boltAction type="file" filePath="README.md">${readme}</boltAction><boltAction type="file" filePath="src/server.ts">const bad: = 4;</boltAction></boltArtifact>`,
+  );
+  await store.attendreLaFinDesTaches();
+
+  const [docs, source] = Object.values(store.agentPatchProposals.get());
+  expect(source.validationDiagnostic).toMatchObject({
+    scope: 'file',
+    reasonKey: 'workbenchRuntime.patch.reason.syntax',
+  });
+  expect(docs.validationDiagnostic).toBeUndefined();
+  expect(await store.applyAutomaticAgentPatchProposal(docs.id)).toBe('accepted');
+  expect(runtimeFiles.get('README.md')).toBe(readme + '\n');
+  expect(await store.applyAutomaticAgentPatchProposal(source.id, true)).toBe('failed');
+  expect(runtimeFiles.has('src/server.ts')).toBe(false);
+  expect(start).not.toHaveBeenCalled();
+  expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
 });

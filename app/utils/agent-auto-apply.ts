@@ -86,6 +86,7 @@ export interface AutoApplyDecisionInput {
 
   /** La proposition vient d'un morceau en flux : pas finie (voir `AgentPatchProposal.enFlux`). */
   enFlux?: boolean;
+  awaitingBatch?: boolean;
 
   /** Fermée par le filet de fin de flux : contenu incomplet, jamais appliqué automatiquement. */
   tronquee?: boolean;
@@ -120,6 +121,7 @@ export function shouldAutoApplyPatch(input: AutoApplyDecisionInput): boolean {
     input.autoApplyEnabled &&
     input.status === 'pending' &&
     !input.enFlux &&
+    !input.awaitingBatch &&
     !input.tronquee &&
     !input.conflit &&
     input.validationDiagnostic?.scope !== 'batch' &&
@@ -132,6 +134,7 @@ export function canRetryAgentPatchAutomatically(input: Omit<AutoApplyDecisionInp
   return (
     (input.status === 'pending' || input.status === 'failed') &&
     !input.enFlux &&
+    !input.awaitingBatch &&
     !input.tronquee &&
     !input.conflit &&
     input.validationDiagnostic?.scope !== 'batch' &&
@@ -173,6 +176,7 @@ export function propositionsAMontrer<T extends Omit<AutoApplyDecisionInput, 'aut
   return propositions.filter(
     (proposition) =>
       !proposition.enFlux &&
+      !proposition.awaitingBatch &&
       proposition.status !== 'applying' &&
       !shouldAutoApplyPatch({ ...proposition, autoApplyEnabled: true }),
   );

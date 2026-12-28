@@ -1362,3 +1362,19 @@ function runTest(input: string | string[], outputOrExpectedResult: string | Expe
 
   expect(result).toEqual(expected.output);
 }
+
+it('preserves Markdown fences and unwraps CRLF source fences even across split closing tags', () => {
+  const close = vi.fn();
+  const parser = new EnhancedStreamingMessageParser({ callbacks: { onActionClose: close } });
+  const markdown = '```ts\nconst invalid = ;\n```';
+  const source = '```ts\r\nexport const total = 42;\r\n```';
+  const input = `<boltArtifact id="docs" title="Docs"><boltAction type="file" filePath="README.MD">${markdown}</boltAction><boltAction type="file" filePath="src/server.ts">${source}</boltAction></boltArtifact>`;
+
+  for (let end = 1; end <= input.length; end++) {
+    parser.parse('docs', input.slice(0, end));
+  }
+  expect(close.mock.calls.map(([data]) => data.action.content)).toEqual([
+    markdown + '\n',
+    'export const total = 42;\n',
+  ]);
+});

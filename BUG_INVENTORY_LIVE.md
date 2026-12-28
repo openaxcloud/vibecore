@@ -933,3 +933,10 @@ The preflight is a conservative transaction-boundary filter, not a full SQL
 parser. Ordinary quoted/dollar-quoted bodies and nested comments are supported;
 ambiguous backslash quoting is refused. Command tags are verified. An uncertain
 final journal acknowledgement is reread and never blindly downgraded.
+
+### Génération SaaS sur iPhone — 📤 oui | 💻 non | ✅ non
+Imports futurs refusés, README avec blocs de code signalé invalide, 40 modifications non appliquées. Vérifier écriture et reprise avant démarrage.
+
+En local, le chat attend la clôture de l’artefact avant de proposer le lot à l’application automatique. Une dépendance tardive ne déclenche l’unique reprise que lorsque tous les imports relatifs contrôlés sont disponibles. Une erreur de syntaxe ou une écriture non confirmée bloque le démarrage. La sauvegarde du lot attend les confirmations.
+
+Reproduction hors ligne dans `workbench.invalid-syntax-proposal.spec.ts` avec le hook du chat, une réponse déterministe, 40 fichiers relus sur disque et une archive ZIP vérifiée par un récepteur de test. Le fichier README.md n’a pas produit d’erreur de syntaxe localement. Les extensions Markdown en majuscules et les blocs source en CRLF sont couverts dans `message-parser.spec.ts`. À confirmer sur iPhone avec le service réel.

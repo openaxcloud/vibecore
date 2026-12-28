@@ -142,7 +142,7 @@ const messageParser = new EnhancedStreamingMessageParser({
       constatDeGenerationStore.set(undefined);
 
       workbenchStore.showWorkbench.set(true);
-      workbenchStore.addArtifact(data);
+      workbenchStore.addArtifact(data, { batchReview: true });
     },
     onArtifactClose: (data) => {
       /*

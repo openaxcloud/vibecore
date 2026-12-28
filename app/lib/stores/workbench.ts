@@ -67,6 +67,7 @@ import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { reportOptTelemetry } from '~/lib/telemetry/report-opt-telemetry';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import {
+  checkSourceImports,
   GeneratedFileJsonError,
   GeneratedFileSyntaxError,
   validateGeneratedFile,
@@ -129,6 +130,7 @@ export interface ArtifactState {
   title: string;
   type?: string;
   closed: boolean;
+  collectingBatch?: boolean;
   runner: ActionRunner;
   sourceVersion?: Promise<number | undefined>;
   confirmedWrites?: Map<string, { previous: string | null; content: string }>;
@@ -200,6 +202,7 @@ export interface AgentPatchProposal {
    * rattrapage à la reprise la complète quand la réponse entière revient.
    */
   enFlux?: boolean;
+  awaitingBatch?: boolean;
   tronquee?: boolean;
 
   /*
@@ -500,7 +503,7 @@ export class WorkbenchStore {
    * "complete" ("Start application — Done") while `npm run dev` never ran.
    */
   #deferredStartArtifacts = new Map<string, Set<string>>();
-  #deferredRefreshArtifacts = new Set<string>();
+  #deferredRefreshArtifacts = new Map<string, { enregistrer: boolean; interrupted?: boolean }>();
   #runtimeFilesLoadedProjectId: string | undefined;
   #globalExecutionQueue = Promise.resolve();
   constructor() {
@@ -2781,6 +2784,16 @@ export class WorkbenchStore {
         continue;
       }
 
+      /*
+       * The first missing import may be just one of several. Do not spend
+       * the retry while the rest of the graph is still being written.
+       */
+      try {
+        checkSourceImports({ path: proposal.relativePath, content: proposal.proposedContent }, files);
+      } catch {
+        continue;
+      }
+
       // A dependency arriving is only permission to revalidate, never proof of a successful write.
       this.agentPatchProposals.setKey(proposal.id, {
         ...proposal,
@@ -4499,7 +4512,7 @@ export class WorkbenchStore {
     }
   }
 
-  addArtifact({ messageId, title, id, type }: ArtifactCallbackData) {
+  addArtifact({ messageId, title, id, type }: ArtifactCallbackData, { batchReview = false } = {}) {
     if (this.agentPatchReviewRequired.get() && !this.#reloadedMessages.contient(messageId)) {
       observerEcrituresDeMessage(messageId);
     }
@@ -4519,6 +4532,7 @@ export class WorkbenchStore {
       messageId,
       title,
       closed: false,
+      collectingBatch: batchReview,
       type,
       sourceVersion:
         this.#projectId && !this.#reloadedMessages.contient(messageId)
@@ -4610,7 +4624,47 @@ export class WorkbenchStore {
         }
 
         await artifact.runner.waitForIdle();
+
+        if (!scopeIsCurrent()) {
+          return;
+        }
+
         await this.#validatePendingAgentPatchProposalsForArtifact(artifactId);
+
+        if (!scopeIsCurrent()) {
+          return;
+        }
+
+        const current = this.#getArtifact(artifactId);
+
+        if (current?.collectingBatch) {
+          this.artifacts.setKey(artifactId, { ...current, collectingBatch: false });
+
+          if (this.#hasOpenAgentPatchProposalsForArtifact(artifactId) || this.#deferredStartArtifacts.has(artifactId)) {
+            /*
+             * Arm persistence before publishing the batch. An empty pre-apply
+             * snapshot cannot confirm the generated files or authorize start.
+             */
+            this.#deferredRefreshArtifacts.set(artifactId, {
+              enregistrer,
+              interrupted: fermetureDeSecours || recovering,
+            });
+
+            const batch = { ...this.agentPatchProposals.get() };
+
+            for (const proposal of Object.values(batch)) {
+              if (proposal.artifactId === artifactId && proposal.awaitingBatch) {
+                batch[proposal.id] = { ...proposal, awaitingBatch: false };
+              }
+            }
+
+            this.agentPatchProposals.set(batch);
+            this.#maybeRunDeferredStart(artifactId);
+
+            return;
+          }
+        }
+
         await this.#refreshPreviewAfterArtifactClose(artifactId, {
           enregistrer,
           interrupted: fermetureDeSecours || recovering,
@@ -5016,7 +5070,11 @@ export class WorkbenchStore {
       });
       this.#retryResolvedMissingImportFailures();
     } else {
-      if (this.agentPatchReviewRequired.get() && this.#hasOpenAgentPatchProposalsForArtifact(artifactId)) {
+      if (
+        this.agentPatchReviewRequired.get() &&
+        (this.#hasOpenAgentPatchProposalsForArtifact(artifactId) ||
+          (artifact.collectingBatch && data.action.type === 'start'))
+      ) {
         /*
          * A skipped `start` is remembered and re-dispatched once the review
          * queue drains. skipAction marks the action "complete", so without this
@@ -5304,6 +5362,7 @@ export class WorkbenchStore {
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
       enFlux: isStreaming,
+      awaitingBatch: this.#getArtifact(data.artifactId)?.collectingBatch,
       tronquee: !isStreaming && data.fermetureDeSecours === true,
       contenuLu,
       lueA,
@@ -5406,7 +5465,7 @@ export class WorkbenchStore {
         (proposal.status === 'pending' || proposal.status === 'applying' || proposal.status === 'failed'),
     );
 
-    if (stillBlocking) {
+    if (stillBlocking || this.#getArtifact(artifactId)?.collectingBatch) {
       return;
     }
 
@@ -5445,10 +5504,11 @@ export class WorkbenchStore {
     this.#deferredStartArtifacts.delete(artifactId);
     this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.deferredStartLog'));
 
-    const refresh = this.#deferredRefreshArtifacts.delete(artifactId);
+    const refresh = this.#deferredRefreshArtifacts.get(artifactId);
+    this.#deferredRefreshArtifacts.delete(artifactId);
     void (
       refresh
-        ? this.#refreshPreviewAfterArtifactClose(artifactId, { enregistrer: false, onDevCommandEvent })
+        ? this.#refreshPreviewAfterArtifactClose(artifactId, { ...refresh, onDevCommandEvent })
         : this.startPreviewServer({ onDevCommandEvent })
     ).catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.preview.startFailed'));
@@ -5521,7 +5581,7 @@ export class WorkbenchStore {
 
     // Persist first, but never restart over unresolved or failed file changes.
     if (this.#hasOpenAgentPatchProposalsForArtifact(artifactId)) {
-      this.#deferredRefreshArtifacts.add(artifactId);
+      this.#deferredRefreshArtifacts.set(artifactId, { enregistrer: false });
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.previewBlocked'));
 
       return;
@@ -5569,7 +5629,7 @@ export class WorkbenchStore {
       }));
 
     try {
-      await validateGeneratedFiles(generatedFiles);
+      await validateGeneratedFiles(generatedFiles, files);
 
       return true;
     } catch {

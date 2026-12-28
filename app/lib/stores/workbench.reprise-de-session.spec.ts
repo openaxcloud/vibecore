@@ -515,6 +515,35 @@ describe('à la réouverture, ce que la base a gardé d’un tour interrompu', (
     }
   });
 
+  it('reserves the single retry until both dependencies have arrived', async () => {
+    runtimeFiles.set('src/App.tsx', ORIGINAL);
+
+    const store = new WorkbenchStore();
+    store.configureProject('projet-1');
+    await store.loadRuntimeFiles();
+    store.setAgentPatchReviewRequired(true);
+    store.addArtifact({ id: 'late', artifactId: 'late', messageId: 'late', title: 'Late', type: 'bundled' });
+
+    const data: ActionCallbackData = {
+      artifactId: 'late',
+      messageId: 'late',
+      actionId: '1',
+      action: { type: 'file', filePath: 'src/server.ts', content: "import './billing';\nimport './analytics';\n" },
+    };
+    store.addAction(data);
+    store.runAction(data);
+    await store.attendreLaFinDesTaches();
+    expect(await store.applyAutomaticAgentPatchProposal('late:1')).toBe('failed');
+    runtimeFiles.set('src/billing.ts', 'export {};');
+    await store.loadRuntimeFiles();
+    expect(store.agentPatchProposals.get()['late:1'].status).toBe('failed');
+    runtimeFiles.set('src/analytics.ts', 'export {};');
+    await store.loadRuntimeFiles();
+    expect(store.agentPatchProposals.get()['late:1'].status).toBe('pending');
+    expect(await store.applyAutomaticAgentPatchProposal('late:1')).toBe('accepted');
+    expect(runtimeFiles.get('src/server.ts')).toBe(data.action.content);
+  });
+
   it('never loops on a dependency retry for the same emitted content', async () => {
     propositionsEnBase.push(
       propositionEnBase('failed', {
