@@ -73,12 +73,12 @@ export const assistantMessageEn = {
   'assistantMessage.plan.review': 'Review the plan, then build — or refine it by sending another message.',
   'assistantMessage.plan.approve': 'Approve & build',
   'assistantMessage.lanes.title': 'Parallel agents',
-  'assistantMessage.lanes.pendingCount': '{{count}} file(s) confirmed so far.',
+  'assistantMessage.lanes.pendingCount': 'Runtime read-backs for this reply: {{count}}.',
   'assistantMessage.lanes.issue': 'One step needs checking. Work is continuing.',
   'assistantMessage.lanes.writeUnknown': 'Runtime write confirmations unknown.',
   'assistantMessage.lanes.writeConfirmed':
-    '{{count}} file(s) with writes confirmed by runtime read-back; not cloud backup, build or QA evidence.',
-  'assistantMessage.lanes.writePending': 'Generation is still running; confirmations may arrive later.',
+    'Files read back for this reply: {{count}}. Cloud backup, build and QA are separate checks.',
+  'assistantMessage.lanes.writePending': 'More confirmations may arrive.',
   'assistantMessage.modelOutput.observed': 'Text observed from the configured call {{provider}} / {{model}}.',
   'assistantMessage.streamTerminal.complete': 'Response received.',
   'assistantMessage.streamTerminal.incomplete':
@@ -251,12 +251,12 @@ export const assistantMessageFr: AssistantMessageCopy = {
     'Vérifiez le plan, puis lancez la création — ou affinez-le en envoyant un autre message.',
   'assistantMessage.plan.approve': 'Approuver et créer',
   'assistantMessage.lanes.title': 'Agents parallèles',
-  'assistantMessage.lanes.pendingCount': '{{count}} fichier(s) confirmé(s) à ce stade.',
+  'assistantMessage.lanes.pendingCount': 'Fichiers relus pour cette réponse : {{count}}.',
   'assistantMessage.lanes.issue': 'Une étape reste à vérifier. Le travail continue.',
   'assistantMessage.lanes.writeUnknown': 'Confirmations d’écriture dans l’environnement d’exécution inconnues.',
   'assistantMessage.lanes.writeConfirmed':
-    '{{count}} fichier(s) avec écriture confirmée par relecture dans l’environnement d’exécution ; aucune preuve de sauvegarde cloud, compilation ou QA.',
-  'assistantMessage.lanes.writePending': 'Génération encore active ; des confirmations peuvent arriver ensuite.',
+    'Fichiers relus pour cette réponse : {{count}}. La sauvegarde en ligne, la compilation et les tests restent à vérifier.',
+  'assistantMessage.lanes.writePending': 'D’autres confirmations peuvent arriver.',
   'assistantMessage.modelOutput.observed': 'Texte observé pour l’appel configuré {{provider}} / {{model}}.',
   'assistantMessage.streamTerminal.complete': 'Réponse reçue.',
   'assistantMessage.streamTerminal.incomplete':

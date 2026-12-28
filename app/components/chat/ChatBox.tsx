@@ -796,7 +796,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             )}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
-                if (event.shiftKey) {
+                if (event.shiftKey || (props.projectIdeMode && props.isStreaming)) {
                   return;
                 }
 

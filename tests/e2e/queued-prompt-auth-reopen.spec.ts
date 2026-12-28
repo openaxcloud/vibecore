@@ -456,7 +456,8 @@ for (const interruption of ['stop', 'length', 'stalled restore'] as const) {
     await expect(run).toBeVisible();
 
     if (interruption === 'stop') {
-      await run.getByRole('button').click();
+      await expect(run.getByRole('button')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Stop generation', exact: true }).click();
       await expect.poll(async () => (await state()).consumedPrompt?.reason).toBe('cancelled');
     } else {
       await page.evaluate(() => window.dispatchEvent(new Event('fixture-length')));

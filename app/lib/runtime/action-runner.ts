@@ -601,6 +601,15 @@ export class ActionRunner {
     return true;
   }
 
+  /** Consume the parser close without claiming that a review write has landed. */
+  deferFileWrite(actionId: string) {
+    const action = this.actions.get()[actionId];
+
+    if (action && !action.abortSignal.aborted) {
+      this.#updateAction(actionId, { status: 'pending', executed: true });
+    }
+  }
+
   deferStart(actionId: string) {
     const action = this.actions.get()[actionId];
 
@@ -762,10 +771,7 @@ export class ActionRunner {
             // Clear any stale output from a previous build so a failed rebuild can't reuse it
             this.buildOutput = undefined;
 
-            const buildOutput = await this.#runBuildAction(action);
-
-            // Store build output for deployment
-            this.buildOutput = buildOutput;
+            await this.#runBuildAction(action);
             break;
           }
           case 'start': {
@@ -2044,6 +2050,8 @@ export class ActionRunner {
 
     const { exitCode, output } = await this.#runtime.runCommand({ command: 'npm', args: ['run', 'build'] });
 
+    action.abortSignal.throwIfAborted();
+
     let buildDir = '';
 
     if (exitCode !== 0) {
@@ -2073,22 +2081,13 @@ export class ActionRunner {
       );
     }
 
-    // Trigger build success alert
-    this.onDeployAlert?.({
-      type: 'success',
-      title: actionRunnerText('actionRunner.build.completedTitle'),
-      description: actionRunnerText('actionRunner.build.completedDescription'),
-      stage: 'deploying',
-      buildStatus: 'complete',
-      deployStatus: 'running',
-      source: 'netlify',
-    });
-
     // Check for common build directories
     const commonBuildDirs = ['dist', 'build', 'out', 'output', '.next', 'public'];
 
     // Try to find the first existing build directory
     for (const dir of commonBuildDirs) {
+      action.abortSignal.throwIfAborted();
+
       const dirPath = nodePath.join(this.#runtime.workdir, dir);
 
       try {
@@ -2099,6 +2098,8 @@ export class ActionRunner {
         continue;
       }
     }
+
+    action.abortSignal.throwIfAborted();
 
     // If no build directory was found, use the default (dist)
     if (!buildDir) {
@@ -2112,6 +2113,17 @@ export class ActionRunner {
     };
 
     this.buildOutput = buildResult;
+
+    // Trigger build success alert
+    this.onDeployAlert?.({
+      type: 'success',
+      title: actionRunnerText('actionRunner.build.completedTitle'),
+      description: actionRunnerText('actionRunner.build.completedDescription'),
+      stage: 'deploying',
+      buildStatus: 'complete',
+      deployStatus: 'running',
+      source: 'netlify',
+    });
 
     return buildResult;
   }

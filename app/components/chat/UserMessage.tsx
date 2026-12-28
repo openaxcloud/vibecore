@@ -9,12 +9,8 @@ import type {
 import { useStore } from '@nanostores/react';
 import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import remarkParse from 'remark-parse';
-import { unified } from 'unified';
-import { visit } from 'unist-util-visit';
 import { Markdown } from './Markdown';
 import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu';
-import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
 import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import {
   formatChatResidualsCopy,
@@ -22,7 +18,6 @@ import {
   getChatResidualsCopy,
 } from '~/lib/i18n/catalogs/chat-residuals';
 import { profileStore } from '~/lib/stores/profile';
-import { MODEL_REGEX, PROVIDER_REGEX } from '~/utils/constants';
 
 interface UserMessageProps {
   firstIdeaProvenance?: FirstIdeaProvenance;
@@ -73,7 +68,7 @@ function EditMessageButton({ messageId, text, onEdit }: { messageId: string; tex
 export function editableUserText(rawText: string, messageId?: string, firstIdeaProvenance?: FirstIdeaProvenance) {
   return matchesFirstIdea(firstIdeaProvenance, messageId, rawText)
     ? rawText.slice(firstIdeaProvenance.offset)
-    : stripMetadata(rawText);
+    : rawText;
 }
 
 export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProvenance }: UserMessageProps) {
@@ -218,56 +213,4 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
       ) : null}
     </div>
   );
-}
-
-const userMarkdownParser = unified().use(remarkParse);
-
-function stripMetadata(content: string) {
-  /*
-   * Code is user-authored data, even when it quotes our internal protocol.
-   * Use Markdown positions so nested/long fences and inline code remain intact.
-   */
-  let marker = '\u0000user-code-';
-
-  while (content.includes(marker)) {
-    marker = `\u0000${marker}`;
-  }
-
-  const ranges: Array<{ start: number; end: number }> = [];
-  const protectedCode: string[] = [];
-  visit(userMarkdownParser.parse(content), (node) => {
-    if (node.type !== 'code' && node.type !== 'inlineCode') {
-      return;
-    }
-
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-
-    if (start !== undefined && end !== undefined) {
-      ranges.push({ start, end });
-    }
-  });
-
-  for (const { start, end } of ranges.reverse()) {
-    const index = protectedCode.push(content.slice(start, end)) - 1;
-    content = `${content.slice(0, start)}${marker}${index}\u0000${content.slice(end)}`;
-  }
-
-  let text = stripInternalAgentScaffolding(content)
-    .replace(MODEL_REGEX, '')
-    .replace(PROVIDER_REGEX, '')
-    .replace(/\[Model:[^\]]*\]/gi, '')
-    .replace(/\[Provider:[^\]]*\]/gi, '');
-
-  const userPromptMatch = text.match(/User prompt:\s*([\s\S]*)$/i);
-
-  if (userPromptMatch && userPromptMatch[1].trim()) {
-    text = userPromptMatch[1];
-  }
-
-  protectedCode.forEach((code, index) => {
-    text = text.replace(`${marker}${index}\u0000`, () => code);
-  });
-
-  return text.trim();
 }

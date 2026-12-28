@@ -76,8 +76,13 @@ export function AppliedFilesToast({
         <button type="button" onClick={onUndoAll}>
           {copy['appliedFilesToast.undoAll']}
         </button>
-        <button type="button" onClick={onDismissAll}>
-          {copy['appliedFilesToast.dismissAll']}
+        <button
+          type="button"
+          onClick={onDismissAll}
+          aria-label={copy['appliedFilesToast.dismissAll']}
+          title={copy['appliedFilesToast.dismissAll']}
+        >
+          <span aria-hidden className="i-ph:x text-base" />
         </button>
       </div>
     </div>

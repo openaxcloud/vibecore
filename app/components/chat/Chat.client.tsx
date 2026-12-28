@@ -1,11 +1,10 @@
-import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
+import { firstIdeaDigest, matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 /* eslint-disable import/order */
 import { useChat } from '@ai-sdk/react';
 import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
 import { useStore } from '@nanostores/react';
 import { useSearchParams } from 'react-router';
 import { generateId, type Message } from 'ai';
-import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
@@ -323,6 +322,7 @@ export const ChatImpl = memo(
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const composerRevision = useRef(0);
+    const [draftHost, setDraftHost] = useState<HTMLDivElement | null>(null);
     const [chatStarted, setChatStarted] = useState(initialMessages.length > 0);
     const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
     const [imageDataList, setImageDataList] = useState<string[]>([]);
@@ -1830,11 +1830,23 @@ export const ChatImpl = memo(
                   ?.text ?? '')
               : '';
 
-        const cleaned = rawContent.replace(MODEL_REGEX, '').replace(PROVIDER_REGEX, '');
-        const rewritten = `[Model: ${nextModel}]\n\n[Provider: ${nextProvider}]\n\n${cleaned}`;
+        /*
+         * Only rewrite routing tags in a verified generated prefix. A user
+         * may have typed a literal model tag anywhere in their own text.
+         */
+        const binding = (target as Message & { firstIdeaProvenance?: FirstIdeaProvenance }).firstIdeaProvenance;
+        const boundary = matchesFirstIdea(binding, target.id, rawContent) ? binding.offset : 0;
+        const prior = rawContent.slice(0, boundary).replace(MODEL_REGEX, '').replace(PROVIDER_REGEX, '');
+        const prefix = `[Model: ${nextModel}]\n\n[Provider: ${nextProvider}]\n\n${prior}`;
+        const rewritten = prefix + rawContent.slice(boundary);
 
+        const firstIdeaProvenance = {
+          messageId: target.id,
+          offset: prefix.length,
+          contentSha256: firstIdeaDigest(rewritten, prefix.length),
+        };
         const updated = current.map((message, index) =>
-          index === lastUserIndex ? { ...message, content: rewritten } : message,
+          index === lastUserIndex ? { ...message, content: rewritten, firstIdeaProvenance } : message,
         );
 
         setLlmErrorAlert(undefined);
@@ -2284,7 +2296,7 @@ export const ChatImpl = memo(
       });
     };
 
-    const sendMessage = async (_event: React.UIEvent, messageInput?: string) => {
+    const sendMessage = async (_event: React.UIEvent, messageInput?: string, userText?: string) => {
       const messageContent = messageInput || input;
 
       if (!messageContent?.trim()) {
@@ -2517,7 +2529,7 @@ export const ChatImpl = memo(
       submittedPrompt.current = projectId
         ? {
             projectId,
-            text: stripInternalAgentScaffolding(messageContent),
+            text: userText ?? messageContent,
             messageId,
             firstInProject: !messages.some((message) => message.role === 'user'),
           }
@@ -2530,6 +2542,19 @@ export const ChatImpl = memo(
         modifiedFiles === undefined
           ? finalMessageContent
           : filesToArtifacts(modifiedFiles, `${Date.now()}`, language) + finalMessageContent;
+
+      /*
+       * Only the composer knows where its generated instructions end.
+       * Bind that boundary to the exact stored bytes and message identity.
+       */
+      const offset =
+        userText !== undefined && messageContent.endsWith(userText)
+          ? messageText.length - finalMessageContent.length + messageContent.length - userText.length
+          : 0;
+      const provenance =
+        offset > 0
+          ? { firstIdeaProvenance: { messageId, offset, contentSha256: firstIdeaDigest(messageText, offset) } }
+          : {};
 
       const parts = createMessageParts(messageText, imageDataList);
       const pendingAttachments = uploadedFiles.length > 0 ? filesToAttachments(uploadedFiles) : undefined;
@@ -2556,6 +2581,7 @@ export const ChatImpl = memo(
             id: messageId,
             role: 'user',
             content: messageText,
+            ...provenance,
             parts,
           },
           attachmentOptions,
@@ -2571,6 +2597,7 @@ export const ChatImpl = memo(
             id: messageId,
             role: 'user',
             content: messageText,
+            ...provenance,
             parts,
           },
           attachmentOptions,
@@ -2729,6 +2756,7 @@ export const ChatImpl = memo(
 
     const chatView = (
       <BaseChat
+        draftHostRef={setDraftHost}
         ref={animationScope}
         textareaRef={textareaRef}
         input={input}
@@ -2953,6 +2981,7 @@ export const ChatImpl = memo(
           )}
         {projectIdeMode && projectId && (
           <ChatConflictRecovery
+            host={draftHost}
             key={JSON.stringify([projectId, viewerId])}
             projectId={projectId}
             viewerId={viewerId}

@@ -6,13 +6,15 @@ export function AgentLaneSummary({
   copy,
   result,
   streaming = false,
+  status,
 }: {
   value: string;
   copy: AssistantMessageCopy;
   result?: unknown;
   streaming?: boolean;
+  status?: string;
 }) {
-  const outputLabel = getAgentOutputLabel(result, copy);
+  const outputLabel = status ?? getAgentOutputLabel(result, copy);
 
   const emitted = result && typeof result === 'object' && 'emittedFiles' in result ? result.emittedFiles : undefined;
 
@@ -66,8 +68,6 @@ export function AgentLaneSummary({
         <summary className="flex min-h-[44px] cursor-pointer items-center rounded focus-visible:outline focus-visible:outline-2">
           {copy['assistantMessage.lanes.details']}
         </summary>
-        {outputLabel && <p>{outputLabel}</p>}
-        {emissionLabel && <p>{emissionLabel}</p>}
         {emittedFiles && (
           <ul>
             {emittedFiles.map((file, index) => (

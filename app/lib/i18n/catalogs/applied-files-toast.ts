@@ -3,7 +3,8 @@ import { normalizeSupportedLanguage } from '~/lib/i18n/language';
 export const appliedFilesToastEn = {
   'appliedFilesToast.title_one': '{count} file applied',
   'appliedFilesToast.title_other': '{count} files applied',
-  'appliedFilesToast.description': 'The agent patches were applied successfully.',
+  'appliedFilesToast.description':
+    'Changes applied in the editor. Runtime read-backs are tracked separately for each reply.',
 
   /*
    * Le message honnête quand la génération s'est arrêtée en route. Mesuré en
@@ -25,7 +26,8 @@ export type AppliedFilesToastCopy = Readonly<Record<AppliedFilesToastKey, string
 export const appliedFilesToastFr: AppliedFilesToastCopy = {
   'appliedFilesToast.title_one': '{count} fichier appliqué',
   'appliedFilesToast.title_other': '{count} fichiers appliqués',
-  'appliedFilesToast.description': 'Les patchs de l’agent ont bien été appliqués.',
+  'appliedFilesToast.description':
+    'Modifications appliquées dans l’éditeur. Les relectures dans l’environnement d’exécution sont comptées par réponse.',
   'appliedFilesToast.incomplete': 'La génération s’est arrêtée en route — l’application ne peut pas encore démarrer.',
   'appliedFilesToast.missingEntry': 'index.html réclame {module}, qui n’a jamais été écrit.',
   'appliedFilesToast.details': 'Afficher les détails',

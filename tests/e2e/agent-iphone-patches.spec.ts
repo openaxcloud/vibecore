@@ -1,0 +1,301 @@
+import { expect, test } from '@playwright/test';
+
+const api = process.env.SAAS_API_URL ?? 'http://127.0.0.1:3001';
+
+for (const [width, height, language] of [
+  [390, 844, 'fr'],
+  [320, 700, 'en'],
+] as const) {
+  test(`patch wall ${width} ${language}`, async ({ page, request, baseURL }, info) => {
+    test.setTimeout(150000);
+    test.skip(
+      ![api, baseURL].every((url) => url && ['localhost', '127.0.0.1'].includes(new URL(url).hostname)),
+      'Local stack only',
+    );
+
+    const fr = language === 'fr';
+    await page.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+
+      if (
+        !['localhost', '127.0.0.1'].includes(url.hostname) ||
+        url.pathname === '/api/chat' ||
+        url.pathname.startsWith('/api/models')
+      ) {
+        return route.abort();
+      }
+
+      return route.continue();
+    });
+    await page.setViewportSize({ width, height });
+
+    const registration = await request.post(api + '/auth/register', {
+      data: { email: `wall-${crypto.randomUUID()}@local.test`, password: 'Password123!', name: 'Wall QA' },
+    });
+    expect(registration.ok(), String(registration.status())).toBeTruthy();
+
+    const { token, organization, user } = await registration.json();
+    const headers = { authorization: 'Bearer ' + token };
+
+    const { project } = await (
+      await request.post(api + '/orgs/' + organization.id + '/projects', { headers, data: { name: 'Wall QA' } })
+    ).json();
+    await page.context().addCookies([
+      { name: 'vc_session', value: token, url: baseURL!, httpOnly: true },
+      { name: 'vibecore-lang', value: language, url: baseURL! },
+    ]);
+
+    let count = 1;
+    await page.route('**/agent-patch-proposals', (route) =>
+      route.fulfill({
+        json: {
+          proposals: Array.from({ length: count }, (_, i) => {
+            const relativePath = 'src/pages/checkout/confirmation-' + (i + 1) + '.tsx';
+            return {
+              id: 'qa:' + i,
+              actionId: String(i),
+              artifactId: 'qa',
+              messageId: 'prior',
+              filePath: '/home/project/' + relativePath,
+              relativePath,
+              status: 'failed',
+              error: fr ? 'Écriture non confirmée.' : 'Write not confirmed.',
+              originalContent: '',
+              proposedContent: 'export default 1;',
+              hunks: [
+                {
+                  id: 'h',
+                  oldStart: 0,
+                  oldLines: 0,
+                  newStart: 1,
+                  newLines: 1,
+                  lines: [{ id: 'l', type: 'add', content: 'export default 1;' }],
+                },
+              ],
+              createdAt: '2026-10-22T00:00:00Z',
+              updatedAt: '2026-10-22T00:00:00Z',
+            };
+          }),
+        },
+      }),
+    );
+    await page.addInitScript(
+      ({ id, viewer }) => {
+        sessionStorage.setItem(JSON.stringify(['ide.chat.draft', viewer, id]), 'QA draft');
+
+        const original = window.fetch.bind(window);
+
+        window.fetch = (input, init) => {
+          if (new URL(input instanceof Request ? input.url : String(input), location.href).pathname !== '/api/chat') {
+            return original(input, init);
+          }
+
+          return Promise.resolve(
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  const frame = (type: string, value: unknown) =>
+                    controller.enqueue(new TextEncoder().encode(type + ':' + JSON.stringify(value) + '\n'));
+                  frame('f', { messageId: crypto.randomUUID() });
+                  frame('0', 'QA response');
+                  let artifactOpen = false;
+                  window.addEventListener(
+                    'qa-file',
+                    () => {
+                      frame(
+                        '0',
+                        '\n\n<boltArtifact id="proof" title="QA"><boltAction type="file" filePath="index.html"><main>QA</main>\n</boltAction>',
+                      );
+                      artifactOpen = true;
+                    },
+                    { once: true },
+                  );
+                  window.addEventListener(
+                    'qa-finish',
+                    () => {
+                      if (artifactOpen) {
+                        frame('0', '</boltArtifact>');
+                      }
+
+                      frame('d', { finishReason: 'stop', usage: { promptTokens: 0, completionTokens: 0 } });
+                      controller.close();
+                    },
+                    { once: true },
+                  );
+                },
+              }),
+              { headers: { 'x-vercel-ai-data-stream': 'v1' } },
+            ),
+          );
+        };
+      },
+      { id: project.id, viewer: user.id },
+    );
+
+    const log = page.getByRole('log');
+    const queue = log.locator('.bolt-project-agent-patch-review');
+    const summary = queue.locator('summary').first();
+    const cards = queue.locator('article');
+    const box = page.locator('.bolt-project-chatbox textarea');
+    const draftButton = page.getByRole('button', { name: fr ? 'Brouillon local' : 'Local draft', exact: true });
+
+    const measure = async (stage: string) => {
+      // Settle the transcript follow-scroll animation before sampling position.
+      await page.waitForTimeout(300);
+      await expect(draftButton).toBeVisible({ timeout: 20000 });
+
+      const values = await queue.evaluate((el) => {
+        const q = (sel: string) => document.querySelector(sel);
+        const rect = (x: Element | null) => x?.getBoundingClientRect();
+        const h = (x: Element | null) => Math.round(rect(x)?.height ?? 0);
+        const composer = q('.bolt-project-agent-composer');
+        const scroll = q('.bolt-project-agent-transcript')!.parentElement!;
+        const list = el.querySelector('.bolt-project-agent-patch-review-list')!;
+        const card = el.querySelector('article');
+
+        const draft = [...document.querySelectorAll('button')].find((x) =>
+          /Local draft|Brouillon local/.test(x.textContent || ''),
+        )!;
+
+        const overlays = [draft, ...document.querySelectorAll('.Toastify__toast')];
+
+        const overlaps = (node: Element | null) =>
+          overlays.some((other) => {
+            const a = rect(node),
+              b = rect(other)!;
+
+            if (!a) {
+              return false;
+            }
+
+            // A draft scrolled beyond the log's clip edge cannot cover the composer.
+            const top = Math.max(a.top, b.top);
+            const bottom = Math.min(a.bottom, b.bottom);
+            const left = Math.max(a.left, b.left);
+            const right = Math.min(a.right, b.right);
+
+            return (
+              top < bottom &&
+              left < right &&
+              other.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+            );
+          });
+
+        const round = Math.round;
+
+        return {
+          queue: h(el),
+          summary: h(el.querySelector('summary')),
+          card: h(card),
+          diff: h(card?.querySelector('summary') ?? null),
+          list: h(list),
+          overflow: list.scrollWidth - list.clientWidth,
+          buttons: [...el.querySelectorAll('button')].filter((x) => x.disabled && h(x) > 0).length,
+          composer: h(composer),
+          top: round(rect(composer)!.top),
+          gap: round(rect(composer)!.top - rect(scroll)!.bottom),
+          padding: getComputedStyle(q('.bolt-project-agent-transcript')!).paddingBottom,
+          preview: h(q('[data-testid=agent-open-live-preview], [data-testid=agent-open-preview]')),
+          toast: h(q('.Toastify__toast')),
+          draft: h(draft),
+          previewOverlap: overlaps(q('[data-testid=agent-open-preview]')),
+          promptOverlap: overlaps(q('.bolt-project-chatbox textarea')),
+          urlOverlap: overlaps(q('.bolt-chat-message-row-user a')),
+          scrollTop: round(scroll.scrollTop),
+        };
+      });
+      console.log('METRIC', JSON.stringify({ width, count, stage, ...values }));
+      await page.screenshot({ scale: 'css', path: info.outputPath(count + '-' + stage + '.png') });
+      expect.soft(values.overflow).toEqual(0);
+      expect.soft(values.buttons).toEqual(0);
+      expect.soft(values.promptOverlap || values.urlOverlap || values.previewOverlap).toBe(false);
+
+      return values;
+    };
+    await page.goto('/projects/' + project.id + '/ide?lang=' + language, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('agent-mode-advanced')).toBeVisible({ timeout: 30000 });
+    await box.fill('QA https://example.test/menu');
+    await page.locator('.bolt-composer-send-button-toolbar').click();
+    await expect(log.getByText('QA response', { exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(summary).toBeVisible({ timeout: 12000 });
+    await expect(queue.locator('details').first()).not.toHaveAttribute('open', '');
+
+    const closed = await measure('stream');
+    await summary.click();
+    await expect(cards.first()).toBeVisible();
+
+    const open = await measure('open');
+    await cards.first().locator('summary').click();
+    await expect(cards.first().locator('pre')).toBeVisible();
+    await measure('diff');
+    await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
+    await expect(
+      page.getByRole('button', { name: fr ? 'Arrêter la génération' : 'Stop generation', exact: true }),
+    ).toBeHidden({ timeout: 15000 });
+    await measure('terminal');
+    count = 40;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(summary).toBeVisible({ timeout: 30000 });
+    await expect(queue.getByRole('status')).toContainText('40');
+    await expect(queue.locator('details').first()).not.toHaveAttribute('open', '');
+
+    const restored = await measure('restored');
+    expect(restored.queue).toBeLessThanOrEqual(64);
+    await summary.click();
+    await expect(cards).toHaveCount(40);
+    await expect(cards.locator('.bolt-project-agent-patch-error')).toHaveCount(40);
+
+    const forty = await measure('forty');
+    expect.soft(forty.top).toEqual(restored.top);
+    await cards.last().locator('summary').click();
+    await expect(cards.last().locator('pre')).toBeVisible();
+    await cards.last().locator('pre').scrollIntoViewIfNeeded();
+    await expect(cards.last().locator('pre')).toBeInViewport();
+    await measure('last');
+
+    /*
+     * Introduce the preview only after restoring the 40 failed writes. Replaying a
+     * file action during hydration could otherwise produce a separate 41st entry.
+     */
+    await box.fill('QA preview');
+    await page.locator('.bolt-composer-send-button-toolbar').click();
+    await expect(log.getByText('QA response', { exact: true })).toHaveCount(2, { timeout: 20000 });
+    await page.evaluate(() => window.dispatchEvent(new Event('qa-file')));
+    // A deferred file is still pending while the artifact is open. It cannot signal a completed write.
+    const activity = log.getByTestId('project-activity').last();
+    await expect(activity).toHaveAttribute('data-phase', 'preparing', { timeout: 15000 });
+    await expect(activity).toHaveText(fr ? 'Préparation du projet…' : 'Preparing your project…');
+    await expect(log.locator('.bolt-action-row[data-status="pending"]')).toHaveCount(1);
+    await expect(cards).toHaveCount(40);
+    await measure('file');
+    await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
+    await expect(
+      page.getByRole('button', { name: fr ? 'Arrêter la génération' : 'Stop generation', exact: true }),
+    ).toBeHidden({ timeout: 15000 });
+    await expect(page.getByTestId('agent-open-preview')).toBeVisible({ timeout: 15000 });
+    await measure('preview');
+    await expect(page.locator('.bolt-project-agent-composer .bolt-project-agent-action-card')).toHaveCount(0);
+    await box.focus();
+    await page.setViewportSize({ width, height: height - 280 });
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await measure('keyboard');
+    await page.setViewportSize({ width, height });
+    await box.blur();
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(page.locator('.Toastify__toast').first()).toBeVisible();
+    await page.waitForTimeout(800);
+
+    const alert = await measure('alert');
+    expect(alert.toast).toBeGreaterThan(0);
+    await page.getByTestId('agent-open-preview').click();
+    await expect(page).toHaveURL(/panel=preview/);
+    await expect(box).toBeHidden();
+    await page.screenshot({ scale: 'css', path: info.outputPath('preview-panel.png') });
+    expect.soft(alert.preview).toBeGreaterThanOrEqual(44);
+    expect.soft(closed.draft).toBeGreaterThanOrEqual(44);
+    expect.soft(closed.queue).toBeLessThanOrEqual(64);
+    expect.soft(closed.summary).toBeGreaterThanOrEqual(44);
+    expect.soft(open.diff).toBeGreaterThanOrEqual(44);
+    expect.soft(open.top).toEqual(closed.top);
+  });
+}

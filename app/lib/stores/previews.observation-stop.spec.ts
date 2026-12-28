@@ -150,3 +150,25 @@ describe('PreviewsStore observation suspension (no runtime process mutation)', (
     expect(store.previews.get()).toEqual([]);
   });
 });
+
+it('attaches exactly once after a project-only start resolves the workspace id', async () => {
+  const { runtime, events } = fixture();
+
+  let bound = false;
+  runtime.hasWorkspaceId = () => bound;
+
+  const store = create(runtime);
+  expect(runtime.watchPorts).not.toHaveBeenCalled();
+  bound = true;
+  await Promise.all([store.refreshPorts(), store.refreshPorts()]);
+  expect(runtime.watchPorts).toHaveBeenCalledOnce();
+  events[0]({ ...port, type: 'close', ready: false });
+  expect(store.previews.get()).toEqual([]);
+  events[0]({ ...port, serving: undefined });
+  expect(store.previews.get()[0].ready).toBe(true);
+  store.setObservationEnabled(false);
+  events[0](port);
+  await store.refreshPorts();
+  expect(store.previews.get()).toEqual([]);
+  expect(runtime.watchPorts).toHaveBeenCalledOnce();
+});

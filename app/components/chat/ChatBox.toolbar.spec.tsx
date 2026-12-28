@@ -119,6 +119,8 @@ describe('<ChatBox /> toolbar', () => {
   it('can stop an active request even when no providers are available for new requests', () => {
     const handleStop = vi.fn();
     const { unmount } = renderChatBox({ isStreaming: true, providerList: [], input: '', handleStop });
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    expect(handleStop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     expect(handleStop).toHaveBeenCalledTimes(1);
     unmount();

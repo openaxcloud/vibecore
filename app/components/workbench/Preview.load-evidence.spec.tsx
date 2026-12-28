@@ -4,10 +4,15 @@ import { atom } from 'nanostores';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Preview, PreviewNotRunningState } from './Preview';
 import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
+import { createI18nInstance } from '~/lib/i18n/runtime';
 import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { WORK_DIR } from '~/utils/constants';
 
+vi.mock('~/lib/persistence/projectIdeMemory', () => ({
+  getProjectIdeMemory: vi.fn().mockResolvedValue(undefined),
+  saveProjectIdeMemory: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('~/lib/stores/workbench', () => ({
   workbenchStore: {
     appendWorkspaceLog: vi.fn(),
@@ -358,4 +363,104 @@ it('offers logs after a failed launch without running or reinstalling anything',
   fireEvent.click(view.getByText('idePanels.preview.troubleshooting'));
   fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.reinstallDependencies' }));
   expect(reinstall).toHaveBeenCalledOnce();
+});
+
+it('bounds proxy failures on a stale port, recovers on a live probe and respects Stop', async () => {
+  const { createServer } = await import('node:http');
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+  const dir = mkdtempSync('/tmp/preview-');
+  const file = dir + '/index.html';
+  const upstream = createServer((_, response) => response.end(readFileSync(file)));
+
+  const listen = (server: typeof upstream) =>
+    new Promise<string>((resolve) => {
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address();
+
+        if (address && typeof address !== 'string') {
+          resolve('http://127.0.0.1:' + address.port);
+        }
+      });
+    });
+
+  let target = await listen(upstream);
+
+  const proxy = createServer(async (_, response) => {
+    try {
+      response.end(await (await fetch(target)).text());
+    } catch {
+      response.writeHead(502).end('fetch failed');
+    }
+  });
+
+  try {
+    const baseUrl = await listen(proxy);
+    writeFileSync(file, 'revision one');
+    expect(await (await fetch(baseUrl)).text()).toBe('revision one');
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+
+    const stale = { port: 5173, ready: true, serving: false, baseUrl };
+    workbenchStore.previews.set([stale]);
+
+    const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+    const frame = view.getByTestId('preview-iframe');
+
+    for (let i = 0; i < 9; i++) {
+      expect((await fetch(baseUrl)).status).toBe(502);
+      fireEvent.load(frame);
+    }
+    expect(view.getByTestId('preview-not-running-state').textContent).toContain('5173');
+    expect(workbenchStore.restartPreviewServer).not.toHaveBeenCalled();
+    writeFileSync(file, 'revision two');
+    target = await listen(upstream);
+    expect(await (await fetch(baseUrl)).text()).toBe('revision two');
+    act(() => workbenchStore.previews.set([{ ...stale, serving: true }]));
+    fireEvent.load(view.getByTestId('preview-iframe'));
+    expect(view.queryByTestId('preview-not-running-state')).toBeNull();
+    act(() => workbenchStore.previewStoppedByUser.set(true));
+    act(() => workbenchStore.previews.set([{ ...stale, serving: true }]));
+    act(() => vi.advanceTimersByTime(30000));
+    expect(view.queryByTestId('preview-iframe')).toBeNull();
+    expect(workbenchStore.startPreviewServer).not.toHaveBeenCalled();
+  } finally {
+    proxy.close();
+    upstream.close();
+    rmSync(dir, { recursive: true });
+  }
+});
+
+it('bounds a silent dead frame and attempts non-forced recovery only once per outage', async () => {
+  const port = { port: 5173, ready: false, serving: false, baseUrl: 'https://fixture.invalid' };
+  workbenchStore.workspaceStatus.set({ id: 'session', status: 'running' } as never);
+  workbenchStore.previews.set([port]);
+
+  const view = render(<Preview projectId="fixture" setSelectedElement={() => undefined} autoStart />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(21000);
+  });
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('5173');
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  act(() => workbenchStore.previews.set([{ ...port, serving: true }]));
+  fireEvent.load(view.getByTestId('preview-iframe'));
+  act(() => workbenchStore.previews.set([{ ...port }]));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(21000);
+  });
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
+  expect(workbenchStore.restartPreviewServer).not.toHaveBeenCalled();
+  act(() => workbenchStore.previewStoppedByUser.set(true));
+  act(() => workbenchStore.previews.set([{ ...port, serving: true }]));
+  expect(view.queryByTestId('preview-iframe')).toBeNull();
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['fr', idePanelsFr, 'Aucune réponse confirmée sur le port 4173.'],
+  ['en', idePanelsEn, 'No response confirmed on port 4173.'],
+] as const)('renders the failed port in the %s diagnosis', (language, catalog, expected) => {
+  const i18n = createI18nInstance(language);
+  const key = 'idePanels.preview.upstreamUnavailable';
+
+  i18n.addResourceBundle(language, 'translation', catalog, true, true);
+  expect(i18n.t(key, { port: 4173 })).toContain(expected);
 });

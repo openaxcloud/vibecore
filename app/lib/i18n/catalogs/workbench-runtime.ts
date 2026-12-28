@@ -58,7 +58,9 @@ export const workbenchRuntimeEn = {
     'You saved {file} while the agent was changing the same lines: your version was kept. The agent’s change is waiting for your review.',
   'workbenchRuntime.patch.refreshSkipped': 'File refresh was skipped after accepting the AI patch.',
   'workbenchRuntime.patch.accepted': 'AI patch accepted: {file}',
-  'workbenchRuntime.patch.checkpointSkipped': 'AI checkpoint was skipped after accepting the patch.',
+  'workbenchRuntime.patch.checkpointTitle': 'Restore point unavailable',
+  'workbenchRuntime.patch.checkpointSkipped':
+    'The restore point could not be confirmed. Check project history before restoring.',
   'workbenchRuntime.patch.previewBlocked':
     'Automatic preview restart is paused until AI file changes are accepted or explicitly rejected.',
   'workbenchRuntime.patch.stage.confirmation': 'checking the workspace file',
@@ -219,7 +221,9 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
   'workbenchRuntime.patch.refreshSkipped':
     'L’actualisation des fichiers a été ignorée après l’acceptation du patch de l’IA.',
   'workbenchRuntime.patch.accepted': 'Patch de l’IA accepté : {file}',
-  'workbenchRuntime.patch.checkpointSkipped': 'Le point de contrôle de l’IA a été ignoré après l’acceptation du patch.',
+  'workbenchRuntime.patch.checkpointTitle': 'Point de restauration indisponible',
+  'workbenchRuntime.patch.checkpointSkipped':
+    'Le point de restauration n’a pas pu être confirmé. Vérifiez l’historique du projet avant toute restauration.',
   'workbenchRuntime.patch.previewBlocked':
     'Le redémarrage automatique de l’aperçu est en pause jusqu’à l’acceptation ou au rejet explicite des modifications de fichiers de l’IA.',
   'workbenchRuntime.patch.stage.confirmation': 'la vérification du fichier dans l’espace de travail',

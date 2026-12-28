@@ -86,6 +86,8 @@ export interface AutoApplyDecisionInput {
 
   /** La proposition vient d'un morceau en flux : pas finie (voir `AgentPatchProposal.enFlux`). */
   enFlux?: boolean;
+  awaitingBatch?: boolean;
+  stopped?: boolean;
 
   /** Fermée par le filet de fin de flux : contenu incomplet, jamais appliqué automatiquement. */
   tronquee?: boolean;
@@ -116,22 +118,23 @@ export interface AutoApplyAttemptKeyInput {
  * queue instead of being accepted silently.
  */
 export function shouldAutoApplyPatch(input: AutoApplyDecisionInput): boolean {
-  return (
-    input.autoApplyEnabled &&
-    input.status === 'pending' &&
-    !input.enFlux &&
-    !input.tronquee &&
-    !input.conflit &&
-    input.validationDiagnostic?.scope !== 'batch' &&
-    !input.relueDeLaBase
-  );
+  return input.autoApplyEnabled && input.status === 'pending' && !input.stopped && hasNoReviewBlockers(input);
 }
 
 /** A retry must never turn a technical failure into permission to overwrite or finish a fragment. */
 export function canRetryAgentPatchAutomatically(input: Omit<AutoApplyDecisionInput, 'autoApplyEnabled'>): boolean {
+  return (input.status === 'pending' || input.status === 'failed') && !input.stopped && hasNoReviewBlockers(input);
+}
+
+/** A fresh generation may replace a stopped failure, but must not overwrite a review decision. */
+export function canSupersedeFailedAgentPatch(input: Omit<AutoApplyDecisionInput, 'autoApplyEnabled'>): boolean {
+  return input.status === 'failed' && hasNoReviewBlockers(input);
+}
+
+function hasNoReviewBlockers(input: Omit<AutoApplyDecisionInput, 'autoApplyEnabled'>): boolean {
   return (
-    (input.status === 'pending' || input.status === 'failed') &&
     !input.enFlux &&
+    !input.awaitingBatch &&
     !input.tronquee &&
     !input.conflit &&
     input.validationDiagnostic?.scope !== 'batch' &&
@@ -173,6 +176,7 @@ export function propositionsAMontrer<T extends Omit<AutoApplyDecisionInput, 'aut
   return propositions.filter(
     (proposition) =>
       !proposition.enFlux &&
+      !proposition.awaitingBatch &&
       proposition.status !== 'applying' &&
       !shouldAutoApplyPatch({ ...proposition, autoApplyEnabled: true }),
   );

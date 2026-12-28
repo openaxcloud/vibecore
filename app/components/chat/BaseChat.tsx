@@ -2330,6 +2330,7 @@ function HeaderTip({
 }
 
 interface BaseChatProps {
+  draftHostRef?: React.RefCallback<HTMLDivElement>;
   textareaRef?: React.RefObject<HTMLTextAreaElement> | undefined;
 
   /**
@@ -2359,7 +2360,7 @@ interface BaseChatProps {
   setProvider?: (provider: ProviderInfo) => void;
   providerList?: ProviderInfo[];
   handleStop?: () => void;
-  sendMessage?: (event: React.UIEvent, messageInput?: string) => void;
+  sendMessage?: (event: React.UIEvent, messageInput?: string, userText?: string) => void;
   handleInputChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   enhancePrompt?: () => void;
   importChat?: (description: string, messages: Message[]) => Promise<void>;
@@ -2408,6 +2409,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       showChat = true,
       chatStarted = false,
       isStreaming = false,
+      draftHostRef,
       stopNotice,
       preparingFirstRequest = false,
       onStreamingChange,
@@ -7629,7 +7631,31 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
 
       if (sendMessage) {
-        sendMessage(event, messageInput);
+        if (projectIdeMode) {
+          const rawMessage = messageInput ?? input;
+          const action = inferAgentToolAction(t, rawMessage);
+
+          if (action) {
+            setAgentToolAction(action);
+          }
+
+          const mentionedFiles = resolveMentionedProjectFiles(rawMessage, projectFilePaths);
+          const mentionedSymbols = resolveMentionedProjectSymbols(rawMessage, projectFiles);
+
+          const agentMessage = buildProjectAgentPrompt({
+            t,
+            message: rawMessage,
+            mode: projectAgentExecutionMode,
+            planFirst: projectPlanFirst,
+            mentionedFiles,
+            mentionedSymbols,
+          });
+
+          sendMessage(event, agentMessage, rawMessage);
+        } else {
+          sendMessage(event, messageInput);
+        }
+
         setSelectedElement?.(null);
 
         // An actual send consumes the composer draft — drop pending debounced writes too.
@@ -7792,48 +7818,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }
       }
     };
-
-    const handleProjectAgentSendMessage = useCallback(
-      (event: React.UIEvent, messageInput?: string) => {
-        const rawMessage = messageInput ?? input;
-
-        if (projectIdeMode) {
-          const action = inferAgentToolAction(t, rawMessage);
-
-          if (action) {
-            setAgentToolAction(action);
-          }
-
-          const mentionedFiles = resolveMentionedProjectFiles(rawMessage, projectFilePaths);
-          const mentionedSymbols = resolveMentionedProjectSymbols(rawMessage, projectFiles);
-
-          const agentMessage = buildProjectAgentPrompt({
-            t,
-            message: rawMessage,
-            mode: projectAgentExecutionMode,
-            planFirst: projectPlanFirst,
-            mentionedFiles,
-            mentionedSymbols,
-          });
-
-          handleSendMessage?.(event, agentMessage);
-
-          return;
-        }
-
-        handleSendMessage?.(event, messageInput);
-      },
-      [
-        handleSendMessage,
-        input,
-        projectAgentExecutionMode,
-        projectFilePaths,
-        projectFiles,
-        projectIdeMode,
-        projectPlanFirst,
-        t,
-      ],
-    );
 
     const viewProjectCheckpoint = useCallback(
       async (checkpoint: ProjectConversationCheckpoint) => {
@@ -8130,6 +8114,23 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const shouldRenderAgentComposer = !projectIdeMode || !useMobileIde || mobilePanel === 'chat';
 
+    const showAgentSuggestions =
+      projectIdeMode &&
+      !requestToEdit &&
+      !shouldShowMobileAgentStartState &&
+      !llmErrorAlert &&
+      !actionAlert &&
+      !projectHistoryLoadFailed &&
+      !isAgentRunning &&
+      !input;
+
+    const showMobileLivePreview = projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview;
+
+    const duplicatePreviewAction =
+      useMobileIde &&
+      agentToolAction?.panel === 'preview' &&
+      (showMobileLivePreview || (showAgentSuggestions && !recoverReply && hasPreviewSource));
+
     const agentPanel = (
       <div
         data-testid="ide-agent-panel"
@@ -8421,7 +8422,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   <>
                     <Messages
                       refusedReplies={refusedReplies}
-                      className="flex flex-col w-full flex-1 max-w-chat pb-4 mx-auto z-1"
+                      className={classNames(
+                        'flex flex-col w-full max-w-chat mx-auto z-1',
+                        !projectIdeMode && 'flex-1 pb-4',
+                      )}
                       messages={messages}
                       finDeTour={{
                         pointsParMessage: pointsDeRestaurationParMessageId,
@@ -8448,7 +8452,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       </div>
                     )}
                     {projectIdeMode && projectId ? (
-                      <div className="w-full max-w-chat mx-auto px-0 pb-4">
+                      <div className="w-full max-w-chat mx-auto px-0 empty:hidden">
                         <AgentRepairHistory projectId={projectId} />
                       </div>
                     ) : null}
@@ -8456,6 +8460,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 ) : null;
               }}
             </ClientOnly>
+            {projectIdeMode && <div ref={draftHostRef} className="empty:hidden" />}
             {stopNotice && (
               <div
                 data-testid="agent-stop-notice"
@@ -8479,7 +8484,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               })}
             >
               <div className="flex flex-col gap-2 bolt-project-agent-notice-stack">
-                {projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview ? (
+                {showMobileLivePreview ? (
                   <button
                     type="button"
                     data-testid="agent-open-live-preview"
@@ -8536,7 +8541,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     alternativeModels={[]}
                   />
                 )}
-                {projectIdeMode && agentToolAction && (
+                {projectIdeMode && agentToolAction && !duplicatePreviewAction && (
                   <div className="bolt-project-agent-action-card" role="region" aria-label={agentToolAction.title}>
                     <div>
                       <span className={agentToolAction.icon} aria-hidden />
@@ -8588,14 +8593,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     </button>
                   </div>
                 )}
-              {projectIdeMode &&
-                !requestToEdit &&
-                !shouldShowMobileAgentStartState &&
-                !llmErrorAlert &&
-                !actionAlert &&
-                !projectHistoryLoadFailed &&
-                !isAgentRunning &&
-                !input &&
+              {showAgentSuggestions &&
                 (recoverReply ? (
                   visibleSuggestions.length > 0 && (
                     <div className="bolt-project-agent-suggestions">
@@ -8604,7 +8602,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                           key={suggestion.id}
                           type="button"
                           disabled={isStreaming}
-                          onClick={(event) => handleProjectAgentSendMessage(event, suggestion.prompt)}
+                          onClick={(event) => handleSendMessage(event, suggestion.prompt)}
                         >
                           <span className={suggestion.icon} aria-hidden />
                           <span>{suggestion.label}</span>
@@ -8614,16 +8612,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   )
                 ) : (
                   <div className="vc-agent-next">
-                    {hasPreviewSource && (useMobileIde || activeWorkspacePanel !== 'preview') && (
-                      <button
-                        type="button"
-                        data-testid="agent-open-preview"
-                        onClick={() => (useMobileIde ? activateMobileTool('preview') : openWorkspacePanel('preview'))}
-                      >
-                        <span className="i-ph:monitor" aria-hidden />
-                        {t('baseChatAst.agent.openPreview')}
-                      </button>
-                    )}
+                    {hasPreviewSource &&
+                      !showMobileLivePreview &&
+                      (useMobileIde || activeWorkspacePanel !== 'preview') && (
+                        <button
+                          type="button"
+                          data-testid="agent-open-preview"
+                          onClick={() => (useMobileIde ? activateMobileTool('preview') : openWorkspacePanel('preview'))}
+                        >
+                          <span className="i-ph:monitor" aria-hidden />
+                          {t('baseChatAst.agent.openPreview')}
+                        </button>
+                      )}
                     {!useMobileIde && visibleSuggestions.length > 0 && (
                       <details>
                         <summary>{t('baseChatAst.agent.ideas')}</summary>
@@ -8686,7 +8686,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 TEXTAREA_MAX_HEIGHT={projectIdeMode ? 140 : TEXTAREA_MAX_HEIGHT}
                 isStreaming={isStreaming}
                 handleStop={handleStop}
-                handleSendMessage={projectIdeMode ? handleProjectAgentSendMessage : handleSendMessage}
+                handleSendMessage={handleSendMessage}
                 enhancingPrompt={enhancingPrompt}
                 enhancePrompt={enhancePrompt}
                 isListening={isListening}
@@ -10232,11 +10232,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                    * lost — the execution mode + chatMode sync is identical.
                    */}
                   {isAgentRunning && (
-                    <ProjectAgentRunStatus
-                      preparing={preparingFirstRequest}
-                      stopLabel={stopAgentLabel}
-                      onStop={handleStop}
-                    />
+                    <ProjectAgentRunStatus preparing={preparingFirstRequest} stopLabel={stopAgentLabel} />
                   )}
                   {conversationHistoryOpen && (
                     <div
