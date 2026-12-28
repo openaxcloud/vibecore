@@ -14,8 +14,10 @@ export const persistenceRuntimeEn = {
   'persistence.error.exportChats': 'Could not export discussions: {message}',
   'persistence.error.invalidApiKeyValue': 'The value for {key} is not valid.',
   'persistence.error.unknown': 'Unknown error',
-  'persistence.ide.chatConflict': 'Another tab changed this conversation. Your changes were not saved.',
+  'persistence.ide.chatConflict': 'Two changes to this conversation could not be merged.',
   'persistence.ide.localDraft': 'Local draft',
+  'persistence.ide.savedDraft':
+    'The server version is unchanged. Your text stays in Local draft in this tab after you reopen the conversation.',
   'persistence.ide.keepDraft': 'Copy any text you want to keep before reopening the latest conversation.',
   'persistence.ide.reopen': 'Reopen latest conversation',
   'persistence.ide.removeDraft': 'Delete local draft',
@@ -49,9 +51,10 @@ export const persistenceRuntimeFr: PersistenceRuntimeCopy = {
   'persistence.error.exportChats': 'Impossible d’exporter les discussions : {message}',
   'persistence.error.invalidApiKeyValue': 'La valeur de {key} n’est pas valide.',
   'persistence.error.unknown': 'Erreur inconnue',
-  'persistence.ide.chatConflict':
-    'Un autre onglet a modifié cette conversation. Vos changements n’ont pas été enregistrés.',
+  'persistence.ide.chatConflict': 'Deux modifications de cette conversation sont incompatibles.',
   'persistence.ide.localDraft': 'Brouillon local',
+  'persistence.ide.savedDraft':
+    'La version du serveur reste intacte. Après réouverture, retrouvez votre texte dans « Brouillon local » dans cet onglet.',
   'persistence.ide.keepDraft': 'Copiez le texte à conserver avant de rouvrir la dernière version de la conversation.',
   'persistence.ide.reopen': 'Rouvrir la dernière version',
   'persistence.ide.removeDraft': 'Supprimer le brouillon local',

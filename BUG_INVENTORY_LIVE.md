@@ -933,3 +933,7 @@ The preflight is a conservative transaction-boundary filter, not a full SQL
 parser. Ordinary quoted/dollar-quoted bodies and nested comments are supported;
 ambiguous backslash quoting is refused. Command tags are verified. An uncertain
 final journal acknowledgement is reread and never blindly downgraded.
+
+- Safari iPhone — conflit de sauvegarde pendant la génération et préfixe de langue visible. 📤 oui · 💻 non · ✅ non
+  - Un PUT accepté dont la réponse se perd peut revenir en 412 alors que le même message assistant a progressé. Ne retenir le texte le plus avancé que pour une continuation de même identifiant, sans reçu terminal sur la version courte. Garder séparés les messages du rendu et ceux du serveur lors des sauvegardes suivantes.
+  - Vérifier avec `tests/e2e/stream-ack.spec.ts` (flux HTTP local déterministe, API de persistance réelle), puis sur Safari physique. En cas de divergence du même message, conserver le serveur et proposer le texte local dans l’onglet. Seul un préfixe lié à la première idée par identifiant, longueur et empreinte peut être retiré.

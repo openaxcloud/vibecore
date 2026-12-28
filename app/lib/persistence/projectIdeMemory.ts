@@ -683,7 +683,6 @@ export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceI
     acknowledgedMessages.delete(id);
     blockedChats.delete(id);
     unseenHistory.delete(id);
-    concurrentTurns.delete(id);
     scopeEndpoints.delete(id);
 
     const debounced = pendingDebouncedSaves.get(id);
@@ -704,7 +703,6 @@ export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceI
   acknowledgedMessages.clear();
   blockedChats.clear();
   unseenHistory.clear();
-  concurrentTurns.clear();
   scopeEndpoints.clear();
 
   for (const entry of pendingDebouncedSaves.values()) {
@@ -1009,7 +1007,6 @@ async function lireUneFois(
       acknowledgedMessages.delete(id);
       blockedChats.delete(id);
       unseenHistory.delete(id);
-      concurrentTurns.delete(id);
 
       return memory;
     }
@@ -1085,17 +1082,38 @@ export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory,
     return Promise.reject(chatConflictError());
   }
 
-  const unseen = unseenHistory.get(id);
+  const pending = pendingDirty.get(id);
+  const original = pending && (rendererPatch.get(pending) ?? pending);
 
-  if (unseen && patch.chat?.messages) {
-    if (incompatibleHistory(id, patch.chat, unseen.chat)) {
-      return Promise.reject(refuseChatWrite(id, patch.chat, unseen));
+  /*
+   * Terminal staging may beat a delayed sampler even without a 412. Compare
+   * only with this renderer's pending/acknowledged messages, never storage.
+   */
+  if (patch.chat?.messages?.length) {
+    const known = new Map(acknowledgedMessages.get(id)?.map((message) => [message.id, message]));
+
+    for (const message of original?.chat?.messages ?? []) {
+      known.set(message.id, message);
     }
 
-    patch = rebaseChatAutosave(id, patch, unseen);
+    const messages = patch.chat.messages.map((message) => {
+      const saved = known.get(message.id);
+
+      return saved && continuation(message, saved) ? saved : message;
+    });
+    patch = { ...patch, chat: { ...patch.chat, messages } };
   }
 
-  patch = includeConcurrentTurns(id, patch);
+  const requested = memoryForServerSave(existing, patch, original);
+  const unseen = unseenHistory.get(id);
+
+  if (unseen && requested.chat?.messages) {
+    try {
+      patch = rebaseChatAutosave(id, requested, unseen);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
 
   const next = mergeProjectIdeMemory(existing, patch);
 
@@ -1113,7 +1131,8 @@ export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory,
    * the new dirty payload so a follow-up ordinary chat save can't downgrade the
    * pending PUT from a replace to a union-merge (data-loss on rewind/delete).
    */
-  const dirty = memoryForServerSave(next, patch, pendingDirty.get(id));
+  const dirty = memoryForServerSave(next, patch, unseen && requested.chat?.messages ? undefined : pending);
+  rendererPatch.set(dirty, requested);
   memoryCache.set(id, next);
   writeLocalProjectIdeMemory(id, next);
   pendingDirty.set(id, dirty);
@@ -1217,34 +1236,6 @@ function byteLength(value: string): number {
   return value.length * 3;
 }
 
-/*
- * The renderer can send a second full snapshot when its assistant finishes.
- * Remember which local turn followed the unseen remote turns, scoped to this
- * document. Never inject them into a different chat or an intentional rewind.
- */
-const concurrentTurns = new Map<string, Map<string, Message[]>>();
-
-function includeConcurrentTurns(scope: string, patch: ProjectIdeMemory): ProjectIdeMemory {
-  const chat = patch.chat;
-  const turns = concurrentTurns.get(scope);
-
-  if (!turns || !chat?.clearMessages || !chat.messages) {
-    return patch;
-  }
-
-  const messages = chat.messages.flatMap((message) => {
-    const preceding = turns.get(JSON.stringify([chat.id, chat.metadata?.aiConversationId, message.id]));
-
-    if (!preceding || preceding.every((other) => chat.messages?.some((entry) => entry.id === other.id))) {
-      return [message];
-    }
-
-    return [...preceding, message];
-  });
-
-  return { ...patch, chat: { ...chat, messages } };
-}
-
 type Chat = NonNullable<ProjectIdeMemory['chat']>;
 
 /*
@@ -1268,11 +1259,13 @@ export function observeChatConflict(projectId: string, recover: (draft: Chat) =>
 function refuseChatWrite(scope: string, draft: Chat, snapshot: ProjectIdeMemory) {
   blockedChats.add(scope);
   pendingDirty.delete(scope);
-  concurrentTurns.delete(scope);
   unseenHistory.delete(scope);
   memoryCache.set(scope, snapshot);
   writeLocalProjectIdeMemory(scope, snapshot);
-  recoveryListeners.get(scope)?.(draft);
+  recoveryListeners.get(scope)?.({
+    ...draft,
+    firstProjectIdea: draft.firstProjectIdea ?? snapshot.chat?.firstProjectIdea,
+  });
 
   return chatConflictError();
 }
@@ -1282,110 +1275,155 @@ function chatConflictError() {
 }
 
 /*
- * A full snapshot can express a deletion by omission. Compare with the last
- * acknowledged revision, never the optimistic cache or another tab's storage.
+ * Keep the renderer snapshot distinct from the wire snapshot. A successful
+ * merge does not mean React has seen the other tab's edits. Using the merged
+ * list as the renderer's base would turn the next sample into a deletion.
  */
-function incompatibleHistory(scope: string, patch: Chat | undefined, remote: Chat | undefined) {
-  const local = patch?.messages;
-  const base = acknowledgedMessages.get(scope);
-
-  if (!Array.isArray(local) || !base) {
-    return false;
-  }
-
-  const incoming = new Map(local.map((message) => [message.id, message]));
-  const server = new Map((remote?.messages ?? []).map((message) => [message.id, message]));
-  const previous = new Set(base.map((message) => message.id));
-
-  if (
-    local.some(
-      (message) =>
-        message.id &&
-        !previous.has(message.id) &&
-        server.has(message.id) &&
-        !sameMessage(message, server.get(message.id)),
-    )
-  ) {
-    return true;
-  }
-
-  const removed = patch?.clearMessages && base.some((message) => !incoming.has(message.id));
-
-  if (removed && [...server.keys()].some((id) => !previous.has(id) && !incoming.has(id))) {
-    return true;
-  }
-
-  return base.some((original) => {
-    const next = incoming.get(original.id);
-    const current = server.get(original.id);
-
-    if (!original.id || (!patch?.clearMessages && !next) || sameMessage(original, current)) {
-      return false;
-    }
-
-    // Both removed the same message, or independently reached the same result.
-    return next ? !sameMessage(next, current) : Boolean(current);
-  });
-}
+const rendererPatch = new WeakMap<ProjectIdeMemory, ProjectIdeMemory>();
 
 function sameMessage(message: Message, other?: Message) {
   return message.id && message.id === other?.id && message.role === other.role && message.content === other.content;
 }
 
-/**
- * Hydration and rewind both send clearMessages. A delayed hydration may be an
- * exact prefix of another tab's newer conversation. It has nothing to replace.
- * Keep genuine rewinds (the writer saw more messages), edits and other fields.
- */
+function continuation(short: Message, long: Message) {
+  return (
+    short.id &&
+    short.id === long.id &&
+    short.role === 'assistant' &&
+    long.role === 'assistant' &&
+    typeof short.content === 'string' &&
+    typeof long.content === 'string' &&
+    long.content.length > short.content.length &&
+    long.content.startsWith(short.content) &&
+    !short.annotations?.some(
+      (annotation) =>
+        annotation && typeof annotation === 'object' && 'type' in annotation && annotation.type === 'streamTerminal',
+    )
+  );
+}
+
 function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: ProjectIdeMemory): ProjectIdeMemory {
   const chat = dirty.chat;
   const local = chat?.messages;
-  const current = remote.chat?.messages;
+  const base = acknowledgedMessages.get(scope);
+  const server = remote.chat;
+  const current = server?.messages ?? [];
+
+  if (!chat || !local || !base) {
+    return dirty;
+  }
+
+  const conflict = () => refuseChatWrite(scope, chat, remote);
 
   if (
-    !chat?.clearMessages ||
-    !chat.id ||
-    chat.id !== remote.chat?.id ||
-    chat.metadata?.aiConversationId !== remote.chat.metadata?.aiConversationId ||
-    !local?.length ||
-    !Array.isArray(current)
+    (chat.id && server?.id && chat.id !== server.id) ||
+    (chat.metadata?.aiConversationId &&
+      server?.metadata?.aiConversationId &&
+      chat.metadata.aiConversationId !== server.metadata.aiConversationId)
   ) {
-    return dirty;
+    throw conflict();
   }
 
-  const base = acknowledgedMessages.get(scope)?.length ?? 0;
+  const previous = new Map(base.map((message) => [message.id, message]));
+  const incoming = new Map(local.map((message) => [message.id, message]));
+  const onServer = new Map(current.map((message) => [message.id, message]));
+  const full = chat.clearMessages;
+  const removed = full && base.some((message) => !incoming.has(message.id));
+  const unseen = current.filter((message) => message.id && !previous.has(message.id) && !incoming.has(message.id));
 
-  if (local.length < base) {
-    return dirty;
+  if (removed && unseen.length) {
+    throw conflict();
   }
 
-  if (
-    base > 0 &&
-    local.length > base &&
-    current.length > base &&
-    local.slice(0, base).every((message, index) => sameMessage(message, current[index])) &&
-    local.slice(base).every((message) => message.id && !current.some((other) => other.id === message.id))
-  ) {
-    const turns = concurrentTurns.get(scope) ?? new Map<string, Message[]>();
-    turns.set(JSON.stringify([chat.id, chat.metadata?.aiConversationId, local[base].id]), current.slice(base));
-    concurrentTurns.set(scope, turns);
+  if (full) {
+    for (const original of base) {
+      const stored = onServer.get(original.id);
 
-    return includeConcurrentTurns(scope, dirty);
+      if (stored && !incoming.has(original.id) && !sameMessage(original, stored)) {
+        throw conflict();
+      }
+    }
   }
 
-  if (local.length >= current.length || !local.every((message, index) => sameMessage(message, current[index]))) {
-    return dirty;
+  const messages: Message[] = [];
+
+  for (const next of local) {
+    const original = previous.get(next.id);
+    const stored = onServer.get(next.id);
+
+    if (!stored) {
+      if (!original) {
+        messages.push(next);
+      } else if (!sameMessage(original, next)) {
+        throw conflict();
+      }
+
+      continue;
+    }
+
+    if (sameMessage(next, stored)) {
+      // A delayed sample may lack the terminal receipt for the same bytes.
+      messages.push(next.annotations?.length ? next : stored);
+    } else if (continuation(next, stored) || (original && sameMessage(next, original))) {
+      messages.push(stored);
+    } else if (continuation(stored, next) || (original && sameMessage(original, stored))) {
+      messages.push(next);
+    } else {
+      throw conflict();
+    }
   }
 
-  const patch = { ...chat };
-  delete patch.clearMessages;
-  delete patch.messages;
-  delete patch.archivedMessages;
-  delete patch.metadata;
-  delete patch.description;
-  delete patch.urlId;
+  if (full && unseen.length) {
+    /*
+     * Keep the server order around common IDs. Insert independent local turns
+     * after remote ones, including the first race from an empty chat.
+     */
+    const retained = new Map(messages.map((message) => [message.id, message]));
 
-  return { ...dirty, chat: patch };
+    const ordered = current.flatMap((message) => {
+      const localMessage = retained.get(message.id);
+
+      if (localMessage) {
+        return [localMessage];
+      }
+
+      return message.id && !previous.has(message.id) ? [message] : [];
+    });
+
+    /*
+     * The renderer may finish a shared prompt after another tab started
+     * its own turn. Keep the completion with its prompt.
+     */
+    for (const [index, message] of messages.entries()) {
+      if (onServer.has(message.id)) {
+        continue;
+      }
+
+      const parent = messages[index - 1];
+
+      if (message.role === 'assistant' && parent?.role === 'user' && onServer.has(parent.id)) {
+        ordered.splice(ordered.indexOf(parent) + 1, 0, message);
+      } else {
+        ordered.push(message);
+      }
+    }
+
+    if (local.length < current.length && local.every((message, index) => sameMessage(message, current[index]))) {
+      const patch = { ...chat };
+      delete patch.clearMessages;
+      delete patch.messages;
+      delete patch.archivedMessages;
+      delete patch.metadata;
+      delete patch.description;
+      delete patch.urlId;
+
+      return { ...dirty, chat: patch };
+    }
+
+    return { ...dirty, chat: { ...chat, messages: ordered } };
+  }
+
+  return { ...dirty, chat: { ...chat, messages } };
 }
 
 async function persistWithRetry(scope: string): Promise<void> {
@@ -1506,13 +1544,10 @@ async function persistWithRetry(scope: string): Promise<void> {
 
           const snapshot = { chat: serverMemory.chat, ui: serverMemory.ui, updatedAt: serverMemory.updatedAt };
 
-          if (current.chat && incompatibleHistory(scope, current.chat, snapshot.chat)) {
-            throw refuseChatWrite(scope, current.chat, snapshot);
-          }
-
           unseenHistory.set(scope, snapshot);
 
-          const rebased = rebaseChatAutosave(scope, current, serverMemory);
+          const requested = rendererPatch.get(current) ?? current;
+          const rebased = rebaseChatAutosave(scope, requested, snapshot);
 
           const merged = mergeProjectIdeMemory(snapshot, rebased);
           entreesFaisantAutorite.add(scope);
@@ -1528,7 +1563,9 @@ async function persistWithRetry(scope: string): Promise<void> {
            * version race to another tab resurrects the removed messages. The cache
            * keeps the flag-free `merged` so local reads aren't polluted.
            */
-          pendingDirty.set(scope, memoryForServerSave(merged, rebased));
+          const retry = memoryForServerSave(merged, rebased);
+          rendererPatch.set(retry, requested);
+          pendingDirty.set(scope, retry);
           notifyCrossTabListeners(scope, merged);
         }
 
@@ -1584,9 +1621,27 @@ async function persistWithRetry(scope: string): Promise<void> {
           }
         }
 
-        if (dirty.chat?.clearMessages && dirty.chat.messages) {
-          acknowledgedMessages.set(scope, dirty.chat.messages);
-          unseenHistory.delete(scope);
+        const requested = rendererPatch.get(dirty) ?? dirty;
+        const unseen = unseenHistory.get(scope);
+
+        if (requested.chat?.messages) {
+          const base = acknowledgedMessages.get(scope);
+          const rendered = mergeMessages(base, requested.chat.messages, requested.chat.clearMessages)!;
+          acknowledgedMessages.set(scope, rendered);
+
+          if (unseen) {
+            const accepted = mergeProjectIdeMemory(unseen, dirty);
+            const stored = accepted.chat?.messages ?? [];
+
+            if (
+              stored.length === rendered.length &&
+              rendered.every((message, index) => sameMessage(message, stored[index]))
+            ) {
+              unseenHistory.delete(scope);
+            } else {
+              unseenHistory.set(scope, accepted);
+            }
+          }
         }
 
         if (pendingDirty.get(scope) === dirty) {
