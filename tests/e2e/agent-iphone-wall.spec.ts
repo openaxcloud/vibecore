@@ -154,6 +154,16 @@ for (const [width, height, language] of [
 
     const stop = page.getByRole('button', { name: fr ? 'Arrêter la génération' : 'Stop generation', exact: true });
     await expect(stop).toHaveCount(1);
+
+    if (width < 768) {
+      await expect(stop.getByText('Agent', { exact: true })).toBeVisible();
+
+      const run = page.getByTestId('mobile-bottom-navigation').getByTestId('button-play-stop');
+      await expect(run).toBeVisible();
+      await expect(run).not.toHaveAccessibleName(fr ? 'Arrêter la génération' : 'Stop generation');
+      await expect.poll(() => run.evaluate((button) => button.title === button.getAttribute('aria-label'))).toBe(true);
+    }
+
     await expect(page.locator('.bolt-project-agent-stop-button')).toHaveCount(0);
     await expect(log.getByTestId('agent-lane-architect')).toContainText(fr ? 'Architecte' : 'Architect');
     await page.evaluate(() => window.dispatchEvent(new Event('qa-consensus')));

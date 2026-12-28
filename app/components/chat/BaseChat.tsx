@@ -11077,15 +11077,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 data-runtime-running={isRuntimeReallyRunning || undefined}
                 disabled={isMobilePreviewStopping}
                 onClick={handleMobilePreviewRunToggle}
-                aria-description={isMobilePreviewRunActive ? t('baseChatMobileHeader.previewServer') : undefined}
-                title={
-                  isMobilePreviewRunActive
-                    ? `${mobilePreviewRunLabel} · ${t('baseChatMobileHeader.previewServer')}`
-                    : mobilePreviewRunLabel
-                }
+                title={mobilePreviewRunLabel}
               >
                 <span className={mobilePreviewRunIcon} aria-hidden />
-                {isMobilePreviewRunActive && <small aria-hidden>{t('baseChatMobileHeader.server')}</small>}
               </button>
 
               <div className="bolt-mobile-replit-tabs" data-testid="mobile-open-tabs">
