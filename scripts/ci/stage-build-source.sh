@@ -20,9 +20,13 @@ for name in '.env' '.env.*' '*.env' 'gha-creds-*.json' 'application_default_cred
 done
 # Historical UI evidence only. Keep it in Git and in repository scans, outside build inputs.
 skip+=(
-  ':(exclude,top,glob)docs/bugs/user-area-tertiary-2026-10-25/**/*.png'
-  ':(exclude,top,glob)docs/bugs/user-area-secondary-2026-10-25/**/*.png'
-  ':(exclude,top,glob)docs/bugs/ui-coverage-2026-10-26/**/*.png'
+  # Limit the exclusion to dated capture campaigns. Keep adjacent reports,
+  # scripts, non-PNG fixtures and images in any other documentation tree.
+  ':(exclude,top,glob)docs/bugs/*-2026-09-28/**/*.png'
+  ':(exclude,top,glob)docs/bugs/*-2026-10-2[135678]/**/*.png'
+  ':(exclude,top,glob)docs/bugs/*-2026102[89]/**/*.png'
+  ':(exclude,top,glob)docs/bugs/*-20261030/**/*.png'
+  ':(exclude,top,glob)docs/bugs/*-20261101/**/*.png'
   ':(exclude,top,literal)docs/bugs/ui-priority-coverage-2026-10-26/README.md'
   ':(exclude,top,literal)docs/qa/ui-ide-coverage-20261028.md'
   ':(exclude,top,literal)docs/deploy-evidence/2026-07-22-gallery-pricing-har/pricing-dom.html'
