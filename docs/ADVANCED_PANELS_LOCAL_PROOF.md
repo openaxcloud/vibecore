@@ -48,3 +48,26 @@ node_modules/.bin/vitest run 'app/routes/api.projects.$projectId.ide-panel.workf
 ```
 
 Le premier test passe par HTTP et PostgreSQL. Le second isole la route serveur avec une API simulée pour vérifier la précondition et la sélection de portée. Les autres lignes de la matrice décrivent une recette ponctuelle locale.
+
+### Proposition locale de garde pour 0097 avant sa première livraison
+
+**HOLD.** Cette variante change le checksum de la seule migration proposée en PR. Les 107 migrations jusqu’à 0096 restent identiques. Ne pas remplacer 0097 dans un environnement où elle aurait déjà été appliquée ou tentée. Vérifier l’historique de livraison et la disponibilité d’une procédure autorisée de reprise avant publication.
+
+PostgreSQL 16 exécute le lot Prisma dans une transaction implicite. Le premier bloc limite localement les délais en conservant les réglages plus stricts. Le second vérifie les bornes, prend le verrou exclusif avec NOWAIT, contrôle la taille sous ce verrou puis exécute l’ALTER dans la même instruction atomique. Un client qui perd les réglages entre blocs échoue si les délais ne sont plus assez stricts. Le plafond d’une seconde couvre cette instruction, y compris la réécriture et la reconstruction des index. Il ne borne ni le démarrage de Prisma, ni la synchronisation du commit, ni la durée totale du Job. Le délai de 100 ms vise chaque attente de verrou auxiliaire.
+
+Sur une instance jetable PostgreSQL 16.16 avec pgvector, lancer depuis la racine `SCHEDULE_MIGRATION_PROOF=local-disposable node services/api/scripts/verify-schedule-migration.mjs`. Fournir DATABASE_URL sur 127.0.0.1 port 25491 avec un compte local pouvant créer les bases de test. Le script crée et retire ses propres bases. Les mesures de l’ALTER isolé se font sur des tables synthétiques, dans des transactions annulées.
+
+| Lignes | Octets totaux | ALTER local, une passe |
+|---:|---:|---:|
+| 5 000 | 1 261 568 | 59 ms |
+| 10 000 | 2 408 448 | 100 ms |
+| 20 000 | 4 710 400 | 158 ms |
+| 40 000 | 9 355 264 | 274 ms |
+
+Le plafond de 2 Mio inclut index et TOAST. Il admet le premier cas et refuse dès le deuxième gabarit mesuré. La durée réelle dépend du stockage, de la charge et des données. Une limite de temps indépendante reste nécessaire. Avec les 107 migrations réelles sur une base non vide, Prisma applique 0097 sur 5 000 lignes et une seconde exécution ne trouve rien à appliquer.
+
+Trois bases distinctes provoquent 54000 (4 710 400 octets), 55P03 (lecteur concurrent) et 57014 (reconstruction d’un index de test ralentie). Pour chacune, les lignes, le type int4, les fichiers de la table et des index et l’absence de nouvelle contrainte sont vérifiés après échec et après relance. Prisma sort avec le statut 1 et P3018, conserve le code SQL dans une entrée inachevée de son journal, puis refuse la relance avec P3009. Un BEGIN explicite testé séparément masquait le diagnostic pendant l’écriture du journal.
+
+Dans deploy-main.yml, la préparation du manager appelle stage-manager-before-api.bundle.mjs. Le Job pre-upgrade utilise l’image API cible, exécute migrate deploy sous set -e et possède un seul nouvel essai (backoffLimit 1, délai global 300 s). Un échec persistant fait échouer Helm --atomic et bloque la suite du déploiement. Le rollback Helm ne restaure pas la base. Aucun outil de ce chemin ne résout automatiquement une migration échouée.
+
+Après refus, suspendre les nouvelles livraisons. Faire vérifier par l’opérateur autorisé le journal, les données, le type int4, les index et l’absence de contrainte ajoutée. Lever la cause avant toute reprise. Seul un retour intégral confirmé permet d’envisager la procédure officielle Prisma migrate resolve --rolled-back, avec autorisation distincte. Si la taille dépasse le seuil, préparer une autre stratégie de migration. Ne jamais éditer le journal, déclarer une réussite manuellement ou supprimer des lignes pour franchir le seuil.
