@@ -21906,7 +21906,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   app.post(
     '/auth/send-verification',
     { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } },
-    async (request) => {
+    async (request, reply) => {
       const user = await store.findUserById(request.currentUser!.id);
 
       if (!user) {
@@ -21937,6 +21937,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
       } catch (error) {
         request.log.error({ err: error, userId: user.id }, 'failed to resend verification email');
+        await audit(request, store, {
+          action: 'auth.email_verification.send_failed',
+          resourceType: 'user',
+          resourceId: user.id,
+        });
+
+        return reply.code(503).send({
+          error: appPublicEnglish('AUTH_VERIFICATION_UNAVAILABLE'),
+          code: 'AUTH_VERIFICATION_UNAVAILABLE',
+        });
       }
 
       await audit(request, store, {

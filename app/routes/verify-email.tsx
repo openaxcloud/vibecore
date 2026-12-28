@@ -57,13 +57,17 @@ export async function action({ request }: EnterpriseActionArgs) {
        * Re-issues a fresh token and emails it. Requires the just-registered session (signup logs the
        * user in), and is rate-limited to 5/min on the API. In non-production the API echoes the token.
        */
-      const result = await apiRequest<{ alreadyVerified?: boolean; verificationToken?: string }>(
+      const result = await apiRequest<{ accepted?: boolean; alreadyVerified?: boolean; verificationToken?: string }>(
         request,
         '/auth/send-verification',
         { method: 'POST', redirectOn401: false, body: JSON.stringify({}) },
       );
 
-      if (result.alreadyVerified) {
+      if (result?.accepted !== true) {
+        return json({ errorCode: 'AUTH_VERIFICATION_UNAVAILABLE' as const }, { status: 503 });
+      }
+
+      if (result.alreadyVerified === true) {
         return json({ statusCode: 'AUTH_EMAIL_ALREADY_VERIFIED' as const });
       }
 
@@ -100,6 +104,8 @@ export async function action({ request }: EnterpriseActionArgs) {
 
         if (payload.code === 'AUTH_INVALID_VERIFICATION_TOKEN') {
           errorCode = 'AUTH_INVALID_VERIFICATION_TOKEN';
+        } else if (payload.code === 'AUTH_VERIFICATION_UNAVAILABLE') {
+          errorCode = 'AUTH_VERIFICATION_UNAVAILABLE';
         }
       } catch {
         // Never expose transport or API prose; the client translates a stable code.
