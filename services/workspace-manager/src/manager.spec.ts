@@ -11,6 +11,7 @@ import {
 } from '@vibecore/workspace-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  podTemplateFingerprint,
   JsonWorkspaceStore,
   WorkspaceManager,
   detectPodTerminalFailure,
@@ -279,6 +280,18 @@ describe('WorkspaceManager', () => {
     });
   });
 
+  it('pins independent sidecar and init images while ignoring a coupled workspace-agent rollout', () => {
+    const spec = (agent: string, sidecar: string, init: string, guard = agent) => ({
+      containers: [{ name: 'workspace-agent', image: agent }, { name: 'observer', image: sidecar }],
+      initContainers: [{ name: 'nix-store-guard', image: guard }, { name: 'setup', image: init }],
+    });
+    const previous = podTemplateFingerprint(spec('a', 's', 'i'));
+    expect(podTemplateFingerprint(spec('b', 's', 'i'))).toBe(previous);
+    for (const changed of [spec('a', 's2', 'i'), spec('a', 's', 'i2'), spec('a', 's', 'i', 'other')]) {
+      expect(podTemplateFingerprint(changed)).not.toBe(previous);
+    }
+  });
+
   it('keeps the running image across concurrent starts by fresh managers and upgrades on the next cold start', async () => {
     const k8s = new TestWorkspaceK8sClient();
     const store = new TestWorkspaceStore();
@@ -290,6 +303,7 @@ describe('WorkspaceManager', () => {
     original!.metadata.annotations = {
       'kubectl.kubernetes.io/last-applied-configuration': JSON.stringify({ spec: original!.spec }),
     };
+    original!.spec!.dnsPolicy = 'ClusterFirst'; // API-server default absent from last-applied.
     const next = { ...input, image: 'agent:new' };
     const mark = k8s.events.length;
     await Promise.all([manager().startWorkspace(next), manager().startWorkspace(next)]);
@@ -299,7 +313,17 @@ describe('WorkspaceManager', () => {
     vi.spyOn(k8s, 'getPod').mockResolvedValueOnce(undefined);
     expect((await manager().startWorkspace(next)).status).toBe('RUNNING');
     expect(k8s.objects.get(key)).toBe(original);
-    expect((await manager().startWorkspace({ ...next, allowedSecrets: { EXTRA: 'synthetic' } })).status).toBe('FAILED');
+    const before = await store.get(input.workspaceId);
+    const events = k8s.events.length;
+    await expect(manager().startWorkspace({ ...next, allowedSecrets: { EXTRA: 'synthetic' } })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(manager().startWorkspace({ ...next, allowedSecretKeys: [] })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(manager().startWorkspace({ ...next, resourceLimits: { ...input.resourceLimits, ramMb: 1024 } })).rejects.toMatchObject({ statusCode: 409 });
+    for (const annotations of [{}, { 'kubectl.kubernetes.io/last-applied-configuration': '{broken' }]) {
+      original!.metadata.annotations = annotations as Record<string, string>;
+      await expect(manager().startWorkspace(next)).rejects.toMatchObject({ statusCode: 409 });
+    }
+    expect(k8s.events.slice(events)).toEqual([]);
+    expect(await store.get(input.workspaceId)).toEqual(before);
     expect(k8s.objects.get(key)).toBe(original);
     await manager().stopWorkspace(input.namespace, input.workspaceId);
     await manager().startWorkspace(next);

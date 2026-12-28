@@ -710,6 +710,11 @@ export class WorkspaceManager {
       throw Object.assign(admissionUnavailable('WORKSPACE_ADMISSION_IN_PROGRESS'), { statusCode: 409 });
     }
 
+    if (record.admission.state === 'ACTIVE' && !restart) {
+      const live = await this.k8s.getPod(input.namespace, record.podName);
+      if (live) assertReusablePod(live, workspacePod(await this.#runtimeInput(input)));
+    }
+
     const attempt: WorkspaceAdmission = { ...record.admission, state: 'PROVISIONING', attemptId: randomUUID() };
     const claimed = await this.store.compareAdmission(record.id, record.admission, attempt, { status: 'STARTING' });
 
@@ -947,27 +952,7 @@ export class WorkspaceManager {
     return current;
   }
 
-  private async _provisionWorkspace(
-    input: StartWorkspaceInput,
-    attempt?: WorkspaceAdmission,
-    mutation?: { uncertain: boolean; podUid?: string },
-  ) {
-    const generation = attempt?.generation;
-
-    const apply = async (object: Parameters<WorkspaceK8sClient['apply']>[0]) => {
-      if (mutation) {
-        mutation.uncertain = true;
-      }
-
-      const result = await this.k8s.apply(object);
-
-      if (mutation) {
-        mutation.uncertain = false;
-      }
-
-      return result;
-    };
-
+  async #runtimeInput(input: StartWorkspaceInput) {
     const pvcName = `pvc-${input.workspaceId}`;
     const agentTokenSecretName = `agent-token-${input.workspaceId}`;
     const allowedSecrets = input.allowedSecrets ?? {};
@@ -989,7 +974,7 @@ export class WorkspaceManager {
       await this.workspaceDataZone(input.namespace, pvcName),
     );
 
-    const runtimeInput = {
+    return {
       ...input,
       pvcName,
       agentTokenSecretName,
@@ -999,6 +984,32 @@ export class WorkspaceManager {
       env: { ...input.env, WORKSPACE_ID: input.workspaceId },
       ...nixPlacement,
     };
+  }
+
+  private async _provisionWorkspace(
+    input: StartWorkspaceInput,
+    attempt?: WorkspaceAdmission,
+    mutation?: { uncertain: boolean; podUid?: string },
+  ) {
+    const generation = attempt?.generation;
+
+    const apply = async (object: Parameters<WorkspaceK8sClient['apply']>[0]) => {
+      if (mutation) {
+        mutation.uncertain = true;
+      }
+
+      const result = await this.k8s.apply(object);
+
+      if (mutation) {
+        mutation.uncertain = false;
+      }
+
+      return result;
+    };
+
+    const runtimeInput = await this.#runtimeInput(input);
+    const { pvcName, agentTokenSecretName } = runtimeInput;
+    const desiredPod = workspacePod(runtimeInput);
     const baseRecord = {
       id: input.workspaceId,
       orgId: input.orgId,
@@ -1042,6 +1053,10 @@ export class WorkspaceManager {
      * is idempotent (claimMeterWindow CAS) and advances the marker to the current
      * lastActiveAt, so the fresh now-stamp below no longer discards anything.
      */
+    if (existing) assertWorkspaceOwner(existing, input);
+    const existingPod = await this.k8s.getPod(input.namespace, baseRecord.podName);
+    if (existingPod) assertReusablePod(existingPod, desiredPod);
+
     if (existing && existing.status === 'RUNNING') {
       await this.#meterRuntimeOnStop(existing);
     }
@@ -1121,30 +1136,16 @@ export class WorkspaceManager {
        * root value here handed every tenant the key that signs for every OTHER
        * workspace.
        */
-      await apply({
-        ...workspaceAgentSecret(runtimeInput),
-        stringData: {
-          tokenSecret: deriveWorkspaceAgentSecret(this.tokenSecret, input.workspaceId),
-          ...allowedSecrets,
-        },
-      });
-
-      /*
-       * A Secret change does NOT propagate into a pod that is already running:
-       * env from `secretKeyRef` is resolved once, at pod start. So the derived
-       * secret we just wrote only reaches the pod if the pod is actually being
-       * CREATED here. If a pod is already up (reopen without reprovision), it is
-       * still running with whatever secret it started with, and the workspace
-       * must keep being signed under its recorded scheme — hence this probe
-       * rather than an unconditional "we wrote it, so it must be derived now".
-       */
-      const desiredPod = workspacePod(runtimeInput);
-      const templateKey = 'vibecore.ai/workspace-template-sha256';
-      const fingerprint = podTemplateFingerprint(desiredPod.spec);
-      desiredPod.metadata.annotations = { ...desiredPod.metadata.annotations, [templateKey]: fingerprint };
-      const existingPod = await this.k8s.getPod(input.namespace, record.podName);
+      desiredPod.metadata.annotations = { ...desiredPod.metadata.annotations, [templateKey]: podTemplateFingerprint(desiredPod.spec) };
       let createdPod = false;
       if (!existingPod) {
+        await apply({
+          ...workspaceAgentSecret(runtimeInput),
+          stringData: {
+            tokenSecret: deriveWorkspaceAgentSecret(this.tokenSecret, input.workspaceId),
+            ...input.allowedSecrets,
+          },
+        });
         if (!this.k8s.createResource) throw new Error('Atomic workspace pod creation unavailable');
         if (mutation) mutation.uncertain = true;
         try {
@@ -1156,18 +1157,11 @@ export class WorkspaceManager {
         }
         if (mutation) mutation.uncertain = false;
       }
-      if (!createdPod) {
-        const live = existingPod ?? await this.k8s.getPod(input.namespace, record.podName);
-        for (const [key, value] of Object.entries(desiredPod.metadata.labels ?? {})) {
-          if (live?.metadata.labels?.[key] !== value) throw new Error('Workspace pod identity mismatch');
-        }
-        const annotations = live?.metadata.annotations;
-        const previous = annotations?.['kubectl.kubernetes.io/last-applied-configuration'];
-        const existingFingerprint = annotations?.[templateKey] ??
-          podTemplateFingerprint(previous ? JSON.parse(previous).spec : live?.spec);
-        if (existingFingerprint !== fingerprint) throw new Error('Workspace configuration changed; controlled restart required');
+      if (!createdPod && !existingPod) {
+        const winner = await this.k8s.getPod(input.namespace, record.podName);
+        if (!winner) throw new Error('Workspace pod creation unconfirmed');
+        assertReusablePod(winner, desiredPod);
       }
-
 
       await apply(workspaceService(runtimeInput));
       await this.waitForReadiness(input.namespace, record.podName);
@@ -2443,15 +2437,40 @@ export function isImmutablePodUpdateError(error: unknown): boolean {
   return /pod updates may not change fields other than|field is immutable|spec:\s*Forbidden/i.test(text);
 }
 
+const templateKey = 'vibecore.ai/workspace-template-v2-sha256';
+
+function assertReusablePod(live: ReturnType<typeof workspacePod>, desired: ReturnType<typeof workspacePod>) {
+  for (const [key, value] of Object.entries(desired.metadata.labels ?? {})) {
+    if (live.metadata.labels?.[key] !== value) throw new Error('Workspace pod identity mismatch');
+  }
+  const annotations = live.metadata.annotations;
+  const previous = annotations?.['kubectl.kubernetes.io/last-applied-configuration'];
+  let existingFingerprint = annotations?.[templateKey];
+  if (!existingFingerprint) {
+    try {
+      existingFingerprint = podTemplateFingerprint(previous === undefined ? live.spec : JSON.parse(previous).spec);
+    } catch {
+      // Never expose annotation contents (including environment values) in a parse error.
+    }
+  }
+  if (existingFingerprint !== podTemplateFingerprint(desired.spec)) {
+    throw Object.assign(new Error('Workspace configuration changed; controlled restart required'), { statusCode: 409 });
+  }
+}
+
 // Compare the manager-authored template before API-server defaults. Ignore only agent image rollouts.
-function podTemplateFingerprint(spec: Record<string, unknown> | undefined) {
+export function podTemplateFingerprint(spec: Record<string, unknown> | undefined) {
   if (!spec) throw new Error('Missing workspace pod template');
   const normalized = structuredClone(spec);
-  for (const key of ['containers', 'initContainers']) {
-    const containers = normalized[key];
-    if (Array.isArray(containers)) {
-      for (const container of containers) delete container.image;
+  const agent = Array.isArray(normalized.containers) && normalized.containers.find(c => c.name === 'workspace-agent');
+  if (agent) {
+    // The Nix guard is generated from the same agent image. Independent init images remain pinned.
+    if (Array.isArray(normalized.initContainers)) {
+      for (const init of normalized.initContainers) {
+        if (init.name === 'nix-store-guard' && init.image === agent.image) delete init.image;
+      }
     }
+    delete agent.image;
   }
   const canonical = JSON.stringify(normalized, (_key, value) =>
     value && typeof value === 'object' && !Array.isArray(value)
