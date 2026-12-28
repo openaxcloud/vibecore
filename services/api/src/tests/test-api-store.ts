@@ -34,6 +34,7 @@ import {
 } from '../login-throttle.js';
 import { isSessionIdleExpired, sessionIdleTimeoutMs } from '../session-idle.js';
 import {
+  passwordEvidenceActions,
   creditPackConflict,
   creditPackPurchaseKeys,
   validateCreditPackReceipt,
@@ -3811,6 +3812,13 @@ export class TestApiStore implements ApiStore {
 
   async findOAuthConnectionByExternalId(provider: string, externalId: string) {
     return this.oauthConnections.get(`${provider}:${externalId}`) ?? null;
+  }
+
+  async hasPasswordSignInEvidence(userId: string) {
+    return this.auditLogs.some(
+      (event) =>
+        event.resourceType === 'user' && event.resourceId === userId && passwordEvidenceActions.includes(event.action),
+    );
   }
 
   async deleteOAuthConnection(userId: string, provider: string) {

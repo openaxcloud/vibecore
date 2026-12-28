@@ -1816,8 +1816,8 @@
     "fr": "Fournisseur associé introuvable."
   },
   "AUTH_ONLY_SIGN_IN_METHOD": {
-    "en": "Cannot unlink your only sign-in method. Set a password or link another provider first.",
-    "fr": "Impossible de dissocier votre seul moyen de connexion. Définissez d’abord un mot de passe ou associez un autre fournisseur."
+    "en": "We could not confirm another sign-in method. Sign in with your password, reset it or link another provider before unlinking.",
+    "fr": "Aucune autre méthode de connexion confirmée. Connectez-vous avec votre mot de passe, réinitialisez-le ou associez un autre fournisseur avant de dissocier celui-ci."
   },
   "AUTH_LOGOUT_SESSION_MISSING": {
     "en": "No active session to log out",

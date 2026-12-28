@@ -15,6 +15,13 @@ import type { DatabaseBackupProvenanceRepository } from './database-backup-prove
 import { appPublicEnglish } from './app-public-copy.js';
 import type { LoginLockoutState, LoginThrottleConfig } from './login-throttle.js';
 
+export const passwordEvidenceActions = [
+  'auth.register',
+  'auth.login',
+  'auth.password.update',
+  'auth.password_reset.confirm',
+];
+
 export interface UserRecord {
   id: string;
   email: string;
@@ -2602,6 +2609,10 @@ export interface ApiStore {
   /** Look up an OAuth connection by its provider identity, to reject linking a
    *  provider account already bound to a DIFFERENT user (account-takeover guard). */
   findOAuthConnectionByExternalId(provider: string, externalId: string): Promise<OAuthConnectionRecord | null>;
+
+  /** Check for successful password setup or sign-in. OAuth placeholders also have hashes. */
+  hasPasswordSignInEvidence(userId: string): Promise<boolean>;
+
   /** Unlink a provider from a user (account settings). Returns whether a row was removed. */
   deleteOAuthConnection(userId: string, provider: string): Promise<boolean>;
   upsertUserConnection(input: {

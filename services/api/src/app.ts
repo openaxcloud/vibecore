@@ -22043,32 +22043,63 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   app.delete('/auth/connections/:provider', async (request, reply) => {
     const provider = (request.params as { provider: string }).provider;
     const userId = request.currentUser!.id;
-    const connections = await store.listOAuthConnections(userId);
-    const target = connections.find((c) => c.provider === provider);
 
-    if (!target) {
+    /*
+     * Serialize across providers for this account. A provider deletion removes
+     * every identity for that provider, so counting rows can strand the user.
+     */
+    const outcome = await store.withSerializedMutation(`unlink-login:${userId}`, async () => {
+      const connections = await store.listOAuthConnections(userId);
+
+      if (!connections.some((connection) => connection.provider === provider)) {
+        return 'missing';
+      }
+
+      let alternative = false;
+
+      for (const other of new Set(connections.map((connection) => connection.provider))) {
+        if (other !== provider && (other === 'github' || other === 'google') && (await oauthAuthorizationUrl(other))) {
+          alternative = true;
+          break;
+        }
+      }
+
+      if (!alternative) {
+        // Existing social accounts have a random, unusable password hash.
+        const user = await store.findUserById(userId);
+
+        if (
+          !user?.passwordHash ||
+          !(await store.hasPasswordSignInEvidence(userId)) ||
+          (await ssoEnforcedOrgBlockingPasswordLogin(store, userId))
+        ) {
+          return 'last';
+        }
+      }
+
+      return (await store.deleteOAuthConnection(userId, provider)) ? 'deleted' : 'missing';
+    });
+
+    if (outcome === 'missing') {
       return reply
         .code(404)
         .send({ error: appPublicEnglish('AUTH_LINKED_PROVIDER_NOT_FOUND'), code: 'CONNECTION_NOT_FOUND' });
     }
 
-    const user = await store.findUserById(userId);
-
-    if (!user?.passwordHash && connections.length <= 1) {
+    if (outcome === 'last') {
       return reply.code(400).send({
         error: appPublicEnglish('AUTH_ONLY_SIGN_IN_METHOD'),
         code: 'LAST_LOGIN_METHOD',
       });
     }
 
-    const deleted = await store.deleteOAuthConnection(userId, provider);
     await audit(request, store, {
       action: `auth.oauth.${provider}.unlink`,
       resourceType: 'user',
       resourceId: userId,
     });
 
-    return { deleted };
+    return { deleted: true };
   });
 
   app.post(

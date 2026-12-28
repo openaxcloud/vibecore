@@ -44,6 +44,7 @@ import {
 import { isSessionIdleExpired, sessionIdleTimeoutMs } from './session-idle.js';
 import { slugify } from './slugify.js';
 import {
+  passwordEvidenceActions,
   creditPackConflict,
   creditPackPurchaseKeys,
   validateCreditPackReceipt,
@@ -5255,6 +5256,15 @@ export class PrismaApiStore implements ApiStore {
     });
 
     return row ? mapOAuthConnection(row) : null;
+  }
+
+  async hasPasswordSignInEvidence(userId: string) {
+    return Boolean(
+      await this.prisma.auditLog.findFirst({
+        where: { resourceType: 'user', resourceId: userId, action: { in: passwordEvidenceActions } },
+        select: { id: true },
+      }),
+    );
   }
 
   async deleteOAuthConnection(userId: string, provider: string) {
