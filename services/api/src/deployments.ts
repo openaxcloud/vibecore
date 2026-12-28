@@ -1618,8 +1618,30 @@ export async function restoreStaticSnapshotInto(
   }
 
   const target = staticDeploymentSnapshotDir(toDeploymentId);
-  await rm(target, { recursive: true, force: true });
-  await mkdir(target, { recursive: true });
+
+  // Only an exclusive mkdir gives this attempt ownership of the target for cleanup.
+  try {
+    await mkdir(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw error;
+    }
+
+    throw Object.assign(new Error(appPublicEnglish('ROLLBACK_SNAPSHOT_TARGET_EXISTS')), {
+      statusCode: 409,
+      code: 'ROLLBACK_SNAPSHOT_TARGET_EXISTS',
+    });
+  }
+
+  try {
+    return await copyRollbackSnapshot(source, target, fromDeploymentId, toDeploymentId);
+  } catch (error) {
+    await rm(target, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function copyRollbackSnapshot(source: string, target: string, fromDeploymentId: string, toDeploymentId: string) {
   await cp(source, target, { recursive: true });
 
   const indexHtmlPath = join(target, 'index.html');
