@@ -38,6 +38,7 @@ import {
   type WorkspaceManagerMessageKey,
   type WorkspaceManagerPublicError,
 } from './public-i18n.js';
+import { equalResourceQuantities } from './resource-quantities.js';
 
 export type WorkspaceStatus = 'STARTING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'DELETED';
 
@@ -2435,20 +2436,56 @@ export function unschedulableGraceMs(): number {
 }
 
 // Kubernetes omits zero-valued host namespace fields and a zero probe delay on GET.
-function matchesAuthoredFields(live: unknown, authored: unknown, key = ''): boolean {
+function matchesAuthoredFields(live: unknown, authored: unknown, path: readonly string[] = []): boolean {
+  const key = path.at(-1);
+
+  if (
+    path.length === 3 &&
+    (path[0] === 'containers' || path[0] === 'initContainers') &&
+    path[1] === 'resources' &&
+    (key === 'limits' || key === 'requests')
+  ) {
+    return equalResourceQuantities(live, authored);
+  }
+
   if (Array.isArray(authored)) {
-    if (!Array.isArray(live)) return false;
-    const observed = key === 'tolerations' ? live.filter(t =>
-      !(['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'].includes(t.key) &&
-        t.effect === 'NoExecute' && !authored.some(a => a.key === t.key))) : live;
-    return observed.length === authored.length && authored.every((v, i) => matchesAuthoredFields(observed[i], v));
+    if (!Array.isArray(live)) {
+      return false;
+    }
+
+    const observed =
+      key === 'tolerations'
+        ? live.filter(
+            (t) =>
+              !(
+                ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'].includes(t.key) &&
+                t.effect === 'NoExecute' &&
+                !authored.some((a) => a.key === t.key)
+              ),
+          )
+        : live;
+
+    return observed.length === authored.length && authored.every((v, i) => matchesAuthoredFields(observed[i], v, path));
   }
+
   if (authored !== null && typeof authored === 'object') {
-    if (!live || typeof live !== 'object') return false;
-    return Object.entries(authored).every(([k, v]) => matchesAuthoredFields((live as Record<string, unknown>)[k], v, k));
+    if (!live || typeof live !== 'object') {
+      return false;
+    }
+
+    return Object.entries(authored).every(([k, v]) =>
+      matchesAuthoredFields((live as Record<string, unknown>)[k], v, [...path, k]),
+    );
   }
-  if (live === undefined && (authored === false && ['hostNetwork','hostPID','hostIPC'].includes(key) ||
-      authored === 0 && key === 'initialDelaySeconds')) return true;
+
+  if (
+    live === undefined &&
+    ((authored === false && ['hostNetwork', 'hostPID', 'hostIPC'].includes(key ?? '')) ||
+      (authored === 0 && key === 'initialDelaySeconds'))
+  ) {
+    return true;
+  }
+
   return live === authored;
 }
 
