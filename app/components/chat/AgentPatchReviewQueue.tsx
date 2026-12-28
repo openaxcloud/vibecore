@@ -37,29 +37,32 @@ export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProp
       className="bolt-project-agent-patch-review bolt-project-agent-patch-review--automatic"
       aria-label={t('chat.copy.aiPatchReviewQueue_b6f83c83')}
     >
-      {
-        <p role="status" className="text-sm text-bolt-elements-textPrimary">
-          {t(retryable.length ? 'baseChatAst.patch.failed' : 'baseChatAst.patch.notApplied', {
-            count: visibleProposals.length,
-          })}
-        </p>
-      }
       <details
         open={detailsOpen}
         onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
         className="bolt-project-agent-patch-review-details"
       >
-        <summary className="cursor-pointer text-sm text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2">
-          {t(retryable.length ? 'baseChatAst.patch.detailsAndRetry' : 'baseChatAst.patch.detailsOnly')}
+        <summary className="cursor-pointer text-sm focus-visible:outline focus-visible:outline-2">
+          <span role="status">
+            {t(retryable.length ? 'baseChatAst.patch.failed' : 'baseChatAst.patch.notApplied', {
+              count: visibleProposals.length,
+            })}
+          </span>
+          <span className="sr-only">
+            {t(retryable.length ? 'baseChatAst.patch.detailsAndRetry' : 'baseChatAst.patch.detailsOnly')}
+          </span>
         </summary>
         <div hidden={!detailsOpen}>
-          <div className="bolt-project-agent-patch-review-head">
-            <div className="bolt-project-agent-patch-review-bulk">
-              <button type="button" disabled={!retryable.length} onClick={retryAll}>
-                {t('baseChatAst.patch.retryChanges')}
-              </button>
+          {retryable.length > 1 && (
+            <div className="bolt-project-agent-patch-review-head">
+              <div className="bolt-project-agent-patch-review-bulk">
+                <button type="button" onClick={retryAll}>
+                  {t('baseChatAst.patch.retryChanges')}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+          {!retryable.length && <p>{t('baseChatAst.patch.regenerateSafely')}</p>}
           <div className="bolt-project-agent-patch-review-list">
             {visibleProposals.map((proposal) => {
               return (
@@ -67,26 +70,18 @@ export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProp
                   <div className="bolt-project-agent-patch-card-head">
                     <div>
                       <strong title={proposal.relativePath}>{proposal.relativePath}</strong>
-                      <span>
-                        {/*
-                         * BUG-QA-I18N-COUNT-002 : compteurs collés au libellé, et
-                         * pluriel fabriqué avec un « s » ANGLAIS ajouté à une chaîne
-                         * traduite (« Segments » en français par accident).
-                         */}
-                        {t('baseChatAst.patch.hunks', { count: proposal.hunks.length })}
-                      </span>
                     </div>
-                    <div className="bolt-project-agent-patch-actions">
-                      <button
-                        type="button"
-                        disabled={!canRetryAgentPatchAutomatically(proposal)}
-                        onClick={() => void retry([proposal.id])}
-                      >
-                        {t('baseChatAst.patch.retryChange')}
-                      </button>
-                    </div>
+                    {canRetryAgentPatchAutomatically(proposal) && (
+                      <div className="bolt-project-agent-patch-actions">
+                        <button type="button" onClick={() => void retry([proposal.id])}>
+                          {t('baseChatAst.patch.retryChange')}
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  {!canRetryAgentPatchAutomatically(proposal) ? <p>{t('baseChatAst.patch.regenerateSafely')}</p> : null}
+                  {retryable.length > 0 && !canRetryAgentPatchAutomatically(proposal) ? (
+                    <p>{t('baseChatAst.patch.regenerateSafely')}</p>
+                  ) : null}
                   {proposal.error ? <p className="bolt-project-agent-patch-error">{proposal.error}</p> : null}
                   <details className="bolt-project-agent-patch-hunks-toggle">
                     <summary>

@@ -307,6 +307,11 @@ describe('parallel agents — synthetic presentation fixtures', () => {
         </I18nextProvider>,
       );
 
+      const technicalPanel = screen.getByTestId('agent-technical-details');
+      expect(technicalPanel.hasAttribute('open')).toBe(false);
+      expect(technicalPanel.querySelector('summary')?.textContent).toContain(copy['assistantMessage.outcome.PARTIAL']);
+      expect(screen.getByTestId('agent-lane-architect').textContent).toContain(copy['assistantMessage.role.architect']);
+
       const qa = screen.getByTestId('agent-lane-qa');
       expect(qa.textContent).toContain(copy['assistantMessage.lanes.taskFinished']);
       expect(qa.getAttribute('data-state')).toBe('complete');
@@ -506,6 +511,7 @@ describe('synthetic terminal stream output compatibility', () => {
 
     const { rerender } = render(fixture([start, done, final]));
     expect(screen.getByTestId('agent-lane-qa').getAttribute('data-state')).toBe('complete');
+    expect(screen.getByTestId('agent-lane-qa').textContent?.match(/Rapport reçu/g)).toHaveLength(1);
     expect(screen.getByTestId('agent-lane-output').textContent).toContain('Rapport reçu');
     expect(screen.getByTestId('agent-lane-output').textContent).toContain('2 fichiers émis');
     expect(screen.queryByText('stream.ts')).toBeNull();
@@ -694,7 +700,7 @@ describe('runtime evidence UI with synthetic receipts', () => {
     );
     expect(screen.getByTestId('agent-write-evidence').textContent).toContain('inconnues');
     act(() => writes.observerEcrituresDeMessage('receipt-ui'));
-    expect(screen.getByTestId('agent-write-evidence').textContent).toContain('0 fichier');
+    expect(screen.getByTestId('agent-write-evidence').textContent).toContain('Fichiers relus pour cette réponse : 0');
     expect(screen.queryByTestId('agent-lanes-shortfall')).toBeNull();
     act(() => streamingState.set(false));
     expect(screen.getByTestId('agent-lanes-shortfall').textContent).toContain('src/App.tsx');
@@ -702,7 +708,7 @@ describe('runtime evidence UI with synthetic receipts', () => {
     expect(screen.getByTestId('agent-lanes-shortfall').textContent).toContain('src/App.tsx');
     act(() => writes.confirmerEcritureDeMessage('receipt-ui', 'src/App.tsx', 'exact'));
     expect(screen.queryByTestId('agent-lanes-shortfall')).toBeNull();
-    expect(screen.getByTestId('agent-write-evidence').textContent).toContain('2 fichier');
+    expect(screen.getByTestId('agent-write-evidence').textContent).toContain('Fichiers relus pour cette réponse : 2');
     act(() => writes.invaliderConfirmationDeMessage('receipt-ui', 'src/App.tsx', 'exact'));
     expect(screen.getByTestId('agent-lanes-shortfall')).toBeTruthy();
     act(() => writes.reinitialiserConfirmationsEcriture());

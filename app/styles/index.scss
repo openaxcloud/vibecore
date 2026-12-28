@@ -33280,6 +33280,49 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   border-color: var(--vc-ide-border-visible);
   background: var(--vc-ide-bg-card);
 
+  .bolt-project-agent-patch-review-details > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding-inline: 4px;
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+    &::before {
+      content: '';
+      flex: none;
+      width: 7px;
+      height: 7px;
+      border-block-end: 1.5px solid;
+      border-inline-end: 1.5px solid;
+      transform: rotate(-45deg);
+    }
+    > span[role='status'] {
+      color: var(--vc-ide-text-primary);
+      font-size: 13px;
+      font-weight: 600;
+    }
+  }
+  .bolt-project-agent-patch-review-details[open] > summary::before {
+    transform: rotate(45deg);
+  }
+  .bolt-project-agent-patch-hunks-toggle > summary {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .bolt-project-agent-patch-card {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  .bolt-project-agent-patch-review-details p {
+    margin: 0 0 4px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
   .bolt-project-agent-patch-review-list {
     max-height: min(35dvh, 380px);
     overflow-y: auto;
@@ -33648,4 +33691,84 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
       flex-shrink: 0;
     }
   }
+}
+
+/* Keep the full touch target while making the two stop destinations distinct. */
+.bolt-responsive-ide-mobile .bolt-mobile-replit-run:has(small) {
+  flex-direction: column;
+  gap: 1px;
+  small {
+    color: inherit !important;
+    font-weight: 650;
+    font-size: 10px !important;
+    line-height: 1 !important;
+  }
+  > span {
+    font-size: 16px !important;
+  }
+}
+
+.bolt-project-agent-panel {
+  .bolt-agent-applied-notice-dock .bolt-agent-applied-toast-actions button {
+    width: auto;
+    background: transparent;
+    border: 0;
+    padding-inline: 6px;
+  }
+  .bolt-project-agent-patch-review--automatic {
+    padding: 0 8px;
+    gap: 0;
+    > p {
+      margin: 0;
+    }
+    .bolt-project-agent-patch-card {
+      padding: 4px;
+      gap: 4px;
+      border: 0;
+      border-top: 1px solid var(--vc-ide-border-subtle);
+      border-radius: 0;
+    }
+    .bolt-project-agent-patch-card-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) fit-content(45%);
+      align-items: center;
+      gap: 6px;
+    }
+    .bolt-project-agent-patch-review-bulk button:only-child {
+      width: auto;
+      justify-self: start;
+    }
+  }
+  .bolt-specialist-row {
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .bolt-agent-statusline[data-active-work='true'] > span:first-child {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+.bolt-project-agent-panel :is([data-testid='agent-technical-details'], .bolt-agent-lane-summary details) > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  min-height: 44px;
+  list-style: none;
+  &::-webkit-details-marker {
+    display: none;
+  }
+  &::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-block-end: 1.5px solid;
+    border-inline-end: 1.5px solid;
+    transform: rotate(-45deg);
+  }
+}
+.bolt-project-agent-panel :is([data-testid='agent-technical-details'], .bolt-agent-lane-summary details)[open] > summary::before {
+  transform: rotate(45deg);
 }

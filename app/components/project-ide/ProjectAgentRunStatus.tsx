@@ -22,6 +22,7 @@ export function ProjectAgentRunStatus({
     <div
       className="bolt-project-agent-run-status"
       aria-label={copy['workspaceMisc.agentRun.aria']}
+      title={formatWorkspaceMiscCopy(copy['workspaceMisc.agentRun.stop.title'], { label: stopLabel })}
       data-testid="project-agent-run-status"
     >
       <div className="bolt-project-agent-run-status-copy" role="status" aria-live="polite">
@@ -33,17 +34,19 @@ export function ProjectAgentRunStatus({
           {!preparing && <small>{copy['workspaceMisc.agentRun.description']}</small>}
         </span>
       </div>
-      <button
-        type="button"
-        className="bolt-project-agent-stop-button min-h-11 max-w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vc-ide-accent-error)]"
-        aria-label={stopLabel}
-        title={formatWorkspaceMiscCopy(copy['workspaceMisc.agentRun.stop.title'], { label: stopLabel })}
-        disabled={stopDisabled}
-        onClick={() => onStop?.()}
-      >
-        <span className="i-ph:stop-circle-bold" aria-hidden />
-        <span>{stopLabel}</span>
-      </button>
+      {onStop && (
+        <button
+          type="button"
+          className="bolt-project-agent-stop-button min-h-11 max-w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vc-ide-accent-error)]"
+          aria-label={stopLabel}
+          title={formatWorkspaceMiscCopy(copy['workspaceMisc.agentRun.stop.title'], { label: stopLabel })}
+          disabled={stopDisabled}
+          onClick={() => onStop?.()}
+        >
+          <span className="i-ph:stop-circle-bold" aria-hidden />
+          <span>{stopLabel}</span>
+        </button>
+      )}
       <span className="text-[11px] text-bolt-elements-textTertiary" aria-hidden>
         {copy['workspaceMisc.agentRun.stop.hint']}
       </span>
