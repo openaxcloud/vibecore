@@ -3368,6 +3368,10 @@ export class WorkbenchStore {
   }
 
   async saveFile(filePath: string, options?: SaveFileOptions) {
+    return this.#saveDocument(filePath, options);
+  }
+
+  async #saveDocument(filePath: string, options?: SaveFileOptions, proposalContent?: string) {
     const pendingAutosave = this.#autosaveTimers.get(filePath);
 
     if (pendingAutosave) {
@@ -3398,7 +3402,7 @@ export class WorkbenchStore {
     let effectiveContent: string;
 
     try {
-      effectiveContent = await this.#filesStore.saveFile(filePath, document.value, options);
+      effectiveContent = await this.#filesStore.saveFile(filePath, proposalContent ?? document.value, options);
     } finally {
       const remaining = (this.#pendingFileSaves.get(saveKey) ?? 1) - 1;
 
@@ -3436,6 +3440,7 @@ export class WorkbenchStore {
     const newUnsavedFiles = new Set(this.unsavedFiles.get());
 
     if (
+      proposalContent === undefined &&
       currentDocument?.value === document.value &&
       !this.#pendingFileSaves.has(saveKey) &&
       !this.#unconfirmedEditorFiles.has(filePath)
@@ -4111,7 +4116,11 @@ export class WorkbenchStore {
         const fileExistsInEditor = Boolean(this.#editorStore.documents.get()[proposal.filePath]);
 
         if (fileExistsInEditor) {
-          this.#editorStore.updateFile(proposal.filePath, acceptedContent);
+          const previousDocument = this.#editorStore.documents.get()[proposal.filePath];
+
+          if (!options.automatic) {
+            this.#editorStore.updateFile(proposal.filePath, acceptedContent);
+          }
 
           /*
            * onRemoteConflict:'reconcile' — if the file still changed under us (the
@@ -4121,7 +4130,13 @@ export class WorkbenchStore {
           this.#enregistrementsDeLAgent.add(proposal.filePath);
 
           try {
-            const saved = await this.saveFile(proposal.filePath, { onRemoteConflict: 'reconcile' });
+            const saved = options.automatic
+              ? await this.#saveDocument(
+                  proposal.filePath,
+                  { onRemoteConflict: 'reconcile', deferUntilWritten: true },
+                  acceptedContent,
+                )
+              : await this.saveFile(proposal.filePath, { onRemoteConflict: 'reconcile' });
 
             if (!scopeIsCurrent()) {
               return 'ignored';
@@ -4129,6 +4144,14 @@ export class WorkbenchStore {
 
             if (saved === undefined) {
               throw Object.assign(new Error(), { code: 'AGENT_WRITE_NOT_CONFIRMED' });
+            }
+
+            if (
+              options.automatic &&
+              this.#editorStore.documents.get()[proposal.filePath] === previousDocument &&
+              !this.unsavedFiles.get().has(proposal.filePath)
+            ) {
+              this.#editorStore.updateFile(proposal.filePath, saved);
             }
 
             writtenContent = saved;

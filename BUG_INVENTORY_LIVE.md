@@ -970,3 +970,15 @@ Contrôle local de la Webview (hors GKE) — couper le serveur derrière le prox
 ### IDE 1142 — Nouvelle tentative après Arrêt
 
 Après un échec d’écriture, un arrêt du même tour ou du suivant annulait le contrôleur mais laissait « Réessayer » actif dans le chat et Studio. La demande retournait ignored. Conserver le diagnostic et le diff, demander une régénération, et empêcher toute reprise par une dépendance tardive. Vérifications dans workbench.invalid-syntax-proposal.spec.ts et AgentPatchReviewQueue.spec.tsx.
+
+### IDE 1142 — Terminal épinglé
+Dans un conteneur de 620 px, 420 px de tiroir réduisent une vue de 505 px à 85 px. Deux Shell visibles si le panneau principal est déjà Terminal. Le bouton Journaux ferme un Shell ouvert et la commande Actualiser les journaux ne lit que les ports. Reproduction en Chromium local sur la tête 537fa85b, JSX et styles du tiroir avec contenus synthétiques.
+
+### IDE 1142 — Recherche et navigation
+Fichier 21 exclu avant filtrage de la palette, aucune ligne fichier sur mobile, alias de navigation introuvables. Réunir les commandes apparentées sans toucher au bloc Terminal mobile gelé.
+
+### IDE 1142 — Verrous
+Une réponse false du store affiche un succès et masque le verrou. La sélection masquée par un filtre peut aussi déverrouiller une autre ligne que celle affichée. Reproduction par clic dans LockManager.i18n.spec.tsx.
+
+### IDE 1142 — Ports, lecture indisponible et écriture destructive
+Le changement de port principal après échec GET env-vars reprend un état vide et peut effacer les visibilités privées. Recette locale dans le test ports-preserve, aucune action réelle sur un workspace.

@@ -51,6 +51,9 @@ export interface SaveFileOptions {
    * La version distante reste dans l'historique de fichier.
    */
   onRemoteConflict?: 'throw' | 'reconcile' | 'overwrite';
+
+  /** A generated proposal must not reach subscribers or autosave before write acknowledgement. */
+  deferUntilWritten?: boolean;
 }
 
 export interface File {
@@ -1014,25 +1017,27 @@ export class FilesStore {
       let effectiveContent = content;
       let baselineContent = oldContent;
 
-      this.files.setKey(filePath, {
-        type: 'file',
-        content: effectiveContent,
+      if (!options?.deferUntilWritten) {
+        this.files.setKey(filePath, {
+          type: 'file',
+          content: effectiveContent,
 
-        /*
-         * Preserve the file's existing binary classification rather than
-         * unconditionally clearing it — a save must not silently relabel a
-         * binary file as text (which would later export it as mangled text).
-         */
-        isBinary: currentFile?.type === 'file' ? currentFile.isBinary : false,
-        isLocked: currentFile?.type === 'file' ? currentFile.isLocked : false,
+          /*
+           * Preserve the file's existing binary classification rather than
+           * unconditionally clearing it — a save must not silently relabel a
+           * binary file as text (which would later export it as mangled text).
+           */
+          isBinary: currentFile?.type === 'file' ? currentFile.isBinary : false,
+          isLocked: currentFile?.type === 'file' ? currentFile.isLocked : false,
 
-        /*
-         * Preserve the folder-lock association too. Dropping lockedByFolder on
-         * save severs the file from its parent folder's lock, so a later folder
-         * unlock no longer clears this file's lock (it stays stuck locked).
-         */
-        lockedByFolder: currentFile?.type === 'file' ? currentFile.lockedByFolder : undefined,
-      });
+          /*
+           * Preserve the folder-lock association too. Dropping lockedByFolder on
+           * save severs the file from its parent folder's lock, so a later folder
+           * unlock no longer clears this file's lock (it stays stuck locked).
+           */
+          lockedByFolder: currentFile?.type === 'file' ? currentFile.lockedByFolder : undefined,
+        });
+      }
 
       if (runtime.mode === 'remote-kubernetes') {
         /*
@@ -1109,13 +1114,15 @@ export class FilesStore {
             baselineContent = remoteContent;
           }
 
-          this.files.setKey(filePath, {
-            type: 'file',
-            content: effectiveContent,
-            isBinary: currentFile?.type === 'file' ? currentFile.isBinary : false,
-            isLocked: currentFile?.type === 'file' ? currentFile.isLocked : false,
-            lockedByFolder: currentFile?.type === 'file' ? currentFile.lockedByFolder : undefined,
-          });
+          if (!options?.deferUntilWritten) {
+            this.files.setKey(filePath, {
+              type: 'file',
+              content: effectiveContent,
+              isBinary: currentFile?.type === 'file' ? currentFile.isBinary : false,
+              isLocked: currentFile?.type === 'file' ? currentFile.isLocked : false,
+              lockedByFolder: currentFile?.type === 'file' ? currentFile.lockedByFolder : undefined,
+            });
+          }
         }
       }
 
@@ -1129,6 +1136,14 @@ export class FilesStore {
 
       assertScope();
 
+      if (options?.deferUntilWritten) {
+        const latest = this.getFile(filePath);
+
+        if (latest && latest.content === oldContent) {
+          this.files.setKey(filePath, { ...latest, content: effectiveContent });
+        }
+      }
+
       if (!this.#modifiedFiles.has(filePath)) {
         this.#modifiedFiles.set(filePath, baselineContent);
       }
@@ -1137,7 +1152,7 @@ export class FilesStore {
 
       return effectiveContent;
     } catch (error) {
-      if (scopeIsCurrent()) {
+      if (!options?.deferUntilWritten && scopeIsCurrent()) {
         this.files.setKey(filePath, optimisticPreviousFile);
       }
 

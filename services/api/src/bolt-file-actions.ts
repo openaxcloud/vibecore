@@ -29,13 +29,40 @@ export function boltActionAttributes(source: string) {
   return attributes;
 }
 
+/*
+ * Le fil est enregistré même pendant la génération et après Stop. Une action
+ * fermée dans un lot encore ouvert ne vaut pas une écriture. On garde le texte
+ * entier dans le fil, mais seules les actions isolées historiques et les lots
+ * clos peuvent alimenter la copie de secours. Les balises citées DANS un
+ * fichier (par exemple dans du Markdown) ne ferment pas le lot.
+ */
+function closedArtifactPrefix(content: string) {
+  let pendingStart: number | undefined;
+  let inAction = false;
+
+  for (const marker of content.matchAll(/<boltAction\b|<\/boltAction>|<boltArtifact\b|<\/boltArtifact>/gi)) {
+    const tag = marker[0].toLowerCase();
+
+    if (tag === '<boltaction') {
+      inAction = true;
+    } else if (tag === '</boltaction>') {
+      inAction = false;
+    } else if (!inAction) {
+      pendingStart = tag === '<boltartifact' ? (pendingStart ?? marker.index) : undefined;
+    }
+  }
+
+  return pendingStart === undefined ? content : content.slice(0, pendingStart);
+}
+
 export function boltFileActionsFromContent(content: string, normalizeProjectPath: NormalizeProjectPath) {
   const files: Array<{ path: string; content: string }> = [];
+  const committed = closedArtifactPrefix(content);
   const actionPattern = /<boltAction\b([^>]*)>([\s\S]*?)<\/boltAction>/gi;
 
   let match: RegExpExecArray | null;
 
-  while ((match = actionPattern.exec(content))) {
+  while ((match = actionPattern.exec(committed))) {
     /*
      * BUG-AGENT-005 — le modèle peut REDÉMARRER un fichier en plein milieu.
      *

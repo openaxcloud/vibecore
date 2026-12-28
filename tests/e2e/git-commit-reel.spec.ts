@@ -78,12 +78,13 @@ function commits(request: APIRequestContext, token: string, projectId: string) {
  * mesurerait rien.
  */
 async function ouvrirLePanneauGit(page: Page, token: string, projectId: string) {
-  await page.context().addCookies([
-    { name: 'vc_session', value: token, url: appBaseUrl, httpOnly: true, sameSite: 'Lax' },
-  ]);
+  await page
+    .context()
+    .addCookies([{ name: 'vc_session', value: token, url: appBaseUrl, httpOnly: true, sameSite: 'Lax' }]);
   await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('button-add-tab')).toBeVisible({ timeout: 60_000 });
   await page.getByTestId('button-add-tab').click();
+  await page.getByTestId('tool-item-group-code').click({ timeout: 20_000 });
   await page.getByTestId('tool-item-git').click({ timeout: 20_000 });
   await expect(page.getByTestId('git-tab-pr-source')).toBeVisible({ timeout: 60_000 });
 }

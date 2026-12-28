@@ -71,6 +71,7 @@ for (const width of [1440, 768]) {
         );
         await page.screenshot({ path: test.info().outputPath('run-not-started.png') });
         await page.getByTestId('mobile-bottom-navigation').getByTestId('button-add-tab').press('Enter');
+        await page.getByTestId('tool-item-group-code').press('Enter');
         await page.getByTestId('tool-item-editor').press('Enter');
       } else {
         const notice = page

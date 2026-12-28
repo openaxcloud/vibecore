@@ -375,6 +375,12 @@ describe('unconfirmed explorer change', () => {
     ] as const)('explains the applied step once in %s', async (language, label, message) => {
       const notify = vi.spyOn(toast, 'error').mockReturnValue('notice');
       const remove = vi.mocked(workbenchStore.deleteFolder);
+
+      // The destination must be confirmed before the source delete is attempted.
+      if (operation === 'rename') {
+        vi.mocked(workbenchStore.createFile).mockResolvedValueOnce(true);
+      }
+
       remove.mockClear().mockRejectedValueOnce(
         new RuntimeError('fixture', {
           code: 'PROJECT_FILE_PERSISTENCE_FAILED',
@@ -404,4 +410,47 @@ describe('unconfirmed explorer change', () => {
       expect(remove).toHaveBeenCalledTimes(1);
     });
   });
+});
+
+describe('Confirmed rename of an open file', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it.each(['success', 'refused', 'unconfirmed'])(
+    'reports the new path only after both operations succeed (%s)',
+    async (result) => {
+      const renamed = vi.fn();
+      const error = vi.spyOn(toast, 'error').mockReturnValue('notice');
+      const remove = vi.mocked(workbenchStore.deleteFile).mockClear();
+      vi.mocked(workbenchStore.createFile).mockResolvedValueOnce(result !== 'refused');
+
+      if (result === 'success') {
+        remove.mockResolvedValueOnce(true);
+      } else if (result === 'unconfirmed') {
+        remove.mockRejectedValueOnce(new Error('unconfirmed'));
+      }
+
+      renderInEnglish(<FileTree files={files} rootFolder="/home/project" hideRoot onPathRenamed={renamed} />);
+      fireEvent.contextMenu(screen.getByText('package.json'));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+
+      const input = await screen.findByRole('textbox');
+      fireEvent.change(input, { target: { value: 'saved.json' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      if (result === 'success') {
+        await waitFor(() =>
+          expect(renamed).toHaveBeenCalledExactlyOnceWith('/home/project/package.json', '/home/project/saved.json'),
+        );
+      } else {
+        await waitFor(() => expect(error).toHaveBeenCalled());
+        expect(renamed).not.toHaveBeenCalled();
+      }
+
+      expect(remove).toHaveBeenCalledTimes(result === 'refused' ? 0 : 1);
+    },
+  );
 });

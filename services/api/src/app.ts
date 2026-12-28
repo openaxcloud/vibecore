@@ -5136,6 +5136,12 @@ function projectFilesFromIdeStateRoot(
       ? (root.chat as Record<string, unknown>)
       : {};
 
+  // Remote IDE messages contain proposals, including refused or stopped writes.
+  // Keep this invariant on export/reseed too, even if the manifest is absent.
+  if (chat.fileAuthority === 'workspace') {
+    return [];
+  }
+
   const messages = Array.isArray(chat.messages) ? chat.messages : [];
   const files = new Map<string, string>();
 
@@ -25376,6 +25382,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         code: 'IDE_STATE_PRECONDITION_FAILED',
         ideState: existingState,
       });
+    }
+
+    // Save the authority with the chat, so a later UI-only PUT cannot replay it.
+    // WebContainer and legacy clients still depend on transcript recovery.
+    const incomingChat = ideStateRecord(body.state.chat);
+
+    if (request.headers['x-vc-file-authority'] === 'workspace' && Array.isArray(incomingChat.messages)) {
+      body.state.chat = { ...incomingChat, fileAuthority: 'workspace' };
     }
 
     let state = mergeProjectIdeState(existingState?.state, body.state);

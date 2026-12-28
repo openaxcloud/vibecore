@@ -119,6 +119,70 @@ describe('runtime listing against a newer successful save', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([false, true])('never stages refused agent bytes in an open editor (concurrent edit: %s)', async (edit) => {
+    const store = new WorkbenchStore();
+    runtimeFiles.set('audit.txt', 'B');
+    await store.loadRuntimeFiles();
+    store.setAgentPatchReviewRequired(true);
+
+    const unsubscribe = store.files.listen((files) => store.setDocuments(files));
+
+    try {
+      const apply = async (id: string) => {
+        const action = {
+          artifactId: id,
+          messageId: id,
+          actionId: id,
+          action: { type: 'file' as const, filePath: 'audit.txt', content: id },
+        };
+
+        const artifact = { id, artifactId: id, messageId: id, title: 'Example', type: 'bundled' as const };
+        store.addArtifact(artifact, { batchReview: true });
+        store.addAction(action);
+        store.runAction(action);
+        store.updateArtifact(artifact, { closed: true });
+        await store.attendreLaFinDesTaches();
+
+        return store.applyAutomaticAgentPatchProposal(id + ':' + id);
+      };
+
+      const read = () => store.documents.get()[path]?.value;
+      expect(read()).toBe('B');
+
+      let pending: string | undefined;
+      runtimeAdapterMock.writeFile.mockImplementationOnce(async () => {
+        pending = read();
+
+        if (edit) {
+          store.setDocumentContent(path, 'user');
+        }
+
+        throw new Error('write refused');
+      });
+      expect(await apply('C')).toBe('failed');
+      store.abortAllActions();
+      expect([pending, read(), store.unsavedFiles.get().has(path)]).toEqual(['B', edit ? 'user' : 'B', edit]);
+
+      const status = await apply('D');
+
+      if (edit) {
+        expect(status).not.toBe('accepted');
+        expect(store.unsavedFiles.get().has(path)).toBe(true);
+        expect(store.agentPatchProposals.get()['D:D']?.conflit).toBe(true);
+      } else {
+        expect(status).toBe('accepted');
+        expect(store.agentPatchProposals.get()['C:C']).toBeUndefined();
+      }
+
+      expect(runtimeFiles.get('audit.txt')?.trim()).toBe(edit ? 'B' : 'D');
+      expect(read()?.trim()).toBe(edit ? 'user' : 'D');
+      expect(runtimeAdapterMock.writeFile).toHaveBeenCalledTimes(edit ? 1 : 2);
+    } finally {
+      unsubscribe();
+      store.flushWorkspaceLogs();
+    }
+  });
+
   async function publicationDraft() {
     const store = new WorkbenchStore();
     store.configureProject('project-a');

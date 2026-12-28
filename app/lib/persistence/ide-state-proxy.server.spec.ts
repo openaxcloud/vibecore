@@ -111,3 +111,25 @@ describe('forwardIdeStatePut', () => {
     expect(new Headers(init.headers).has('if-match')).toBe(false);
   });
 });
+
+it.each(['webcontainer', 'remote-kubernetes'])(
+  'declares the file authority for %s independently of a browser header',
+  async (mode) => {
+    vi.stubEnv('RUNTIME_MODE', mode);
+
+    try {
+      const request = putRequest({ ifMatch: '"8"' });
+      request.headers.set('x-vc-file-authority', 'browser');
+
+      const sent = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
+      vi.stubGlobal('fetch', sent);
+      await forwardIdeStatePut(request, '/projects/p1/ide-state');
+
+      const headers = new Headers(sent.mock.calls[0][1].headers);
+      expect(headers.get('x-vc-file-authority')).toBe(mode === 'webcontainer' ? null : 'workspace');
+      expect(headers.get('if-match')).toBe('"8"');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);

@@ -6,7 +6,7 @@ import { useKeybindings } from './useKeybindings';
 
 afterEach(cleanup);
 
-it.each(['terminal-menu', 'file-breadcrumb', 'file-context-menu', 'composer-tools'])(
+it.each(['terminal-menu', 'file-breadcrumb', 'file-context-menu', 'composer-tools', 'add-tab-menu'])(
   'defers Escape only while the %s owner is open',
   (owner) => {
     const runAction = vi.fn();

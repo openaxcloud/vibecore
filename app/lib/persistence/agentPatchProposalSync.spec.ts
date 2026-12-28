@@ -145,6 +145,51 @@ describe('agentPatchProposalSync', () => {
     });
   });
 
+  it.each(['failed', 'deleted'] as const)(
+    'keeps the last decision (%s) when a pending PUT is slow',
+    async (decision) => {
+      let release!: () => void;
+
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      const persisted = new Map<string, string>();
+      fetchMock.mockImplementation(async (url, init) => {
+        if (init?.method === 'DELETE') {
+          persisted.delete(url);
+        } else {
+          const status = JSON.parse(String(init?.body)).status;
+
+          if (status === 'pending') {
+            await blocked;
+          }
+
+          persisted.set(url, status);
+        }
+
+        return jsonResponse({});
+      });
+
+      const row = makeProposal();
+      const initial = putAgentPatchProposal('one', row);
+      const progress = putAgentPatchProposal('one', makeProposal({ status: 'applying' }));
+
+      const last =
+        decision === 'deleted'
+          ? deleteAgentPatchProposalRemote('one', row.id)
+          : putAgentPatchProposal('one', makeProposal({ status: 'failed' }));
+      await putAgentPatchProposal('two', makeProposal({ status: 'failed' }));
+
+      const url = '/api/projects/one/agent-patch-proposals/artifact-1%3Aaction-1';
+      expect(persisted.get(url.replace('/one/', '/two/'))).toBe('failed');
+      release();
+      await Promise.all([initial, progress, last]);
+      expect(fetchMock.mock.calls.filter(([path]) => path === url)).toHaveLength(2);
+      expect(persisted.get(url)).toBe(decision === 'deleted' ? undefined : 'failed');
+    },
+  );
+
   describe('putAgentPatchProposal', () => {
     it('writes the non-terminal proposal with JSON headers and the full payload', async () => {
       fetchMock.mockResolvedValueOnce(jsonResponse({ proposal: makeProposal() }));

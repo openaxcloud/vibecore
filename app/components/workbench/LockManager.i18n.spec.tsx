@@ -39,6 +39,8 @@ function withLocale(language: 'en' | 'fr', node: ReactNode) {
 }
 
 beforeEach(() => {
+  mocks.unlockFile.mockReturnValue(true);
+  mocks.unlockFolder.mockReturnValue(true);
   mocks.filesGet.mockReturnValue({
     '/home/project/src/customer.ts': { type: 'file', isLocked: true },
     '/home/project/assets': { type: 'folder', isLocked: true },
@@ -141,4 +143,35 @@ describe('VERROUS-01 — le filtre et la case « tout sélectionner » ne se con
       'la case « tout sélectionner » reprend le mot du filtre — les deux se lisent comme un doublon',
     ).not.toBe(copy['lockManager.filter.all']);
   });
+});
+
+it('retains a rejected unlock and never announces success', async () => {
+  mocks.unlockFile.mockReturnValue(false);
+  render(withLocale('fr', <LockManager />));
+  fireEvent.click(await screen.findByRole('button', { name: 'Déverrouiller src/customer.ts' }));
+  expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  expect(mocks.toastError).toHaveBeenCalled();
+  expect(screen.getByText('src/customer.ts')).toBeTruthy();
+});
+
+it('only counts confirmed unlocks and keeps the rejected selection for retry', async () => {
+  mocks.unlockFile.mockReturnValue(false);
+  mocks.unlockFolder.mockReturnValue(true);
+  render(withLocale('fr', <LockManager />));
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Sélectionner tous les éléments' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tout déverrouiller' }));
+  expect(mocks.toastSuccess).toHaveBeenCalledWith('1 élément sélectionné déverrouillé.');
+  expect(mocks.toastError).toHaveBeenCalled();
+  expect(screen.getByText('1 élément • 1 sélectionné')).toBeTruthy();
+  expect(screen.queryByText('assets')).toBeNull();
+});
+
+it('never offers to unlock a selection hidden by a filter', async () => {
+  render(withLocale('fr', <LockManager />));
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'src/customer.ts' }));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'folders' } });
+  expect(screen.queryByRole('button', { name: 'Tout déverrouiller' })).toBeNull();
+  expect(screen.getByRole('checkbox', { name: 'Sélectionner tous les éléments' }).getAttribute('aria-checked')).toBe(
+    'false',
+  );
 });
