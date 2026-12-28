@@ -395,9 +395,12 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
     setIsToolsMenuOpen(false);
   };
 
+  const attachmentButtonRef = React.useRef<HTMLButtonElement>(null);
+
   const attachControl = (
     <>
       <IconButton
+        ref={attachmentButtonRef}
         title={copy['chatBox.attachments.attach']}
         tooltip={copy['chatBox.attachments.attach']}
         className="bolt-chatbox-toolbar-button"
@@ -711,6 +714,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         onRemove={(index) => {
           props.setUploadedFiles?.(props.uploadedFiles.filter((_, i) => i !== index));
           props.setImageDataList?.(props.imageDataList.filter((_, i) => i !== index));
+          attachmentButtonRef.current?.focus({ preventScroll: true });
         }}
       />
       <ClientOnly>

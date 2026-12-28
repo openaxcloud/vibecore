@@ -38,7 +38,9 @@ const bindings = {
   filterLogEntries: (logs: unknown[]) => logs,
   normalizeLogEntryLevel: () => 'info',
   classNames: (...values: unknown[]) => values.filter(Boolean).join(' '),
-  LogStreamView: ({ logs }: { logs: unknown[] }) => <output>{logs.length}</output>,
+  LogStreamView: ({ logs, empty }: { logs: unknown[]; empty: string }) => (
+    <output data-empty={logs.length ? undefined : empty}>{logs.length}</output>
+  ),
 };
 const Panel = new Function(...Object.keys(bindings), compiled)(...Object.values(bindings)) as React.ComponentType<{
   projectId?: string;
@@ -73,6 +75,18 @@ it('keeps the actual Logs selection through the startup shell handoff', () => {
   expect(old.isConnected).toBe(false);
   expect(system(mounted.container).getAttribute('aria-pressed')).toBe('true');
 });
+it.each(['', 'synthetic'])('reports local clearing in both split streams with query "%s"', (query) => {
+  const { container } = render(<Panel data={{}} busy={false} reload={reload} />);
+  fireEvent.click(button(container, 'chat.copy.toggleSplitLogView_4cbcd801'));
+  fireEvent.change(within(container).getByRole('textbox'), { target: { value: query } });
+  fireEvent.click(button(container, 'chat.copy.clearVisibleLogs_eb78a0d1'));
+  expect([...container.querySelectorAll('output')].map((node) => node.dataset.empty)).toEqual([
+    'baseChatAst.logs.empty.cleared',
+    'baseChatAst.logs.empty.cleared',
+  ]);
+  expect(reload).not.toHaveBeenCalled();
+});
+
 it('preserves view controls and a paused poll across replacement, while Reload clears only the local clear marker', () => {
   vi.useFakeTimers();
 

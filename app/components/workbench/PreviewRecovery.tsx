@@ -10,6 +10,29 @@ import {
 } from 'react';
 import { previewRecoveryCopy } from '~/lib/i18n/catalogs/preview-recovery';
 
+interface FramePort {
+  projectId?: string;
+  port?: number;
+}
+
+const FramePorts = createContext<FramePort[]>([]);
+const TrackPorts = createContext<Dispatch<SetStateAction<FramePort[]>> | undefined>(undefined);
+
+// Report actual mounted selections only. The badge must never write back to a frame.
+export function useReportPreviewPort(projectId?: string, port?: number) {
+  const track = useContext(TrackPorts);
+  useEffect(() => {
+    const entry = { projectId, port };
+    track?.((current) => [...current, entry]);
+
+    return () => track?.((current) => current.filter((item) => item !== entry));
+  }, [projectId, port, track]);
+}
+
+export function usePreviewFramePorts() {
+  return useContext(FramePorts);
+}
+
 const PreviousFailure = createContext<(() => void) | undefined>(undefined);
 
 const LocalFrames = createContext(false);
@@ -54,6 +77,7 @@ interface ProviderProps {
 
 /** Observe every transition, including error → running in one React batch, before any frame mounts. */
 export function PreviewRecoveryProvider({ scope, state, children }: ProviderProps) {
+  const [ports, trackPorts] = useState<FramePort[]>([]);
   const [localFrames, track] = useState(0);
   const [failedScope, setFailedScope] = useState<string>();
 
@@ -78,7 +102,11 @@ export function PreviewRecoveryProvider({ scope, state, children }: ProviderProp
   return (
     <PreviousFailure.Provider value={dismiss}>
       <TrackLocalFrames.Provider value={track}>
-        <LocalFrames.Provider value={localFrames > 0}>{children}</LocalFrames.Provider>
+        <TrackPorts.Provider value={trackPorts}>
+          <FramePorts.Provider value={ports}>
+            <LocalFrames.Provider value={localFrames > 0}>{children}</LocalFrames.Provider>
+          </FramePorts.Provider>
+        </TrackPorts.Provider>
       </TrackLocalFrames.Provider>
     </PreviousFailure.Provider>
   );

@@ -149,6 +149,43 @@ describe('useStickToBottom — le conteneur contraint APRÈS le premier calcul (
     },
   );
 
+  it('conserve le point de lecture pendant un aller-retour Agent → Aperçu → Agent', async () => {
+    const { getByTestId } = render(<Fil />);
+    const conteneur = getByTestId('conteneur');
+    const contenu = getByTestId('contenu');
+    const dims = poserLesDimensions(conteneur, { scrollHeight: 2434, clientHeight: 636 });
+
+    const mesurer = async (hauteur: number, visible: number) => {
+      dims.scrollHeight = hauteur;
+      dims.clientHeight = visible;
+
+      await act(async () => {
+        observations.get(contenu)!([{ contentRect: { height: hauteur } }]);
+        observations.get(conteneur)!([{ contentRect: { height: visible } }]);
+      });
+      await laisserLesImagesPasser();
+    };
+
+    // En bas du fil, les nouveaux messages doivent toujours être suivis.
+    await mesurer(2200, 636);
+    await mesurer(0, 0);
+    await mesurer(2434, 636);
+    expect(conteneur.scrollTop).toBeGreaterThanOrEqual(2434 - 636 - 1);
+
+    await act(async () => {
+      conteneur.scrollTop = 650;
+      conteneur.dispatchEvent(new Event('scroll'));
+    });
+    await laisserLesImagesPasser();
+    expect(getByTestId('retour-en-bas')).toBeTruthy();
+
+    // display: none pendant la consultation de l'aperçu, puis retour au fil.
+    await mesurer(0, 0);
+    await mesurer(2434, 636);
+    expect(conteneur.scrollTop).toBe(650);
+    expect(getByTestId('retour-en-bas')).toBeTruthy();
+  });
+
   it('recolle en bas quand le conteneur se contracte alors que le fil est censé y être', async () => {
     const { getByTestId } = render(<Fil />);
     const conteneur = getByTestId('conteneur');
