@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-631 entrées.
+632 entrées.
 
 ## Sans section
 
@@ -903,6 +903,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 - [BUG-EDITOR-PEER-SNAPSHOT-REFRESH](docs/bugs/BUG-EDITOR-PEER-SNAPSHOT-REFRESH.md) — 📤 Dispatché : Sur 7428dd56, deux onglets du même espace de travail affichent index.html. Après la sauvegarde de Draft-A, l’u · 💻 Codé : La restauration synchronisée signale sa réussite sur le canal du projet et de l’espace de travail. L’éditeur d · ✅ Testé live : Vérification en production en attente.
 - [BUG-IDE-MOBILE-AGENT-START](docs/bugs/BUG-IDE-MOBILE-AGENT-START.md) — Sur la carte de départ de l’Agent, « Aperçu disponible » s’affiche sans contrôle du rendu. « Exécuter l’aperçu » envoie une demande à l’agent. Les icônes du bas — 📤 Dispatché : ☑ Parcours du premier projet, téléphone et tablette. · 💻 Codé : ☐ main. La branche propose des boutons Fichiers, Aperçu et Publier utilisant la navigation existante. Le bouto · ✅ Testé live : ☐ Production et Safari sur appareil à vérifier.
 - [BUG-AGENT-IPHONE-WALL](docs/bugs/BUG-AGENT-IPHONE-WALL.md) — 📤 Dispatché : Recette iPhone de 09 h 36 à 09 h 37. Rapport dupliqué, brouillon sur le texte, arrêts ambigus, cartes et espac · 💻 Codé : Base 661b522f0. Le fil distingue les modifications dans l’éditeur des relectures pour une réponse. Le brouillo · ✅ Testé live : non renseigné
+- [BUG-FIRST-PROMPT-CONFLICT](docs/bugs/BUG-FIRST-PROMPT-CONFLICT.md) — Signalement de 18 h 50. Un premier prompt sur un projet neuf peut afficher « Two changes to this conversation could not be merged », même avec un seul onglet. — 📤 Dispatché : Diagnostic local avec projet synthétique. · 💻 Codé : En attente. · ✅ Testé live : En attente.
 
 ## Résidus non tabulaires — reportés mot pour mot
 
