@@ -39799,13 +39799,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             });
           }
         } catch (error) {
+          // This preview may already back a live release. Only discard our own temporary build.
+          if ((error as { code?: string })?.code === 'STATIC_SNAPSHOT_ALREADY_PRESENT') {
+            if (workspaceBuildTempDir) {
+              await rm(workspaceBuildTempDir, { recursive: true, force: true }).catch(() => undefined);
+            }
+            throw error;
+          }
+
           staticBuildFailed = true;
 
-          /*
-           * A snapshot that throws mid-copy leaves a partial artifact directory
-           * behind; remove it so failed deploys don't slowly accumulate on disk.
-           */
-          await removeStaticDeploymentSnapshot(queued.id).catch(() => undefined);
           request.log?.error?.({ err: error, deploymentId: queued.id }, 'static deployment snapshot failed');
           staticBuildLogs.push({
             timestamp: new Date().toISOString(),
@@ -41861,9 +41864,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             });
           }
         } catch (error) {
+          // This preview may already back a live release. Only discard our own temporary build.
+          if ((error as { code?: string })?.code === 'STATIC_SNAPSHOT_ALREADY_PRESENT') {
+            if (workspaceBuildTempDir) {
+              await rm(workspaceBuildTempDir, { recursive: true, force: true }).catch(() => undefined);
+            }
+            throw error;
+          }
+
           staticBuildFailed = true;
           request.log.error({ err: error, deploymentId: redeploy.id }, 'static deployment snapshot failed');
-          await removeStaticDeploymentSnapshot(redeploy.id).catch(() => undefined);
           rebuildLogs.push({
             timestamp: new Date().toISOString(),
             level: 'error',

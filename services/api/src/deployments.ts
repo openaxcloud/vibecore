@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { access, cp, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { access, cp, lstat, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { appPublicCopy, appPublicEnglish } from './app-public-copy.js';
@@ -1439,12 +1439,49 @@ async function directoryByteSize(dir: string): Promise<number> {
  * `index.html` path for callers that want to surface it in logs.
  */
 export async function snapshotStaticBuild(deploymentId: string, outputDir: string) {
+  const root = staticDeploymentStorageRoot();
   const target = staticDeploymentSnapshotDir(deploymentId);
+  const conflict = () => Object.assign(new Error('STATIC_SNAPSHOT_ALREADY_PRESENT'), {
+    code: 'STATIC_SNAPSHOT_ALREADY_PRESENT',
+    statusCode: 409,
+  });
+  const exists = async () => {
+    try {
+      await lstat(target);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  };
 
-  await rm(target, { recursive: true, force: true });
-  await mkdir(target, { recursive: true });
-  await cp(outputDir, target, { recursive: true });
+  // A promoted preview can still serve this exact directory. Never clear it
+  // to retry a build. The private sibling cannot match a public deployment ID.
+  await mkdir(root, { recursive: true });
+  if (await exists()) throw conflict();
+  const stage = join(root, '.snapshot-' + randomUUID());
+  await mkdir(stage);
+  let installed = false;
+  try {
+    await cp(outputDir, stage, { recursive: true });
+    if (!(await readdir(stage)).length) throw new Error('EMPTY_STATIC_SNAPSHOT');
+    const index = await prepareStaticIndex(deploymentId, stage);
+    if (await exists()) throw conflict();
 
+    // All writers install nonempty trees. A concurrent winner makes the
+    // directory rename fail instead of replacing its contents.
+    await rename(stage, target);
+    installed = true;
+    return index ? join(target, 'index.html') : undefined;
+  } catch (error) {
+    if (await exists()) throw conflict();
+    throw error;
+  } finally {
+    if (!installed) await rm(stage, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+async function prepareStaticIndex(deploymentId: string, target: string) {
   const indexHtmlPath = join(target, 'index.html');
 
   if (await pathExists(indexHtmlPath)) {
