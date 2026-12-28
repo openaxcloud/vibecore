@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { PatchEvidenceTarget } from './PatchEvidence';
 import { scheduleAppliedFilesToast } from './schedule-applied-files-toast';
 import { workbenchStore, type AgentPatchProposal } from '~/lib/stores/workbench';
 import { canRetryAgentPatchAutomatically, propositionsAMontrer } from '~/utils/agent-auto-apply';
@@ -71,6 +72,7 @@ export function AgentPatchReviewQueue({
             </div>
             <Dialog.Description className="sr-only">{status}</Dialog.Description>
             <AgentPatchReviewQueue proposals={visibleProposals} expanded />
+            <PatchEvidenceTarget />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

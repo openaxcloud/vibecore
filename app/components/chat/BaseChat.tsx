@@ -175,6 +175,7 @@ import { pairCheckpointsToSnapshots, type CheckpointTurn } from '~/lib/chat/chec
 import { useAutoApplyEnabled } from '~/lib/hooks/useAutoApplyEnabled';
 import { autoApplyAttemptKey, propositionsAMontrer, shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
 import GitCloneButton from './GitCloneButton';
+import { PatchEvidenceProvider } from './PatchEvidence';
 import { AgentRepairHistory } from './AgentRepairHistory';
 import { ConversationBranchesMenu } from './ConversationBranchesMenu';
 import { Messages } from './Messages.client';
@@ -8494,7 +8495,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             <ClientOnly>
               {() => {
                 return chatStarted ? (
-                  <>
+                  <PatchEvidenceProvider enabled={shouldRenderAgentPatchReviewQueue}>
                     <Messages
                       refusedReplies={refusedReplies}
                       className={classNames(
@@ -8527,7 +8528,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                         />
                       </div>
                     )}
-                  </>
+                  </PatchEvidenceProvider>
                 ) : null;
               }}
             </ClientOnly>

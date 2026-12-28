@@ -19,6 +19,7 @@ import { Markdown } from './Markdown';
 import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu';
 import { MessagePatchReview } from './MessagePatchReview';
 import { MessageTechnicalActivity } from './MessageTechnicalActivity';
+import { RefusedReplyEvidence } from './PatchEvidence';
 import { PlanChecklistView } from './PlanChecklist';
 import { ProjectActivity } from './ProjectActivity';
 import VerificationDetails from './ThoughtBox';
@@ -1281,7 +1282,11 @@ export const AssistantMessage = memo(
         {!streamTerminal && observedModel && !isStreaming ? (
           <p className="my-2 text-xs">{copy['assistantMessage.activity.unknown']}</p>
         ) : null}
-        {technicalDetails}
+        {projectBuild && writeRefused ? (
+          <RefusedReplyEvidence>{technicalDetails}</RefusedReplyEvidence>
+        ) : (
+          technicalDetails
+        )}
         {/*
           La rangée d'actions n'est plus posée sous chaque message : c'est
           exactement ce qu'Avi entoure en rouge sur ses captures — « pourquoi
