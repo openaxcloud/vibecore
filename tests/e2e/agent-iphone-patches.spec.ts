@@ -98,18 +98,25 @@ for (const [width, height, language] of [
                     controller.enqueue(new TextEncoder().encode(type + ':' + JSON.stringify(value) + '\n'));
                   frame('f', { messageId: crypto.randomUUID() });
                   frame('0', 'QA response');
+                  let artifactOpen = false;
                   window.addEventListener(
                     'qa-file',
-                    () =>
+                    () => {
                       frame(
                         '0',
-                        '\n\n<boltArtifact id="proof" title="QA"><boltAction type="file" filePath="index.html"><main>QA</main>\n</boltAction></boltArtifact>',
-                      ),
+                        '\n\n<boltArtifact id="proof" title="QA"><boltAction type="file" filePath="index.html"><main>QA</main>\n</boltAction>',
+                      );
+                      artifactOpen = true;
+                    },
                     { once: true },
                   );
                   window.addEventListener(
                     'qa-finish',
                     () => {
+                      if (artifactOpen) {
+                        frame('0', '</boltArtifact>');
+                      }
+
                       frame('d', { finishReason: 'stop', usage: { promptTokens: 0, completionTokens: 0 } });
                       controller.close();
                     },
@@ -254,9 +261,12 @@ for (const [width, height, language] of [
     await page.locator('.bolt-composer-send-button-toolbar').click();
     await expect(log.getByText('QA response', { exact: true })).toHaveCount(2, { timeout: 20000 });
     await page.evaluate(() => window.dispatchEvent(new Event('qa-file')));
-    await expect(
-      log.getByText(fr ? 'Aperçu non vérifié pour ces modifications.' : 'Preview not verified for these changes.'),
-    ).toBeVisible({ timeout: 15000 });
+    // A deferred file is still pending while the artifact is open. It cannot signal a completed write.
+    const activity = log.getByTestId('project-activity').last();
+    await expect(activity).toHaveAttribute('data-phase', 'preparing', { timeout: 15000 });
+    await expect(activity).toHaveText(fr ? 'Préparation du projet…' : 'Preparing your project…');
+    await expect(log.locator('.bolt-action-row[data-status="pending"]')).toHaveCount(1);
+    await expect(cards).toHaveCount(40);
     await measure('file');
     await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
     await expect(
