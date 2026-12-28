@@ -213,20 +213,23 @@ export class BoltShell {
     const inputGate = createInteractiveInputGate({ write: (data) => session.write(data) });
 
     void (async () => {
-      for await (const event of session.events) {
-        const data = event.data ?? '';
+      try {
+        for await (const event of session.events) {
+          const data = event.data ?? '';
 
-        if (!data) {
-          continue;
+          if (!data) {
+            continue;
+          }
+
+          inputGate.observeOutput(data);
+
+          terminal.write(stripInternalOscMarkers(data));
+          this.#pushOutput(data);
+          this.#watchExpoUrl(data);
         }
-
-        inputGate.observeOutput(data);
-
-        terminal.write(stripInternalOscMarkers(data));
-        this.#pushOutput(data);
-        this.#watchExpoUrl(data);
+      } catch {
+        // A disconnected event stream may end without an exit receipt.
       }
-
       this.#pushOutput(undefined);
     })();
 
@@ -331,10 +334,15 @@ export class BoltShell {
     const normalizedCommand = normalizeShellCommand(command.trim());
 
     //start a new execution
-    terminal.input(normalizedCommand + '\n');
+    try {
+      terminal.input(normalizedCommand + '\n');
+    } catch {
+      // The PTY may have received bytes before the input handler threw.
+      return undefined;
+    }
 
     //wait for the execution to finish
-    const executionPromise = this.getCurrentExecutionResult(signal);
+    const executionPromise = this.getCurrentExecutionResult(signal).catch(() => undefined);
     this.executionState.set({ sessionId, active: true, executionPrms: executionPromise, abort });
 
     const resp = await executionPromise;
@@ -465,18 +473,11 @@ export class BoltShell {
           buffer = buffer.slice(matchEnd);
 
           if (osc === 'exit') {
-            /*
-             * A truncated/split exit marker can match `osc === 'exit'` with the
-             * `=code:pid` group absent, leaving `exitStr` undefined → parseInt(NaN).
-             * A NaN exit code defeats every `exitCode !== 0` check downstream, so
-             * fall back to 0 when the code is missing/unparseable.
-             */
-            const parsed = parseInt(exitStr ?? '', 10);
-            exitCode = Number.isNaN(parsed) ? 0 : parsed;
+            exitCode = exitStr === undefined ? NaN : Number(exitStr);
           }
 
           if (osc === waitCode) {
-            matched = true;
+            matched = osc !== 'exit' || Number.isSafeInteger(exitCode);
             break;
           }
         }

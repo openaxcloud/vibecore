@@ -18,6 +18,15 @@ function baseAction(overrides: Partial<ActionState> & Pick<ActionState, 'type' |
 }
 
 describe('deriveBundledArtifactState', () => {
+  it('preserves an unconfirmed command outcome after the other actions finish', () => {
+    expect(
+      deriveBundledArtifactState([
+        baseAction({ type: 'file', status: 'complete' }),
+        baseAction({ type: 'shell', status: 'unconfirmed' }),
+      ]),
+    ).toBe('unconfirmed');
+  });
+
   it('reports running while a file write is still pending', () => {
     const actions = [baseAction({ type: 'file', status: 'complete' }), baseAction({ type: 'file', status: 'pending' })];
 

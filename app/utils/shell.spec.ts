@@ -1,5 +1,6 @@
 import type { CommandEvent, RuntimeAdapter, TerminalSession } from '@vibecore/runtime-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ActionRunner } from '~/lib/runtime/action-runner';
 import { BoltShell, newShellProcess } from './shell';
 import type { ITerminal } from '~/types/terminal';
 
@@ -454,4 +455,58 @@ describe('local agent command dispatch', () => {
     expect(await a).toBeUndefined();
     expect(session.written.filter((s) => s === 'echo delivered\n')).toHaveLength(1);
   });
+});
+
+it.each(['lost write acknowledgement', 'stream ended', 'exit missing code'])(
+  'keeps a single shell effect with %s',
+  async (fault) => {
+    const { shell, session, terminal } = await newReadyShell();
+    const input = terminal.input.bind(terminal);
+    const effects: string[] = [];
+    terminal.input = (data) => {
+      input(data);
+      if (data === '\x03') session.emit(PROMPT);
+      else {
+        effects.push(data);
+        if (fault === 'lost write acknowledgement') throw new Error('synthetic acknowledgement loss');
+        if (fault === 'stream ended') session.end();
+        else session.emit('\x1b]654;exit\x07');
+      }
+    };
+    const runner = new ActionRunner({} as RuntimeAdapter, () => shell);
+    const command = {
+      artifactId: 'art',
+      messageId: 'msg',
+      actionId: 'effect-1',
+      action: { type: 'shell' as const, content: 'echo once' },
+    };
+    runner.addAction(command);
+    await runner.runAction(command);
+    await runner.runAction(command);
+    expect(effects).toEqual(['echo once\n']);
+    expect(runner.actions.get()[command.actionId].status).toBe('unconfirmed');
+  },
+);
+
+it('retries a pre-dispatch prompt failure without doubling the command effect', async () => {
+  const { shell, session, terminal } = await newReadyShell();
+  const input = terminal.input.bind(terminal);
+  let prompts = 0;
+  terminal.input = (data) => {
+    if (data === '\x03' && ++prompts === 1) throw new Error('fixture: prompt not yet available');
+    input(data);
+    session.emit(data === '\x03' ? PROMPT : EXIT(0));
+  };
+  const runner = new ActionRunner({} as RuntimeAdapter, () => shell);
+  const command = {
+    artifactId: 'art',
+    messageId: 'msg',
+    actionId: 'safe-retry',
+    action: { type: 'shell' as const, content: 'echo once' },
+  };
+  runner.addAction(command);
+  await runner.runAction(command);
+  expect(prompts).toBe(2);
+  expect(session.written.filter((s) => s === 'echo once\n')).toHaveLength(1);
+  expect(runner.actions.get()[command.actionId].status).toBe('complete');
 });

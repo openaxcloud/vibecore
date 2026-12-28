@@ -4686,7 +4686,11 @@ export class WorkbenchStore {
     }
 
     if (!aRevoir && this.#reloadedMessages.contient(data.messageId)) {
-      artifact.runner.skipAction(data.actionId);
+      if (data.action.type === 'shell') {
+        artifact.runner.restoreShellOutcome(data.actionId);
+      } else {
+        artifact.runner.skipAction(data.actionId);
+      }
       return;
     }
 

@@ -5,7 +5,7 @@ import type { ActionState } from '~/lib/runtime/action-runner';
  * card can be in. A `start` action that is still `running` counts as finished
  * (the dev server stays up), so it does not keep the card spinning.
  */
-export type BundledArtifactState = 'running' | 'complete' | 'failed';
+export type BundledArtifactState = 'running' | 'complete' | 'failed' | 'unconfirmed';
 
 /**
  * Derive the display state for a bundled artifact (the primary "agent is building
@@ -29,10 +29,11 @@ export function deriveBundledArtifactState(actions: ActionState[]): BundledArtif
   }
 
   const stillWorking = actions.some(
-    (action) => action.status !== 'complete' && !(action.type === 'start' && action.status === 'running'),
+    (action) => action.status === 'pending' || (action.status === 'running' && action.type !== 'start'),
   );
 
-  return stillWorking ? 'running' : 'complete';
+  if (stillWorking) return 'running';
+  return actions.some((action) => action.status === 'unconfirmed') ? 'unconfirmed' : 'complete';
 }
 
 /**
