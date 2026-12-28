@@ -422,6 +422,7 @@ import { statutConnexion } from './database-connection-status.js';
 import { BackupPaused } from '@vibecore/database';
 import { backupDelivery } from './backup-delivery.js';
 import { dailyAdmission, parseBackupInventory } from './database-daily-admission.js';
+import { backupCatalog } from './database-rollback-status.js';
 import { databaseRowSchema, insertPostgresRow } from './database-row-insert.js';
 import { dedicatedPackageInstall } from './dedicated-package-install.js';
 import {
@@ -38007,7 +38008,24 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     );
     await assertDatabaseRequestScope(project.id, authorizedOrganizationId, instance);
 
-    return { entitlement, restoreCapability, instance, snapshots, restores: publicRestores };
+    const summary = parse(z.object({ summary: z.string().optional() }), request.query ?? {}).summary === '1';
+
+    const catalog = await backupCatalog(
+      snapshots,
+      instance,
+      options.databaseProvisioner ?? resolveDefaultDatabaseProvisioner(),
+      summary,
+    );
+    await assertDatabaseRequestScope(project.id, authorizedOrganizationId, instance);
+
+    return {
+      entitlement,
+      restoreCapability,
+      continuousArchiveVerified: false,
+      instance,
+      snapshots: catalog,
+      restores: publicRestores,
+    };
   });
 
   app.post('/projects/:projectId/database/restores', async (request, reply) => {
@@ -38360,6 +38378,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const instance = await store.getDatabaseInstanceByProject(project.id, environment);
 
+    await assertDatabaseRequestScope(project.id, project.organizationId, instance);
+
     const restoreAvailable = Boolean(
       instance && options.databaseRestoreCoordinator && (await options.databaseRestoreCoordinator.available(instance)),
     );
@@ -38379,16 +38399,26 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * These are retained snapshot records, not verified physical archives.
      * Listing a record must not imply that restoration is available.
      */
-    const recoveryPoints = snapshots
-      .filter((snapshot) => Date.parse(snapshot.createdAt) >= floorMs)
-      .map((snapshot) => ({
-        id: snapshot.id,
-        kind: snapshot.kind,
-        label: snapshot.label,
-        lsn: snapshot.lsn,
-        timestamp: snapshot.createdAt,
-        expiresAt: snapshot.expiresAt,
-      }));
+    const retained = snapshots.filter((snapshot) => Date.parse(snapshot.createdAt) >= floorMs);
+
+    const catalog = await backupCatalog(
+      retained,
+      instance,
+      options.databaseProvisioner ?? resolveDefaultDatabaseProvisioner(),
+    );
+    await assertDatabaseRequestScope(project.id, project.organizationId, instance);
+
+    const recoveryPoints = catalog.map((snapshot) => ({
+      id: snapshot.id,
+      kind: snapshot.kind,
+      label: snapshot.label,
+      lsn: snapshot.lsn,
+      timestamp: snapshot.createdAt,
+      expiresAt: snapshot.expiresAt,
+      backupPhase: snapshot.backupPhase,
+      retryEvents: snapshot.retryEvents,
+      restoreManifestVerified: snapshot.restoreManifestVerified,
+    }));
 
     /*
      * No usable restore window is exposed without an application-cutover
@@ -38398,7 +38428,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     // verified archive catalogue, do not fabricate continuous PITR coverage.
     const window = null;
 
-    return { entitlement, restoreCapability, window, recoveryPoints };
+    return { entitlement, restoreCapability, continuousArchiveVerified: false, window, recoveryPoints };
   });
 
   /**

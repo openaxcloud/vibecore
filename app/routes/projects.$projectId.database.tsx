@@ -23,6 +23,7 @@ import {
   resolveDatabaseRestoreLanguage,
   selectDatabaseRestorePlural,
 } from '~/lib/i18n/catalogs/database-restore';
+import { backupPhaseLabel, getDatabaseRollbackCopy } from '~/lib/i18n/catalogs/database-rollback';
 import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 import type { ProjectRecord } from '~/lib/project-route.server';
 import { isReauthRedirect } from '~/lib/route-reauth';
@@ -48,6 +49,8 @@ type Instance = {
   environment?: string;
 } | null;
 type RecoveryPoint = {
+  backupPhase?: string;
+  restoreManifestVerified?: boolean;
   id: string;
   kind: string;
   label?: string;
@@ -72,6 +75,7 @@ type Restore = {
 };
 
 type LoaderData = {
+  continuousArchiveVerified?: boolean;
   project: ProjectRecord;
   enabled: boolean;
   entitlement: Entitlement;
@@ -132,11 +136,13 @@ export async function loader(args: EnterpriseLoaderArgs) {
         instance: Instance;
         snapshots: RecoveryPoint[];
         restores: Restore[];
-      }>(request, `/projects/${projectId}/database`),
-      apiRequest<{ entitlement: Entitlement; window: RestoreWindow; recoveryPoints: RecoveryPoint[] }>(
-        request,
-        `/projects/${projectId}/database/recovery-points`,
-      ),
+      }>(request, `/projects/${projectId}/database?summary=1`),
+      apiRequest<{
+        continuousArchiveVerified?: boolean;
+        entitlement: Entitlement;
+        window: RestoreWindow;
+        recoveryPoints: RecoveryPoint[];
+      }>(request, `/projects/${projectId}/database/recovery-points`),
     ]);
 
     return json<LoaderData>(
@@ -148,6 +154,7 @@ export async function loader(args: EnterpriseLoaderArgs) {
         instance: panel.instance,
         recoveryPoints: points.recoveryPoints,
         window: points.window,
+        continuousArchiveVerified: points.continuousArchiveVerified === true,
         restores: panel.restores,
       },
       { headers: { 'cache-control': 'no-store' } },
@@ -268,6 +275,7 @@ export default function ProjectDatabaseRestorePage() {
     instance,
     recoveryPoints,
     window: restoreWindow,
+    continuousArchiveVerified,
     restores,
   } = useLoaderData<typeof loader>();
 
@@ -277,6 +285,7 @@ export default function ProjectDatabaseRestorePage() {
 
   const notAvailable = !enabled || !entitlement.allowed;
   const restoreAvailable = restoreCapability?.available === true;
+  const timeAvailable = restoreAvailable && continuousArchiveVerified === true && Boolean(restoreWindow);
 
   const successCopy =
     actionData?.intent === 'restore'
@@ -292,9 +301,7 @@ export default function ProjectDatabaseRestorePage() {
       projectId={project.id}
       title={copy['databaseRestore.title']}
       description={
-        enabled && !restoreAvailable
-          ? copy['databaseRestore.notAvailable.cutover']
-          : copy['databaseRestore.description']
+        enabled && !timeAvailable ? copy['databaseRestore.notAvailable.cutover'] : copy['databaseRestore.description']
       }
     >
       {actionData?.error ? (
@@ -331,7 +338,7 @@ export default function ProjectDatabaseRestorePage() {
             />
             <RestoreHistoryCard restores={restores} />
           </div>
-          {restoreAvailable ? (
+          {timeAvailable ? (
             <RestorePanel window={restoreWindow} busy={busy} disabled={!instance} />
           ) : (
             <p role="status" className="text-sm text-bolt-elements-textSecondary">
@@ -462,6 +469,7 @@ function RecoveryPointsCard({
 }) {
   const { i18n } = useTranslation();
   const language = resolveDatabaseRestoreLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const statusCopy = getDatabaseRollbackCopy(language);
   const copy = getDatabaseRestoreCopy(language);
 
   return (
@@ -487,6 +495,11 @@ function RecoveryPointsCard({
           </Button>
         </Form>
       </div>
+      {points.length > 0 && (
+        <p className="px-5 py-2 text-xs text-bolt-elements-textSecondary">
+          {statusCopy['databaseRollback.backup.events']}
+        </p>
+      )}
       <div className="divide-y divide-bolt-elements-borderColor">
         {points.length ? (
           points.map((point) => (
@@ -494,12 +507,16 @@ function RecoveryPointsCard({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <KindBadge kind={point.kind} />
+                  <span className="text-sm text-bolt-elements-textPrimary">
+                    {backupPhaseLabel(point.backupPhase, language)}
+                  </span>
                   <span className="text-sm font-medium text-bolt-elements-textPrimary">
                     {formatDatabaseRestoreDate(point.timestamp, language) ??
                       copy['databaseRestore.recovery.dateUnavailable']}
                   </span>
                 </div>
-                <p className="mt-1 truncate text-xs text-bolt-elements-textSecondary">
+                <p className="mt-1 break-words text-xs text-bolt-elements-textSecondary">
+                  {point.restoreManifestVerified !== true && <>{statusCopy['databaseRollback.backup.unverified']} · </>}
                   {point.label ? `${point.label} — ` : ''}
                   {point.lsn ? `WAL LSN ${point.lsn}` : copy['databaseRestore.recovery.continuousArchive']}
                 </p>
@@ -509,7 +526,12 @@ function RecoveryPointsCard({
                 <input type="hidden" name="snapshotId" value={point.id} />
                 <ConfirmSubmit
                   busy={busy}
-                  disabled={disabled || !restoreAvailable}
+                  disabled={
+                    disabled ||
+                    !restoreAvailable ||
+                    point.backupPhase !== 'reported_complete' ||
+                    point.restoreManifestVerified !== true
+                  }
                   message={copy['databaseRestore.recovery.confirm']}
                 >
                   <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -709,12 +731,15 @@ function ConfirmSubmit({
         {children}
       </Button>
       <ConfirmationDialog
-        isOpen={pendingForm !== null}
+        isOpen={pendingForm !== null && !busy && !disabled}
         onClose={() => setPendingForm(null)}
         onConfirm={() => {
           const form = pendingForm;
           setPendingForm(null);
-          form?.requestSubmit();
+
+          if (!busy && !disabled) {
+            form?.requestSubmit();
+          }
         }}
         title={copy['databaseRestore.confirm.title']}
         description={message}

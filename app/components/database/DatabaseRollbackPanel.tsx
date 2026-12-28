@@ -4,6 +4,7 @@ import { useFetcher } from 'react-router';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { formatAbsoluteTime } from '~/lib/format-relative';
 import {
+  backupPhaseLabel,
   databaseRollbackStatusLabel,
   databaseSnapshotKindLabel,
   formatDatabaseBytes,
@@ -39,6 +40,7 @@ interface DatabaseInstance {
 }
 
 interface Snapshot {
+  backupPhase?: string;
   id: string;
   kind: string;
   label?: string;
@@ -56,6 +58,7 @@ interface Restore {
 }
 
 interface PanelData {
+  continuousArchiveVerified?: boolean;
   ok: boolean;
   enabled?: boolean;
   error?: string;
@@ -185,7 +188,7 @@ function ProjectDatabaseRollback({ projectId }: { projectId: string }) {
 
   const entitlement = data?.entitlement ?? { allowed: false, retentionDays: 0 };
   const instance = data?.instance ?? null;
-  const restoreAvailable = data?.restoreCapability?.available === true;
+  const restoreAvailable = data?.restoreCapability?.available === true && data.continuousArchiveVerified === true;
   const snapshots = data?.snapshots ?? [];
   const restores = data?.restores ?? [];
 
@@ -196,7 +199,7 @@ function ProjectDatabaseRollback({ projectId }: { projectId: string }) {
   const confirmRestore = () => {
     setRestoreConfirmOpen(false);
 
-    if (!target) {
+    if (!target || !restoreAvailable || !entitlement.allowed || !instance) {
       return;
     }
 
@@ -275,20 +278,23 @@ function ProjectDatabaseRollback({ projectId }: { projectId: string }) {
                 : copy['databaseRollback.restore.requesting']}
             </button>
           </div>
-          {restoreFetcher.data?.error ? (
-            <p className="text-sm text-bolt-elements-icon-error" role="alert">
-              {restoreFetcher.data?.code === 'RESTORE_APPLICATION_CUTOVER_UNAVAILABLE'
-                ? copy['databaseRollback.restore.unavailable']
-                : copy['databaseRollback.restore.error']}
-            </p>
-          ) : null}
         </div>
       ) : null}
 
+      {restoreFetcher.data?.error ? (
+        <p className="text-sm text-bolt-elements-icon-error" role="alert">
+          {restoreFetcher.data?.code === 'RESTORE_APPLICATION_CUTOVER_UNAVAILABLE'
+            ? copy['databaseRollback.restore.unavailable']
+            : copy['databaseRollback.restore.error']}
+        </p>
+      ) : null}
       <div className="flex flex-col gap-1">
         <h4 className="text-sm font-medium text-bolt-elements-textPrimary">
           {copy['databaseRollback.snapshots.title']}
         </h4>
+        {snapshots.length > 0 && (
+          <p className="text-xs text-bolt-elements-textSecondary">{copy['databaseRollback.backup.events']}</p>
+        )}
         {snapshots.length === 0 ? (
           <p className="text-sm text-bolt-elements-textSecondary">{copy['databaseRollback.snapshots.empty']}</p>
         ) : (
@@ -301,6 +307,9 @@ function ProjectDatabaseRollback({ projectId }: { projectId: string }) {
                 <span className="min-w-0 break-words">
                   {snapshot.label ?? databaseSnapshotKindLabel(snapshot.kind, language)} ·{' '}
                   {formatDatabaseBytes(snapshot.sizeBytes, language)}
+                  <span className="block">
+                    {backupPhaseLabel(snapshot.backupPhase, language)} · {copy['databaseRollback.backup.unverified']}
+                  </span>
                 </span>
                 <span>{formatAbsoluteTime(snapshot.createdAt, language)}</span>
               </li>
@@ -336,7 +345,7 @@ function ProjectDatabaseRollback({ projectId }: { projectId: string }) {
       ) : null}
 
       <ConfirmationDialog
-        isOpen={restoreConfirmOpen}
+        isOpen={restoreConfirmOpen && restoreAvailable && entitlement.allowed && Boolean(instance)}
         title={copy['databaseRollback.dialog.title']}
         description={
           target
