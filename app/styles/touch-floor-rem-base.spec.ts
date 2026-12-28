@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { compile } from 'sass-embedded';
+import { compileAsync } from 'sass-embedded';
 import { createGenerator, presetUno } from 'unocss';
 import { describe, expect, it } from 'vitest';
 
@@ -23,7 +23,10 @@ import { describe, expect, it } from 'vitest';
  *      en PIXELS, seule unité que la base rem ne peut pas déformer.
  */
 
-const CSS = compile(join(__dirname, 'index.scss'), { style: 'expanded' }).css.replace(/\/\*[\s\S]*?\*\//g, '');
+const CSS = (await compileAsync(join(__dirname, 'index.scss'), { style: 'expanded' })).css.replace(
+  /\/\*[\s\S]*?\*\//g,
+  '',
+);
 
 /** Valeur d'un jeton dans un bloc donné de la feuille COMPILÉE (préfixes NON cités). */
 function jeton(prefixe: string, nom: string) {
