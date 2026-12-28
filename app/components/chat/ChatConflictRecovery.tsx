@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { editableUserText } from './UserMessage';
 import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
@@ -7,10 +8,12 @@ import { chatDraftKey, readChatDraft } from '~/lib/persistence/chat-conflict-dra
 import { observeChatConflict } from '~/lib/persistence/projectIdeMemory';
 
 export function ChatConflictRecovery({
+  host,
   projectId,
   viewerId,
   input,
 }: {
+  host: HTMLDivElement | null;
   projectId: string;
   viewerId?: string;
   input: string;
@@ -73,13 +76,18 @@ export function ChatConflictRecovery({
 
   return (
     <>
-      <button
-        className="fixed top-12 left-2 z-[999] rounded-lg bg-amber-100 text-amber-950 min-h-11 px-3"
-        type="button"
-        onClick={() => dialog.current?.showModal()}
-      >
-        {copy['persistence.ide.localDraft']}
-      </button>
+      {host &&
+        createPortal(
+          <button
+            className="self-start rounded-lg text-sm font-medium text-bolt-elements-textPrimary min-h-[44px] px-2"
+            type="button"
+            onClick={() => dialog.current?.showModal()}
+          >
+            <span className="i-ph:note-pencil mr-1" aria-hidden />
+            {copy['persistence.ide.localDraft']}
+          </button>,
+          host,
+        )}
       <dialog
         ref={dialog}
         aria-labelledby="chat-conflict-title"

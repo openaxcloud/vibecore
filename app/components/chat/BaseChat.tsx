@@ -2330,6 +2330,7 @@ function HeaderTip({
 }
 
 interface BaseChatProps {
+  draftHostRef?: React.RefCallback<HTMLDivElement>;
   textareaRef?: React.RefObject<HTMLTextAreaElement> | undefined;
 
   /**
@@ -2408,6 +2409,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       showChat = true,
       chatStarted = false,
       isStreaming = false,
+      draftHostRef,
       stopNotice,
       preparingFirstRequest = false,
       onStreamingChange,
@@ -8421,7 +8423,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   <>
                     <Messages
                       refusedReplies={refusedReplies}
-                      className="flex flex-col w-full flex-1 max-w-chat pb-4 mx-auto z-1"
+                      className={classNames(
+                        'flex flex-col w-full max-w-chat mx-auto z-1',
+                        !projectIdeMode && 'flex-1 pb-4',
+                      )}
                       messages={messages}
                       finDeTour={{
                         pointsParMessage: pointsDeRestaurationParMessageId,
@@ -8448,7 +8453,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       </div>
                     )}
                     {projectIdeMode && projectId ? (
-                      <div className="w-full max-w-chat mx-auto px-0 pb-4">
+                      <div className="w-full max-w-chat mx-auto px-0 empty:hidden">
                         <AgentRepairHistory projectId={projectId} />
                       </div>
                     ) : null}
@@ -8456,6 +8461,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 ) : null;
               }}
             </ClientOnly>
+            {projectIdeMode && <div ref={draftHostRef} className="empty:hidden" />}
             {stopNotice && (
               <div
                 data-testid="agent-stop-notice"
@@ -10232,11 +10238,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                    * lost — the execution mode + chatMode sync is identical.
                    */}
                   {isAgentRunning && (
-                    <ProjectAgentRunStatus
-                      preparing={preparingFirstRequest}
-                      stopLabel={stopAgentLabel}
-                      onStop={handleStop}
-                    />
+                    <ProjectAgentRunStatus preparing={preparingFirstRequest} stopLabel={stopAgentLabel} />
                   )}
                   {conversationHistoryOpen && (
                     <div
@@ -11081,9 +11083,15 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 data-runtime-running={isRuntimeReallyRunning || undefined}
                 disabled={isMobilePreviewStopping}
                 onClick={handleMobilePreviewRunToggle}
-                title={mobilePreviewRunLabel}
+                aria-description={isMobilePreviewRunActive ? t('baseChatMobileHeader.previewServer') : undefined}
+                title={
+                  isMobilePreviewRunActive
+                    ? `${mobilePreviewRunLabel} · ${t('baseChatMobileHeader.previewServer')}`
+                    : mobilePreviewRunLabel
+                }
               >
                 <span className={mobilePreviewRunIcon} aria-hidden />
+                {isMobilePreviewRunActive && <small aria-hidden>{t('baseChatMobileHeader.server')}</small>}
               </button>
 
               <div className="bolt-mobile-replit-tabs" data-testid="mobile-open-tabs">

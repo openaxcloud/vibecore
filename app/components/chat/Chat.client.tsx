@@ -323,6 +323,7 @@ export const ChatImpl = memo(
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const composerRevision = useRef(0);
+    const [draftHost, setDraftHost] = useState<HTMLDivElement | null>(null);
     const [chatStarted, setChatStarted] = useState(initialMessages.length > 0);
     const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
     const [imageDataList, setImageDataList] = useState<string[]>([]);
@@ -2729,6 +2730,7 @@ export const ChatImpl = memo(
 
     const chatView = (
       <BaseChat
+        draftHostRef={setDraftHost}
         ref={animationScope}
         textareaRef={textareaRef}
         input={input}
@@ -2953,6 +2955,7 @@ export const ChatImpl = memo(
           )}
         {projectIdeMode && projectId && (
           <ChatConflictRecovery
+            host={draftHost}
             key={JSON.stringify([projectId, viewerId])}
             projectId={projectId}
             viewerId={viewerId}

@@ -10,6 +10,8 @@
  */
 
 export const baseChatMobileHeaderEn = {
+  'baseChatMobileHeader.server': 'Server',
+  'baseChatMobileHeader.previewServer': 'Preview server',
   'baseChatMobileHeader.back': 'Back to dashboard',
   'baseChatMobileHeader.activity': 'Activity',
   'baseChatMobileHeader.openTools': 'Open tools',
@@ -34,7 +36,9 @@ export const baseChatMobileHeaderFr: Record<keyof typeof baseChatMobileHeaderEn,
   'baseChatMobileHeader.openTools': 'Ouvrir les outils',
   'baseChatMobileHeader.agentOptions': 'Options de l’agent',
   'baseChatMobileHeader.moreOptions': 'Plus d’options',
-  'baseChatMobileHeader.agentWorking': 'Travail sur cet espace de travail',
+  'baseChatMobileHeader.server': 'Serveur',
+  'baseChatMobileHeader.previewServer': 'Serveur d’aperçu',
+  'baseChatMobileHeader.agentWorking': 'Génération en cours',
   'baseChatMobileHeader.agentReady': 'Prêt pour la prochaine modification',
   'baseChatMobileHeader.focusPrompt': 'Cibler le prompt de l’agent',
   'baseChatMobileHeader.promptButton': 'Prompt',
