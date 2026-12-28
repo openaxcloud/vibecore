@@ -8116,12 +8116,6 @@ body :where(.lucide, svg[data-lucide]) {
   }
 }
 
-/* Keep the right margin stable while reading long desktop threads. */
-.bolt-project-agent-transcript[data-scrollable-thread] .bolt-chat-message-row,
-.bolt-project-agent-transcript:has(.bolt-agent-scroll-to-bottom) .bolt-chat-message-row {
-  padding-inline-end: 64px;
-}
-
 /*
  * L'ÉCHELLE S'ÉTEND À L'EN-TÊTE DU PANNEAU ET À SA CARTE D'ÉTAT.
  *

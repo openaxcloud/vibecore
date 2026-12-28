@@ -169,6 +169,7 @@ import {
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
 import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest } from './project-reply';
 import { editableUserText } from './UserMessage';
+import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { formatRailBadgeValue } from '~/lib/labels/rail-badge';
 import { pairCheckpointsToSnapshots, type CheckpointTurn } from '~/lib/chat/checkpoint-snapshots';
@@ -1567,7 +1568,7 @@ function buildProjectAgentSuggestions(input: {
   t: TFunction;
   files: FileMap;
   selectedFile?: string;
-  messages?: Message[];
+  messages?: Array<Message & { firstIdeaProvenance?: FirstIdeaProvenance }>;
   backendState: ProjectIdeBackendState;
   runtimeState: ProjectIdeBackendState;
   workspaceLogs: string[];
@@ -1595,7 +1596,15 @@ function buildProjectAgentSuggestions(input: {
     .join(' ')
     .toLowerCase();
 
-  const lastUserText = [...messages].reverse().find((message) => message.role === 'user')?.content;
+  /*
+   * Quote exactly what the bubble and editor show. A checkpoint summary would
+   * include generated instructions and truncate or strip the user's own markup.
+   */
+  const lastUser = [...messages]
+    .reverse()
+    .find((message) => message.role === 'user' && !message.annotations?.includes('hidden'));
+
+  const lastUserText = lastUser && editableUserText(lastUser.content, lastUser.id, lastUser.firstIdeaProvenance);
   const recentLogs = workspaceLogs.slice(-40).join('\n').toLowerCase();
 
   /*
@@ -1756,7 +1765,7 @@ function buildProjectAgentSuggestions(input: {
       id: 'continue-last-request',
       label: t('chat.copy.continueLastRequest_6d14c48e'),
       prompt: t('baseChatAst.suggestion.continuePrompt', {
-        request: shortContent(lastUserText, t('baseChatAst.suggestion.lastRequestFallback')),
+        request: lastUserText,
       }),
       reason: t('chat.copy.basedOnTheLatestConversation_ec330857'),
       icon: 'i-ph:arrow-bend-down-right',
