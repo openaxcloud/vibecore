@@ -402,6 +402,7 @@ import { fournisseurParDefaut, fournisseursOffrables } from '~/components/deploy
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
 import { publicationSelection, validPublicationId } from '~/components/deploy/publication-selection';
 import { causeDeLEchec, intentionDeRepublication, lignesDeJournal } from '~/components/deploy/publication';
+import { getProjectIdeCopy } from '~/lib/i18n/catalogs/project-ide';
 import { ligneRuntimeLisible, unreachablePreviewPort } from '~/lib/ide/runtime-log-line';
 import {
   formatBaseChatAstDate,
@@ -4564,7 +4565,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const isMobilePreviewRunActive = isCompactPreviewRunActive(mobilePreviewRunState);
     const isMobilePreviewStopping = mobilePreviewRunState === 'stopping';
     const isMobilePreviewTransitioning = mobilePreviewRunState === 'starting' || mobilePreviewRunState === 'stopping';
-    const mobilePreviewRunLabel = compactPreviewRunAriaLabel(mobilePreviewRunState, language);
+    const mobilePreviewRunLabel =
+      isMobilePreviewRunActive && !isMobilePreviewStopping
+        ? getProjectIdeCopy(language)['projectIde.stopPreview']
+        : compactPreviewRunAriaLabel(mobilePreviewRunState, language);
     const mobilePreviewRunIcon = compactPreviewRunIcon(mobilePreviewRunState);
 
     useEffect(() => {
