@@ -1356,6 +1356,22 @@ function reconcileMessage(original: Message | undefined, local: Message, remote:
 
   const advanced = continuation(local, remote) ? remote : continuation(remote, local) ? local : undefined;
 
+  /*
+   * AI SDK regenerates revisionId on each SWR render. It is a rendering
+   * nonce, independent of the IDE ETag. Align only this nonce for identical
+   * or advancing assistant text, still comparing every other field below.
+   */
+  if (local.role === 'assistant' && (advanced || local.content === remote.content)) {
+    const revision = (message: Message) => (message as Message & { revisionId?: string }).revisionId;
+    const revisionId = (advanced && revision(advanced)) ?? revision(remote) ?? revision(local);
+
+    if (revisionId !== undefined) {
+      const aligned = { revisionId };
+      local = { ...local, ...aligned };
+      remote = { ...remote, ...aligned };
+    }
+  }
+
   if (!advanced) {
     const merged = mergeValue(original, local, remote);
     return merged === incompatible ? undefined : (merged as Message);

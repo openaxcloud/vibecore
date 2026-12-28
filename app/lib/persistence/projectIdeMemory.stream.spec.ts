@@ -187,3 +187,40 @@ it('keeps terminal annotations when the renderer sends a delayed sample', async 
   await save([user, partial]);
   expect(read()).toEqual([user, done]);
 });
+
+it('accepts regenerated SDK revision IDs for the same assistant stream while preserving its fields', async () => {
+  const sample = { ...partial, revisionId: 'sample', metadata: { source: 'server' } };
+
+  const completed = {
+    ...final,
+    revisionId: 'completed',
+    annotations: [{ type: 'streamTerminal', status: 'complete' }],
+  };
+
+  const { read, recovery } = await race([user], [user, sample]);
+  await save([user, completed]);
+
+  const rerender = { ...completed, revisionId: 'rerender' };
+  await save([user, rerender]);
+  expect(read()[1]).toMatchObject({ ...final, metadata: sample.metadata, annotations: completed.annotations });
+  expect(recovery).not.toHaveBeenCalled();
+});
+
+it('still rejects incompatible metadata on the same assistant stream', async () => {
+  const sample = { ...partial, revisionId: 'sample', metadata: { source: 'server' } };
+  const completed = { ...final, revisionId: 'completed', metadata: { source: 'local' } };
+  const { read } = await race([user], [user, sample]);
+  await expect(save([user, completed])).rejects.toMatchObject({ status: 412 });
+  expect(read()).toEqual([user, sample]);
+});
+
+it('keeps a terminal save without SDK revisionId after acknowledging the empty frame', async () => {
+  const empty = { ...reply(''), revisionId: 'empty' };
+  const sample = { ...partial, revisionId: 'sample' };
+  const completed = { ...final, annotations: [{ type: 'streamTerminal', status: 'complete' }] };
+  const { read, recovery } = await race([user, empty], [attached, sample, other]);
+  await save([user, completed]);
+  await save([user, completed]);
+  expect(read()).toMatchObject([attached, completed, other]);
+  expect(recovery).not.toHaveBeenCalled();
+});
