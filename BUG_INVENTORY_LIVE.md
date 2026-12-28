@@ -961,3 +961,8 @@ Recette locale FR et EN dans l’IDE compilé. Un seul POST de restauration apr�
 ### Sauvegarde du lot et fil de l’autre onglet — 📤 oui | 💻 non | ✅ non
 
 Sur le banc FR et EN à b9b825eb0, le chat récupérait les trois messages après un 412. L’import ZIP de fin de lot demandait ensuite le remplacement du projet. L’API vidait alors le fil, y compris la pièce jointe et le message de l’autre onglet. La sauvegarde du lot utilise désormais l’import par fusion. La recette vérifie les trois messages après réouverture et l’ordre ZIP puis point de restauration. Les restaurations explicites restent indépendantes.
+
+### Incident 2026-12-28 — Webview 5173
+Serveur disparu après remplacement agent, erreurs proxy et démarrage persistant. Vérifier bornage et reprise sur révision confirmée.
+
+Contrôle local de la Webview (hors GKE) — couper le serveur derrière le proxy, conserver le port annoncé avec `serving=false`. Au plus huit rechargements par URL et vingt secondes d’attente continue du port indisponible avant le diagnostic FR/EN. Vérifier que la reprise non forcée reste soumise au budget de session, que Stop interdit toute reprise tardive et qu’une nouvelle réponse HTTP ne valide pas les modifications du projet. Banc reproductible dans `Preview.load-evidence.spec.tsx` (HTTP local, événements iframe et sondes injectés). Validation du remplacement réel d’agent en attente.
