@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   scheduled-task-postgres:
-    name: Scheduled task PostgreSQL (7 real scenarios, no skips)
+    name: Scheduled task PostgreSQL (13 real scenarios, no skips)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -58,7 +58,7 @@ jobs:
           git diff --exit-code -- packages/database/generated
           pnpm --filter @vibecore/database db:deploy
 
-      - name: Require all 7 PostgreSQL scenarios and zero skipped tests
+      - name: Require all 13 PostgreSQL scenarios and zero skipped tests
         run: sh services/api/scripts/verify-scheduled-task-postgres.sh "$RUNNER_TEMP/scheduled-task-proof"
 
       - name: Require all 6 explicit-budget PostgreSQL scenarios and zero skips
@@ -275,7 +275,12 @@ jobs:
           const receipt = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/scheduled-task-proof/receipt.json`, 'utf8'));
           assert.equal(receipt.sha, process.env.EXPECTED_SHA);
           assert.equal(receipt.dirty, false);
-          assert.equal(receipt.postgresTests, 7);
+          assert.equal(receipt.postgresTests, 13);
+          assert.equal(receipt.schedulerRegressionTests, 52);
+          assert.equal(receipt.total, 65);
+          assert.equal(receipt.passed, 65);
+          assert.equal(receipt.failed, 0);
+          assert.equal(receipt.todo, 0);
           assert.equal(receipt.skipped, 0);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n\`\`\`json\n${JSON.stringify(receipt, null, 2)}\n\`\`\`\n`);
           JS

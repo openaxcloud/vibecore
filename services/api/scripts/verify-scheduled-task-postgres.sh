@@ -55,17 +55,45 @@ assert.equal(result.numFailedTests, 0);
 assert.equal(result.numPendingTests, 0);
 assert.equal(result.numTodoTests, 0);
 assert.equal(result.numPassedTests, result.numTotalTests);
-assert.equal(result.numTotalTests, 59);
-const postgres = result.testResults.filter(file => /scheduled-task-persistence\.integration\.spec\.ts$/.test(file.name));
-assert.equal(postgres.length, 1);
-assert.equal(postgres.flatMap(file => file.assertionResults).length, 7);
-for (const file of postgres) {
-  for (const test of file.assertionResults) assert.equal(test.status, 'passed', test.fullName);
+assert.equal(result.numTotalTests, 65);
+if (process.env.EXPECTED_SHA) {
+  assert.equal(sha, process.env.EXPECTED_SHA);
+  assert.equal(dirty, false);
 }
+
+// A duplicate or replacement must not hide the loss of a required scenario.
+const requiredPostgres = [
+  'creates a disabled schedule and persists it after reconnect; invalid creation writes nothing',
+  'rejects a blank deployment command on update without changing any persisted fields',
+  'persists edits and repeats, rejects invalid cron/timezone and cross-organization access',
+  'persists enable/disable and preserves the next run when only renaming',
+  'deletes persistently and refuses repeated deletion',
+  'disables a legacy enabled blank-command task repeatedly and persists recovery after reconnect',
+  'allows renaming a disabled legacy task but requires a repaired command before reactivation',
+  'round trips workflow ID 1001 across enable, pause, retry, reconnect and delete',
+  'round trips workflow ID 1798454849644389 across enable, pause, retry, reconnect and delete',
+  'round trips workflow ID 9007199254740991 across enable, pause, retry, reconnect and delete',
+  'removes only the matching schedule when the panel deletes a workflow, and rejects stale state',
+  'rejects concurrent duplicate and stale panel scheduling without arming an orphan',
+  'runs a local workflow manually and claims a due cron exactly once across two ticks',
+].map(title => `scheduled task configuration — real HTTP and PostgreSQL ${title}`);
+const requiredSuites = {
+  'src/scheduled-task-persistence.integration.spec.ts': 13,
+  'src/scheduled-tasks-cron.spec.ts': 26,
+  'src/scheduled-tasks.spec.ts': 26,
+};
+assert.deepEqual(detailed.suites.map(suite => suite.file).sort(), Object.keys(requiredSuites).sort());
+for (const suite of detailed.suites) {
+  assert.equal(suite.status, 'passed', suite.file);
+  assert.equal(suite.tests.length, requiredSuites[suite.file], suite.file);
+  for (const test of suite.tests) assert.equal(test.status, 'passed', test.name);
+}
+const postgres = detailed.suites.find(suite => suite.file === 'src/scheduled-task-persistence.integration.spec.ts');
+assert.deepEqual(postgres.tests.map(test => test.name).sort(), requiredPostgres.sort());
 const receipt = {
   sha, dirty, testExitCode, testReportSha256,
-  postgresTests: 7,
-  schedulerRegressionTests: result.numPassedTests - 7,
+  postgresTests: postgres.tests.length,
+  schedulerRegressionTests: result.numPassedTests - postgres.tests.length,
   skipped: result.numPendingTests,
   todo: result.numTodoTests,
   failed: result.numFailedTests,
