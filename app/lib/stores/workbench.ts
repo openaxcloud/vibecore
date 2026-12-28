@@ -6200,7 +6200,7 @@ export class WorkbenchStore {
      * Capture projectId + runtime as a consistent snapshot up-front. This is a
      * long async flow (collect files, zip) and WorkbenchStore is a singleton
      * whose #projectId/#runtime flip synchronously on a project switch. Re-reading
-     * the LIVE this.#projectId at the destructive replaceExisting POST below meant
+     * the LIVE this.#projectId at the archive POST below meant
      * a switch mid-flow sent one project's files to ANOTHER project's storage,
      * overwriting it. Bind both here and use the captured pair throughout.
      */
@@ -6304,10 +6304,10 @@ export class WorkbenchStore {
 
           /*
            * A replacement also clears the IDE transcript on the server.
-           * Saving an agent batch is a merge into the current project:
-           * keep the active turn, concurrent messages and unlisted files.
+           * Closing an artifact is an automatic merge, even when review
+           * is off and there is no batch controller.
            */
-          replaceExisting: !interrupted && !signal,
+          replaceExisting: false,
           previousContents,
           sourceVersion,
         }),
