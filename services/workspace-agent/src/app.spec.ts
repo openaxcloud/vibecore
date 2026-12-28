@@ -607,6 +607,28 @@ describe('workspace-agent', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('publishes a complete seed only if an editor has not created that path', async () => {
+    const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
+    const headers = { authorization: `Bearer ${token}` };
+
+    const send = (url: string, content: string) =>
+      app.inject({ method: 'POST', url, headers, payload: { path: 'index.html', content } });
+
+    try {
+      expect((await send('/files/seed', 'initial')).json()).toEqual({ created: true });
+      expect(await readFile(join(root, 'index.html'), 'utf8')).toBe('initial');
+      await rm(join(root, 'index.html'));
+
+      const [seed, edit] = await Promise.all([send('/files/seed', 'stale'.repeat(500)), send('/files/write', 'new')]);
+      expect(seed.statusCode).toBe(200);
+      expect(edit.statusCode).toBe(200);
+      expect((await send('/files/seed', 'stale')).json()).toEqual({ created: false });
+      expect(await readFile(join(root, 'index.html'), 'utf8')).toBe('new');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('can serve the previous revision until a supervised restart on the same port', async () => {
     const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
     const { buildPreviewProxyApp, signPreviewTenantToken } = await import('../../preview-proxy/src/app.js');

@@ -1192,6 +1192,16 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     return new Uint8Array(await response.arrayBuffer());
   }
 
+  async seedProjectZip(data: Uint8Array): Promise<void> {
+    // A distinct URL fails closed against older APIs that only support destructive imports.
+    await this.#request(`/workspaces/${this.#requireWorkspaceId()}/seed`, {
+      method: 'POST',
+      body: data,
+      headers: { 'content-type': 'application/zip' },
+      signal: AbortSignal.timeout(RemoteKubernetesRuntimeAdapter.#ZIP_TRANSFER_TIMEOUT_MS),
+    });
+  }
+
   async importZip(data: Uint8Array, targetPath = '.'): Promise<void> {
     await this.#request(
       `/workspaces/${this.#requireWorkspaceId()}/import?targetPath=${encodeURIComponent(targetPath)}`,

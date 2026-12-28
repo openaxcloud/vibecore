@@ -6012,6 +6012,7 @@ export class WorkbenchStore {
     this.#deferredRefreshArtifacts.delete(artifactId);
     this.actionAlert.set({
       type: 'error',
+      source: 'storage',
       title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
       description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
       content: '',

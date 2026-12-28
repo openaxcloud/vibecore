@@ -300,6 +300,9 @@ export interface RuntimeAdapter {
   createSnapshot(label?: string): Promise<Snapshot>;
   restoreSnapshot(snapshotId: string): Promise<void>;
   exportZip(path?: string): Promise<Uint8Array>;
+
+  /** Bootstrap from the current project, without replacing existing runtime files. */
+  seedProjectZip?(data: Uint8Array): Promise<void>;
   importZip(data: Uint8Array, targetPath?: string): Promise<void>;
 }
 

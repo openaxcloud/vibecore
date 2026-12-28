@@ -1,7 +1,19 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -1154,6 +1166,36 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     await writeFile(safePath, writeBuffer).catch(rethrowFsError);
 
     return { path: body.path, bytes: writeBuffer.byteLength };
+  });
+
+  /*
+   * Publish complete bytes only if the path is still absent. A plain 'wx'
+   * followed by a write would expose an empty file to a concurrent editor.
+   */
+  registerWorkspaceOperation('/files/seed', async (request) => {
+    const body = writeSchema.parse(request.body);
+    assertContentSize(body.content, maxFileBytes, body.encoding);
+
+    const target = resolveWorkspacePath(root, body.path);
+    await assertRealPathContained(root, target);
+    await mkdir(dirname(target), { recursive: true });
+    await assertRealPathContained(root, target);
+
+    const staging = join(dirname(target), `.vc-seed-${randomUUID()}`);
+    await writeFile(staging, decodeWriteContent(body.content, body.encoding), { flag: 'wx' });
+
+    try {
+      await link(staging, target);
+      return { created: true };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        return { created: false };
+      }
+
+      throw error;
+    } finally {
+      await rm(staging, { force: true });
+    }
   });
 
   registerWorkspaceOperation('/files/create', async (request) => {

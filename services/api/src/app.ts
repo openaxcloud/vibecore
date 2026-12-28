@@ -20870,6 +20870,73 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return reply.header('content-type', 'application/zip').send(await zip.generateAsync({ type: 'nodebuffer' }));
   });
+
+  async function validatedRuntimeArchive(body: Buffer) {
+    let zip: JSZip;
+
+    try {
+      zip = await JSZip.loadAsync(body);
+    } catch (error) {
+      throw Object.assign(new Error(appPublicEnglish('RUNTIME_IMPORT_BAD_ZIP')), {
+        statusCode: 400,
+        code: 'RUNTIME_IMPORT_BAD_ZIP',
+        cause: error,
+      });
+    }
+
+    /*
+     * filesFromZip enforces entry-count and decompressed-size caps so a zip bomb
+     * can't fan out unbounded /files/write calls into the workspace agent.
+     */
+    return filesFromZip(zip);
+  }
+
+  /*
+   * Bootstrap is neither a user import nor a user delete. The archive is a
+   * validated list of candidates. Only matching, still-authoritative bytes
+   * may fill a hole, and the agent performs the final absent-path CAS.
+   */
+  app.post('/api/runtime/workspaces/:workspaceId/seed', async (request, reply) => {
+    const { workspaceId } = parse(workspaceParams, request.params);
+    const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    const { projectId } = authorized;
+
+    if (!projectId) {
+      return reply.code(409).send({ code: 'PROJECT_REQUIRED' });
+    }
+
+    if (await rejectIfCheckpointBarrier(reply, projectId)) {
+      return reply;
+    }
+
+    const entries = await validatedRuntimeArchive(request.body as Buffer);
+    const tree = await agentRequest<unknown>(authorized.workspaceId, '/files/tree?path=.');
+    const present = flattenRuntimeTreeFilePaths(tree);
+    const state = await store.getProjectIdeState(projectId);
+    const manifest = projectFileManifestFromPersistedIdeState(state);
+    const files = manifest.exists ? manifest.files : await projectStorage.listFiles(projectId);
+    const current = new Map(files.map((file) => [file.path, file] as const));
+
+    for (const entry of entries) {
+      const file = current.get(entry.path);
+
+      if (!file || present.has(entry.path) || !persistedFileContentMatches(file, entry)) {
+        continue;
+      }
+
+      if ((await store.getProjectIdeState(projectId))?.version !== state?.version) {
+        return reply.code(409).send({ code: 'PROJECT_VERSION_CHANGED' });
+      }
+
+      await agentRequest(authorized.workspaceId, '/files/seed', {
+        method: 'POST',
+        body: JSON.stringify({ path: file.path, content: file.content, encoding: file.encoding }),
+      });
+    }
+
+    return reply.code(204).send();
+  });
+
   app.post('/api/runtime/workspaces/:workspaceId/import', async (request, reply) => {
     const { workspaceId } = parse(workspaceParams, request.params);
     const { targetPath = '.' } = parse(z.object({ targetPath: z.string().default('.') }), request.query);
@@ -20887,23 +20954,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         .send({ error: appPublicEnglish('RUNTIME_IMPORT_BAD_TARGET'), code: 'RUNTIME_IMPORT_BAD_TARGET' });
     }
 
-    let zip: JSZip;
-
-    try {
-      zip = await JSZip.loadAsync(request.body as Buffer);
-    } catch (error) {
-      throw Object.assign(new Error(appPublicEnglish('RUNTIME_IMPORT_BAD_ZIP')), {
-        statusCode: 400,
-        code: 'RUNTIME_IMPORT_BAD_ZIP',
-        cause: error,
-      });
-    }
-
-    /*
-     * filesFromZip enforces entry-count and decompressed-size caps so a zip bomb
-     * can't fan out unbounded /files/write calls into the workspace agent.
-     */
-    const entries = await filesFromZip(zip);
+    const entries = await validatedRuntimeArchive(request.body as Buffer);
     const prefix = targetPath === '.' ? '' : `${targetPath.replace(/\/+$/, '')}/`;
 
     for (const file of entries) {
