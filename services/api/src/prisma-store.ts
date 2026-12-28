@@ -298,6 +298,25 @@ export interface ZipReceipt {
   stagedFileCount: number;
 }
 
+// Never infer a deletion from missing, malformed or ambiguous workflow state.
+function workflowIds(value: string): Set<number> {
+  try {
+    const workflows: unknown = JSON.parse(value)?.workflows;
+
+    if (Array.isArray(workflows) && workflows.every((row) => Number.isSafeInteger(row?.id))) {
+      const ids = new Set<number>(workflows.map((row) => row.id));
+
+      if (ids.size === workflows.length) {
+        return ids;
+      }
+    }
+  } catch {
+    // A malformed source must not cascade into deletion of schedule history.
+  }
+
+  throw Object.assign(new Error(), { statusCode: 409, code: 'WORKFLOW_STATE_CONFLICT' });
+}
+
 export class PrismaApiStore implements ApiStore {
   readonly backupProvenance: PrismaDatabaseBackupProvenanceRepository;
 
@@ -1530,22 +1549,40 @@ export class PrismaApiStore implements ApiStore {
     // Omitted scope defaults to production so pre-scope callers keep the same row.
     const scope = input.scope ?? DEFAULT_ENV_VAR_SCOPE;
 
-    if (input.key === 'VIBECORE_DEBUGGER_STATE' && input.expectedValue !== undefined) {
+    const workflows = input.key === 'VIBECORE_WORKFLOWS_STATE' && scope === DEFAULT_ENV_VAR_SCOPE;
+
+    if ((workflows || input.key === 'VIBECORE_DEBUGGER_STATE') && input.expectedValue !== undefined) {
       return this.prisma.$transaction(async (tx) => {
         const where = { projectId: input.projectId, key: input.key, scope };
         if (input.expectedValue === null) {
           await tx.projectEnvVar.createMany({ data: [{ ...where, value: input.value }], skipDuplicates: true });
         } else {
-          await tx.projectEnvVar.updateMany({
+          const updated = await tx.projectEnvVar.updateMany({
             where: { ...where, value: input.expectedValue },
             data: { value: input.value },
           });
+
+          // Only the writer that replaced this version can remove its schedules.
+          if (workflows && updated.count && input.expectedValue !== undefined) {
+            const previous = workflowIds(input.expectedValue);
+            const next = workflowIds(input.value);
+            const removed = [...previous].filter((id) => !next.has(id));
+
+            if (removed.length) {
+              await tx.scheduledTask.deleteMany({
+                where: { projectId: input.projectId, kind: 'WORKFLOW', workflowId: { in: removed } },
+              });
+            }
+          }
         }
         const current = await tx.projectEnvVar.findUnique({ where: { projectId_key_scope: where } });
         // Matching content also acknowledges an identical retry; never merge a
         // stale full blob or silently overwrite another operation's changes.
         if (!current || current.value !== input.value) {
-          throw Object.assign(new Error(), { statusCode: 409, code: 'DEBUG_STATE_CONFLICT' });
+          throw Object.assign(new Error(), {
+            statusCode: 409,
+            code: workflows ? 'WORKFLOW_STATE_CONFLICT' : 'DEBUG_STATE_CONFLICT',
+          });
         }
         return mapEnvVar(current);
       });

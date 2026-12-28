@@ -17905,7 +17905,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    */
   const resolveScheduledWorkflow: WorkflowResolver = async ({ projectId, workflowId }) => {
     const envVars = await store.listProjectEnvVars(projectId).catch(() => []);
-    const raw = envVars.find((entry) => entry.key === 'VIBECORE_WORKFLOWS_STATE' && entry.value)?.value;
+    const raw = envVars.find(
+      (entry) => entry.key === 'VIBECORE_WORKFLOWS_STATE' && (!entry.scope || entry.scope === 'production'),
+    )?.value;
 
     if (!raw) {
       return undefined;
@@ -40378,7 +40380,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     kind: z.enum(['WORKFLOW', 'DEPLOYMENT']).default('DEPLOYMENT'),
     name: z.string().min(1).max(120),
     command: z.string().max(4000).optional(),
-    workflowId: z.number().int().optional(),
+    workflowId: z.number().int().safe().optional(),
+    expectedWorkflowState: z.string().nullable().optional(),
     cron: z.string().min(1).max(200),
     timezone: z
       .string()
@@ -40541,6 +40544,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       name: body.name,
       command: body.command ?? '',
       workflowId: body.kind === 'WORKFLOW' ? (body.workflowId ?? null) : null,
+      expectedWorkflowState: body.expectedWorkflowState,
       cron: schedule.normalized!,
       timezone: body.timezone,
       machineSize: body.machineSize,
