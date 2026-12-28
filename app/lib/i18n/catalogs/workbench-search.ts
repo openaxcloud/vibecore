@@ -35,6 +35,7 @@ export const workbenchSearchEn = {
   'workbenchSearch.pending.more_other': 'and {count} more',
   'workbenchSearch.pending.saveRetry': 'Save all and retry',
   'workbenchSearch.searching': 'Searching…',
+  'workbenchSearch.retry': 'Retry',
   'workbenchSearch.noResults': 'No results found.',
   'workbenchSearch.resultAria': 'Result in {path}, line {line}',
 } as const;
@@ -84,6 +85,7 @@ export const workbenchSearchFr: WorkbenchSearchCopy = {
   'workbenchSearch.pending.more_other': 'et {count} autres',
   'workbenchSearch.pending.saveRetry': 'Tout enregistrer et réessayer',
   'workbenchSearch.searching': 'Recherche…',
+  'workbenchSearch.retry': 'Réessayer',
   'workbenchSearch.noResults': 'Aucun résultat.',
   'workbenchSearch.resultAria': 'Résultat dans {path}, ligne {line}',
 };

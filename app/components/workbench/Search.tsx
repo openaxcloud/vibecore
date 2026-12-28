@@ -18,6 +18,9 @@ import { useRuntimeAdapter } from '~/lib/runtime/RuntimeAdapterProvider';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { WORK_DIR } from '~/utils/constants';
 
+// Cover runtime startup and ticket resolution as well as the remote POST.
+const SEARCH_TIMEOUT_MS = 30_000;
+
 interface DisplayMatch {
   path: string;
   lineNumber: number;
@@ -151,6 +154,8 @@ export function Search({ paneId }: { paneId?: string }) {
       const minLoaderTime = 300; // ms
       const start = Date.now();
 
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+
       try {
         const options: FileSearchOptions = {
           // Index every file (including extensionless ones like Dockerfile/Makefile);
@@ -162,7 +167,12 @@ export function Search({ paneId }: { paneId?: string }) {
           caseSensitive,
         };
 
-        const results = await runtimeAdapter.searchFiles(query, options);
+        const results = await Promise.race([
+          runtimeAdapter.searchFiles(query, options),
+          new Promise<never>((_, reject) => {
+            deadline = setTimeout(() => reject(new Error('Search timed out')), SEARCH_TIMEOUT_MS);
+          }),
+        ]);
 
         if (!isLatestSearch(token, searchTokenRef.current)) {
           return;
@@ -185,6 +195,8 @@ export function Search({ paneId }: { paneId?: string }) {
         console.error(error);
         setSearchError(true);
       } finally {
+        clearTimeout(deadline);
+
         const elapsed = Date.now() - start;
 
         /*
@@ -556,8 +568,11 @@ export function Search({ paneId }: { paneId?: string }) {
           </div>
         )}
         {!isSearching && searchError && (
-          <div className="flex items-center justify-center h-32 px-4 text-center text-sm text-bolt-elements-icon-error">
-            {t('workbenchSearch.errors.search')}
+          <div className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-sm text-bolt-elements-icon-error">
+            <span role="alert">{t('workbenchSearch.errors.search')}</span>
+            <PanelButton type="button" onClick={() => void handleSearch(searchQuery)}>
+              {t('workbenchSearch.retry')}
+            </PanelButton>
           </div>
         )}
         {/* UNIF lot 4 (audit E1) — état vide canonique au lieu du texte gris nu. */}
