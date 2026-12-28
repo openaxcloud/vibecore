@@ -37,7 +37,13 @@ it.each(['French', 'English'])(
       receive({ messages: [message] });
       return vi.fn();
     });
-    render(<ChatConflictRecovery projectId="p" viewerId="me" input="draft" />);
+
+    const host = document.createElement('div');
+    const view = render(<ChatConflictRecovery host={host} projectId="p" viewerId="me" input="draft" />);
+    await waitFor(() => expect(host.querySelector('button')).toBeTruthy());
+    view.rerender(<ChatConflictRecovery host={null} projectId="p" viewerId="me" input="draft" />);
+    expect(host.querySelector('button')).toBeNull();
+    expect(observeChatConflict).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole('textbox', { hidden: true })).toBeTruthy());
     expect((screen.getByRole('textbox', { hidden: true }) as HTMLTextAreaElement).value).toBe('draft\n\n' + literal);
     expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe('draft\n\n' + literal);
@@ -54,7 +60,7 @@ it.each([
     receive({ messages: [{ id: 'u', role: 'user', content }] });
     return vi.fn();
   });
-  render(<ChatConflictRecovery projectId="p" viewerId="me" input="" />);
+  render(<ChatConflictRecovery host={null} projectId="p" viewerId="me" input="" />);
 
   const box = await screen.findByRole('textbox', { hidden: true });
   expect((box as HTMLTextAreaElement).value).toBe(content);
