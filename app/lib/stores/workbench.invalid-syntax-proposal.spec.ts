@@ -1375,6 +1375,7 @@ it('manual Stop preserves a closed proposal for review while the next file is in
   const batch = chatBatch(store, 'manual-stop');
   batch.feed(generated('finished.txt', 'Complete') + '<boltAction type="file" filePath="unfinished.txt">Partial');
   await store.attendreLaFinDesTaches();
+
   const [closed] = batch.rows();
   expect(closed.relativePath).toBe('finished.txt');
   store.abortAllActions({ manualStop: true });

@@ -4708,8 +4708,10 @@ export class WorkbenchStore {
         continue;
       }
 
-      // A complete file in an unfinished turn has already been submitted for review.
-      // Keep its draft on manual Stop without applying it or deleting the remote copy.
+      /*
+       * A complete file in an unfinished turn has already been submitted for review.
+       * Keep its draft on manual Stop without applying it or deleting the remote copy.
+       */
       const closedDraft =
         manualStop &&
         row.status === 'pending' &&
