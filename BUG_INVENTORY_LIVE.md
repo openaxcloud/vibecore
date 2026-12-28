@@ -933,3 +933,8 @@ The preflight is a conservative transaction-boundary filter, not a full SQL
 parser. Ordinary quoted/dollar-quoted bodies and nested comments are supported;
 ambiguous backslash quoting is refused. Command tags are verified. An uncertain
 final journal acknowledgement is reread and never blindly downgraded.
+
+### Incident 2026-12-28 — Webview 5173
+Serveur disparu après remplacement agent, erreurs proxy et démarrage persistant. Vérifier bornage et reprise sur révision confirmée.
+
+Contrôle local de la Webview (hors GKE) — couper le serveur derrière le proxy, conserver le port annoncé avec `serving=false`. Au plus huit rechargements par URL et vingt secondes d’attente continue du port indisponible avant le diagnostic FR/EN. Vérifier que la reprise non forcée reste soumise au budget de session, que Stop interdit toute reprise tardive et qu’une nouvelle réponse HTTP ne valide pas les modifications du projet. Banc reproductible dans `Preview.load-evidence.spec.tsx` (HTTP local, événements iframe et sondes injectés). Validation du remplacement réel d’agent en attente.

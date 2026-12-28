@@ -891,6 +891,7 @@ export const Preview = memo(
       source?: { path: string; line: number };
     }>();
 
+    const [upstreamFailed, setUpstreamFailed] = useState(false);
     const [previewRunFailed, setPreviewRunFailed] = useState(false);
     useEffect(() => {
       if (previewStoppedByUser) {
@@ -980,6 +981,9 @@ export const Preview = memo(
     const visiblePreviewUrl =
       iframeUrl ??
       (activePreview ? `${activePreview.baseUrl}${displayPath.startsWith('/') ? displayPath : `/${displayPath}`}` : '');
+    const waitingForFrame = Boolean(
+      activePreview && (activePreview.serving === false || !previewFrameLoaded || loadedPreviewUrl !== iframeUrl),
+    );
     const previewBootProgress = useMemo(
       () =>
         resolvePreviewBootProgress({
@@ -995,10 +999,20 @@ export const Preview = memo(
            * stays correct in every locale without a second source of truth.
            */
           upstreamNotReady:
+            waitingForFrame ||
             previewStatus === t('idePanels.preview.serverStartingRetry') ||
             previewStatus === t('idePanels.preview.serverUnreachableRetry'),
         }),
-      [isRefreshingPorts, isStartingPreview, previews.length, previewRunFailed, previewStatus, t, workspaceReady],
+      [
+        waitingForFrame,
+        isRefreshingPorts,
+        isStartingPreview,
+        previews.length,
+        previewRunFailed,
+        previewStatus,
+        t,
+        workspaceReady,
+      ],
     );
     const recentPreviewLogs = useMemo(
       () =>
@@ -1071,6 +1085,7 @@ export const Preview = memo(
         return;
       }
 
+      setUpstreamFailed(false);
       previewLoadIdentityRef.current = previewLoadIdentity;
       lastContentAt.current = undefined;
       previewDocumentErrorRef.current = undefined;
@@ -1131,6 +1146,8 @@ export const Preview = memo(
      * même geste divergent ; une seule ne peut pas.
      */
     const relancerLeDemarrage = useCallback(() => {
+      previewLoadRetryRef.current = 0;
+      setUpstreamFailed(false);
       setIsStartingPreview(true);
       setPreviewRunFailed(false);
       setPreviewStatus(t('idePanels.preview.restartStatus'));
@@ -1721,6 +1738,10 @@ export const Preview = memo(
        */
       const hasServingPreview = previews.some((preview) => preview.serving === true);
 
+      if (hasServingPreview) {
+        reopenKickedSessionRef.current = null;
+      }
+
       if (
         !shouldKickReopenPreview({
           autoStart,
@@ -1759,7 +1780,7 @@ export const Preview = memo(
         .startPreviewServer()
         .catch(() => undefined)
         .finally(() => window.setTimeout(() => setIsStartingPreview(false), 2500));
-    }, [autoStart, projectId, isStartingPreview, workspaceStatus, previews, t]);
+    }, [autoStart, projectId, isStartingPreview, workspaceStatus, previews, activePreview?.serving, t]);
 
     /*
      * A detected port means the loop succeeded — reset the relaunch budget so a
@@ -2680,6 +2701,46 @@ export const Preview = memo(
       }
     }, [projectId, capturingThumbnail, t]);
 
+    const upstreamTimer = useRef<number | undefined>();
+    useEffect(() => () => window.clearTimeout(upstreamTimer.current), [projectId, iframeUrl, previewStoppedByUser]);
+
+    const failUpstream = useCallback(() => {
+      if (workbenchStore.previewStoppedByUser.get()) {
+        return;
+      }
+
+      window.clearTimeout(upstreamTimer.current);
+      setPreviewFrameLoaded(false);
+      setLoadedPreviewUrl(undefined);
+      setIsStartingPreview(false);
+      setUpstreamFailed(true);
+    }, []);
+
+    /*
+     * A lost process can leave an advertised port without another iframe event.
+     * Bound this wait independently of reloads and port object replacement.
+     */
+    const upstreamDown =
+      activePreview?.serving === false || (activePreview?.ready === false && activePreview.serving !== true);
+    useEffect(() => {
+      if (!iframeUrl || !upstreamDown || upstreamFailed) {
+        return undefined;
+      }
+
+      const timeout = window.setTimeout(failUpstream, 20000);
+
+      return () => window.clearTimeout(timeout);
+    }, [iframeUrl, upstreamDown, upstreamFailed, failUpstream, projectId]);
+
+    // Only a fresh positive probe may reattach the failed frame automatically.
+    const liveProbe = activePreview?.serving ?? activePreview?.ready;
+    useEffect(() => {
+      if (liveProbe && !workbenchStore.previewStoppedByUser.get()) {
+        setUpstreamFailed(false);
+        previewLoadRetryRef.current = 0;
+      }
+    }, [liveProbe]);
+
     const recordPreviewLoad = useCallback(
       (url?: string) => {
         if (workbenchStore.previewStoppedByUser.get()) {
@@ -2688,7 +2749,7 @@ export const Preview = memo(
 
         const targetUrl = url ?? iframeRef.current?.src ?? visiblePreviewUrl;
 
-        if (!targetUrl || targetUrl === 'about:blank') {
+        if (!targetUrl || targetUrl === 'about:blank' || iframeRef.current?.src === 'about:blank') {
           return;
         }
 
@@ -2723,20 +2784,23 @@ export const Preview = memo(
           if (decision.scheduleReload) {
             setPreviewStatus(t('idePanels.preview.serverStartingRetry'));
 
-            if (previewReloadTimer.current !== undefined) {
-              window.clearTimeout(previewReloadTimer.current);
+            if (upstreamTimer.current !== undefined) {
+              window.clearTimeout(upstreamTimer.current);
             }
 
-            previewReloadTimer.current = window.setTimeout(() => {
-              previewReloadTimer.current = undefined;
+            upstreamTimer.current = window.setTimeout(() => {
+              upstreamTimer.current = undefined;
               reloadPreview('upstream-retry');
             }, 1500);
+          } else {
+            failUpstream();
           }
 
           return;
         }
 
         previewLoadRetryRef.current = 0;
+        window.clearTimeout(upstreamTimer.current);
         setPreviewNetworkEvents((events) =>
           [
             {
@@ -2755,7 +2819,7 @@ export const Preview = memo(
         // A document load proves transport, not successful compilation or mounting.
         setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.rendered'));
       },
-      [activePreview?.ready, activePreview?.serving, reloadPreview, visiblePreviewUrl, t],
+      [failUpstream, activePreview?.ready, activePreview?.serving, reloadPreview, visiblePreviewUrl, t],
     );
 
     const handlePreviewFrameError = useCallback(() => {
@@ -2781,20 +2845,18 @@ export const Preview = memo(
       if (decision.scheduleReload) {
         setPreviewStatus(t('idePanels.preview.serverUnreachableRetry'));
 
-        if (previewReloadTimer.current !== undefined) {
-          window.clearTimeout(previewReloadTimer.current);
+        if (upstreamTimer.current !== undefined) {
+          window.clearTimeout(upstreamTimer.current);
         }
 
-        previewReloadTimer.current = window.setTimeout(() => {
-          previewReloadTimer.current = undefined;
+        upstreamTimer.current = window.setTimeout(() => {
+          upstreamTimer.current = undefined;
           reloadPreview('upstream-error-retry');
         }, 1500);
       } else {
-        setPreviewStatus(t('idePanels.preview.serverNotResponding'));
-        setPreviewRunFailed(true);
-        setIsStartingPreview(false);
+        failUpstream();
       }
-    }, [activePreview?.ready, activePreview?.serving, reloadPreview, t]);
+    }, [failUpstream, activePreview?.ready, activePreview?.serving, reloadPreview, t]);
 
     const previewViewportWidth = isDeviceModeOn
       ? showDeviceFrameInPreview
@@ -3213,7 +3275,7 @@ export const Preview = memo(
               alignItems: 'center',
             }}
           >
-            {!previewFrameSuppressed && (activePreview || staticPreviewHtml) ? (
+            {!previewFrameSuppressed && !upstreamFailed && (activePreview || staticPreviewHtml) ? (
               <>
                 {/*
                  * Each frame mode has its own key: recycling a loaded srcdoc frame as
@@ -3373,15 +3435,21 @@ export const Preview = memo(
               </>
             ) : (
               <>
-                {previewStoppedByUser || previewServerState.status === 'error' || previewRunFailed || workspaceError ? (
+                {upstreamFailed ||
+                previewStoppedByUser ||
+                previewServerState.status === 'error' ||
+                previewRunFailed ||
+                workspaceError ? (
                   <PreviewNotRunningState
                     onViewLogs={openPreviewLogs}
                     detail={
-                      previewServerState.status === 'error'
-                        ? previewServerState.error
-                        : previewStoppedByUser
-                          ? undefined
-                          : (previewStatus ?? (workspaceError ? t('idePanels.preview.workspaceFailed') : undefined))
+                      upstreamFailed && activePreview
+                        ? t('idePanels.preview.upstreamUnavailable', { port: activePreview.port })
+                        : previewServerState.status === 'error'
+                          ? previewServerState.error
+                          : previewStoppedByUser
+                            ? undefined
+                            : (previewStatus ?? (workspaceError ? t('idePanels.preview.workspaceFailed') : undefined))
                     }
                     isRunning={previewServerState.status === 'stopping' || (!previewStoppedByUser && isStartingPreview)}
                     runLabel={
@@ -3913,11 +3981,11 @@ export function PreviewSplashSequence({
           {steps.map((step) => {
             const stepIndex = steps.findIndex((item) => item.id === step.id);
             const activeIndex = steps.findIndex((item) => item.id === activeStep);
-            const state = stepIndex < activeIndex ? 'complete' : stepIndex === activeIndex ? 'active' : 'pending';
+            const state = stepIndex === activeIndex ? 'active' : 'pending';
 
             return (
               <div key={step.id} data-state={state} title={step.description}>
-                <span aria-hidden>{state === 'complete' ? '✓' : stepIndex + 1}</span>
+                <span aria-hidden>{stepIndex + 1}</span>
                 <strong>{step.label}</strong>
               </div>
             );
@@ -4030,11 +4098,11 @@ export function PreviewLoadingOverlay({
           {steps.map((step) => {
             const stepIndex = steps.findIndex((item) => item.id === step.id);
             const activeIndex = steps.findIndex((item) => item.id === activeStep);
-            const state = stepIndex < activeIndex ? 'complete' : stepIndex === activeIndex ? 'active' : 'pending';
+            const state = stepIndex === activeIndex ? 'active' : 'pending';
 
             return (
               <li key={step.id} data-state={state}>
-                <span aria-hidden>{state === 'complete' ? '✓' : stepIndex + 1}</span>
+                <span aria-hidden>{stepIndex + 1}</span>
                 <strong>{step.label}</strong>
               </li>
             );
