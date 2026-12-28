@@ -22,6 +22,12 @@ Persistent projects can use GitHub as an optional source of truth:
 - `GET /projects/:projectId/git/branches`
 - `POST /projects/:projectId/git/pull-requests`
 
+## Pull and reconnect
+
+The CLI pull updates an existing IDE file manifest under the project lock. It publishes only paths changed between Git revisions. A repeated pull with no new revision leaves the manifest version unchanged.
+
+A 409 `IDE_STATE_CONTENDED` means the checkout and editor could not be reconciled safely. This includes a secondary workspace that still depends on a shared project manifest. Refresh status and compare local changes with HEAD before retrying. If an editor save raced the network request, HEAD may already contain the fetched commit while the editor retains the concurrent edit. Do not automatically reset or force-push.
+
 ## Security
 
 All Git operations require project access through backend RBAC. Repository URLs and branch names are stored as project metadata. OAuth tokens or installation tokens must be stored as encrypted secrets and must never be logged.

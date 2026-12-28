@@ -5715,6 +5715,83 @@ export function projectFilesRevision(files: ReadonlyArray<{ path: string; update
   return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 32);
 }
 
+/*
+ * A status read restores the IDE manifest to disk. Publish the pull before releasing
+ * the project lock, without adopting unrelated untracked files or stale editor state.
+ */
+async function prepareGitPull(
+  store: ApiStore,
+  storage: ProjectStorage,
+  projectId: string,
+  workspaceId: string | undefined,
+  updatedByUserId: string,
+) {
+  const conflict = () =>
+    Object.assign(new Error(appPublicEnglish('IDE_STATE_CONTENDED')), { code: 'IDE_STATE_CONTENDED', statusCode: 409 });
+
+  const read = () => (workspaceId ? store.getWorkspaceIdeState(workspaceId) : store.getProjectIdeState(projectId));
+  const original = await read();
+  const before = entreesDuManifeste(original?.state);
+
+  if (!before) {
+    // Never write a secondary checkout into the shared fallback manifest.
+    if (workspaceId && !original && entreesDuManifeste((await store.getProjectIdeState(projectId))?.state)) {
+      throw conflict();
+    }
+
+    return undefined;
+  }
+
+  if (!projectFilesMatch(before, await storage.listFiles(projectId, workspaceId))) {
+    throw conflict();
+  }
+
+  return async (paths: string[]) => {
+    const touched = new Set(paths);
+    const changed = (file: ManifestFile) => touched.has(file.path);
+    const pulled = (await storage.listFiles(projectId, workspaceId)).filter(changed);
+    const latest = await read();
+    const current = entreesDuManifeste(latest?.state);
+
+    if (!latest || !current) {
+      throw conflict();
+    }
+
+    if (projectFilesMatch(current.filter(changed), pulled)) {
+      return;
+    }
+
+    if (!projectFilesMatch(current.filter(changed), before.filter(changed))) {
+      throw conflict();
+    }
+
+    const files = projectFileManifestState(pulled, { ecrit: true });
+    const entries = [...current.filter((entry) => !changed(entry)), ...files.entries];
+
+    const state = {
+      ...ideStateRecord(latest.state),
+      files: { ...files, entries },
+      fileWriteClock: advanceFileWriteClock({ ...latest, projectId }, touched),
+    };
+
+    const update = { state, updatedByUserId, expectedVersion: latest.version };
+
+    try {
+      if (workspaceId) {
+        await store.upsertWorkspaceIdeState({ workspaceId, ...update });
+      } else {
+        await store.upsertProjectIdeState({ projectId, ...update });
+      }
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'IDE_STATE_VERSION_CONFLICT') {
+        throw conflict();
+      }
+
+      throw error;
+    }
+  };
+}
+
 async function listProjectFilesIncludingIdeState(
   store: ApiStore,
   projectStorage: ProjectStorage,
@@ -37219,7 +37296,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const body = parse(gitBranchSchema, request.body ?? {});
     const branch = body.branch ?? 'main';
     const workspaceId = await resolveGitWorkspaceId(store, project.id, body.workspaceId);
-    const result = await gitProvider.pull({ projectId: project.id, workspaceId, branch });
+    const result = await gitProvider.pull({
+      projectId: project.id,
+      workspaceId,
+      branch,
+      preparePull: () => prepareGitPull(store, projectStorage, project.id, workspaceId, request.currentUser!.id),
+    });
     await store.recordProjectActivity({
       projectId: project.id,
       actorUserId: request.currentUser!.id,
