@@ -587,6 +587,12 @@ export const useStickToBottom = (options: StickToBottomOptions = {}) => {
 
     state.resizeObserver = new ResizeObserver(([entry]) => {
       const { height } = entry.contentRect;
+
+      // Hiding the Agent tab collapses both boxes without shortening the transcript.
+      if (height === 0 && scrollRef.current?.clientHeight === 0) {
+        return;
+      }
+
       const difference = height - (previousHeight ?? height);
 
       state.resizeDifference = difference;
