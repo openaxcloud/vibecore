@@ -964,6 +964,7 @@ describe('collaborators lifecycle', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(failure, { status }))
       .mockResolvedValueOnce(Response.json(success));
+
     const { Panel } = wrapper(fetcher);
     root = createRoot(document.body.appendChild(document.createElement('div')));
     await act(async () => renderInRouter(<Panel projectId="fixture" panel="collaborators" />));
@@ -980,10 +981,12 @@ describe('collaborators lifecycle', () => {
     'retains an earlier %s snapshot through opening and polling',
     async (status) => {
       vi.useFakeTimers();
+
       const fetcher = vi.fn<typeof fetch>(async () => Response.json(success));
       const { Panel } = wrapper(fetcher, { status });
       root = createRoot(document.body.appendChild(document.createElement('div')));
       await act(async () => renderInRouter(<Panel projectId="fixture" panel="collaborators" />));
+
       const current = () => document.querySelector('[data-panel-content]')?.getAttribute('data-realtime');
       expect(current()).toBe(status);
       await act(async () => {

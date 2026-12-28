@@ -12942,16 +12942,20 @@ function ProjectIdeApiServicePanel({
     }
   }
 
-  // A GET can finish after the last client event, including on silent refresh.
-  // Keep connection status independent of the replaceable HTTP payload.
+  /*
+   * A GET can finish after the last client event, including on silent refresh.
+   * Keep connection status independent of the replaceable HTTP payload.
+   */
   const snapshot = collaborationRealtime.snapshot;
+
   const data =
     panel === 'collaborators'
       ? {
           ...payload?.data,
           realtime: { status: snapshot?.status, error: snapshot?.error, lastEvent: snapshot?.lastEvent },
         }
-      : payload?.data ?? {};
+      : (payload?.data ?? {});
+
   const project = payload?.project ?? {};
 
   return (

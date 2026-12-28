@@ -2244,6 +2244,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
     } else {
       // The IDE's single userId field accepts both addresses and opaque IDs.
       const identity = typeof body.userId === 'string' ? body.userId.trim() : body.userId;
+
       const target =
         typeof identity === 'string' && identity.includes('@')
           ? { email: identity }
