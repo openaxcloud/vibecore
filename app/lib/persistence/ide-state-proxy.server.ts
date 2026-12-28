@@ -1,4 +1,5 @@
 import { apiBaseUrl, readSessionToken } from '~/lib/enterprise-api.server';
+import { getRuntimeMode } from '~/lib/runtime/runtime-mode';
 
 /**
  * Forwards a project/workspace IDE-state PUT to the platform API while
@@ -32,6 +33,11 @@ export async function forwardIdeStatePut(request: Request, path: string): Promis
    * (412 on version mismatch) instead of silently last-write-wins across tabs.
    */
   const ifMatch = request.headers.get('if-match');
+
+  // Remote projects persist confirmed writes separately, including when a chat save races validation.
+  if (getRuntimeMode() === 'remote-kubernetes') {
+    headers.set('x-vc-file-authority', 'workspace');
+  }
 
   if (ifMatch) {
     headers.set('if-match', ifMatch);
