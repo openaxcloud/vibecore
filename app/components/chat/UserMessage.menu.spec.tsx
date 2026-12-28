@@ -111,8 +111,14 @@ describe('menu du vrai message utilisateur', () => {
     }
     expect(screen.queryByRole('menu')).toBeNull();
   });
-  it.each(['', '[Model: hidden]'])('ne consomme pas le raccourci sans texte éditable (%s)', (content) => {
-    render(<Message content={content} />);
+  it('keeps a literal model label editable without provenance', () => {
+    render(<Message content="[Model: hidden]" />);
+    expect(screen.getByText('[Model: hidden]')).toBeTruthy();
+    open();
+    expect(screen.getByRole('menu')).toBeTruthy();
+  });
+  it('ne consomme pas le raccourci sans texte éditable', () => {
+    render(<Message content="" />);
     expect(fireEvent.keyDown(screen.getByTestId('row'), { key: 'F10', shiftKey: true })).toBe(true);
     expect(menuDeMessageOuvert.get()).toBeNull();
   });

@@ -104,6 +104,7 @@ export default defineConfig({
       name: 'webkit-iphone',
       use: { ...devices['iPhone 15 Pro'] },
       testMatch: [
+        /stream-ack\.spec\.ts/,
         /agent-message-density\.spec\.ts/,
         /agent-scroll-pill\.spec\.ts/,
         /agent-composer-panel-viewport\.spec\.ts/,

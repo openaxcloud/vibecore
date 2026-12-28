@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { editableUserText } from './UserMessage';
 import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
+import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { getPersistenceRuntimeCopy } from '~/lib/i18n/catalogs/persistence-runtime';
 import { chatDraftKey, readChatDraft } from '~/lib/persistence/chat-conflict-draft';
 import { observeChatConflict } from '~/lib/persistence/projectIdeMemory';
@@ -27,6 +28,7 @@ export function ChatConflictRecovery({
 
   const [blocked, setBlocked] = useState(false);
 
+  const [stored, setStored] = useState(false);
   const [draft, setDraft] = useState(() => readChatDraft(key));
 
   useEffect(
@@ -38,7 +40,13 @@ export function ChatConflictRecovery({
           }
 
           if (message.role === 'user') {
-            return [editableUserText(message.content, message.id, chat.firstProjectIdea)];
+            const { firstIdeaProvenance } = message as typeof message & { firstIdeaProvenance?: FirstIdeaProvenance };
+
+            const binding = matchesFirstIdea(firstIdeaProvenance, message.id, message.content)
+              ? firstIdeaProvenance
+              : chat.firstProjectIdea;
+
+            return [editableUserText(message.content, message.id, binding)];
           }
 
           if (message.role === 'assistant') {
@@ -56,6 +64,7 @@ export function ChatConflictRecovery({
         try {
           if (key) {
             sessionStorage.setItem(key, local);
+            setStored(true);
           }
         } catch {
           /* Available in this dialog even when storage is full. */
@@ -96,7 +105,7 @@ export function ChatConflictRecovery({
         <h2 id="chat-conflict-title" className="font-semibold">
           {blocked ? copy['persistence.ide.chatConflict'] : copy['persistence.ide.localDraft']}
         </h2>
-        {blocked && <p className="my-3">{copy['persistence.ide.keepDraft']}</p>}
+        {blocked && <p className="my-3">{copy[stored ? 'persistence.ide.savedDraft' : 'persistence.ide.keepDraft']}</p>}
         {draft ? (
           <textarea
             aria-label={copy['persistence.ide.localDraft']}
