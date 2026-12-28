@@ -6,8 +6,10 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { act, renderHook } from '@testing-library/react';
 import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fileHistoryStore } from './fileHistory';
 import { workbenchStore, WorkbenchStore } from './workbench';
 import { useMessageParser } from '~/lib/hooks/useMessageParser';
+import { identifiantDeLane } from '~/lib/runtime/agent-lane-writes';
 import {
   StreamingMessageParser,
   type ActionCallbackData,
@@ -436,8 +438,15 @@ it('keeps failed portfolio files failed in the runner when the model announces c
 });
 
 it('streams the SaaS dashboard through chat and releases all 40 files together before auto-apply', async () => {
+  const history = vi.spyOn(fileHistoryStore, 'capture');
   const archives: Map<string, string>[] = [];
+  const snapshots: { saved: number; body: FormData }[] = [];
   vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (String(url).endsWith('/ide-panel/snapshots')) {
+      snapshots.push({ saved: archives.length, body: options?.body as FormData });
+      return Response.json({ ok: true, snapshot: { id: 'saved' } });
+    }
+
     if (!String(url).endsWith('/files/import/zip')) {
       return Response.json({ proposals: [] });
     }
@@ -536,7 +545,19 @@ it('streams the SaaS dashboard through chat and releases all 40 files together b
       await feed(`<boltAction type="file" filePath="${path}">${source}</boltAction>`);
       expect(eligible().map((p) => p.relativePath)).toEqual([]);
     }
+
+    const input = {
+      messageId: 'dashboard',
+      conversationId: 'conversation',
+      turnIndex: 2,
+      label: 'Dashboard',
+      statistiques: { actions: 40 },
+    };
+
+    const first = store.creerLePointDeRestaurationDuTour(input);
+    const concurrent = store.creerLePointDeRestaurationDuTour(input);
     await feed('<boltAction type="start">npm run dev</boltAction></boltArtifact>', false);
+    store.finishStreamingFileActions(input.messageId);
     expect(start).not.toHaveBeenCalled();
     expect(archives).toHaveLength(0);
     expect(eligible()).toHaveLength(40);
@@ -549,6 +570,25 @@ it('streams the SaaS dashboard through chat and releases all 40 files together b
     }
     await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
     expect(archives).toHaveLength(1);
+    expect(snapshots).toHaveLength(1);
+    expect(
+      history.mock.calls
+        .filter(([, , source]) => source === 'agent')
+        .map(([file]) => file.replace('/home/project/', ''))
+        .sort(),
+    ).toEqual([...files.keys()].sort());
+    expect(snapshots[0].saved).toBe(1);
+    expect(Object.fromEntries(snapshots[0].body.entries())).toMatchObject({
+      intent: 'checkpoint',
+      messageId: 'dashboard',
+      conversationId: 'conversation',
+      turnIndex: '2',
+      statistiques: '{"actions":40}',
+    });
+    expect((await first).ok).toBe(true);
+    expect((await concurrent).ok).toBe(true);
+    await store.creerLePointDeRestaurationDuTour(input);
+    expect(snapshots).toHaveLength(1);
 
     for (const [path, source] of files) {
       expect(archives[0].get(path)).toBe(source + '\n');
@@ -564,6 +604,7 @@ it('streams the SaaS dashboard through chat and releases all 40 files together b
     );
   } finally {
     hook.unmount();
+    history.mockRestore();
     store.configureProject(undefined);
     restart.mockRestore();
     start.mockRestore();
@@ -1022,5 +1063,194 @@ it.each(['command', 'directory', 'normal'])('coordinates batch Stop with build p
   } finally {
     release();
     unsubscribe();
+  }
+});
+
+const checkpointInput = (messageId: string) => ({ messageId, label: 'Dashboard', statistiques: { actions: 1 } });
+
+it.each(['forbidden', 'lost', 'malformed', 'quota'])('surfaces %s without replaying a checkpoint', async (reason) => {
+  const store = reviewedStore();
+  store.configureProject('checkpoint-failure');
+
+  let calls = 0;
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (!String(url).endsWith('/ide-panel/snapshots')) {
+      return Response.json({ proposals: [] });
+    }
+
+    calls++;
+
+    if (reason === 'lost') {
+      throw new Error('Lost acknowledgement');
+    }
+
+    if (reason === 'malformed') {
+      return Response.json({ ok: true });
+    }
+
+    if (reason === 'quota') {
+      return Response.json({}, { status: 429, headers: { 'Retry-After': '120' } });
+    }
+
+    return Response.json({}, { status: 403 });
+  });
+
+  const input = checkpointInput('failed');
+  store.finishStreamingFileActions(input.messageId);
+
+  const task = store.creerLePointDeRestaurationDuTour(input);
+  expect(store.creerLePointDeRestaurationDuTour(input)).toBe(task);
+  await expect(task).rejects.toThrow();
+  await expect(store.creerLePointDeRestaurationDuTour(input)).rejects.toThrow();
+  expect(store.actionAlert.get()).toMatchObject({
+    type: 'warning',
+    description: expect.stringMatching(/restore point|point de restauration/i),
+  });
+
+  if (reason === 'quota') {
+    store.finishStreamingFileActions('next');
+    await expect(store.creerLePointDeRestaurationDuTour(checkpointInput('next'))).rejects.toThrow(
+      'CHECKPOINT_RETRY_AFTER',
+    );
+  }
+
+  expect(calls).toBe(1);
+  store.configureProject(undefined);
+});
+
+it.each(['stop', 'project', 'refused', 'saved'])(
+  'gates a turn checkpoint on a delayed ZIP receipt: %s',
+  async (outcome) => {
+    const store = reviewedStore();
+    store.configureProject('delayed');
+
+    const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+
+    let release!: () => void;
+
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    let requested = false;
+
+    const ids: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, options) => {
+      if (String(url).endsWith('/ide-panel/snapshots')) {
+        ids.push(String((options?.body as FormData).get('messageId')));
+        return Response.json({ snapshot: { id: 's1' } });
+      }
+
+      if (!String(url).endsWith('/files/import/zip')) {
+        return Response.json({ proposals: [] });
+      }
+
+      requested = true;
+      await gate;
+
+      if (outcome === 'refused') {
+        return Response.json({}, { status: 403 });
+      }
+
+      const zip = await JSZip.loadAsync(JSON.parse(String(options?.body)).zipBase64, { base64: true });
+
+      const files = await Promise.all(
+        Object.values(zip.files)
+          .filter((f) => !f.dir)
+          .map(async (f) => ({ path: f.name, sizeBytes: (await f.async('uint8array')).length })),
+      );
+
+      return Response.json({ files });
+    });
+
+    try {
+      const turn = store.creerLePointDeRestaurationDuTour(checkpointInput('delayed'));
+      const batch = chatBatch(store, 'delayed');
+      batch.feed(server);
+      batch.close();
+      store.finishStreamingFileActions('delayed');
+      await store.attendreLaFinDesTaches();
+      expect(await store.applyAutomaticAgentPatchProposal(batch.rows()[0].id)).toBe('accepted');
+      await vi.waitFor(() => expect(requested).toBe(true));
+      expect(ids).toEqual([]);
+
+      if (outcome === 'stop') {
+        store.abortAllActions();
+      }
+
+      if (outcome === 'project') {
+        store.configureProject('different');
+      }
+
+      release();
+      expect((await turn).ok).toBe(outcome === 'saved');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(ids).toEqual(outcome === 'saved' ? ['delayed'] : []);
+
+      if (outcome !== 'saved') {
+        expect(restart).not.toHaveBeenCalled();
+      }
+
+      if (outcome === 'refused') {
+        expect(store.actionAlert.get()?.type).toBe('error');
+      }
+    } finally {
+      release();
+      store.abortAllActions();
+      store.configureProject(undefined);
+      restart.mockRestore();
+    }
+  },
+);
+
+it('checkpoints both lanes together after the last archive, including lane-only turns', async () => {
+  const store = reviewedStore();
+  store.configureProject('lane-project');
+
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const events: string[] = [];
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (String(url).endsWith('/ide-panel/snapshots')) {
+      events.push(String((options?.body as FormData).get('messageId')));
+      return Response.json({ snapshot: { id: 'saved' } });
+    }
+
+    if (!String(url).endsWith('/files/import/zip')) {
+      return Response.json({ proposals: [] });
+    }
+
+    const zip = await JSZip.loadAsync(JSON.parse(String(options?.body)).zipBase64, { base64: true });
+
+    const files = await Promise.all(
+      Object.values(zip.files)
+        .filter((f) => !f.dir)
+        .map(async (f) => ({ path: f.name, sizeBytes: (await f.async('uint8array')).length })),
+    );
+    events.push('zip');
+
+    return Response.json({ files });
+  });
+
+  try {
+    const a = chatBatch(store, identifiantDeLane('owner', 'backend'));
+    const b = chatBatch(store, identifiantDeLane('owner', 'frontend'));
+    a.feed(generated('src/a.ts', 'export const a = 1;'));
+    b.feed(generated('src/b.ts', 'export const b = 2;'));
+    a.close();
+    b.close();
+    store.finishStreamingFileActions('owner');
+    await store.attendreLaFinDesTaches();
+    expect(await store.applyAutomaticAgentPatchProposal(a.rows()[0].id)).toBe('accepted');
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    expect(events).toEqual(['zip']);
+    expect(await store.applyAutomaticAgentPatchProposal(b.rows()[0].id)).toBe('accepted');
+    await vi.waitFor(() => expect(events).toEqual(['zip', 'zip', 'owner']));
+    store.finishStreamingFileActions('owner');
+    await store.attendreLaFinDesTaches();
+    expect(events).toEqual(['zip', 'zip', 'owner']);
+  } finally {
+    store.abortAllActions();
+    store.configureProject(undefined);
+    restart.mockRestore();
   }
 });

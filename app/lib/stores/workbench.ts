@@ -124,6 +124,15 @@ function workbenchText(key: WorkbenchRuntimeKey, values: Readonly<Record<string,
   return formatWorkbenchRuntimeCopy(copy[key], values);
 }
 
+interface TurnCheckpoint {
+  messageId: string;
+  conversationId?: string;
+  turnIndex?: number;
+  label: string;
+  statistiques: unknown;
+}
+type CheckpointResult = { ok: boolean; commitSha?: string };
+
 export interface ArtifactState {
   id: string;
   messageId?: string;
@@ -750,6 +759,9 @@ export class WorkbenchStore {
     const changed = this.#projectId !== projectId;
 
     if (changed) {
+      for (const cancel of this.#checkpointWaiters.values()) {
+        cancel(true);
+      }
       this.#lectureDeLAgent = null;
     }
 
@@ -797,6 +809,8 @@ export class WorkbenchStore {
      * artifacts on the exact path `configureRuntime` stopped wiping.
      */
     if (projectId && this.#artifactsProjectId && projectId !== this.#artifactsProjectId) {
+      this.#parsedTurns.clear();
+      this.#turnCheckpoints.clear();
       this.artifacts.set({});
       this.artifactIdList = [];
       this.#snapshottedArtifacts.clear();
@@ -2870,27 +2884,169 @@ export class WorkbenchStore {
     ]);
   }
 
-  /**
-   * RP-CKPT-04 — point de restauration AUTOMATIQUE de fin de tour, à la
-   * Replit : attend que les fichiers du tour soient dans le stockage du
-   * projet, puis demande un commit + un instantané reliés au message de
-   * l'agent. Rien n'est demandé à l'utilisateur ; l'échec est journalisé,
-   * jamais montré comme une erreur du tour.
+  /*
+   * Chat can finish before the sampled parser or the deferred writes. A project
+   * snapshot only describes this turn once all of its archives were acknowledged.
    */
-  async creerLePointDeRestaurationDuTour(input: {
-    messageId: string;
-    conversationId?: string;
-    turnIndex?: number;
-    label: string;
-    statistiques: unknown;
-  }): Promise<{ ok: boolean; commitSha?: string }> {
+  #checkpointCooldown = 0;
+  #parsedTurns = new Set<string>();
+  #savedBatches = new WeakSet<AbortController>();
+  #checkpointWaiters = new Map<string, (cancel?: boolean) => void>();
+  #turnCheckpoints = new Map<string, Promise<CheckpointResult>>();
+
+  #turnBatches(messageId: string) {
+    return Object.values(this.artifacts.get()).filter(
+      ({ messageId: owner, batchController }) =>
+        batchController && owner && (owner === messageId || decoderLane(owner)?.messageId === messageId),
+    );
+  }
+
+  #readyForCheckpoint(messageId: string) {
+    return (
+      this.#parsedTurns.has(messageId) &&
+      this.#turnBatches(messageId).every((artifact) => {
+        const controller = artifact.batchController!;
+
+        if (controller.signal.aborted || !artifact.closed || artifact.collectingBatch) {
+          return false;
+        }
+
+        const files = Object.values(artifact.runner.actions.get()).some(
+          ({ type }) => type === 'file' || type === 'diff',
+        );
+
+        return !files || this.#savedBatches.has(controller);
+      })
+    );
+  }
+
+  #waitForCheckpoint(messageId: string) {
+    return new Promise<boolean>((resolve) => {
+      const deadline = setTimeout(() => {
+        this.#checkpointWaiters.delete(messageId);
+        resolve(false);
+        this.#reportCheckpointFailure();
+      }, 90_000);
+      const check = (cancel = false) => {
+        if (!cancel && !this.#readyForCheckpoint(messageId)) {
+          return;
+        }
+
+        clearTimeout(deadline);
+        this.#checkpointWaiters.delete(messageId);
+        resolve(!cancel);
+      };
+      this.#checkpointWaiters.set(messageId, check);
+      check(this.#turnBatches(messageId).some((a) => a.batchController?.signal.aborted));
+    });
+  }
+
+  #checkpointProgress(messageId: string) {
+    this.#checkpointWaiters.get(messageId)?.();
+
+    /*
+     * A turn consisting only of a lane or a diff has no file tag in the
+     * assistant text. Keep its restore point even without a Chat callback.
+     */
+    if (!this.#projectId || this.#turnCheckpoints.has(messageId) || !this.#readyForCheckpoint(messageId)) {
+      return;
+    }
+
+    const writes = this.#turnBatches(messageId).flatMap((a) => [...(a.confirmedWrites?.keys() ?? [])]);
+
+    if (!writes.length) {
+      return;
+    }
+
+    void this.creerLePointDeRestaurationDuTour({
+      messageId,
+      label: workbenchText('workbenchRuntime.patch.checkpointLabel', { file: writes[0] }),
+      statistiques: {},
+    }).catch(() => {
+      /* Already surfaced by the shared producer. */
+    });
+  }
+
+  #checkSnapshotResponse(response: Response) {
+    if (response.status === 429) {
+      const value = response.headers.get('retry-after')?.trim();
+      const until = value && /^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value ?? '');
+
+      if (Number.isFinite(until)) {
+        this.#checkpointCooldown = Math.max(this.#checkpointCooldown, until);
+      }
+    }
+
+    if (!response.ok) {
+      throw Object.assign(new Error('CHECKPOINT_ENDPOINT_HTTP_ERROR'), { status: response.status });
+    }
+  }
+
+  #reportCheckpointFailure() {
+    const description = workbenchText('workbenchRuntime.patch.checkpointSkipped');
+    this.appendWorkspaceLog(description);
+
+    if (!this.actionAlert.get()) {
+      this.actionAlert.set({
+        type: 'warning',
+        title: workbenchText('workbenchRuntime.patch.checkpointTitle'),
+        description,
+        content: '',
+      });
+    }
+  }
+
+  creerLePointDeRestaurationDuTour(input: TurnCheckpoint): Promise<CheckpointResult> {
     const projectId = this.#projectId;
 
     if (!projectId || !input.messageId) {
+      return Promise.resolve({ ok: false });
+    }
+
+    /*
+     * Keep the outcome even on a lost response. Replaying this non-idempotent
+     * endpoint could spend quota twice and create another Git commit.
+     */
+    const existing = this.#turnCheckpoints.get(input.messageId);
+
+    if (existing) {
+      return existing;
+    }
+
+    const current = this.captureRuntimeScope();
+
+    const task = this.#saveTurnCheckpoint(projectId, input, current).catch((error) => {
+      if (current()) {
+        this.#reportCheckpointFailure();
+      }
+
+      throw error;
+    });
+    this.#turnCheckpoints.set(input.messageId, task);
+
+    return task;
+  }
+
+  async #saveTurnCheckpoint(
+    projectId: string,
+    input: TurnCheckpoint,
+    current: () => boolean,
+  ): Promise<CheckpointResult> {
+    const review = this.agentPatchReviewRequired.get();
+
+    if (review && !(await this.#waitForCheckpoint(input.messageId))) {
       return { ok: false };
     }
 
     await this.attendreLaFinDesTaches();
+
+    if (!current() || (review && !this.#readyForCheckpoint(input.messageId))) {
+      return { ok: false };
+    }
+
+    if (Date.now() < this.#checkpointCooldown) {
+      throw new Error('CHECKPOINT_RETRY_AFTER');
+    }
 
     const form = new FormData();
     form.set('intent', 'checkpoint');
@@ -2917,11 +3073,17 @@ export class WorkbenchStore {
       credentials: 'include',
     });
 
-    if (!response.ok) {
-      throw Object.assign(new Error(), { code: 'CHECKPOINT_ENDPOINT_HTTP_ERROR', status: response.status });
+    this.#checkSnapshotResponse(response);
+
+    const payload = (await response.json()) as { snapshot?: { id?: string }; commitSha?: string | null };
+
+    if (!payload?.snapshot?.id) {
+      throw new Error('CHECKPOINT_RECEIPT_MISSING');
     }
 
-    const payload = (await response.json().catch(() => ({}))) as { commitSha?: string | null };
+    if (!current()) {
+      return { ok: false };
+    }
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('vibecore:snapshots-changed', { detail: { messageId: input.messageId } }));
@@ -4046,11 +4208,19 @@ export class WorkbenchStore {
         this.#maybeRunDeferredStart(proposal.artifactId);
         this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.accepted', { file: proposal.relativePath }));
 
+        /*
+         * Batch writes already have per-file History. The linked end-of-turn
+         * checkpoint replaces the N project-wide snapshots of partial trees.
+         */
+        if (signal) {
+          return 'accepted';
+        }
+
         await this.#createProjectAgentCheckpoint(
           workbenchText('workbenchRuntime.patch.checkpointLabel', { file: proposal.relativePath }),
         ).catch(() => {
           if (scopeIsCurrent()) {
-            this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.checkpointSkipped'));
+            this.#reportCheckpointFailure();
           }
         });
 
@@ -4278,6 +4448,10 @@ export class WorkbenchStore {
       return;
     }
 
+    if (Date.now() < this.#checkpointCooldown) {
+      throw new Error('CHECKPOINT_RETRY_AFTER');
+    }
+
     const form = new FormData();
     form.set('intent', 'create');
     form.set('label', label);
@@ -4288,9 +4462,7 @@ export class WorkbenchStore {
       credentials: 'include',
     });
 
-    if (!response.ok) {
-      throw Object.assign(new Error(), { code: 'SNAPSHOT_ENDPOINT_HTTP_ERROR', status: response.status });
-    }
+    this.#checkSnapshotResponse(response);
   }
 
   getDeletedPaths() {
@@ -4477,6 +4649,10 @@ export class WorkbenchStore {
   }
 
   abortAllActions() {
+    for (const cancel of this.#checkpointWaiters.values()) {
+      cancel(true);
+    }
+
     const cancelled = new Set<string>();
 
     for (const artifact of Object.values(this.artifacts.get())) {
@@ -4549,6 +4725,8 @@ export class WorkbenchStore {
       }
 
       runners.forEach((runner) => runner.abortStreamingFileActions());
+      this.#parsedTurns.add(messageId);
+      this.#checkpointProgress(messageId);
     });
   }
 
@@ -4701,7 +4879,13 @@ export class WorkbenchStore {
   }
 
   #recordConfirmedWrite(artifactId: string, path: string, previous: string | null, content: string) {
-    const writes = this.#getArtifact(artifactId)?.confirmedWrites;
+    const artifact = this.#getArtifact(artifactId);
+
+    if (artifact?.batchController) {
+      this.#savedBatches.delete(artifact.batchController);
+    }
+
+    const writes = artifact?.confirmedWrites;
     const first = writes?.get(path);
     writes?.set(path, { previous: first ? first.previous : previous, content });
   }
@@ -5757,6 +5941,11 @@ export class WorkbenchStore {
       }
     }
 
+    if (enregistrer && artifact?.batchController && artifact.messageId && artifact.confirmedWrites?.size) {
+      this.#savedBatches.add(artifact.batchController);
+      this.#checkpointProgress(decoderLane(artifact.messageId)?.messageId ?? artifact.messageId);
+    }
+
     // Persist first, but never restart over unresolved or failed file changes.
     if (this.#hasOpenAgentPatchProposalsForArtifact(artifactId)) {
       this.#deferredRefreshArtifacts.set(artifactId, { enregistrer: false });
@@ -5781,6 +5970,12 @@ export class WorkbenchStore {
   }
 
   #reportUnconfirmedStorage(artifactId: string) {
+    const owner = this.#getArtifact(artifactId)?.messageId;
+
+    if (owner) {
+      this.#checkpointWaiters.get(decoderLane(owner)?.messageId ?? owner)?.(true);
+    }
+
     this.#deferredStartArtifacts.delete(artifactId);
     this.#deferredRefreshArtifacts.delete(artifactId);
     this.actionAlert.set({
