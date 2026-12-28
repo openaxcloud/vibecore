@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 
 for (const language of ['fr', 'en']) {
   test(
-    'recovers the streaming reply after a lost IDE acknowledgement ' + language,
+    'recovers streamed replies and remote attachments across a stale 412 and reload ' + language,
     async ({ page, request, baseURL }) => {
       test.setTimeout(180000);
 
@@ -51,7 +51,15 @@ for (const language of ['fr', 'en']) {
       const tab = language === 'en' ? await page.context().newPage() : page;
       const path = '/api/projects/' + projectId + '/ide-state';
 
-      const prompt = language === 'fr' ? 'Rédige une note pour Atlas' : 'Write a note for Atlas';
+      const phone = (page.viewportSize()?.width ?? 1280) < 600;
+
+      const prompt =
+        language === 'fr' ? 'Rédige une note pour Atlas [Model: mine]' : 'Write a note for Atlas [Language: French]';
+      const fields = {
+        experimental_attachments: [{ name: 'remote.txt', url: 'data:text/plain,remote', contentType: 'text/plain' }],
+        metadata: { review: 'remote' },
+      };
+
       const partial = 'Compte rendu';
       const answer = partial + ' terminé pour Atlas.';
 
@@ -70,6 +78,12 @@ for (const language of ['fr', 'en']) {
       if (!['localhost', '127.0.0.1'].includes(origin.hostname) || origin.protocol !== 'http:') {
         throw new Error('The streaming fixture requires a local HTTP app');
       }
+
+      let release!: () => void;
+
+      const switched = new Promise<void>((resolve) => {
+        release = resolve;
+      });
 
       let lost = false;
 
@@ -108,7 +122,12 @@ for (const language of ['fr', 'en']) {
                   lost = true;
                   response.resume();
 
-                  const next = [{ ...sample, content: partial + ' terminé' }];
+                  const user = rows.find((row: { role: string }) => row.role === 'user');
+
+                  const next = [
+                    { ...user, ...fields },
+                    { ...sample, content: partial + ' terminé' },
+                  ];
 
                   if (tab !== page) {
                     next.push({ id: 'remote', role: 'user', content: 'Another tab' });
@@ -139,6 +158,14 @@ for (const language of ['fr', 'en']) {
 
                   return;
                 }
+              }
+
+              if (phone && observe && response.statusCode === 412) {
+                void switched.then(() => {
+                  res.writeHead(response.statusCode!, response.headers);
+                  response.pipe(res);
+                });
+                return;
               }
 
               res.writeHead(response.statusCode!, response.headers);
@@ -203,8 +230,21 @@ for (const language of ['fr', 'en']) {
         await expect(log.getByText(greeting, { exact: true })).toBeVisible({ timeout: 55000 });
         await page.locator('.bolt-project-chatbox textarea').fill(prompt);
         await page.getByRole('button', { name: language === 'fr' ? 'Envoyer le message' : 'Send message' }).click();
-        await expect(log.getByText(answer, { exact: true })).toBeVisible({ timeout: 35000 });
-        await expect.poll(() => writes.some((write) => write.status === 412), { timeout: 15000 }).toBe(true);
+
+        await expect.poll(() => writes.some((write) => write.status === 412), { timeout: 45000 }).toBe(true);
+
+        const mobile = page.getByTestId('mobile-bottom-navigation');
+        const preview = mobile.getByTestId('tab-preview');
+
+        if (phone) {
+          await preview.tap();
+          await expect(preview).toHaveAttribute('aria-pressed', 'true');
+          await page.screenshot({ path: test.info().outputPath('during-412.png') });
+        } else {
+          await expect(log.getByText(answer, { exact: true })).toBeVisible({ timeout: 35000 });
+        }
+
+        release();
         await expect
           .poll(
             async () => {
@@ -224,9 +264,36 @@ for (const language of ['fr', 'en']) {
         const rows = (await saved.json()).ideState.state.chat.messages as { id: string; content: string }[];
         expect(rows.filter((row) => row.content.includes(prompt))).toHaveLength(1);
         expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
+        expect(rows.find((row) => row.content.includes(prompt))).toMatchObject(fields);
+
+        if (phone) {
+          await expect(preview).toHaveAttribute('aria-pressed', 'true');
+        }
+
         await page.reload({ waitUntil: 'domcontentloaded' });
+
+        if (phone) {
+          await mobile.getByTestId('tab-agent').tap();
+        }
+
+        await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+        if (tab !== page) {
+          await expect(log.getByText('Another tab', { exact: true })).toBeVisible({ timeout: 45000 });
+        }
+
         await expect(log.getByText(answer, { exact: true })).toBeVisible({ timeout: 45000 });
+        await expect(log.getByText(prompt, { exact: true })).toBeVisible();
+        await expect(log).not.toContainText('vibecore_agent_request');
+
+        const fresh = await request.get(projectUrl + '/ide-state', { headers });
+        expect(
+          (await fresh.json()).ideState.state.chat.messages.find((row: { content: string }) =>
+            row.content.includes(prompt),
+          ),
+        ).toMatchObject(fields);
       } finally {
+        release();
         finish();
         await test.info().attach('writes', { body: JSON.stringify(writes), contentType: 'application/json' });
         await test.info().attach('chat-' + language, {

@@ -2359,7 +2359,7 @@ interface BaseChatProps {
   setProvider?: (provider: ProviderInfo) => void;
   providerList?: ProviderInfo[];
   handleStop?: () => void;
-  sendMessage?: (event: React.UIEvent, messageInput?: string) => void;
+  sendMessage?: (event: React.UIEvent, messageInput?: string, userText?: string) => void;
   handleInputChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   enhancePrompt?: () => void;
   importChat?: (description: string, messages: Message[]) => Promise<void>;
@@ -7629,7 +7629,31 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
 
       if (sendMessage) {
-        sendMessage(event, messageInput);
+        if (projectIdeMode) {
+          const rawMessage = messageInput ?? input;
+          const action = inferAgentToolAction(t, rawMessage);
+
+          if (action) {
+            setAgentToolAction(action);
+          }
+
+          const mentionedFiles = resolveMentionedProjectFiles(rawMessage, projectFilePaths);
+          const mentionedSymbols = resolveMentionedProjectSymbols(rawMessage, projectFiles);
+
+          const agentMessage = buildProjectAgentPrompt({
+            t,
+            message: rawMessage,
+            mode: projectAgentExecutionMode,
+            planFirst: projectPlanFirst,
+            mentionedFiles,
+            mentionedSymbols,
+          });
+
+          sendMessage(event, agentMessage, rawMessage);
+        } else {
+          sendMessage(event, messageInput);
+        }
+
         setSelectedElement?.(null);
 
         // An actual send consumes the composer draft — drop pending debounced writes too.
@@ -7792,48 +7816,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }
       }
     };
-
-    const handleProjectAgentSendMessage = useCallback(
-      (event: React.UIEvent, messageInput?: string) => {
-        const rawMessage = messageInput ?? input;
-
-        if (projectIdeMode) {
-          const action = inferAgentToolAction(t, rawMessage);
-
-          if (action) {
-            setAgentToolAction(action);
-          }
-
-          const mentionedFiles = resolveMentionedProjectFiles(rawMessage, projectFilePaths);
-          const mentionedSymbols = resolveMentionedProjectSymbols(rawMessage, projectFiles);
-
-          const agentMessage = buildProjectAgentPrompt({
-            t,
-            message: rawMessage,
-            mode: projectAgentExecutionMode,
-            planFirst: projectPlanFirst,
-            mentionedFiles,
-            mentionedSymbols,
-          });
-
-          handleSendMessage?.(event, agentMessage);
-
-          return;
-        }
-
-        handleSendMessage?.(event, messageInput);
-      },
-      [
-        handleSendMessage,
-        input,
-        projectAgentExecutionMode,
-        projectFilePaths,
-        projectFiles,
-        projectIdeMode,
-        projectPlanFirst,
-        t,
-      ],
-    );
 
     const viewProjectCheckpoint = useCallback(
       async (checkpoint: ProjectConversationCheckpoint) => {
@@ -8604,7 +8586,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                           key={suggestion.id}
                           type="button"
                           disabled={isStreaming}
-                          onClick={(event) => handleProjectAgentSendMessage(event, suggestion.prompt)}
+                          onClick={(event) => handleSendMessage(event, suggestion.prompt)}
                         >
                           <span className={suggestion.icon} aria-hidden />
                           <span>{suggestion.label}</span>
@@ -8686,7 +8668,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 TEXTAREA_MAX_HEIGHT={projectIdeMode ? 140 : TEXTAREA_MAX_HEIGHT}
                 isStreaming={isStreaming}
                 handleStop={handleStop}
-                handleSendMessage={projectIdeMode ? handleProjectAgentSendMessage : handleSendMessage}
+                handleSendMessage={handleSendMessage}
                 enhancingPrompt={enhancingPrompt}
                 enhancePrompt={enhancePrompt}
                 isListening={isListening}

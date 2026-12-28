@@ -43,3 +43,19 @@ it.each(['French', 'English'])(
     expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe('draft\n\n' + literal);
   },
 );
+it.each([
+  '[Language: French]\n\nVous êtes ici',
+  'Literal [Model: mine] and [Provider: own]',
+  'Before <vibecore_project_brief>mine</vibecore_project_brief> after',
+  'Use User prompt: as a label',
+])('retains unbound literal %s', async (content) => {
+  HTMLDialogElement.prototype.showModal = vi.fn();
+  vi.mocked(observeChatConflict).mockImplementationOnce((_id, receive) => {
+    receive({ messages: [{ id: 'u', role: 'user', content }] });
+    return vi.fn();
+  });
+  render(<ChatConflictRecovery projectId="p" viewerId="me" input="" />);
+
+  const box = await screen.findByRole('textbox', { hidden: true });
+  expect((box as HTMLTextAreaElement).value).toBe(content);
+});

@@ -122,3 +122,68 @@ it('keeps a streamed answer next to its user when another tab appends a prompt',
   await save([user, final]);
   expect(read()).toEqual([user, final, other]);
 });
+it('blocks divergent non-prefix user replacements without writing either over the other', async () => {
+  const left = { ...user, content: 'replacement alpha' };
+  const right = { ...user, content: 'different beta' };
+  const { read, recovery, versions } = await race([user, partial], [right, partial]);
+  await expect(save([left, partial])).rejects.toMatchObject({ status: 412 });
+  expect(read()).toEqual([right, partial]);
+  expect(recovery).toHaveBeenCalledWith(expect.objectContaining({ messages: [left, partial] }));
+  expect(versions).toEqual(['"1"']);
+});
+
+it('keeps distinct user edits to different rows across another local snapshot', async () => {
+  const left = { ...user, content: 'replacement alpha' };
+  const right = { ...other, content: 'different beta' };
+  const { read, recovery } = await race([user, other], [user, right]);
+  await save([left, other]);
+  await save([left, other]);
+  expect(read()).toEqual([left, right]);
+  expect(recovery).not.toHaveBeenCalled();
+});
+
+it('keeps a concurrent attachment while editing the same text', async () => {
+  const left = { ...user, content: 'replacement alpha' };
+  const right = { ...user, experimental_attachments: [{ name: 'remote.txt', url: 'data:text/plain,remote' }] };
+  const { read } = await race([user], [right]);
+  await save([left]);
+  expect(read()).toEqual([{ ...right, content: left.content }]);
+});
+
+const file = { name: 'original.txt', url: 'data:text/plain,original' };
+const attached = { ...user, experimental_attachments: [file] };
+it('merges nested metadata independently and keeps remote attachments on replay', async () => {
+  const left = { ...user, content: 'edited', metadata: { local: 1 } };
+  const right = { ...attached, metadata: { remote: 2 } };
+  const { read, recovery } = await race([user], [right]);
+  await save([left]);
+  await save([left]);
+  expect(read()).toEqual([{ ...attached, content: 'edited', metadata: { local: 1, remote: 2 } }]);
+  expect(recovery).not.toHaveBeenCalled();
+});
+it.each([true, false])('respects an explicit attachment removal (local=%s)', async (local) => {
+  const edited = { ...attached, content: 'edited' };
+  const { read } = await race([attached], [local ? edited : user]);
+  await save([local ? user : edited]);
+  await save([local ? user : edited]);
+  expect(read()).toEqual([{ ...user, content: 'edited' }]);
+});
+it.each([[user], [], [{ ...user, experimental_attachments: [] }]])(
+  'refuses deletion against a concurrently replaced attachment %j',
+  async (...messages) => {
+    const right = { ...user, experimental_attachments: [{ ...file, name: 'changed.txt' }] };
+    const { read, recovery, versions } = await race([attached], [right]);
+    await expect(save(messages)).rejects.toMatchObject({ status: 412 });
+    expect(read()).toEqual([right]);
+    expect(recovery).toHaveBeenCalledWith(expect.objectContaining({ messages }));
+    expect(versions).toEqual(['"1"']);
+  },
+);
+
+it('keeps terminal annotations when the renderer sends a delayed sample', async () => {
+  const done = { ...final, annotations: [{ type: 'streamTerminal', status: 'complete' }] };
+  const { read } = await race([user], [user, partial]);
+  await save([user, done]);
+  await save([user, partial]);
+  expect(read()).toEqual([user, done]);
+});

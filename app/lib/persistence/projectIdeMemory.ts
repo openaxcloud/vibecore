@@ -1281,8 +1281,109 @@ function chatConflictError() {
  */
 const rendererPatch = new WeakMap<ProjectIdeMemory, ProjectIdeMemory>();
 
+/*
+ * IDE state is JSON. Dates arrive as strings after a round trip, and the
+ * server can return object keys in a different order.
+ */
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+
+  if (a instanceof Date || b instanceof Date) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((value, index) => sameValue(value, b[index]));
+  }
+
+  if (!record(a) || !record(b)) {
+    return false;
+  }
+
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => sameValue(a[key], b[key]));
+}
+
 function sameMessage(message: Message, other?: Message) {
-  return message.id && message.id === other?.id && message.role === other.role && message.content === other.content;
+  return Boolean(message.id && other && sameValue(message, other));
+}
+
+const incompatible = Symbol('incompatible');
+
+/*
+ * Omission relative to a known base is a deletion. Arrays such as attachments
+ * are atomic: unioning a removed file back in would undo an intentional edit.
+ */
+function mergeValue(base: unknown, local: unknown, remote: unknown): unknown {
+  if (sameValue(local, remote) || sameValue(base, remote)) {
+    return local;
+  }
+
+  if (sameValue(base, local)) {
+    return remote;
+  }
+
+  if (!record(local) || !record(remote) || (base !== undefined && !record(base))) {
+    return incompatible;
+  }
+
+  const result: Record<string, unknown> = Object.create(null);
+
+  for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    const value = mergeValue(base?.[key], local[key], remote[key]);
+
+    if (value === incompatible) {
+      return incompatible;
+    }
+
+    if (value !== undefined) {
+      result[key] = value;
+    }
+  }
+
+  return result;
+}
+
+function reconcileMessage(original: Message | undefined, local: Message, remote: Message): Message | undefined {
+  if (local.role !== remote.role || (original && local.role !== original.role)) {
+    return undefined;
+  }
+
+  const advanced = continuation(local, remote) ? remote : continuation(remote, local) ? local : undefined;
+
+  if (!advanced) {
+    const merged = mergeValue(original, local, remote);
+    return merged === incompatible ? undefined : (merged as Message);
+  }
+
+  /*
+   * The SDK also stores the streamed text in parts. Only advance the text
+   * representation automatically. Other fields still need a three-way merge.
+   */
+  const progress = (message: Message) => {
+    const parts = message.parts;
+
+    if (!parts || !advanced.parts) {
+      return { ...message, content: advanced.content };
+    }
+
+    const nonText = (items: NonNullable<Message['parts']>) => items.filter((part) => part.type !== 'text');
+
+    return {
+      ...message,
+      content: advanced.content,
+      parts: sameValue(nonText(parts), nonText(advanced.parts)) ? advanced.parts : parts,
+    };
+  };
+
+  const merged = mergeValue(original, progress(local), progress(remote));
+
+  return merged === incompatible ? undefined : (merged as Message);
 }
 
 function continuation(short: Message, long: Message) {
@@ -1361,16 +1462,13 @@ function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: Proj
       continue;
     }
 
-    if (sameMessage(next, stored)) {
-      // A delayed sample may lack the terminal receipt for the same bytes.
-      messages.push(next.annotations?.length ? next : stored);
-    } else if (continuation(next, stored) || (original && sameMessage(next, original))) {
-      messages.push(stored);
-    } else if (continuation(stored, next) || (original && sameMessage(original, stored))) {
-      messages.push(next);
-    } else {
+    const merged = reconcileMessage(original, next, stored);
+
+    if (!merged) {
       throw conflict();
     }
+
+    messages.push(merged);
   }
 
   if (full && unseen.length) {
