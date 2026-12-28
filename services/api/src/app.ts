@@ -38061,108 +38061,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     return { entitlement, restoreCapability, instance, snapshots, restores: publicRestores };
   });
 
-  app.post('/projects/:projectId/database/restores', async (request, reply) => {
-    if (!isDatabaseRollbackEnabled()) {
-      return reply.code(404).send({ error: appPublicEnglish('ROLLBACK_DISABLED'), code: 'FEATURE_NOT_ENABLED' });
-    }
-
-    const project = await requireProject(
-      request,
-      store,
-      parse(projectParams, request.params).projectId,
-      'projects:write',
-    );
-    const authorizedOrganizationId = project.organizationId;
-
-    const body = parse(
-      z
-        .object({
-          snapshotId: z.string().min(1).optional(),
-          targetTimestamp: z.string().datetime().optional(),
-          environment: z.enum(['development', 'production']).default('development'),
-        })
-        .refine((value) => Boolean(value.snapshotId || value.targetTimestamp), {
-          message: appPublicEnglish('SNAPSHOT_OR_TIMESTAMP_REQUIRED'),
-        }),
-      request.body ?? {},
-    );
-
-    const instance = await store.getDatabaseInstanceByProject(project.id, body.environment);
-    await assertDatabaseRequestScope(project.id, authorizedOrganizationId, instance);
-
-    if (!instance) {
-      return reply.code(409).send({ error: appPublicEnglish('DATABASE_PROJECT_MISSING'), code: 'NO_DATABASE' });
-    }
-
-    const state = await billingState(authorizedOrganizationId).catch(() => undefined);
-    const entitlement = databaseRollbackEntitlement(toCreditPlanKey(state?.plan.key));
-    const nowMs = Date.now();
-
-    /*
-     * A snapshot restore targets the snapshot's creation time; a bare target is
-     * true PITR. Either way the target must sit inside the plan's retention window.
-     */
-    let targetTimestampMs = nowMs;
-
-    if (body.targetTimestamp) {
-      targetTimestampMs = Date.parse(body.targetTimestamp);
-    } else if (body.snapshotId) {
-      const snapshots = await store.listDatabaseSnapshots(instance.id);
-      const snapshot = snapshots.find((entry) => entry.id === body.snapshotId);
-
-      if (!snapshot) {
-        return reply.code(404).send({ error: appPublicEnglish('SNAPSHOT_NOT_FOUND'), code: 'SNAPSHOT_NOT_FOUND' });
-      }
-
-      targetTimestampMs = Date.parse(snapshot.createdAt);
-    }
-
-    const validation = validateRestoreTarget({
-      enabled: true,
-      entitlement,
-      targetTimestampMs,
-      nowMs,
-      locale: transactionalLocaleForRequest(request),
-    });
-
-    if (!validation.ok) {
-      return reply.code(validation.code === 'PLAN_NOT_ELIGIBLE' ? 403 : 422).send({
-        error: validation.message,
-        code: validation.code,
-      });
-    }
-
-    const coordinator = options.databaseRestoreCoordinator;
-    if (!coordinator || !(await coordinator.available(instance))) {
-      return reply.code(503).send({
-        error: appPublicEnglish('RESTORE_APPLICATION_CUTOVER_UNAVAILABLE'),
-        code: RESTORE_APPLICATION_CUTOVER_UNAVAILABLE,
-      });
-    }
-    // Resolve any snapshot even when the caller also supplied a timestamp.
-    const snapshot = body.snapshotId
-      ? (await store.listDatabaseSnapshots(instance.id)).find((entry) => entry.id === body.snapshotId)
-      : undefined;
-    if (body.snapshotId && !snapshot) {
-      return reply.code(404).send({ error: appPublicEnglish('SNAPSHOT_NOT_FOUND'), code: 'SNAPSHOT_NOT_FOUND' });
-    }
-    const restore = await coordinator.request({
-      expectedOrganizationId: authorizedOrganizationId,
-      instance,
-      snapshot,
-      targetTimestamp: new Date(targetTimestampMs).toISOString(),
-      requestedByUserId: request.currentUser?.id,
-    });
-
-    // The journal is durable before kickoff; maintenance can claim an unstarted
-    // PENDING job. A claimed/crashed attempt requires explicit fencing to resume.
-    void coordinator.execute(restore.id).catch(() => {
-      request.log?.warn?.({ restoreId: restore.id }, 'database restore requires reconciliation');
-    });
-
-    return reply.code(202).send({ restore });
-  });
-
   /**
    * Provision a project's managed database (Phase 2). Dormant: while
    * DB_ROLLBACK_ENABLED is off the provisioner is a Noop and this just 404s.
@@ -38452,15 +38350,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     return { entitlement, restoreCapability, window, recoveryPoints };
   });
 
-  /**
-   * Request a point-in-time restore (Phase 2, dormant behind DB_ROLLBACK_ENABLED).
-   * Validates the target against the plan's retention window via
-   * `validateRestoreTarget`, records a PENDING `DatabaseRestore`, then invokes the
-   * provisioner's `startRestore` (real CNPG recovery-cluster bootstrap when the
-   * operator is wired; a Noop otherwise). Returns the restore job for polling.
-   * Alias of `POST …/database/restores`; kept as the canonical singular route.
-   */
-  app.post('/projects/:projectId/database/restore', async (request, reply) => {
+  // Both screens must use the same authorization, journal admission and audit trail.
+  const requestDatabaseRestore = async (request: FastifyRequest, reply: FastifyReply) => {
     if (!isDatabaseRollbackEnabled()) {
       return reply.code(404).send({ error: appPublicEnglish('ROLLBACK_DISABLED'), code: 'FEATURE_NOT_ENABLED' });
     }
@@ -38575,7 +38466,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
 
     return reply.code(202).send({ restore });
-  });
+  };
+
+  app.post('/projects/:projectId/database/restore', requestDatabaseRestore);
+  app.post('/projects/:projectId/database/restores', requestDatabaseRestore);
 
   /* -------- Object Storage (GCS, per-project) — dormant unless OBJECT_STORAGE_ENABLED -------- */
   const sendObjectStorageError = (reply: FastifyReply, error: unknown) => {
