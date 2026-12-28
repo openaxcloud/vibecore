@@ -474,7 +474,7 @@ function RecoveryPointsCard({
 
   return (
     <section className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-md">
-      <div className="flex items-center justify-between gap-2 border-b border-bolt-elements-borderColor px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bolt-elements-borderColor px-5 py-4">
         <div className="flex items-center gap-2">
           <Camera className="h-4 w-4 text-bolt-elements-textTertiary" aria-hidden />
           <h2 className="break-words text-[14px] font-medium text-bolt-elements-textPrimary">
