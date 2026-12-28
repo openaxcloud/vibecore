@@ -11930,8 +11930,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       try {
-        let isNewUser = false;
-        let user = await store.findUserByEmail(profile.email);
+        // A linked provider identity survives changes to its profile email.
+        const linked = await store.findOAuthConnectionByExternalId(provider, profile.externalId);
+
+        let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
+
+        if (linked && !user) {
+          return reply
+            .code(409)
+            .send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
+        }
 
         if (!user) {
           user = await store.createUser({
@@ -11940,7 +11948,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             passwordHash: hashPassword(createOpaqueToken('oauth')),
             language: transactionalLocaleForRequest(request),
           });
-          isNewUser = true;
         }
 
         await store.upsertOAuthConnection({

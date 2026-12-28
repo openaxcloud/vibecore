@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
@@ -101,6 +102,116 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
 
     return { email, password, id: user.id as string, token: token as string, org: organization.id as string };
   }
+
+  it.each(['github', 'google'])('reopens the first workspace after the %s profile email changes', async (provider) => {
+    const subject = randomUUID();
+
+    let email = subject + '@example.test';
+
+    const codeSet = new Set<string>();
+
+    const upstream = createServer(async (req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+
+      if (req.url === '/token') {
+        const chunks = [];
+
+        for await (const chunk of req) {
+          chunks.push(chunk);
+        }
+
+        const code = new URLSearchParams(Buffer.concat(chunks).toString()).get('code');
+
+        if (code && codeSet.delete(code)) {
+          res.end(JSON.stringify({ access_token: 'synthetic' }));
+          return;
+        }
+
+        res.writeHead(400);
+      } else if (req.url === '/profile') {
+        res.end(JSON.stringify({ id: subject, email, name: 'Fixture', email_verified: true }));
+        return;
+      }
+
+      res.end('{}');
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const address = upstream.address();
+
+      if (!address || typeof address === 'string') {
+        throw new Error('missing loopback listener');
+      }
+
+      const issuer = 'http://127.0.0.1:' + address.port;
+      const api = await app.listen({ host: '127.0.0.1', port: 0 });
+
+      for (const [key, value] of Object.entries({
+        CLIENT_ID: 'fixture',
+        CLIENT_SECRET: 'fixture',
+        TOKEN_URL: issuer + '/token',
+        USERINFO_URL: issuer + '/profile',
+        OAUTH_AUTHORIZATION_URL: issuer + '/authorize',
+        REDIRECT_URI: 'https://app.example.invalid/auth/oauth/' + provider + '/callback',
+      })) {
+        vi.stubEnv(provider.toUpperCase() + '_' + key, value);
+      }
+
+      async function exchange() {
+        const start = await fetch(api + '/auth/oauth/' + provider + '/start');
+        const { authorizationUrl } = (await start.json()) as { authorizationUrl: string };
+        const parameters = new URL(authorizationUrl).searchParams;
+        expect(parameters.get('redirect_uri')).toBe('https://app.example.invalid/auth/oauth/' + provider + '/callback');
+
+        const state = parameters.get('state');
+        const code = randomUUID();
+        codeSet.add(code);
+
+        const callback = (returnedState = state) =>
+          fetch(api + '/auth/oauth/' + provider + '/callback', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code, state: returnedState }),
+          });
+
+        const badState = await callback('invalid');
+        expect(badState.status).toBe(401);
+        expect(badState.headers.get('set-cookie')).toBeNull();
+
+        const response = await callback();
+        expect(response.status).toBe(200);
+
+        const replay = await callback();
+        expect(replay.status).toBe(401);
+        expect(replay.headers.get('set-cookie')).toBeNull();
+
+        return (await response.json()) as { token: string; user: { id: string } };
+      }
+
+      const first = await exchange();
+      const orgs = await request('GET', '/orgs', first.token);
+      const org = orgs.json().organizations[0].id;
+      const created = await request('POST', '/orgs/' + org + '/projects', first.token, { name: 'Test project' });
+      expect(created.statusCode).toBe(201);
+
+      const path = '/projects/' + created.json().project.id + '/workspaces';
+      const workspace = await request('POST', path, first.token, { name: 'Fixture workspace' });
+      expect(workspace.statusCode).toBe(201);
+
+      email = randomUUID() + '@example.test';
+
+      const next = await exchange();
+      expect(next.user.id).toBe(first.user.id);
+
+      const reopened = await request('GET', path, next.token);
+      expect(reopened.statusCode).toBe(200);
+      expect(reopened.json().workspaces).toContainEqual(expect.objectContaining({ id: workspace.json().workspace.id }));
+      expect(await observer.findUserByEmail(email)).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
 
   async function zipFixture(limit = 1) {
     const owner = await register();
