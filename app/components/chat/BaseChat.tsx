@@ -15090,6 +15090,7 @@ function IdeTabBar({
       <div
         ref={toolMenuRef}
         className="bolt-project-tool-menu bolt-project-tool-menu--modal"
+        data-ide-escape-owner="add-tab-menu"
         role="dialog"
         aria-label={t('chat.copy.addTabCommandPalette_83a59334')}
       >
