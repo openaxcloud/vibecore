@@ -25,6 +25,11 @@ class TestWorkspaceK8sClient implements WorkspaceK8sClient {
   readonly objects = new Map<string, K8sObject>();
   readonly events: string[] = [];
 
+  async createResource(object: K8sObject): Promise<K8sObject> {
+    if (this.objects.has(`${object.metadata.namespace}:${object.kind}:${object.metadata.name}`)) throw new Error('AlreadyExists');
+    return this.apply(object);
+  }
+
   async apply(object: K8sObject) {
     this.objects.set(`${object.metadata.namespace ?? 'default'}:${object.kind}:${object.metadata.name}`, object);
     this.events.push(`apply:${object.kind}:${object.metadata.name}`);
@@ -50,7 +55,7 @@ class TestWorkspaceK8sClient implements WorkspaceK8sClient {
 
     return {
       ...pod,
-      status: { conditions: [{ type: 'Ready', status: 'True' }] },
+      status: { phase: 'Running', conditions: [{ type: 'Ready', status: 'True' }] },
     } as K8sObject;
   }
 
@@ -274,78 +279,31 @@ describe('WorkspaceManager', () => {
     });
   });
 
-  it('recreates the pod when reopening with a changed (immutable) spec instead of failing the start', async () => {
-    /*
-     * Reproduces the live bug: a user adds a project secret / DATABASE_URL, the
-     * api folds it into the pod env, and the next start re-applies the Pod. K8s
-     * forbids in-place env edits on a running pod → the whole start used to fail
-     * and the secret never reached the workspace. The manager must instead
-     * delete + recreate the pod so the new env takes effect.
-     */
-    class ImmutableOnUpdateK8sClient extends TestWorkspaceK8sClient {
-      async apply(object: K8sObject) {
-        const key = `${object.metadata.namespace ?? 'default'}:${object.kind}:${object.metadata.name}`;
-
-        if (object.kind === 'Pod' && this.objects.has(key)) {
-          throw Object.assign(
-            new Error(
-              'Command failed: kubectl apply\nThe Pod "workspace-workspace_1" is invalid: spec: Forbidden: ' +
-                'pod updates may not change fields other than `spec.containers[*].image`',
-            ),
-            {
-              stderr:
-                'The Pod "workspace-workspace_1" is invalid: spec: Forbidden: pod updates may not change fields other than `spec.containers[*].image`',
-            },
-          );
-        }
-
-        return super.apply(object);
-      }
-    }
-
-    const k8s = new ImmutableOnUpdateK8sClient();
+  it('keeps the running image across concurrent starts by fresh managers and upgrades on the next cold start', async () => {
+    const k8s = new TestWorkspaceK8sClient();
     const store = new TestWorkspaceStore();
-    const manager = new WorkspaceManager(store, k8s, new TestEventBus(), 'test-workspace-agent-secret');
-
-    // First open: pod is created normally.
-    await manager.startWorkspace(input);
-
-    // Model a legacy pod and a fresh manager without any cached scheme.
-    await store.update(input.workspaceId, { agentTokenScheme: 'root' });
-
-    const reopening = new WorkspaceManager(store, k8s, new TestEventBus(), 'test-workspace-agent-secret');
-
-    // Reopen with a newly-added secret → pod spec (env) changes → apply is forbidden.
-    const reopened = await reopening.startWorkspace({
-      ...input,
-      allowedSecrets: { DATABASE_URL: 'postgres://db' },
-    });
-
-    expect(reopened.status).toBe('RUNNING');
-
-    const token = await reopening.issueAgentToken(input.workspaceId);
-    const expected = deriveWorkspaceAgentSecret('test-workspace-agent-secret', input.workspaceId);
-
-    expect(verifyAgentToken(token, expected, input.workspaceId)).toBe(true);
-    expect(verifyAgentToken(token, 'test-workspace-agent-secret', input.workspaceId)).toBe(false);
-    expect((await store.get(input.workspaceId))?.agentTokenScheme).toBe(AGENT_TOKEN_SCHEME_DERIVED_V1);
-
-    // The pod was recreated (delete then a fresh apply), not left un-updated.
-    const podApplies = k8s.events.filter((event) => event === 'apply:Pod:workspace-workspace_1').length;
-    const podDeletes = k8s.events.filter((event) => event === 'delete:Pod:workspace-workspace_1').length;
-    expect(podDeletes).toBe(1);
-    expect(podApplies).toBe(2);
-
-    // Recreate order: the delete must precede the successful re-apply.
-    const lastDelete = k8s.events.lastIndexOf('delete:Pod:workspace-workspace_1');
-    const lastApply = k8s.events.lastIndexOf('apply:Pod:workspace-workspace_1');
-    expect(lastDelete).toBeLessThan(lastApply);
-
-    // The new secret reached the pod env, and the PVC (data) was never re-applied/deleted.
-    const pod = k8s.objects.get('workspaces:Pod:workspace-workspace_1') as any;
-    const dbEnv = pod.spec.containers[0].env.find((entry: any) => entry.name === 'DATABASE_URL');
-    expect(dbEnv?.valueFrom?.secretKeyRef).toMatchObject({ name: 'agent-token-workspace_1', key: 'DATABASE_URL' });
-    expect(k8s.events.filter((event) => event === 'delete:PersistentVolumeClaim:pvc-workspace_1')).toHaveLength(0);
+    const manager = () => new WorkspaceManager(store, k8s, new TestEventBus(), 'test-workspace-agent-secret');
+    await manager().startWorkspace(input);
+    const key = 'workspaces:Pod:workspace-workspace_1';
+    const original = k8s.objects.get(key);
+    // Legacy pods were created by kubectl apply before the fingerprint existed.
+    original!.metadata.annotations = {
+      'kubectl.kubernetes.io/last-applied-configuration': JSON.stringify({ spec: original!.spec }),
+    };
+    const next = { ...input, image: 'agent:new' };
+    const mark = k8s.events.length;
+    await Promise.all([manager().startWorkspace(next), manager().startWorkspace(next)]);
+    expect(k8s.objects.get(key)).toBe(original);
+    expect(k8s.events.slice(mark).filter(event => event.includes(':Pod:'))).toEqual([]);
+    // Another manager may win creation after our first GET reports NotFound.
+    vi.spyOn(k8s, 'getPod').mockResolvedValueOnce(undefined);
+    expect((await manager().startWorkspace(next)).status).toBe('RUNNING');
+    expect(k8s.objects.get(key)).toBe(original);
+    expect((await manager().startWorkspace({ ...next, allowedSecrets: { EXTRA: 'synthetic' } })).status).toBe('FAILED');
+    expect(k8s.objects.get(key)).toBe(original);
+    await manager().stopWorkspace(input.namespace, input.workspaceId);
+    await manager().startWorkspace(next);
+    expect(k8s.objects.get(key)?.spec).toMatchObject({ containers: [expect.objectContaining({ image: next.image })] });
   });
 
   it('leaves the warm pod untouched on an unchanged reopen (apply is a no-op, no recreate)', async () => {

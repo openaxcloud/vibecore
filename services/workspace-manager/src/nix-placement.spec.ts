@@ -38,6 +38,10 @@ class NodesOnlyK8sClient implements WorkspaceK8sClient {
   }
 
   // The resolver only lists nodes; everything else is out of scope here.
+  async createResource(object: K8sObject): Promise<K8sObject> {
+    return this.apply(object);
+  }
+
   async apply(object: K8sObject) {
     return object;
   }

@@ -33,6 +33,10 @@ class InstrumentedK8s implements WorkspaceK8sClient {
   readonly deletions: string[] = [];
   onPodApplied?: () => void;
   podReadError?: Error;
+  async createResource(object: K8sObject): Promise<K8sObject> {
+    return this.apply(object);
+  }
+
   async apply(object: K8sObject) {
     this.objects.set(`${object.kind}:${object.metadata.name}`, object);
 
