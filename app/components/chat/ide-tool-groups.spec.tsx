@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { expect, it, vi } from 'vitest';
 import { groupToolRows, toolGroups, useToolGroup } from './ide-tool-groups';
+import { chatEn, chatFr } from '~/lib/i18n/catalogs/chat';
 import { IDE_ADDRESSABLE_PANELS } from '~/lib/ide/panel-registry';
 import { ECODE_MOBILE_TOOLS } from '~/lib/mobile-ide-tabs';
 vi.mock('~/utils/constants', () => ({ WORK_DIR: '/home/project' }));
@@ -16,6 +17,24 @@ it('exposes four shortcuts and seven categories, covering every panel exactly on
   const leaves = Object.keys(toolGroups).flatMap((key) => ids(key).slice(1));
   expect([...ids().slice(0, 3), ...leaves].sort()).toEqual([...IDE_ADDRESSABLE_PANELS, 'commands', 'share'].sort());
 });
+it('resolves every group label in both languages and keeps the short Code search', () => {
+  for (const catalog of [chatEn, chatFr]) {
+    const rows = (query: string) =>
+      groupToolRows(tools, [], query, '', (key) => catalog[key as keyof typeof chatEn] ?? key);
+
+    for (const id of Object.keys(toolGroups)) {
+      const title = rows('').find((item) => item.id === 'group-' + id)?.title;
+      expect(title).toBe(catalog[('chat.groups.' + id) as keyof typeof chatEn]);
+      expect(title).toBeTruthy();
+      expect(title).not.toMatch(/^chat\./);
+    }
+
+    for (const query of ['Code', catalog['chat.groups.code']]) {
+      expect(rows(query).map((item) => item.id)).toEqual(expect.arrayContaining(toolGroups.code));
+    }
+  }
+});
+
 it('search ignores the open category and keeps a single owner for console and shell', () => {
   for (const alias of ['console', 'output', 'sortie']) {
     expect(ids('code', alias)).toEqual(['logs']);

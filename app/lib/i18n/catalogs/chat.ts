@@ -1609,7 +1609,7 @@ export const chatFr = {
   'chat.groups.browse': 'Par catégories',
   'chat.groups.hint': 'Recherche dans toutes les catégories',
   'chat.groups.agent': 'Outils Agent',
-  'chat.groups.code': 'Code',
+  'chat.groups.code': 'Code source',
   'chat.groups.runtime': 'Exécution',
   'chat.groups.data': 'Données',
   'chat.groups.connections': 'Connexions',

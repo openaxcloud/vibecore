@@ -62,7 +62,15 @@ export function groupToolRows(
       return item ? [{ ...item, section: 'tools' as const }] : [];
     });
 
-  const label = (key: string) => t('chat.groups.' + key);
+  const labels: Record<string, string> = {
+    agent: t('chat.groups.agent'),
+    code: t('chat.groups.code'),
+    runtime: t('chat.groups.runtime'),
+    data: t('chat.groups.data'),
+    connections: t('chat.groups.connections'),
+    publish: t('chat.groups.publish'),
+    project: t('chat.groups.project'),
+  };
 
   if (needle) {
     const results = mobileToolResults(all, paths, needle);
@@ -72,7 +80,9 @@ export function groupToolRows(
       return [...results.filter((item) => item.id.startsWith('file:')), ...pick([owner])];
     }
 
-    const matched = Object.keys(toolGroups).filter((key) => label(key).toLowerCase() === needle);
+    const matched = Object.keys(toolGroups).filter(
+      (key) => labels[key].toLowerCase() === needle || (key === 'code' && needle === 'code'),
+    );
 
     const extra = pick(matched.flatMap((key) => toolGroups[key])).filter(
       (item) => !results.some((result) => result.id === item.id),
@@ -82,14 +92,14 @@ export function groupToolRows(
   }
 
   if (group && Object.hasOwn(toolGroups, group)) {
-    const back = row('back', t('chat.copy.back_b52b36b7') + ' · ' + label(group), 'i-ph:arrow-left');
+    const back = row('back', t('chat.copy.back_b52b36b7') + ' · ' + labels[group], 'i-ph:arrow-left');
     return [back, ...pick(toolGroups[group])];
   }
 
   const sections = Object.entries(toolGroups).map(([key, ids]) =>
     row(
       'group-' + key,
-      label(key),
+      labels[key],
       icons[key],
       pick(ids)
         .slice(0, 2)
