@@ -956,3 +956,7 @@ Recette locale FR et EN dans l’IDE compilé. Un seul POST de restauration apr�
   - Un PUT accepté dont la réponse se perd peut revenir en 412 alors que le même message assistant a progressé. Ne retenir le texte le plus avancé que pour une continuation de même identifiant, sans reçu terminal sur la version courte. Garder séparés les messages du rendu et ceux du serveur lors des sauvegardes suivantes.
   - Vérifier avec `tests/e2e/stream-ack.spec.ts` (flux HTTP local déterministe, API de persistance réelle), puis sur Safari physique. En cas de divergence du même message, conserver le serveur et proposer le texte local dans l’onglet. Seul un préfixe généré et lié au message par identifiant, longueur et empreinte peut être retiré. Conserver les balises littérales sans cette preuve.
   - Rejouer les changements de texte, pièces jointes et métadonnées depuis la version connue. Conserver les champs indépendants et les retraits explicites. Une suppression face à un remplacement concurrent de la même pièce reste un conflit.
+
+### Sauvegarde du lot et fil de l’autre onglet — 📤 oui | 💻 non | ✅ non
+
+Sur le banc FR et EN à b9b825eb0, le chat récupérait les trois messages après un 412. L’import ZIP de fin de lot demandait ensuite le remplacement du projet. L’API vidait alors le fil, y compris la pièce jointe et le message de l’autre onglet. La sauvegarde du lot utilise désormais l’import par fusion. La recette vérifie les trois messages après réouverture et l’ordre ZIP puis point de restauration. Les restaurations explicites restent indépendantes.

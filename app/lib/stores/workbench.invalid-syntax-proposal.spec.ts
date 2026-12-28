@@ -440,6 +440,7 @@ it('keeps failed portfolio files failed in the runner when the model announces c
 it('streams the SaaS dashboard through chat and releases all 40 files together before auto-apply', async () => {
   const history = vi.spyOn(fileHistoryStore, 'capture');
   const archives: Map<string, string>[] = [];
+  const replacements: boolean[] = [];
   const snapshots: { saved: number; body: FormData }[] = [];
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (String(url).endsWith('/ide-panel/snapshots')) {
@@ -451,7 +452,10 @@ it('streams the SaaS dashboard through chat and releases all 40 files together b
       return Response.json({ proposals: [] });
     }
 
-    const zip = await JSZip.loadAsync(JSON.parse(String(options?.body)).zipBase64, { base64: true });
+    const body = JSON.parse(String(options?.body));
+    replacements.push(body.replaceExisting);
+
+    const zip = await JSZip.loadAsync(body.zipBase64, { base64: true });
     const snapshot = new Map<string, string>();
 
     for (const file of Object.values(zip.files)) {
@@ -570,6 +574,9 @@ it('streams the SaaS dashboard through chat and releases all 40 files together b
     }
     await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
     expect(archives).toHaveLength(1);
+
+    // A replacement clears the active chat, including concurrent messages recovered after a stale save.
+    expect(replacements).toEqual([false]);
     expect(snapshots).toHaveLength(1);
     expect(
       history.mock.calls

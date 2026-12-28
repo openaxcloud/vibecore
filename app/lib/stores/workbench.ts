@@ -6255,7 +6255,13 @@ export class WorkbenchStore {
         },
         body: JSON.stringify({
           zipBase64,
-          replaceExisting: !interrupted,
+
+          /*
+           * A replacement also clears the IDE transcript on the server.
+           * Saving an agent batch is a merge into the current project:
+           * keep the active turn, concurrent messages and unlisted files.
+           */
+          replaceExisting: !interrupted && !signal,
           previousContents,
           sourceVersion,
         }),
