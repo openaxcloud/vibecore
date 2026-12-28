@@ -1,5 +1,5 @@
 import { BackupPaused } from '@vibecore/database';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { K8sObject, WorkspaceK8sClient } from '@vibecore/k8s-client';
 import { buildWorkspaceManagerApp } from './app.js';
 import { WorkspaceManager, type EventBus, type WorkspaceRecord, type WorkspaceStore } from './manager.js';
@@ -219,6 +219,30 @@ describe('workspace-manager app', () => {
     expect(health.statusCode).toBe(200);
 
     await app.close();
+  });
+
+  it('authenticates passive agent probes and preserves active leases for ordinary token requests', async () => {
+    process.env.WORKSPACE_MANAGER_SHARED_SECRET = 'fixture-control';
+
+    const runtime = manager();
+    const app = buildWorkspaceManagerApp(runtime.manager);
+    const touch = vi.spyOn(runtime.manager, 'touch');
+    const url = '/workspaces/fixture/agent-token';
+    const headers = { authorization: 'Bearer fixture-control' };
+
+    try {
+      expect((await app.inject({ url, headers: { 'x-workspace-activity': 'observe' } })).statusCode).toBe(401);
+
+      const probe = await app.inject({ url, headers: { ...headers, 'x-workspace-activity': 'observe' } });
+
+      expect(probe.statusCode).toBe(200);
+      expect(probe.json().token).toEqual(expect.any(String));
+      expect(touch).not.toHaveBeenCalled();
+      expect((await app.inject({ url, headers })).statusCode).toBe(200);
+      expect(touch).toHaveBeenCalledWith('fixture');
+    } finally {
+      await app.close();
+    }
   });
 
   it('exposes preview proxy agent resolution only with the shared secret', async () => {

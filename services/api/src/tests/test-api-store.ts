@@ -2511,6 +2511,26 @@ export class TestApiStore implements ApiStore {
     return row;
   }
 
+  async finalizeStaticRollback(input: Parameters<ApiStore['finalizeStaticRollback']>[0]) {
+    const { manifest, url } = input;
+    const [current] = await this.listReleaseManifests(manifest.projectId, manifest.environment);
+    const dest = await this.getDeployment(manifest.projectId, manifest.deploymentId);
+
+    if (!dest || dest.status !== 'QUEUED' || !current || current.deploymentId !== input.expectedCurrentId) {
+      throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+    }
+
+    await this.createReleaseManifest({ ...manifest, version: current.version + 1 });
+
+    return this.updateDeployment(manifest.projectId, manifest.deploymentId, {
+      status: 'READY',
+      url,
+      ...(manifest.environment === 'production' ? { productionUrl: url } : { previewUrl: url }),
+      logs: input.logs,
+      finishedAt: new Date().toISOString(),
+    });
+  }
+
   async listReleaseManifests(
     projectId: string,
     environment: string,
@@ -3764,6 +3784,10 @@ export class TestApiStore implements ApiStore {
   }) {
     const key = `${input.provider}:${input.externalId}`;
     const existing = this.oauthConnections.get(key);
+
+    if (existing && existing.userId !== input.userId && (input.provider === 'github' || input.provider === 'google')) {
+      throw Object.assign(new Error('OAuth account already linked'), { statusCode: 409, code: 'OAUTH_ALREADY_LINKED' });
+    }
 
     const record: OAuthConnectionRecord = {
       id: existing?.id ?? id('oauth'),

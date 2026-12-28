@@ -566,9 +566,13 @@ export function buildWorkspaceManagerApp(manager: WorkspaceManager) {
      * — and the IDE's file/port watch pollers mint one every few seconds for the
      * whole session — so treat it as activity. Without this the inactivity GC
      * reaps live workspaces (blank preview until reload). Fire-and-forget and
-     * throttled so it never adds latency to the token mint.
+     * throttled so it never adds latency to the token mint. The authenticated
+     * API marks passive monitoring explicitly. Legacy callers and interactive
+     * IDE watches still renew the workspace by default.
      */
-    void manager.touch(workspaceId).catch(() => undefined);
+    if (request.headers['x-workspace-activity'] !== 'observe') {
+      void manager.touch(workspaceId).catch(() => undefined);
+    }
 
     return { token: await manager.issueAgentToken(workspaceId) };
   });

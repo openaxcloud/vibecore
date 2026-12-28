@@ -306,6 +306,7 @@ import {
   pollProviderDeploymentStatus,
   removeStaticDeploymentSnapshot,
   restoreStaticSnapshotInto,
+  verifyRestoredSnapshot,
   runStaticBuild,
   sanitizeDeploymentEnvVars,
   serverDeployHost,
@@ -6920,12 +6921,8 @@ async function resolveOAuthProfile(
    * we read email + email_verified from the signed token, and reject if the
    * userinfo email disagrees with it (substitution between the two responses).
    *
-   * Verification handling:
-   *  - explicit `false` from any provider → reject (was already the case).
-   *  - OMITTED verification claim → treated as UNVERIFIED for generic OIDC
-   *    (omission is not proof). github/google establish verification by other
-   *    means (google always sends it; github only uses verified /user/emails),
-   *    so for them an omitted flag stays permissive as before.
+   * Google attests email via email_verified. GitHub attests individual
+   * addresses in /user/emails, including when /user has a public email.
    */
   const claimEmail = typeof idTokenClaims?.email === 'string' ? idTokenClaims.email : undefined;
 
@@ -6943,7 +6940,7 @@ async function resolveOAuthProfile(
 
   const effectiveEmail = provider === 'oidc' && claimEmail ? claimEmail : profile.email;
 
-  if (effectiveEmail && claimEmailVerified === false) {
+  if ((effectiveEmail && claimEmailVerified === false) || (provider === 'google' && profile.email_verified !== true)) {
     throw Object.assign(new Error(appPublicEnglish('OAUTH_EMAIL_UNVERIFIED')), {
       statusCode: 401,
       code: 'OAUTH_EMAIL_UNVERIFIED',
@@ -6961,12 +6958,12 @@ async function resolveOAuthProfile(
     });
   }
 
-  let email = effectiveEmail ?? undefined;
+  let email = provider === 'github' ? undefined : (effectiveEmail ?? undefined);
 
   const externalId =
     profile.id !== undefined && profile.id !== null ? String(profile.id) : (profile.sub ?? profile.login);
 
-  if (!email && provider === 'github' && tokens.access_token) {
+  if (provider === 'github' && tokens.access_token) {
     /*
      * GitHub omits the primary email from /user when the user marks it
      * private (the default for many accounts). The user:email scope grants
@@ -6994,7 +6991,8 @@ async function resolveOAuthProfile(
        * takeover when no verified address exists.
        */
       const candidate =
-        emails.find((entry) => entry.primary && entry.verified) ?? emails.find((entry) => entry.verified);
+        emails.find((entry) => entry.primary === true && entry.verified === true) ??
+        emails.find((entry) => entry.verified === true);
 
       if (candidate?.email) {
         email = candidate.email;
@@ -10698,7 +10696,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const ownerStatus = await store.getDeploymentOwnerStatus(deploymentId);
 
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    if (
+      !ownerStatus ||
+      ownerStatus.projectDeletedAt ||
+      ownerStatus.status === 'CANCELED' ||
+      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
+    ) {
       return reply.code(404).send({ error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'), code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND' });
     }
 
@@ -10828,7 +10831,12 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      * that lands mid-build still produces a snapshot on disk; gate the serve on
      * the deployment's terminal status so a canceled build isn't publicly served.
      */
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    if (
+      !ownerStatus ||
+      ownerStatus.projectDeletedAt ||
+      ownerStatus.status === 'CANCELED' ||
+      (ownerStatus.metadata?.rollbackToPrevious === true && ownerStatus.status !== 'READY')
+    ) {
       return reply.code(404).send({
         error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'),
         code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND',
@@ -11921,7 +11929,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           .send({ error: appPublicEnglish('OAUTH_PROVIDER_DISABLED'), code: 'OAUTH_PROVIDER_DISABLED' });
       }
 
-      let profile;
+      let profile: Awaited<ReturnType<typeof resolveOAuthProfile>>;
 
       try {
         profile = await resolveOAuthProfile(provider, body, {
@@ -11936,44 +11944,59 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       try {
-        let isNewUser = false;
-        let user = await store.findUserByEmail(profile.email);
+        const { user, organizationId } = await store.withSerializedMutation(
+          `social-login:${provider}:${profile.externalId}`,
+          async () => {
+            // A linked provider identity survives changes to its profile email.
+            const linked = await store.findOAuthConnectionByExternalId(provider, profile.externalId);
 
-        if (!user) {
-          user = await store.createUser({
-            email: profile.email,
-            name: profile.name,
-            passwordHash: hashPassword(createOpaqueToken('oauth')),
-            language: transactionalLocaleForRequest(request),
-          });
-          isNewUser = true;
-        }
+            let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
 
-        await store.upsertOAuthConnection({
-          userId: user.id,
-          provider,
-          externalId: profile.externalId,
-          accessToken: profile.accessToken,
-          refreshToken: profile.refreshToken,
-        });
+            if (linked && !user) {
+              throw Object.assign(new Error(appPublicEnglish('OAUTH_SESSION_FAILED')), {
+                statusCode: 409,
+                code: 'OAUTH_SESSION_FAILED',
+              });
+            }
 
-        // Auto-create organization for users who don't have one (new OAuth users)
-        let organizationId = orgIdFromRequest(request);
+            if (!user) {
+              user = await store.createUser({
+                email: profile.email,
+                name: profile.name,
+                passwordHash: hashPassword(createOpaqueToken('oauth')),
+                language: transactionalLocaleForRequest(request),
+              });
+            }
 
-        if (!organizationId) {
-          const existingOrgs = await store.listOrganizations(user.id);
-
-          if (existingOrgs.length > 0) {
-            organizationId = existingOrgs[0].id;
-          } else {
-            const org = await store.createOrganization({
-              name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
-              slug: `org-${user.id.slice(-8)}`,
-              ownerUserId: user.id,
+            await store.upsertOAuthConnection({
+              userId: user.id,
+              provider,
+              externalId: profile.externalId,
+              accessToken: profile.accessToken,
+              refreshToken: profile.refreshToken,
             });
-            organizationId = org.id;
-          }
-        }
+
+            // Auto-create organization for users who don't have one (new OAuth users)
+            let organizationId = orgIdFromRequest(request);
+
+            if (!organizationId) {
+              const existingOrgs = await store.listOrganizations(user.id);
+
+              if (existingOrgs.length > 0) {
+                organizationId = existingOrgs[0].id;
+              } else {
+                const org = await store.createOrganization({
+                  name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
+                  slug: `org-${user.id.slice(-8)}`,
+                  ownerUserId: user.id,
+                });
+                organizationId = org.id;
+              }
+            }
+
+            return { user, organizationId };
+          },
+        );
 
         const token = createOpaqueToken('session');
         await createLoginSession({ store, userId: user.id, organizationId, token, request, markReauthenticated: true });
@@ -11985,8 +12008,22 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
 
         return { token, user: { id: user.id, email: user.email, name: user.name } };
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && 'statusCode' in error && error.statusCode === 409 && 'code' in error) {
+          if (error.code === 'OAUTH_ALREADY_LINKED') {
+            return reply.code(409).send({
+              error: appPublicEnglish('OAUTH_ACCOUNT_ALREADY_LINKED', { value1: provider }),
+              code: error.code,
+            });
+          }
+
+          if (error.code === 'OAUTH_SESSION_FAILED') {
+            return reply.code(409).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: error.code });
+          }
+        }
+
         request.log.error({ provider, code: 'OAUTH_SESSION_FAILED' }, 'oauth session persistence failed');
+
         return reply.code(500).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
       }
     },
@@ -15804,8 +15841,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     });
   };
 
-  const agentToken = async (workspaceId: string) => {
-    const result = await managerRequest<{ token: string }>(`/workspaces/${workspaceId}/agent-token`);
+  // Only trusted server call sites mark observations. Never forward a browser-supplied activity header.
+  type WorkspaceActivity = 'interactive' | 'observe';
+
+  const agentToken = async (workspaceId: string, activity: WorkspaceActivity = 'interactive') => {
+    const result = await managerRequest<{ token: string }>(`/workspaces/${workspaceId}/agent-token`, {
+      headers: activity === 'observe' ? { 'x-workspace-activity': activity } : undefined,
+    });
     return result.token;
   };
 
@@ -15831,11 +15873,16 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   const agentRequest = async <T = unknown>(
     workspaceId: string,
     path: string,
-    init: RequestInit = {},
+    options: RequestInit & { activity?: WorkspaceActivity } = {},
     contexteRequete?: any,
     maxAttempts = AGENT_REQUEST_ATTEMPTS,
   ) => {
-    const token = await agentToken(workspaceId);
+    const { activity, ...init } = options;
+    const method = (init.method ?? 'GET').toUpperCase();
+
+    // A background panel must not re-provision a pod right after idle GC.
+    const passive = activity === 'observe' && method === 'GET';
+    const token = await agentToken(workspaceId, passive ? 'observe' : 'interactive');
     const headers = new Headers(init.headers);
     headers.set('authorization', `Bearer ${token}`);
     headers.set('accept', headers.get('accept') ?? 'application/json');
@@ -15844,7 +15891,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       headers.set('content-type', 'application/json');
     }
 
-    const method = (init.method ?? 'GET').toUpperCase();
     const mutation = !agentReadMethod(method);
     const url = `${agentBaseUrl(workspaceId)}${path}`;
 
@@ -15910,7 +15956,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
            * `agentMutateEnsuring`, qui ATTEND le démarrage au lieu de le
            * déclencher en arrière-plan.
            */
-          if (method === 'GET' || method === 'HEAD') {
+          if (!passive && (method === 'GET' || method === 'HEAD')) {
             declencherDemarrageDepuisLecture(contexteRequete, workspaceId);
           }
 
@@ -15933,7 +15979,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
          * absent ou éteint », pas « fichier illisible ». Le pod ne se rallumera
          * jamais tout seul si personne ne le demande.
          */
-        if (method === 'GET' || method === 'HEAD') {
+        if (!passive && (method === 'GET' || method === 'HEAD')) {
           declencherDemarrageDepuisLecture(contexteRequete, workspaceId);
         }
 
@@ -16022,18 +16068,21 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   );
 
   // A single cheap, token-authed GET /health. true iff the agent answered 2xx.
-  const probeAgentHealth = async (workspaceId: string, timeoutMs = 2_500): Promise<boolean> => {
+  const probeAgentHealth = async (
+    workspaceId: string,
+    activity: WorkspaceActivity = 'interactive',
+  ): Promise<boolean> => {
     let token: string;
 
     try {
-      token = await agentToken(workspaceId);
+      token = await agentToken(workspaceId, activity);
     } catch {
       // agent-token mint can fail while the manager record is mid-provision.
       return false;
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), 2_500);
 
     try {
       const response = await fetch(`${agentBaseUrl(workspaceId)}/health`, {
@@ -17046,11 +17095,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    */
   const PORT_READY_PROBE_TIMEOUT_MS = 2500;
 
-  const probePortReady = async (workspaceId: string, port: number): Promise<boolean> => {
+  const probePortReady = async (
+    workspaceId: string,
+    port: number,
+    activity: WorkspaceActivity = 'interactive',
+  ): Promise<boolean> => {
     let probe: PortProbeResult;
 
     try {
-      const token = await agentToken(workspaceId);
+      const token = await agentToken(workspaceId, activity);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), PORT_READY_PROBE_TIMEOUT_MS);
 
@@ -20252,6 +20305,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       result = await agentRequest<{ processes: Array<{ id: string; command: string; startedAt: string }> }>(
         authorized.workspaceId,
         '/processes',
+        { activity: 'observe' },
       );
     } catch (error) {
       if (!shouldUseLocalRuntimeFallback(error)) {
@@ -20313,7 +20367,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         memory: { usedBytes: number; limitBytes: number | null; source: string } | null;
         cpu: { usedPercent: number; limitCores: number | null; sampleMs: number; source: string } | null;
         storage: { usedBytes: number; totalBytes: number; path: string } | null;
-      }>(authorized.workspaceId, '/resources');
+      }>(authorized.workspaceId, '/resources', { activity: 'observe' });
     } catch (error) {
       request.log.warn({ err: error, workspaceId: authorized.workspaceId }, 'workspace resources unavailable');
 
@@ -20342,6 +20396,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       result = await agentRequest<{ ports: Array<{ port: number; processId?: string }> }>(
         authorized.workspaceId,
         '/ports',
+        { activity: 'observe' },
       );
     } catch (error) {
       if (!shouldUseLocalRuntimeFallback(error)) {
@@ -20397,7 +20452,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           };
         }
 
-        const portReady = await probePortReady(authorized.workspaceId, port.port);
+        const portReady = await probePortReady(authorized.workspaceId, port.port, 'observe');
 
         const clientBeacon = diagnosticsDb
           ? await readClientBeacon(diagnosticsDb, authorized.workspaceId, port.port).catch(() => 'none' as const)
@@ -30279,7 +30334,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     let reachable: boolean;
 
     try {
-      reachable = await probeAgentHealth(workspace.id);
+      reachable = await probeAgentHealth(workspace.id, 'observe');
     } catch {
       /*
        * Une sonde qui échoue pour une raison qui ne la regarde pas ne doit pas
@@ -37851,11 +37906,11 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       return reply.code(404).send({ error: appPublicEnglish('DEPLOYMENT_NOT_FOUND'), code: 'DEPLOYMENT_NOT_FOUND' });
     }
 
-    return {
-      deployment: annotateRollbackAvailability(
-        await reconcileDeploymentStatus(store, deployment).catch(() => deployment),
-      ),
-    };
+    const locale = transactionalLocaleForRequest(request);
+    const current = await reconcileDeploymentStatus(store, deployment).catch(() => deployment);
+    setAppLocaleResponseHeaders(reply, locale);
+
+    return { deployment: annotateRollbackAvailability(localizeDeploymentRecord(current, locale)) };
   });
 
   /*
@@ -41981,11 +42036,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * hash travels as-is, so the existing password keeps working; the cookie is
        * bound to the hash, so previously-issued cookies keep working too.
        */
-      const currentAccess = (
-        (await store.getDeployment(project.id, current.deploymentId).catch(() => undefined))?.metadata as
-          | Record<string, unknown>
-          | undefined
-      )?.access;
+      const currentDeployment = await store.getDeployment(project.id, current.deploymentId);
+
+      if (!currentDeployment) {
+        return reply.code(409).send({ code: 'ROLLBACK_ACCESS_UNCONFIRMED' });
+      }
+
+      const currentAccess = currentDeployment.metadata?.access;
 
       const rollback = await store.withSerializedMutation(`deploy-org:${project.organizationId}`, async () => {
         await ensureQuota(request, project.organizationId, 'deployments.count');
@@ -42007,11 +42064,45 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
       });
 
+      const url = buildDeploymentUrl(project, rollback);
+
+      let ready: DeploymentRecord;
+
       try {
         await restoreStaticSnapshotInto(previous.deploymentId, rollback.id);
+
+        const digest = await verifyRestoredSnapshot(previous.deploymentId, rollback.id, previous.artifactDigest);
+        ready = await store.finalizeStaticRollback({
+          manifest: {
+            projectId: project.id,
+            deploymentId: rollback.id,
+            environment,
+            provider: 'static',
+            artifactKind: 'static-snapshot',
+            artifactRef: `static-deployments/${rollback.id}`,
+            artifactDigest: digest,
+            storeGeneration: previous.storeGeneration,
+            configDigest: previous.configDigest,
+            dbMigrationPoint: previous.dbMigrationPoint,
+          },
+          expectedCurrentId: current.deploymentId,
+          url,
+          logs: [
+            ...rollback.logs,
+            {
+              timestamp: new Date().toISOString(),
+              level: 'info',
+              message: appPublicEnglish('ROLLBACK_STATIC_SUCCESS_LOG', {
+                version: previous.version,
+                deploymentId: previous.deploymentId,
+                artifactDigest: digest,
+              }),
+            },
+          ],
+        });
       } catch (error) {
         request.log.error(
-          { err: error, deploymentId: rollback.id, sourceDeploymentId: previous.deploymentId },
+          { deploymentId: rollback.id, sourceDeploymentId: previous.deploymentId },
           'static rollback restore failed',
         );
         await store
@@ -42022,50 +42113,25 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
               {
                 timestamp: new Date().toISOString(),
                 level: 'error',
-                message: `${appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG')} ${(error as Error).message}`,
+                message: appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'),
               },
             ],
             finishedAt: new Date().toISOString(),
           })
           .catch(() => undefined);
 
-        const code = (error as { code?: string }).code ?? 'ROLLBACK_RESTORE_FAILED';
+        const code =
+          (error as { code?: string }).code === 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
+            ? 'ROLLBACK_SNAPSHOT_SOURCE_MISSING'
+            : 'ROLLBACK_RESTORE_FAILED';
+
         const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
 
         return reply.code(statusCode).send({
-          error: localizeBackendErrorForResponse((error as Error).message, locale, 'ROLLBACK_REQUEST_FAILED'),
+          error: appPublicCopy('ROLLBACK_REQUEST_FAILED', locale),
           code,
         });
       }
-
-      const url = buildDeploymentUrl(project, rollback);
-
-      const ready = await store.updateDeployment(project.id, rollback.id, {
-        status: 'READY',
-        url,
-        previewUrl: environment !== 'production' ? url : undefined,
-        productionUrl: environment === 'production' ? url : undefined,
-        finishedAt: new Date().toISOString(),
-        logs: [
-          ...rollback.logs,
-          {
-            timestamp: new Date().toISOString(),
-            level: 'info',
-            message: appPublicEnglish('ROLLBACK_STATIC_SUCCESS_LOG', {
-              version: previous.version,
-              deploymentId: previous.deploymentId,
-              artifactDigest: previous.artifactDigest,
-            }),
-          },
-        ],
-      });
-
-      /*
-       * The restored copy is a first-class release too — record its OWN manifest
-       * (new monotonic version), digested from the freshly-materialised bytes.
-       */
-      const restoredDigest = (await computeStaticSnapshotDigest(rollback.id)) ?? previous.artifactDigest;
-      await appendRollbackManifest(rollback.id, 'static-snapshot', `static-deployments/${rollback.id}`, restoredDigest);
 
       return reply.code(201).send({
         deployment: localizeDeploymentRecord(ready, locale),

@@ -3917,6 +3917,58 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
+  async finalizeStaticRollback(input: Parameters<ApiStore['finalizeStaticRollback']>[0]) {
+    const { manifest, url } = input;
+    return this.prisma.$transaction(async (tx) => {
+      const key = `release-manifest:${manifest.projectId}:${manifest.environment}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+
+      const current = await tx.releaseManifest.findFirst({
+        where: { projectId: manifest.projectId, environment: manifest.environment },
+        orderBy: { version: 'desc' },
+      });
+
+      if (!current || current.deploymentId !== input.expectedCurrentId) {
+        throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+      }
+
+      /*
+       * Match the policy actually copied to the destination against the current
+       * release. Hold both rows through manifest commit so a mid-copy rotation
+       * cannot expose the restored bytes under an obsolete policy.
+       */
+      const policy = await tx.$queryRaw<Array<{ consistent: boolean }>>`
+        SELECT (a.metadata->'access' IS NOT DISTINCT FROM b.metadata->'access') AS consistent
+        FROM "Deployment" a JOIN "Deployment" b ON a."projectId"=b."projectId"
+        WHERE a.id=${input.expectedCurrentId} AND b.id=${manifest.deploymentId}
+          AND a."projectId"=${manifest.projectId} FOR SHARE OF a FOR UPDATE OF b
+      `;
+
+      if (!policy[0]?.consistent) {
+        throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+      }
+
+      const ready = await tx.deployment.updateMany({
+        where: { id: manifest.deploymentId, projectId: manifest.projectId, status: 'QUEUED', provider: 'static' },
+        data: {
+          status: 'READY',
+          url,
+          ...(manifest.environment === 'production' ? { productionUrl: url } : { previewUrl: url }),
+          logs: input.logs as any,
+          finishedAt: new Date(),
+        },
+      });
+
+      if (ready.count !== 1) {
+        throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+      }
+
+      await tx.releaseManifest.create({ data: { ...manifest, version: current.version + 1 } });
+
+      return mapDeployment(await tx.deployment.findUniqueOrThrow({ where: { id: manifest.deploymentId } }));
+    });
+  }
+
   async listReleaseManifests(projectId: string, environment: string, options?: { take?: number }) {
     return (
       await this.prisma.releaseManifest.findMany({
@@ -5142,6 +5194,33 @@ export class PrismaApiStore implements ApiStore {
     accessToken: string;
     refreshToken?: string;
   }) {
+    if (input.provider === 'github' || input.provider === 'google') {
+      const identity = { provider: input.provider, externalId: input.externalId };
+      const owner = { ...identity, userId: input.userId };
+
+      const tokens = {
+        accessHash: hashToken(input.accessToken),
+        refreshHash: input.refreshToken ? hashToken(input.refreshToken) : undefined,
+      };
+
+      return this.prisma.$transaction(async (tx) => {
+        await tx.oAuthConnection.createMany({ data: [{ ...owner, ...tokens }], skipDuplicates: true });
+
+        const updated = await tx.oAuthConnection.updateMany({ where: owner, data: tokens });
+
+        if (!updated.count) {
+          throw Object.assign(new Error(appPublicEnglish('OAUTH_ACCOUNT_ALREADY_LINKED', { value1: input.provider })), {
+            statusCode: 409,
+            code: 'OAUTH_ALREADY_LINKED',
+          });
+        }
+
+        return mapOAuthConnection(
+          await tx.oAuthConnection.findUniqueOrThrow({ where: { provider_externalId: identity } }),
+        );
+      });
+    }
+
     return mapOAuthConnection(
       await this.prisma.oAuthConnection.upsert({
         where: { provider_externalId: { provider: input.provider, externalId: input.externalId } },
