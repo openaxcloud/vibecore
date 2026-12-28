@@ -6914,12 +6914,8 @@ async function resolveOAuthProfile(
    * we read email + email_verified from the signed token, and reject if the
    * userinfo email disagrees with it (substitution between the two responses).
    *
-   * Verification handling:
-   *  - explicit `false` from any provider → reject (was already the case).
-   *  - OMITTED verification claim → treated as UNVERIFIED for generic OIDC
-   *    (omission is not proof). github/google establish verification by other
-   *    means (google always sends it; github only uses verified /user/emails),
-   *    so for them an omitted flag stays permissive as before.
+   * Google attests email via email_verified. GitHub attests individual
+   * addresses in /user/emails, including when /user has a public email.
    */
   const claimEmail = typeof idTokenClaims?.email === 'string' ? idTokenClaims.email : undefined;
 
@@ -6937,7 +6933,7 @@ async function resolveOAuthProfile(
 
   const effectiveEmail = provider === 'oidc' && claimEmail ? claimEmail : profile.email;
 
-  if (effectiveEmail && claimEmailVerified === false) {
+  if ((effectiveEmail && claimEmailVerified === false) || (provider === 'google' && profile.email_verified !== true)) {
     throw Object.assign(new Error(appPublicEnglish('OAUTH_EMAIL_UNVERIFIED')), {
       statusCode: 401,
       code: 'OAUTH_EMAIL_UNVERIFIED',
@@ -6955,12 +6951,12 @@ async function resolveOAuthProfile(
     });
   }
 
-  let email = effectiveEmail ?? undefined;
+  let email = provider === 'github' ? undefined : (effectiveEmail ?? undefined);
 
   const externalId =
     profile.id !== undefined && profile.id !== null ? String(profile.id) : (profile.sub ?? profile.login);
 
-  if (!email && provider === 'github' && tokens.access_token) {
+  if (provider === 'github' && tokens.access_token) {
     /*
      * GitHub omits the primary email from /user when the user marks it
      * private (the default for many accounts). The user:email scope grants
@@ -6988,7 +6984,8 @@ async function resolveOAuthProfile(
        * takeover when no verified address exists.
        */
       const candidate =
-        emails.find((entry) => entry.primary && entry.verified) ?? emails.find((entry) => entry.verified);
+        emails.find((entry) => entry.primary === true && entry.verified === true) ??
+        emails.find((entry) => entry.verified === true);
 
       if (candidate?.email) {
         email = candidate.email;
@@ -11939,7 +11936,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
             let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
 
             if (linked && !user) {
-              throw Object.assign(new Error('OAuth account unavailable'), { statusCode: 409, code: 'OAUTH_SESSION_FAILED' });
+              throw Object.assign(new Error('OAuth account unavailable'), {
+                statusCode: 409,
+                code: 'OAUTH_SESSION_FAILED',
+              });
             }
 
             if (!user) {
@@ -12006,6 +12006,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         }
 
         request.log.error({ provider, code: 'OAUTH_SESSION_FAILED' }, 'oauth session persistence failed');
+
         return reply.code(500).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
       }
     },
