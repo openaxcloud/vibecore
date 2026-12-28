@@ -4,7 +4,7 @@ import { chromium } from '@playwright/test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { compile } from 'sass-embedded';
+import { compileAsync } from 'sass-embedded';
 import { createGenerator } from 'unocss';
 import { describe, expect, it } from 'vitest';
 // eslint-disable-next-line no-restricted-imports -- use the real root UnoCSS config for browser contrast measurements
@@ -31,7 +31,7 @@ describe('mobile editor code contrast', () => {
 
     const uno = await createGenerator(unoConfig);
     const utilities = await uno.generate(`${markup} text-emerald-200`);
-    const css = compile(join(__dirname, '../../styles/index.scss'), { style: 'expanded' }).css;
+    const css = (await compileAsync(join(__dirname, '../../styles/index.scss'), { style: 'expanded' })).css;
     const reset = readFileSync(join(process.cwd(), 'node_modules/@unocss/reset/tailwind-compat.css'), 'utf8');
     const browser = await chromium.launch({ executablePath, headless: true });
 

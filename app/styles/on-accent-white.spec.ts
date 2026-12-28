@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { compile } from 'sass-embedded';
+import { compileAsync } from 'sass-embedded';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -26,7 +26,10 @@ import { describe, expect, it } from 'vitest';
 const AA_BODY_TEXT = 4.5;
 const RACINE = join(__dirname, '..');
 
-const CSS = compile(join(__dirname, 'index.scss'), { style: 'expanded' }).css.replace(/\/\*[\s\S]*?\*\//g, '');
+const CSS = (await compileAsync(join(__dirname, 'index.scss'), { style: 'expanded' })).css.replace(
+  /\/\*[\s\S]*?\*\//g,
+  '',
+);
 
 const BLOCS = new Map<string, Map<string, string>>();
 

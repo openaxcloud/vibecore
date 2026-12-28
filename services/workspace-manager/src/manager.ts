@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -37,6 +38,7 @@ import {
   type WorkspaceManagerMessageKey,
   type WorkspaceManagerPublicError,
 } from './public-i18n.js';
+import { equalResourceQuantities } from './resource-quantities.js';
 
 export type WorkspaceStatus = 'STARTING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'DELETED';
 
@@ -1139,14 +1141,18 @@ export class WorkspaceManager {
        * must keep being signed under its recorded scheme — hence this probe
        * rather than an unconditional "we wrote it, so it must be derived now".
        */
-      const podExistedBeforeApply = Boolean(await this.k8s.getPod(input.namespace, record.podName).catch(() => null));
+      const livePod = await this.k8s.getPod(input.namespace, record.podName).catch(() => null);
+      const desiredPod = workspacePod(runtimeInput);
 
       if (mutation) {
         mutation.uncertain = true;
       }
 
-      const recreated = await this.#applyWorkspacePod(workspacePod(runtimeInput), input.namespace, record.podName);
-      const createdPod = !podExistedBeforeApply || recreated;
+      const recreated =
+        livePod && isWarmAgentImageOnly(livePod, desiredPod)
+          ? false
+          : await this.#applyWorkspacePod(desiredPod, input.namespace, record.podName);
+      const createdPod = !livePod || recreated;
 
       if (mutation) {
         mutation.uncertain = false;
@@ -2427,6 +2433,88 @@ export function unschedulableGraceMs(): number {
    * a transient "allocating capacity" stall is not mistaken for a terminal failure.
    */
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 150_000;
+}
+
+// Kubernetes omits zero-valued host namespace fields and a zero probe delay on GET.
+function matchesAuthoredFields(live: unknown, authored: unknown, path: readonly string[] = []): boolean {
+  const key = path.at(-1);
+
+  if (
+    path.length === 3 &&
+    (path[0] === 'containers' || path[0] === 'initContainers') &&
+    path[1] === 'resources' &&
+    (key === 'limits' || key === 'requests')
+  ) {
+    return equalResourceQuantities(live, authored);
+  }
+
+  if (Array.isArray(authored)) {
+    if (!Array.isArray(live)) {
+      return false;
+    }
+
+    const observed =
+      key === 'tolerations'
+        ? live.filter(
+            (t) =>
+              !(
+                ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'].includes(t.key) &&
+                t.effect === 'NoExecute' &&
+                !authored.some((a) => a.key === t.key)
+              ),
+          )
+        : live;
+
+    return observed.length === authored.length && authored.every((v, i) => matchesAuthoredFields(observed[i], v, path));
+  }
+
+  if (authored !== null && typeof authored === 'object') {
+    if (!live || typeof live !== 'object') {
+      return false;
+    }
+
+    return Object.entries(authored).every(([k, v]) =>
+      matchesAuthoredFields((live as Record<string, unknown>)[k], v, [...path, k]),
+    );
+  }
+
+  if (
+    live === undefined &&
+    ((authored === false && ['hostNetwork', 'hostPID', 'hostIPC'].includes(key ?? '')) ||
+      (authored === 0 && key === 'initialDelaySeconds'))
+  ) {
+    return true;
+  }
+
+  return live === authored;
+}
+
+// Last-applied is the manager-authored template, before scheduler and API-server defaults.
+// Only the named agent's image may differ. Pin all container images to the observed Pod too.
+function isWarmAgentImageOnly(live: ReturnType<typeof workspacePod>, desired: ReturnType<typeof workspacePod>) {
+  const pod = live as unknown as PodStatusView;
+  const metadata = live.metadata as typeof live.metadata & { deletionTimestamp?: string };
+  const sameIdentity = (object: typeof desired) =>
+    object.kind === desired.kind && object.apiVersion === desired.apiVersion &&
+    object.metadata.name === desired.metadata.name && object.metadata.namespace === desired.metadata.namespace &&
+    Object.entries(desired.metadata.labels ?? {}).every(([key, value]) => object.metadata.labels?.[key] === value);
+  if (!metadata.uid || metadata.deletionTimestamp || !sameIdentity(live) || live.status?.phase !== 'Running' ||
+      !isPodReady(pod) || detectPodTerminalFailure(pod)) return false;
+  const annotation = metadata.annotations?.['kubectl.kubernetes.io/last-applied-configuration'];
+  if (!annotation) return false;
+  try {
+    const previous = JSON.parse(annotation);
+    if (!sameIdentity(previous) || !matchesAuthoredFields(live.spec, previous.spec) ||
+        (!previous.spec.initContainers && live.spec?.initContainers !== undefined)) return false;
+    const agents = previous.spec.containers.filter((c: { name: string }) => c.name === 'workspace-agent');
+    const next = desired.spec?.containers;
+    const image = Array.isArray(next) && next.find(c => c.name === 'workspace-agent')?.image;
+    if (agents.length !== 1 || typeof agents[0].image !== 'string' || !image || image === agents[0].image) return false;
+    agents[0].image = image;
+    return isDeepStrictEqual(previous.spec, desired.spec);
+  } catch {
+    return false;
+  }
 }
 
 function isPodReady(pod: PodStatusView) {
