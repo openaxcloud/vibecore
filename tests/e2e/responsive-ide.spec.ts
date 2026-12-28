@@ -1364,7 +1364,7 @@ createServer((_request, response) => {
       });
     }
 
-    await expect(runButton).toHaveAttribute('aria-label', /^(Starting project|Stop running)$/, { timeout: 45_000 });
+    await expect(runButton).toHaveAttribute('aria-label', 'Stop preview', { timeout: 45_000 });
     await expect(runButton).toHaveAttribute('aria-pressed', 'true');
     await expect(runButton).toHaveAttribute('data-run-state', /^(starting|running|static)$/);
     await expect(runButton).toHaveClass(/bolt-mobile-replit-run--active/);
@@ -1383,7 +1383,7 @@ createServer((_request, response) => {
     await expect(page.getByTestId('preview-loading-overlay')).toContainText(/Starting npm run dev|Building|Ready/, {
       timeout: 45_000,
     });
-    await expect(runButton).toHaveAttribute('aria-label', /^(Starting project|Stop running)$/, { timeout: 15_000 });
+    await expect(runButton).toHaveAttribute('aria-label', 'Stop preview', { timeout: 15_000 });
     await expect(runButton).toHaveAttribute('data-run-state', /^(starting|running|static)$/);
 
     await mobileBottomNavigation(page).getByTestId('tab-editor').click();
