@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cpSync, mkdtempSync, rmSync, symlinkSync, readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync, mkdtempSync, rmSync, symlinkSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from 'pg';
@@ -50,6 +51,43 @@ function deploy(database, expected = '') {
   }
 }
 
+const hook = readFileSync('infra/helm/platform/templates/migrations-job.yaml', 'utf8')
+  .match(/^              set -e\n[\s\S]*?node "\$PRISMA_BIN" migrate deploy/m)[0]
+  .replace(/^              /gm, '');
+
+const image = join(temp, 'image');
+const script = 'scripts/preflight-schedule.mjs';
+const sqlPath = join(temp, 'prisma/migrations', migration, 'migration.sql');
+
+function runJob(database, refused = '', preflightOnly = false) {
+  const u = new URL(address(database));
+  u.search = '';
+
+  const result = spawnSync('sh', ['-c', preflightOnly ? hook.split('cd "$DB_DIR"')[0] : hook], {
+    cwd: image,
+    env: { ...process.env, DATABASE_URL: u.href },
+    encoding: 'utf8',
+    timeout: 60000,
+  });
+
+  const out = result.stdout + result.stderr;
+  assert.equal(out.includes(u.href), false);
+  console.log('hook', database.slice(name.length), refused || 'pass', result.status);
+
+  if (refused) {
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr.trim(), '0097 preflight refused: ' + refused);
+  } else if (!preflightOnly) {
+    assert.ok(out.includes('prisma bin:'));
+  }
+
+  assert.equal(result.status, refused ? 1 : 0);
+}
+
+async function journal(client) {
+  return (await client.query('SELECT * FROM "_prisma_migrations" ORDER BY id')).rows;
+}
+
 const admin = await connect('postgres');
 const created = [];
 const insert = `INSERT INTO "ScheduledTask" ("id","organizationId","projectId","name","workflowId","cron","updatedAt") SELECT i::text,'org','project','task',i,'0 * * * *',now() FROM generate_series(1,$1::integer) i`;
@@ -88,8 +126,50 @@ try {
     await base.end();
   }
 
-  // CASES
+  cpSync(join(db, 'package.json'), join(temp, 'package.json'));
+  mkdirSync(join(image, 'node_modules/@vibecore'), { recursive: true });
+  symlinkSync(temp, join(image, 'node_modules/@vibecore/database'));
+  symlinkSync(resolve(createRequire(import.meta.url).resolve('pg/package.json'), '..'), join(image, 'node_modules/pg'));
+  cpSync(resolve('services/api', script), join(image, script));
   cpSync(join(db, 'prisma/migrations', migration), join(temp, 'prisma/migrations', migration), { recursive: true });
+
+  const fresh = name + 'fresh';
+  await admin.query('CREATE DATABASE ' + fresh);
+  created.push(fresh);
+  runJob(fresh);
+  runJob(fresh);
+
+  const unknown = name + 'unknown';
+  await admin.query('CREATE DATABASE ' + unknown);
+  created.push(unknown);
+
+  const unmanaged = await connect(unknown);
+
+  try {
+    await unmanaged.query('CREATE TABLE unrelated(id int)');
+    runJob(unknown, 'history');
+    assert.equal(
+      (await unmanaged.query(`SELECT to_regclass('public."_prisma_migrations"') AS journal`)).rows[0].journal,
+      null,
+    );
+  } finally {
+    await unmanaged.end();
+  }
+
+  const drift = name + 'drift';
+  await admin.query('CREATE DATABASE ' + drift + ' TEMPLATE ' + name);
+  created.push(drift);
+
+  const incomplete = await connect(drift);
+
+  try {
+    const before = await journal(incomplete);
+    await incomplete.query('ALTER INDEX "ScheduledTask_projectId_idx" RENAME TO unexpected');
+    runJob(drift, 'indexes');
+    assert.deepEqual(await journal(incomplete), before);
+  } finally {
+    await incomplete.end();
+  }
 
   for (const [scenario, n, error] of [
     ['large', 20000, '54000'],
@@ -104,7 +184,17 @@ try {
     const c = await connect(database);
 
     try {
+      if (scenario === 'large') {
+        runJob(database, '', true);
+      }
+
       await c.query(insert, [n]);
+
+      const baseline = await journal(c);
+
+      if (scenario === 'locked' || scenario === 'slow') {
+        runJob(database, '', true);
+      }
 
       if (scenario === 'slow') {
         // A synthetic index whose rebuild stalls after the heap rewrite.
@@ -131,8 +221,21 @@ try {
         await c.query('BEGIN; LOCK TABLE "ScheduledTask" IN ACCESS SHARE MODE');
       }
 
+      if (scenario === 'large' || scenario === 'locked') {
+        runJob(database, scenario === 'large' ? 'size' : 'lock');
+        assert.deepEqual(await journal(c), baseline);
+        assert.deepEqual(await fingerprint(), before);
+      }
+
+      // Invoke Prisma directly to exercise the second barrier after a race.
       const start = performance.now();
-      deploy(database, error ? 'P3018 ' + error : '');
+
+      if (!error) {
+        runJob(database);
+      } else {
+        deploy(database, 'P3018 ' + error);
+      }
+
       console.log('deploy ms', Math.round(performance.now() - start));
 
       if (scenario === 'locked') {
@@ -154,10 +257,28 @@ try {
         assert.equal(receipt[0].finished_at, null);
         assert.equal(receipt[0].rolled_back_at, null);
         assert.ok(receipt[0].logs.includes(error));
+
+        const failed = await journal(c);
+        runJob(database, 'history');
+        assert.deepEqual(await journal(c), failed);
         deploy(database, 'P3009');
         assert.deepEqual(await fingerprint(), before);
       } else {
         assert.ok(receipt[0].finished_at);
+
+        const applied = await journal(c);
+        runJob(database);
+        assert.deepEqual(await journal(c), applied);
+        assert.deepEqual(await fingerprint(), after);
+
+        try {
+          writeFileSync(sqlPath, raw + '\n-- synthetic mismatch\n');
+          runJob(database, 'checksum');
+          assert.deepEqual(await journal(c), applied);
+          assert.deepEqual(await fingerprint(), after);
+        } finally {
+          writeFileSync(sqlPath, raw);
+        }
         assert.equal(after.digest, before.digest);
         assert.equal(after.type, 'double precision');
         assert.equal(after.guards, 1);
