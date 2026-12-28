@@ -53,6 +53,7 @@ export interface FileTreeCopy {
     renameIntoSelf: string;
     renamed: string;
     changeUnconfirmed: string;
+    invalidName: string;
     renameFailed: string;
     duplicated: string;
     duplicateFailed: string;
@@ -196,6 +197,7 @@ export const fileTreeEn: FileTreeCopy = {
     renamed: '{{entityTitle}} renamed',
     changeUnconfirmed:
       'The workspace changed, but saving is unconfirmed. Check the files before making another change.',
+    invalidName: 'Enter a name other than “.” or “..”, without path separators.',
     renameFailed: 'Failed to rename {{entityLower}}',
     duplicated: '{{entityTitle}} duplicated',
     duplicateFailed: 'Failed to duplicate {{entityLower}}',
@@ -340,6 +342,7 @@ export const fileTreeFr: FileTreeCopy = {
     renamed: '{{entityTitle}} renommé',
     changeUnconfirmed:
       'L’espace de travail a été modifié, mais la sauvegarde reste à confirmer. Vérifiez les fichiers avant toute autre modification.',
+    invalidName: 'Saisissez un nom autre que « . » ou « .. », sans séparateur de chemin.',
     renameFailed: 'Impossible de renommer le {{entityLower}}',
     duplicated: '{{entityTitle}} dupliqué',
     duplicateFailed: 'Impossible de dupliquer le {{entityLower}}',
