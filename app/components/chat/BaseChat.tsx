@@ -8697,7 +8697,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                           {t('baseChatAst.agent.openPreview')}
                         </button>
                       )}
-                    {!useMobileIde && visibleSuggestions.length > 0 && (
+                    {/* PendingComposerShell hands off drafts, but its native details state is lost on remount.
+                        Only the live chat supplies sendMessage. Keep the composer usable throughout. */}
+                    {!useMobileIde && sendMessage && projectStateReady && visibleSuggestions.length > 0 && (
                       <details>
                         <summary>{t('baseChatAst.agent.ideas')}</summary>
                         <div

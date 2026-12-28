@@ -636,6 +636,7 @@ test('opens preserved Bolt IDE route for a project', async ({ page }) => {
   await ideas.click();
   await agentPanel.getByRole('button', { name: 'Add a feature', exact: true }).click();
   await expect(prompt).toHaveValue(/Inspect the current project and add one useful, coherent feature/);
+  await expect(prompt).toBeFocused();
   await prompt.fill('');
 
   /*
