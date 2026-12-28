@@ -148,6 +148,7 @@ export const useStickToBottom = (options: StickToBottomOptions = {}) => {
   const [isAtBottom, updateIsAtBottom] = useState(options.initial !== false);
   const [isNearBottom, setIsNearBottom] = useState(false);
 
+  const initialScroll = useRef<AbortController | null>(null);
   const optionsRef = useRef<StickToBottomOptions>(null!);
   optionsRef.current = options;
 
@@ -393,10 +394,31 @@ export const useStickToBottom = (options: StickToBottomOptions = {}) => {
        */
       const stillAtEnd = state.isAtBottom && scrollTop >= state.targetScrollTop;
 
+      /*
+       * WebKit may shrink the transcript before delivering the first instant
+       * scroll. The pending destination is then outside the new scroll range.
+       * Let the in-flight resize finish, unless the reader intervened.
+       */
+      const initialReflow =
+        initialScroll.current?.signal.aborted === false &&
+        optionsRef.current.resize === 'instant' &&
+        state.lastScrollTop === undefined &&
+        ignoreScrollToTop !== undefined &&
+        ignoreScrollToTop > state.targetScrollTop &&
+        state.isAtBottom &&
+        !state.escapedFromLock &&
+        !isSelecting();
+
+      initialScroll.current?.abort();
+
       let { lastScrollTop = scrollTop } = state;
 
       state.lastScrollTop = scrollTop;
       state.ignoreScrollToTop = undefined;
+
+      if (initialReflow) {
+        return;
+      }
 
       if (ignoreScrollToTop && ignoreScrollToTop > scrollTop) {
         /**
@@ -534,10 +556,23 @@ export const useStickToBottom = (options: StickToBottomOptions = {}) => {
     scroll?.addEventListener('scroll', handleScroll, { passive: true });
     scroll?.addEventListener('wheel', handleWheel, { passive: true });
 
+    initialScroll.current?.abort();
     state.observateurDuConteneur?.disconnect();
 
     if (!scroll) {
       return;
+    }
+
+    if (state.lastScrollTop === undefined) {
+      const pending = new AbortController();
+      initialScroll.current = pending;
+
+      const cancel = () => pending.abort();
+      const options = { passive: true, capture: true, signal: pending.signal };
+
+      scroll.addEventListener('pointerdown', cancel, options);
+      scroll.addEventListener('touchstart', cancel, options);
+      scroll.ownerDocument.addEventListener('keydown', cancel, options);
     }
 
     /*

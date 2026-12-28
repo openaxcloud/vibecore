@@ -110,6 +110,45 @@ describe('useStickToBottom — le conteneur contraint APRÈS le premier calcul (
     vi.unstubAllGlobals();
   });
 
+  it.each(['layout', 'touchstart', 'keydown', 'pointerdown', 'navigation'])(
+    'WebKit initial resize before the first scroll event (%s)',
+    async (source) => {
+      const { getByTestId, queryByTestId } = render(<Fil />);
+      const container = getByTestId('conteneur');
+      const content = getByTestId('contenu');
+      const dims = poserLesDimensions(container, { scrollHeight: 962, clientHeight: 589 });
+
+      await act(async () => {
+        observations.get(content)!([{ contentRect: { height: 962 } }]);
+        expect(container.scrollTop).toBe(372);
+
+        // Recorded on WebKit 390. Reflow precedes the scroll event for the initial write.
+        if (source !== 'navigation') {
+          dims.scrollHeight = 930;
+        }
+
+        if (source !== 'layout' && source !== 'navigation') {
+          container.dispatchEvent(new Event(source, { bubbles: true }));
+        }
+
+        container.scrollTop = 248;
+        container.dispatchEvent(new Event('scroll'));
+        observations.get(content)!([{ contentRect: { height: dims.scrollHeight } }]);
+      });
+
+      const reading = source !== 'layout';
+      expect(Boolean(queryByTestId('retour-en-bas'))).toBe(reading);
+      await laisserLesImagesPasser();
+      expect(container.scrollTop).toBe(reading ? 248 : 340);
+
+      // A subsequent stream must respect the reader's position.
+      dims.scrollHeight = 1200;
+      await act(async () => observations.get(content)!([{ contentRect: { height: 1200 } }]));
+      expect(container.scrollTop).toBe(reading ? 248 : 610);
+      expect(Boolean(queryByTestId('retour-en-bas'))).toBe(reading);
+    },
+  );
+
   it('recolle en bas quand le conteneur se contracte alors que le fil est censé y être', async () => {
     const { getByTestId } = render(<Fil />);
     const conteneur = getByTestId('conteneur');
