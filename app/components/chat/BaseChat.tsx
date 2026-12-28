@@ -12473,8 +12473,8 @@ function ProjectIdeApiServicePanel({
        * Ordinary loads/polls still join the current request without cancelling it.
        */
       if (options?.retry) {
-        // A failed envelope is not database content to preserve during Retry.
-        if (panel === 'database') {
+        // Discard failed envelopes so Retry can show the loading state.
+        if (panel === 'database' || panel === 'extensions') {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
@@ -12495,7 +12495,7 @@ function ProjectIdeApiServicePanel({
        * A background database retry must not erase the only recovery action
        * while its replacement response is still pending.
        */
-      if (!['database', 'debugger', 'deployments'].includes(panel) || !options?.silent) {
+      if (!['database', 'debugger', 'deployments', 'extensions'].includes(panel) || !options?.silent) {
         setError(undefined);
       }
 
@@ -12578,7 +12578,7 @@ function ProjectIdeApiServicePanel({
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
           console.warn('IDE panel returned an error envelope', { panel, serverError: result.error });
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
-        } else if (panel === 'database' && options?.silent) {
+        } else if ((panel === 'database' || panel === 'extensions') && options?.silent) {
           setError(undefined);
         }
 
@@ -13040,9 +13040,10 @@ function ProjectIdeApiServicePanel({
             </div>
           </div>
         ) : null}
-        {/* No response is not an empty database. Keep context from the first
-            render, without mounting a second loader or offering provisioning. */}
-        {(panel === 'database' && (!payload || payload.status === 'error')) || (busy && !payload) ? (
+        {/* Only loaded data can establish an empty database or zero installed extensions. */}
+        {((panel === 'database' || (panel === 'extensions' && projectId)) &&
+          (!payload || payload.status === 'error')) ||
+        (busy && !payload) ? (
           <div className="flex flex-col gap-3">
             {panel === 'database' ? <DatabaseHeading /> : null}
             {/* Discreet skeleton while the first fetch is in flight — no raw

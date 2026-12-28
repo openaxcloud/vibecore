@@ -197,3 +197,31 @@ describe('ide-panel extensions action (MCP marketplace lifecycle round-trip)', (
     ]);
   });
 });
+
+describe('Extensions loader availability', () => {
+  afterEach(() => {
+    apiRequest.mockReset();
+  });
+
+  it.each(['/mcp/catalog?limit=100', '/mcp/installs', '/projects/fixture/env-vars'])(
+    'reports a failed read instead of an empty marketplace when %s returns 503',
+    async (failedPath) => {
+      apiRequest.mockImplementation(async (_, path) => {
+        if (path === failedPath) {
+          throw new Response(null, { status: 503 });
+        }
+
+        return { project: { id: 'fixture' }, items: [], installs: [], envVars: [] };
+      });
+
+      const { loader } = await import('./api.projects.$projectId.ide-panel.$panel');
+
+      const result = await loader({
+        request: new Request('https://app.test/api/projects/fixture/ide-panel/extensions'),
+        params: { projectId: 'fixture', panel: 'extensions' },
+      } as Parameters<typeof loader>[0]);
+
+      expect(readJson(result)).toMatchObject({ status: 'error', data: null, error: { retryable: true } });
+    },
+  );
+});

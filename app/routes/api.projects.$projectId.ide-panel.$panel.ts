@@ -987,9 +987,9 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
          * pre-MCP installs remain visible.
          */
         const [envVars, catalog, installs] = await Promise.all([
-          apiRequest(request, `/projects/${projectId}/env-vars`).catch(() => ({ envVars: [] })),
-          apiRequest(request, `/mcp/catalog?limit=100`).catch(() => ({ items: [] })),
-          apiRequest(request, `/mcp/installs`).catch(() => ({ installs: [] })),
+          apiRequest(request, `/projects/${projectId}/env-vars`),
+          apiRequest(request, `/mcp/catalog?limit=100`),
+          apiRequest(request, `/mcp/installs`),
         ]);
 
         return json(
