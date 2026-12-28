@@ -359,6 +359,9 @@ describe('BoltShell.executeCommand abort (bug 2)', () => {
     // Start a long-running command; its exit marker never arrives.
     const first = shell.executeCommand('run-1', 'sleep 999');
     await flush();
+    session.emit(PROMPT);
+    await flush();
+    expect(session.written).toContain('sleep 999\n');
     session.emit('starting long task...\n');
     await flush();
 
@@ -384,7 +387,7 @@ describe('BoltShell.executeCommand abort (bug 2)', () => {
         setTimeout(() => reject(new Error('first executeCommand never settled after abort')), 1000),
       ),
     ]);
-    expect(firstResult).toBeDefined();
+    expect(firstResult).toBeUndefined();
 
     /*
      * Now feed the second command's real output + exit. Only one consumer
@@ -404,5 +407,51 @@ describe('BoltShell.executeCommand abort (bug 2)', () => {
     expect(second).toBeDefined();
     expect(second!.exitCode).toBe(0);
     expect(second!.output).toContain('hi');
+  });
+});
+
+describe('local agent command dispatch', () => {
+  it('discards A on Stop during the prompt wait, then accepts B and manual input', async () => {
+    const { shell, session, terminal } = await newReadyShell();
+    const stop = new AbortController();
+    const a = shell.executeCommand('runner', 'echo A', undefined, stop.signal);
+    stop.abort();
+    session.emit(PROMPT);
+    await flush();
+    expect(terminal.inputs).not.toContain('echo A\n');
+    expect(await a).toBeUndefined();
+
+    const b = shell.executeCommand('runner', 'echo B');
+    session.emit(PROMPT);
+    await flush();
+    session.emit(EXIT(0));
+    expect((await b)?.exitCode).toBe(0);
+    terminal.input('manual\n');
+    expect(session.written.filter((s) => s !== '\x03')).toEqual(['echo B\n', 'manual\n']);
+  });
+
+  it('a superseded prompt waiter cannot deliver even under the same runner ID', async () => {
+    const { shell, session, terminal } = await newReadyShell();
+    const a = shell.executeCommand('same', 'echo A');
+    const b = shell.executeCommand('same', 'echo B');
+    session.emit(PROMPT);
+    await flush();
+    expect(terminal.inputs.filter((s) => s !== '\x03')).toEqual(['echo B\n']);
+    session.emit(EXIT(0));
+    expect(await a).toBeUndefined();
+    expect((await b)?.exitCode).toBe(0);
+  });
+
+  it('Stop after handoff returns unknown and never replays the command', async () => {
+    const { shell, session } = await newReadyShell();
+    const stop = new AbortController();
+    const a = shell.executeCommand('run', 'echo delivered', undefined, stop.signal);
+    session.emit(PROMPT);
+    await flush();
+    expect(session.written).toContain('echo delivered\n');
+    stop.abort();
+    session.emit(EXIT(0));
+    expect(await a).toBeUndefined();
+    expect(session.written.filter((s) => s === 'echo delivered\n')).toHaveLength(1);
   });
 });

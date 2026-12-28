@@ -1016,10 +1016,15 @@ export class ActionRunner {
       action.content = validationResult.modifiedCommand;
     }
 
-    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
-      logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
-      action.abort();
-    });
+    const resp = await shell.executeCommand(
+      this.runnerId.get(),
+      action.content,
+      () => {
+        logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
+        action.abort();
+      },
+      action.abortSignal,
+    );
     logger.debug(`${action.type} Shell Response: [exit code:${resp?.exitCode}]`);
 
     if (!resp || resp.exitCode !== 0) {
@@ -1077,10 +1082,15 @@ export class ActionRunner {
       return { exitCode: 0, output: '' };
     }
 
-    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
-      logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
-      action.abort();
-    });
+    const resp = await shell.executeCommand(
+      this.runnerId.get(),
+      action.content,
+      () => {
+        logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
+        action.abort();
+      },
+      action.abortSignal,
+    );
     logger.debug(`${action.type} Shell Response: [exit code:${resp?.exitCode}]`);
 
     if (resp?.exitCode != 0) {
@@ -1132,10 +1142,15 @@ export class ActionRunner {
     const installCommand = installCommandForStartCommand(action.content, pkg.packageManager);
     logger.debug(`[start]: node_modules incomplet — exécution de « ${installCommand} » avant « ${action.content} »`);
 
-    const resp = await shell.executeCommand(this.runnerId.get(), installCommand, () => {
-      logger.debug('[start]: Aborting dependency install before start', action);
-      action.abort();
-    });
+    const resp = await shell.executeCommand(
+      this.runnerId.get(),
+      installCommand,
+      () => {
+        logger.debug('[start]: Aborting dependency install before start', action);
+        action.abort();
+      },
+      action.abortSignal,
+    );
 
     if (resp?.exitCode !== 0 && !action.abortSignal.aborted) {
       throw new ActionCommandError(
