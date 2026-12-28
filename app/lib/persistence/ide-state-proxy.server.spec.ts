@@ -120,6 +120,7 @@ it.each(['webcontainer', 'remote-kubernetes'])(
     try {
       const request = putRequest({ ifMatch: '"8"' });
       request.headers.set('x-vc-file-authority', 'browser');
+
       const sent = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
       vi.stubGlobal('fetch', sent);
       await forwardIdeStatePut(request, '/projects/p1/ide-state');

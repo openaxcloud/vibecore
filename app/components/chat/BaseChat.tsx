@@ -25690,17 +25690,19 @@ function panelTitle(panel: string, t?: TFunction) {
 
 function useDesktopReadingMargin(desktop: boolean) {
   const { scrollRef, contentRef } = useStickToBottomContext();
+
   // Reserve the desktop reading margin according to overflow, not the scroll position.
   useEffect(() => {
     const port = scrollRef.current;
     const content = contentRef.current;
 
     if (!desktop || !port || !content || typeof ResizeObserver === 'undefined') {
-      return;
+      return undefined;
     }
 
     const update = () =>
       content.toggleAttribute('data-scrollable-thread', port.clientHeight > 0 && port.scrollHeight > port.clientHeight);
+
     const observer = new ResizeObserver(update);
     observer.observe(port);
     observer.observe(content);
