@@ -692,6 +692,10 @@ export class WorkbenchStore {
       runtime.mode === 'remote-kubernetes' && projectId ? `remote-project:${projectId}` : undefined;
 
     if (this.#runtime === runtime && this.#runtimeWriteDestination === writeDestination) {
+      if (this.#previewsStore.projectId !== projectId) {
+        this.#previewsStore.setRuntime(runtime, projectId);
+      }
+
       this.#previewsStore.setObservationEnabled(!this.previewStoppedByUser.get());
       return;
     }
@@ -702,7 +706,7 @@ export class WorkbenchStore {
     this.#runtime = runtime;
     this.#runtimeWriteDestination = writeDestination;
     this.#enregistrementsDeLAgent.clear();
-    this.#previewsStore.setRuntime(runtime);
+    this.#previewsStore.setRuntime(runtime, projectId);
     this.#previewsStore.setObservationEnabled(!this.previewStoppedByUser.get());
     this.#filesStore.setRuntime(runtime, writeDestination);
     this.#terminalStore.setRuntime(runtime);

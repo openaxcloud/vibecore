@@ -45,6 +45,7 @@ import {
   shouldRunPreviewBootLoop,
   MAX_PREVIEW_BOOT_ATTEMPTS,
 } from './preview-frame-recovery';
+import { previewPortIndex } from './preview-port';
 import { previewStartStatus } from './preview-start-status';
 import { useAutomaticThumbnail } from './useAutomaticThumbnail';
 import { usePreviewStartNotice } from './usePreviewStartNotice';
@@ -738,7 +739,18 @@ function escapeHtml(value: string) {
     .replace(/'/g, '&#39;');
 }
 
-export const Preview = memo(
+export const Preview = memo((props: PreviewProps) => {
+  const previews = useStore(workbenchStore.previews);
+
+  // A route change can render before the provider switches the runtime.
+  if (previews.some((preview) => preview.projectId !== undefined && preview.projectId !== props.projectId)) {
+    return null;
+  }
+
+  return <ProjectPreview key={props.projectId} {...props} />;
+});
+
+const ProjectPreview = memo(
   ({
     setSelectedElement,
     projectId,
@@ -771,7 +783,7 @@ export const Preview = memo(
     const inputRef = useRef<HTMLInputElement>(null);
     const previewReloadTimer = useRef<number | undefined>();
     const previewLoadRetryRef = useRef(0);
-    const [activePreviewIndex, setActivePreviewIndex] = useState(0);
+    const [preferredPort, setPreferredPort] = useState<number>();
     const [isPortDropdownOpen, setIsPortDropdownOpen] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const hasSelectedPreview = useRef(false);
@@ -788,11 +800,9 @@ export const Preview = memo(
     const workspaceError = useStore(workbenchStore.workspaceError);
     const files = useStore(workbenchStore.files);
 
-    const normalizedActivePreviewIndex = previews[activePreviewIndex]
-      ? activePreviewIndex
-      : previews.length > 0
-        ? 0
-        : -1;
+    const hasPorts = previews.length > 0;
+    const normalizedActivePreviewIndex = previewPortIndex(previews, preferredPort, hasSelectedPreview.current);
+    const needsPortChoice = !previewFrameSuppressed && hasPorts && normalizedActivePreviewIndex < 0;
 
     const activePreview =
       !previewFrameSuppressed && normalizedActivePreviewIndex >= 0 ? previews[normalizedActivePreviewIndex] : undefined;
@@ -965,7 +975,7 @@ export const Preview = memo(
       [activeLanguage, files, t],
     );
 
-    const hasStaticPreview = Boolean(staticPreviewHtml && !activePreview);
+    const hasStaticPreview = Boolean(staticPreviewHtml && !activePreview && !needsPortChoice);
 
     /*
      * Opaque srcdoc origins all serialize as "null". Give each document a new
@@ -1117,7 +1127,7 @@ export const Preview = memo(
     const dernierProgresRef = useRef<number | undefined>(undefined);
     const [horlogeDeDemarrage, setHorlogeDeDemarrage] = useState<number | undefined>(undefined);
     const etapeDeDemarrage = previewBootProgress.activeStep;
-    const unEcranDeDemarrageEstVisible = !activePreview && !previewRunFailed && !workspaceError;
+    const unEcranDeDemarrageEstVisible = !activePreview && !needsPortChoice && !previewRunFailed && !workspaceError;
 
     useEffect(() => {
       if (!unEcranDeDemarrageEstVisible) {
@@ -1294,7 +1304,7 @@ export const Preview = memo(
     }, []);
 
     useEffect(() => {
-      if (!projectId || previews.length === 0) {
+      if (!projectId || !hasPorts) {
         return undefined;
       }
 
@@ -1306,14 +1316,13 @@ export const Preview = memo(
             return;
           }
 
-          const previewIndex = memory.ui?.previewIndex;
-
-          if (typeof previewIndex === 'number' && previews[previewIndex]) {
-            setActivePreviewIndex(previewIndex);
-            hasSelectedPreview.current = true;
+          if (hasSelectedPreview.current) {
+            return;
           }
 
-          if (memory.ui?.previewPath) {
+          setPreferredPort(memory?.ui?.previewPort);
+
+          if (memory?.ui?.previewPath) {
             setDisplayPath(memory.ui.previewPath);
           }
         })
@@ -1322,24 +1331,24 @@ export const Preview = memo(
       return () => {
         cancelled = true;
       };
-    }, [projectId, previews]);
+    }, [projectId, hasPorts]);
 
     useEffect(() => {
-      if (!projectId) {
+      if (!projectId || !hasPorts) {
         return undefined;
       }
 
       const saveTimer = window.setTimeout(() => {
         saveProjectIdeMemory(projectId, {
           ui: {
-            previewIndex: Math.max(normalizedActivePreviewIndex, 0),
+            ...(hasSelectedPreview.current && preferredPort !== undefined ? { previewPort: preferredPort } : {}),
             previewPath: displayPath,
           },
         }).catch((error) => console.error('Failed to persist preview memory', error));
       }, 400);
 
       return () => window.clearTimeout(saveTimer);
-    }, [projectId, normalizedActivePreviewIndex, displayPath]);
+    }, [projectId, hasPorts, preferredPort, displayPath]);
 
     /*
      * FILET : un cadre garé sur `about:blank` alors qu'on connaît son URL est
@@ -1429,27 +1438,6 @@ export const Preview = memo(
 
       setAddressInput(`${activePreview.baseUrl}${displayPath.startsWith('/') ? displayPath : `/${displayPath}`}`);
     }, [activePreview, displayPath]);
-
-    const findMinPortIndex = useCallback(
-      (minIndex: number, preview: { port: number }, index: number, array: { port: number }[]) => {
-        return preview.port < array[minIndex].port ? index : minIndex;
-      },
-      [],
-    );
-
-    useEffect(() => {
-      if (previews.length > 1 && !hasSelectedPreview.current) {
-        const minPortIndex = previews.reduce(findMinPortIndex, 0);
-        setActivePreviewIndex(minPortIndex);
-      }
-    }, [previews, findMinPortIndex]);
-
-    useEffect(() => {
-      if (previews.length > 0 && !previews[activePreviewIndex]) {
-        setActivePreviewIndex(0);
-        hasSelectedPreview.current = false;
-      }
-    }, [activePreviewIndex, previews]);
 
     const refreshPorts = useCallback(async () => {
       if (workbenchStore.previewStoppedByUser.get()) {
@@ -2931,8 +2919,8 @@ export const Preview = memo(
             data-edition={adresseEnEdition ? 'true' : 'false'}
           >
             <PortDropdown
-              activePreviewIndex={Math.max(normalizedActivePreviewIndex, 0)}
-              setActivePreviewIndex={setActivePreviewIndex}
+              activePreviewIndex={normalizedActivePreviewIndex}
+              setActivePreviewIndex={(index) => setPreferredPort(previews[index]?.port)}
               isDropdownOpen={isPortDropdownOpen}
               setHasSelectedPreview={(value) => (hasSelectedPreview.current = value)}
               setIsDropdownOpen={setIsPortDropdownOpen}
@@ -3275,7 +3263,9 @@ export const Preview = memo(
               alignItems: 'center',
             }}
           >
-            {!previewFrameSuppressed && !upstreamFailed && (activePreview || staticPreviewHtml) ? (
+            {needsPortChoice && !workspaceError ? (
+              <p role="status">{t('idePanels.preview.choosePort')}</p>
+            ) : !previewFrameSuppressed && !upstreamFailed && (activePreview || staticPreviewHtml) ? (
               <>
                 {/*
                  * Each frame mode has its own key: recycling a loaded srcdoc frame as

@@ -172,3 +172,26 @@ it('attaches exactly once after a project-only start resolves the workspace id',
   expect(store.previews.get()).toEqual([]);
   expect(runtime.watchPorts).toHaveBeenCalledOnce();
 });
+
+it('a delayed poll cannot undo an open or close observed since it started', async () => {
+  const { runtime, events } = fixture();
+  const store = create(runtime);
+  const reading = deferred<WorkspacePort[]>();
+  runtime.listPorts.mockReturnValueOnce(reading.promise);
+
+  const poll = store.refreshPorts();
+  events[0]({ ...port, type: 'close', ready: false });
+  events[0]({ ...port, port: 4166, url: 'https://app.example.test' });
+  reading.resolve([port]);
+  await poll;
+  expect(store.previews.get().map((preview) => preview.port)).toEqual([4166]);
+});
+
+it('confirms a watch readiness edge that contradicts the previous HTTP observation', async () => {
+  const { runtime, events } = fixture();
+  const store = create(runtime);
+  runtime.listPorts.mockResolvedValueOnce([{ ...port, ready: false, serving: false }]);
+  await store.refreshPorts();
+  events[0]({ ...port, serving: undefined });
+  await vi.waitFor(() => expect(store.previews.get()[0].serving).toBe(true));
+});

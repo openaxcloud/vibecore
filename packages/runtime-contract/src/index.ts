@@ -294,7 +294,7 @@ export interface RuntimeAdapter {
   listProcesses(): Promise<WorkspaceProcess[]>;
 
   listPorts(): Promise<WorkspacePort[]>;
-  watchPorts(onChange: (port: WorkspacePort) => void): Promise<() => void>;
+  watchPorts(onChange: (port: WorkspacePort) => void, onReconnect?: () => void): Promise<() => void>;
   getPreviewUrl(port: number): Promise<PreviewRoute>;
 
   createSnapshot(label?: string): Promise<Snapshot>;

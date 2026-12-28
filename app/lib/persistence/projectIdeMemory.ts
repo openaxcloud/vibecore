@@ -200,6 +200,7 @@ export interface ProjectIdeMemory {
     mobilePanel?: ProjectMobilePanel;
     showWorkbench?: boolean;
     previewIndex?: number;
+    previewPort?: number;
     previewPath?: string;
     editorMinimapEnabled?: boolean;
     lockedItems?: Array<{ path: string; type: 'file' | 'folder' }>;

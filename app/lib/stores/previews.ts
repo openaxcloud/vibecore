@@ -11,6 +11,7 @@ declare global {
 }
 
 export interface PreviewInfo {
+  projectId?: string;
   port: number;
   ready: boolean;
   baseUrl: string;
@@ -30,6 +31,7 @@ const PREVIEW_CHANNEL = 'preview-updates';
 export class PreviewsStore {
   #availablePreviews = new Map<number, PreviewInfo>();
   #runtime: RuntimeAdapter;
+  #projectId?: string;
   #broadcastChannel?: BroadcastChannel;
   #lastUpdate = new Map<string, number>();
   #watchedFiles = new Set<string>();
@@ -47,6 +49,7 @@ export class PreviewsStore {
    * resolves after a project switch can detect it is stale and tear itself down.
    */
   #initGeneration = 0;
+  #pendingPoll?: Set<number>;
   #disposed = false;
   #observationEnabled = true;
   #waitingForWorkspaceId = false;
@@ -272,11 +275,36 @@ export class PreviewsStore {
       this.#stopWatchingPorts?.();
       this.#stopWatchingPorts = undefined;
 
-      const stop = await this.#runtime.watchPorts((port) => {
+      // A new socket cannot replay closes missed during disconnection.
+      const reconcile = () => {
         if (generation === this.#initGeneration) {
-          this.#applyPortEvent(port);
+          void this.refreshPorts().catch(() => undefined);
         }
-      });
+      };
+
+      const stop = await this.#runtime.watchPorts((port) => {
+        if (generation !== this.#initGeneration) {
+          return;
+        }
+
+        this.#pendingPoll?.add(port.port);
+
+        const previous = this.#availablePreviews.get(port.port);
+
+        const needsProbe =
+          port.type !== 'close' &&
+          port.serving === undefined &&
+          previous?.serving !== undefined &&
+          port.ready !== undefined &&
+          previous.ready !== port.ready &&
+          previous.serving !== port.ready;
+        this.#applyPortEvent(port);
+
+        // Only the HTTP inventory confirms process ownership on older watch streams.
+        if (needsProbe) {
+          reconcile();
+        }
+      }, reconcile);
 
       /*
        * If a project switch (setRuntime) or another #init started while
@@ -331,7 +359,12 @@ export class PreviewsStore {
     }
   }
 
-  setRuntime(runtime: RuntimeAdapter) {
+  get projectId() {
+    return this.#projectId;
+  }
+
+  setRuntime(runtime: RuntimeAdapter, projectId?: string) {
+    this.#projectId = projectId;
     this.#runtime = runtime;
     this.#stopWatchingPorts?.();
     this.#stopWatchingPorts = undefined;
@@ -378,13 +411,37 @@ export class PreviewsStore {
     }
 
     const generation = this.#initGeneration;
-    const ports = await this.#runtime.listPorts();
+
+    /*
+     * A later poll supersedes this one. Within a poll, newer socket events
+     * supersede just their own ports, including a close for an unknown port.
+     */
+    const touched = new Set<number>();
+    this.#pendingPoll = touched;
+
+    let ports: WorkspacePort[];
+
+    try {
+      ports = await this.#runtime.listPorts();
+
+      if (this.#pendingPoll !== touched) {
+        return;
+      }
+    } finally {
+      if (this.#pendingPoll === touched) {
+        this.#pendingPoll = undefined;
+      }
+    }
 
     if (generation !== this.#initGeneration || this.#disposed || !this.#observationEnabled) {
       return;
     }
 
-    ports.forEach((port) => this.#applyPortEvent(port));
+    for (const port of ports) {
+      if (!touched.has(port.port)) {
+        this.#applyPortEvent(port);
+      }
+    }
 
     /*
      * Reconcile: the poll is AUTHORITATIVE (listPorts reads the pod's actual
@@ -399,7 +456,7 @@ export class PreviewsStore {
      * error never wipes a live preview; a resolved EMPTY set legitimately means
      * "nothing is listening" and must clear a dead port.
      */
-    const livePorts = new Set(ports.map((port) => port.port));
+    const livePorts = new Set([...touched, ...ports.map((port) => port.port)]);
     const previews = this.previews.get();
 
     for (const deadPort of previewPortsToPrune(previews, livePorts)) {
@@ -429,7 +486,7 @@ export class PreviewsStore {
       return;
     }
 
-    if (!url) {
+    if (!url || type === 'close') {
       return;
     }
 
@@ -438,7 +495,7 @@ export class PreviewsStore {
     const urlChanged = Boolean(previewInfo && previewInfo.baseUrl !== url);
 
     if (!previewInfo) {
-      previewInfo = { port, ready: ready ?? type === 'open', serving, baseUrl: url };
+      previewInfo = { projectId: this.#projectId, port, ready: ready ?? type === 'open', serving, baseUrl: url };
       this.#availablePreviews.set(port, previewInfo);
       previews.push(previewInfo);
     }

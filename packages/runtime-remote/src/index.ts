@@ -1151,9 +1151,12 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     return this.#request<WorkspacePort[]>(`/workspaces/${this.#requireWorkspaceId()}/ports`);
   }
 
-  async watchPorts(onChange: (port: WorkspacePort) => void): Promise<() => void> {
-    return this.#watchSocket(`/workspaces/${this.#requireWorkspaceId()}/ports/watch`, undefined, (event) =>
-      onChange(JSON.parse(event.data) as WorkspacePort),
+  async watchPorts(onChange: (port: WorkspacePort) => void, onReconnect?: () => void): Promise<() => void> {
+    return this.#watchSocket(
+      `/workspaces/${this.#requireWorkspaceId()}/ports/watch`,
+      undefined,
+      (event) => onChange(JSON.parse(event.data) as WorkspacePort),
+      { onReconnect },
     );
   }
 
@@ -1678,7 +1681,7 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     path: string,
     hello: unknown,
     onMessage: (event: { data: string }) => void,
-    options: { maxReconnects?: number; onGiveUp?: () => void } = {},
+    options: { maxReconnects?: number; onGiveUp?: () => void; onReconnect?: () => void } = {},
   ): Promise<() => void> {
     let stopped = false;
     let socket: WebSocketLike | undefined;
@@ -1762,6 +1765,10 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
         socket.addEventListener('message', safeOnMessage);
         socket.addEventListener('close', scheduleReconnect);
         socket.addEventListener('error', scheduleReconnect);
+
+        if (attempts > 0) {
+          options.onReconnect?.();
+        }
 
         // Only clear the backoff once the socket proves stable (see STABLE_CONNECTION_MS).
         if (stableTimer) {
