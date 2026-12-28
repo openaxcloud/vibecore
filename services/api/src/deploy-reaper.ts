@@ -44,7 +44,8 @@ export async function reapStaleDeployments(
   const now = options.now ?? new Date();
   const cutoffIso = new Date(now.getTime() - timeoutMs).toISOString();
 
-  const stale = await store.listStaleDeployments(cutoffIso).catch(() => []);
+  const stale = await store.listStaleDeployments(cutoffIso);
+  let incomplete = 0;
   const deploymentIds: string[] = [];
 
   for (const deployment of stale) {
@@ -66,8 +67,13 @@ export async function reapStaleDeployments(
         deploymentIds.push(deployment.id);
       }
     } catch {
-      // Isolate: one row's write failure must not abort the sweep.
+      incomplete++;
     }
+  }
+
+  // Let BullMQ retry the tick. Already terminal rows drop out of the next scan.
+  if (incomplete > 0) {
+    throw new Error(`Deployment reap incomplete for ${incomplete} row(s)`);
   }
 
   return { scanned: stale.length, failed: deploymentIds.length, deploymentIds };

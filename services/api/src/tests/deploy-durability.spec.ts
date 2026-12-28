@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApiApp, type ApiAppOptions } from '../app.js';
 import { appPublicEnglish } from '../app-public-copy.js';
 import {
@@ -65,6 +65,20 @@ describe('reapStaleDeployments', () => {
     expect(JSON.stringify(failedRow?.logs)).toContain(appPublicEnglish('DEPLOYMENT_BUILD_TIMEOUT'));
   });
 
+  it('isolates a write error, rejects the tick and only retries the remaining row', async () => {
+    const store = new TestApiStore();
+    const first = await store.createDeployment({ projectId: 'p1', provider: 'static', status: 'QUEUED' });
+    const second = await store.createDeployment({ projectId: 'p1', provider: 'static', status: 'BUILDING' });
+    const now = new Date(Date.now() + 660_000);
+
+    store.deployments.get(first.id)!.updatedAt = new Date(0).toISOString();
+    vi.spyOn(store, 'updateDeployment').mockRejectedValueOnce(new Error('SQL unavailable'));
+
+    await expect(reapStaleDeployments(store, { now })).rejects.toThrow('Deployment reap incomplete');
+    expect((await store.getDeployment('p1', second.id))?.status).toBe('FAILED');
+    expect(await reapStaleDeployments(store, { now })).toEqual({ scanned: 1, failed: 1, deploymentIds: [first.id] });
+  });
+
   it('is a no-op when nothing is stale', async () => {
     const store = new TestApiStore();
     await store.createDeployment({ projectId: 'p1', provider: 'static', status: 'BUILDING' });
@@ -100,6 +114,27 @@ describe('internal deploy build + reap endpoints', () => {
     }
 
     await rm(tempStaticRoot, { recursive: true, force: true }).catch(() => undefined);
+  });
+
+  it('returns a retryable HTTP failure instead of an empty successful scan on a read error', async () => {
+    const store = new TestApiStore();
+    const app = await buildTestApiApp({ store });
+
+    vi.spyOn(store, 'listStaleDeployments').mockRejectedValueOnce(new Error('SQL unavailable'));
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/internal/deployments/reap',
+        headers: { authorization: 'Bearer internal-secret-test' },
+        payload: {},
+      });
+
+      expect(response.statusCode).toBeGreaterThanOrEqual(500);
+      expect(response.json()).not.toHaveProperty('scanned');
+    } finally {
+      await app.close();
+    }
   });
 
   async function setup(options: ApiAppOptions) {
