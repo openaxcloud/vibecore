@@ -120,11 +120,20 @@ for (const width of [1440, 768]) {
         });
         await file.click();
         await expect(editor).toBeVisible();
+        await expect(editor, 'First marker after returning from preview logs').toContainText('keyboard-run-marker');
         await editor.click();
         await page.keyboard.type(' return-marker');
         await expect(editor).toContainText('return-marker');
         expect(await page.locator('body').getAttribute('data-preview-refocused')).toBeNull();
+
+        const beforeUndo = await editor.innerText();
         await page.keyboard.press('Control+z');
+
+        const afterUndo = await editor.innerText();
+        await test.info().attach('first-run-visible-text.json', {
+          body: JSON.stringify({ beforeUndo, afterUndo }, null, 2),
+          contentType: 'application/json',
+        });
       }
 
       await expect.poll(() => editor.innerText()).toBe(contents);
