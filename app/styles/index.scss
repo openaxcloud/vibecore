@@ -13686,6 +13686,11 @@ body :where(.lucide, svg[data-lucide]) {
   white-space: nowrap;
 }
 
+.bolt-preview-devtools-body[role='log'] > div > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .bolt-preview-devtools-body em,
 .bolt-preview-devtools-body small {
   color: var(--vc-ide-text-muted);
