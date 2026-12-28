@@ -1128,7 +1128,25 @@ export class FilesStore {
 
       assertScope();
 
-      if (options?.receipt) {
+      // The remote pre-read cannot protect a PUT delayed behind another tab's save.
+      if (
+        runtime.mode === 'remote-kubernetes' &&
+        runtime.writeFileIfCurrent &&
+        (options?.onRemoteConflict ?? 'throw') === 'throw'
+      ) {
+        try {
+          await runtime.writeFileIfCurrent(relativePath, effectiveContent, baselineContent, options?.receipt);
+        } catch (error) {
+          if ((error as { code?: string }).code === CODE_CONFLIT_DISTANT) {
+            throw Object.assign(
+              new Error(clientStoresServicesText('clientStores.files.remoteChanged', { path: filePath })),
+              { code: CODE_CONFLIT_DISTANT, filePath },
+            );
+          }
+
+          throw error;
+        }
+      } else if (options?.receipt) {
         await runtime.writeFile(relativePath, effectiveContent, undefined, options.receipt);
       } else {
         await runtime.writeFile(relativePath, effectiveContent);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -605,6 +606,48 @@ describe('workspace-agent', () => {
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
+  });
+
+  it('allows only one competing writer with the same baseline', async () => {
+    const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
+    const headers = { authorization: `Bearer ${token}` };
+    const path = 'counter.js';
+    const expected = createHash('sha256').update('before').digest('hex');
+
+    const save = (content: string) =>
+      app.inject({ method: 'POST', url: '/files/write-if-current', headers, payload: { path, expected, content } });
+
+    try {
+      await writeFile(join(root, path), 'before');
+
+      const results = await Promise.all([save('A'), save('B')]);
+      const saved = results.map((response) => response.json().written);
+      expect(saved.filter(Boolean)).toHaveLength(1);
+      expect(await readFile(join(root, path), 'utf8')).toBe(saved[0] ? 'A' : 'B');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('retires only an unchanged regular file after explicit replacement', async () => {
+    const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
+    const headers = { authorization: `Bearer ${token}` };
+    const path = 'old.js';
+    const digest = createHash('sha256').update('old').digest('hex');
+    const retire = () => app.inject({ method: 'POST', url: '/files/retire', headers, payload: { path, digest } });
+
+    try {
+      await writeFile(join(root, path), 'edited');
+      expect((await retire()).json()).toEqual({ removed: false });
+      expect(await readFile(join(root, path), 'utf8')).toBe('edited');
+      await writeFile(join(root, path), 'old');
+      expect((await retire()).json()).toEqual({ removed: true });
+      await expect(readFile(join(root, path))).rejects.toMatchObject({ code: 'ENOENT' });
+      await mkdir(join(root, path));
+      expect((await retire()).json()).toEqual({ removed: false });
+    } finally {
+      await app.close();
+    }
   });
 
   it('publishes a complete seed only if an editor has not created that path', async () => {

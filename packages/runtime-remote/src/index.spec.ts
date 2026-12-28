@@ -1697,3 +1697,28 @@ describe('BUG-AGENT-006 — 425 WORKSPACE_NOT_STARTED déclenche le provisionnem
     expect(provisions.length).toBeGreaterThanOrEqual(1);
   });
 });
+
+it('retains the remote conflict code when a guarded save is stale', async () => {
+  const fetchImpl = vi.fn(async (_url: unknown, _init?: RequestInit) =>
+    Response.json({ code: 'REMOTE_FILE_CHANGED' }, { status: 409 }),
+  );
+  const adapter = new RemoteKubernetesRuntimeAdapter({
+    baseUrl: 'https://runtime.example.com',
+    authToken: 'token',
+    workspaceId: 'ws-1',
+    fetchImpl: fetchImpl as typeof fetch,
+    WebSocketImpl: FakeWebSocket,
+  });
+  await expect(adapter.writeFileIfCurrent('counter.js', 'B', 'before')).rejects.toMatchObject({
+    code: 'REMOTE_FILE_CHANGED',
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+  const [url, init] = fetchImpl.mock.calls[0]!;
+  expect(String(url)).toContain('/workspaces/ws-1/files/write-if-current');
+  expect(JSON.parse(String(init!.body))).toEqual({
+    path: 'counter.js',
+    content: 'B',
+    expected: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+});

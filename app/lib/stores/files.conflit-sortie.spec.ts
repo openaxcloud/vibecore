@@ -37,10 +37,26 @@ function magasin(contenuDistant: string) {
   const store = new FilesStore(runtime);
   store.files.set({ [CHEMIN]: { type: 'file', content: '# qa-clusterb\n', isBinary: false } });
 
-  return { store, ecrits };
+  return { store, ecrits, runtime };
 }
 
 describe('conflit de sauvegarde côté humain', () => {
+  it('signale un conflit arrivé après la relecture sans réessayer en écriture simple', async () => {
+    const base = '# qa-clusterb\n';
+    const { store, ecrits, runtime } = magasin(base);
+    const guarded = vi.fn().mockRejectedValue({ code: CODE_CONFLIT_DISTANT });
+    Object.assign(runtime, { writeFileIfCurrent: guarded });
+
+    await expect(store.saveFile(CHEMIN, 'B')).rejects.toMatchObject({
+      code: CODE_CONFLIT_DISTANT,
+      filePath: CHEMIN,
+    });
+    expect(guarded).toHaveBeenCalledWith('README.md', 'B', base, undefined);
+    expect(ecrits).toEqual([]);
+    await store.saveFile(CHEMIN, 'B', { onRemoteConflict: 'overwrite' });
+    expect(ecrits).toEqual([{ chemin: 'README.md', contenu: 'B' }]);
+  });
+
   it('refuse par défaut — rien n’est écrasé en silence', async () => {
     const { store, ecrits } = magasin('# modifié ailleurs\n');
 

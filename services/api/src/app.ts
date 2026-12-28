@@ -396,6 +396,7 @@ import { teardownProjectExternalResources } from './project-teardown.js';
 import {
   decodeFileContent,
   filesFromZip,
+  withProjectLock,
   filesFromZipBase64,
   GitCliProvider,
   LocalProjectStorage,
@@ -5268,9 +5269,52 @@ function advanceFileWriteClock(existing: ProjectIdeStateRecord | undefined, path
 
   const clock = fileWriteClock(existing);
   return {
+    ...ideStateRecord(ideStateRecord(existing?.state).fileWriteClock),
     replaced: clock.replaced,
     paths: { ...clock.paths, ...Object.fromEntries(Array.from(paths, (path) => [path, next])) },
   };
+}
+
+function manifestDigest(file: ManifestFile) {
+  return createHash('sha256')
+    .update(Buffer.from(file.content, file.encoding ?? 'utf8'))
+    .digest('hex');
+}
+
+/*
+ * Only an explicit replacement may retire tracked paths. A delayed bootstrap
+ * ZIP is never itself evidence of a deletion. Carry pending retirements across
+ * another replacement only for the same workspace and still-untouched paths.
+ */
+function explicitReplacementRetirement(
+  existing: ProjectIdeStateRecord | undefined,
+  files: ManifestFile[],
+  workspace: string,
+) {
+  const next = new Set(files.map((file) => file.path));
+  const previous = projectFileManifestFromPersistedIdeState(existing).files;
+  const clock = ideStateRecord(ideStateRecord(existing?.state).fileWriteClock);
+  const pending = ideStateRecord(clock.retirement);
+  const touched = ideStateRecord(clock.paths);
+  const removed = new Map<string, string>();
+
+  if (pending.workspace === workspace && Array.isArray(pending.removed)) {
+    for (const item of pending.removed) {
+      const { path, digest } = ideStateRecord(item);
+
+      if (!next.has(path) && !Object.hasOwn(touched, path)) {
+        removed.set(path, digest);
+      }
+    }
+  }
+
+  for (const file of previous) {
+    if (!next.has(file.path)) {
+      removed.set(file.path, manifestDigest(file));
+    }
+  }
+
+  return { workspace, removed: Array.from(removed, ([path, digest]) => ({ path, digest })) };
 }
 
 async function persistProjectFileManifest(
@@ -5278,7 +5322,12 @@ async function persistProjectFileManifest(
   projectId: string,
   files: Array<{ path: string; content: string }>,
   updatedByUserId?: string,
-  options: { clearRecoveredChatFiles?: boolean; ecrit?: boolean; writtenPaths?: string[] } = {},
+  options: {
+    clearRecoveredChatFiles?: boolean;
+    ecrit?: boolean;
+    writtenPaths?: string[];
+    replacementWorkspace?: string;
+  } = {},
 ) {
   /*
    * Route through the version-guarded mutate loop instead of a bare read +
@@ -5294,7 +5343,12 @@ async function persistProjectFileManifest(
       files: projectFileManifestState(files, { ecrit: options.ecrit }),
       ...(options.clearRecoveredChatFiles ? { chat: { clearMessages: true, messages: [] } } : {}),
     }),
-    fileWriteClock: advanceFileWriteClock(existing, options.writtenPaths),
+    fileWriteClock: {
+      ...advanceFileWriteClock(existing, options.writtenPaths),
+      ...(options.replacementWorkspace
+        ? { retirement: explicitReplacementRetirement(existing, files, options.replacementWorkspace) }
+        : {}),
+    },
   }));
 }
 
@@ -19808,6 +19862,69 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         retry: 'write',
       });
   };
+  app.put('/api/runtime/workspaces/:workspaceId/files/write-if-current', async (request, reply) => {
+    const { workspaceId } = parse(workspaceParams, request.params);
+    const body = parse(runtimeFileWriteSchema.extend({ expected: z.string().regex(/^[a-f0-9]{64}$/) }), request.body);
+    const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
+    const { projectId } = authorized;
+
+    if (!projectId) {
+      return filePersistenceFailure(request, reply, false);
+    }
+
+    return withProjectLock(projectId, async () => {
+      if (await rejectIfCheckpointBarrier(reply, projectId)) {
+        return reply;
+      }
+
+      const state = await store.getProjectIdeState(projectId);
+      const manifest = projectFileManifestFromPersistedIdeState(state);
+      const path = normalizeProjectPath(body.path);
+      const previous = manifest.files.find((entry) => entry.path === path);
+      const clock = ideStateRecord(ideStateRecord(state?.state).fileWriteClock);
+      const retirement = ideStateRecord(clock.retirement);
+      const conflict = () => reply.code(409).send({ code: 'REMOTE_FILE_CHANGED' });
+
+      if (!manifest.exists) {
+        return filePersistenceFailure(request, reply, false);
+      }
+
+      if (
+        (previous && manifestDigest(previous) !== body.expected) ||
+        (!previous &&
+          retirement.workspace === authorized.workspaceId &&
+          Array.isArray(retirement.removed) &&
+          retirement.removed.some((item) => ideStateRecord(item).path === path))
+      ) {
+        return conflict();
+      }
+
+      const outcome = await agentRequest<{ written: boolean }>(authorized.workspaceId, '/files/write-if-current', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+
+      if (outcome?.written !== true) {
+        return conflict();
+      }
+
+      try {
+        await persistProjectFileEntry(store, projectId, body, request.currentUser?.id);
+      } catch {
+        return filePersistenceFailure(request, reply, true);
+      }
+
+      await audit(request, store, {
+        organizationId: authorized.organizationId,
+        action: 'runtime.file.write',
+        resourceType: 'workspaceFile',
+        resourceId: body.path,
+      });
+
+      return reply.header('x-vc-file-persistence', 'manifest').code(204).send();
+    });
+  });
+
   app.put('/api/runtime/workspaces/:workspaceId/files/write', async (request, reply) => {
     const { workspaceId } = parse(workspaceParams, request.params);
     const body = parse(runtimeFileWriteSchema, request.body);
@@ -20931,6 +21048,57 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       await agentRequest(authorized.workspaceId, '/files/seed', {
         method: 'POST',
         body: JSON.stringify({ path: file.path, content: file.content, encoding: file.encoding }),
+      });
+    }
+
+    const clock = ideStateRecord(ideStateRecord(state?.state).fileWriteClock);
+
+    if (manifest.exists && ideStateRecord(clock.retirement).workspace === authorized.workspaceId) {
+      /*
+       * Serialize with replacement imports and conditional editor writes. UI
+       * state may change version without changing the replacement generation.
+       */
+      await withProjectLock(projectId, async () => {
+        const live = await store.getProjectIdeState(projectId);
+        const latest = ideStateRecord(ideStateRecord(live?.state).fileWriteClock);
+        const retirement = ideStateRecord(latest.retirement);
+        const liveManifest = projectFileManifestFromPersistedIdeState(live);
+
+        if (
+          !liveManifest.exists ||
+          latest.replaced !== clock.replaced ||
+          retirement.workspace !== authorized.workspaceId ||
+          !Array.isArray(retirement.removed) ||
+          !retirement.removed.length
+        ) {
+          return;
+        }
+
+        const retained = new Set(liveManifest.files.map((file) => file.path));
+        const touched = ideStateRecord(latest.paths);
+
+        for (const item of retirement.removed) {
+          const { path, digest } = ideStateRecord(item);
+
+          if (!present.has(path) || retained.has(path) || Object.hasOwn(touched, path)) {
+            continue;
+          }
+
+          await agentRequest(authorized.workspaceId, '/files/retire', {
+            method: 'POST',
+            body: JSON.stringify({ path, digest }),
+          });
+        }
+
+        // Never repeat a removal after a user recreates the same bytes.
+        await mutateProjectIdeState(store, projectId, request.currentUser!.id, (_ctx, existing) => {
+          const currentClock = ideStateRecord(ideStateRecord(existing?.state).fileWriteClock);
+          const merged = mergeProjectIdeState(existing?.state, {});
+
+          return currentClock.replaced === clock.replaced
+            ? { ...merged, fileWriteClock: { ...currentClock, retirement: null } }
+            : merged;
+        });
       });
     }
 
@@ -26712,17 +26880,28 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     } else {
       // Track only the paths supplied by a merge import, including same-byte writes.
       // Parse their names before mutating the storage tree.
-      const writtenPaths = body.replaceExisting
-        ? undefined
-        : Object.values((await JSZip.loadAsync(body.zipBase64, { base64: true })).files)
-            .filter((entry) => !entry.dir)
-            .map((entry) => normalizeProjectPath(entry.name))
-            .filter((path): path is string => Boolean(path));
+      const parsed = await JSZip.loadAsync(body.zipBase64, { base64: true });
+
+      const paths = Object.values(parsed.files)
+        .filter((entry) => !entry.dir)
+        .map((entry) => normalizeProjectPath(entry.name))
+        .filter((path): path is string => Boolean(path));
+
+      if (body.replaceExisting && !paths.length) {
+        return reply.code(400).send({ code: 'EMPTY_REPLACEMENT_ARCHIVE' });
+      }
+
+      const writtenPaths = body.replaceExisting ? undefined : paths;
+
+      const replacementWorkspace = body.replaceExisting
+        ? await resolveProjectWorkspaceId(store, project.id, request.currentUser!.id)
+        : undefined;
 
       let committed = false;
 
       const commitManifest = async (imported: ProjectFile[]) => {
         await persistProjectFileManifest(store, project.id, imported, request.currentUser!.id, {
+          replacementWorkspace,
           clearRecoveredChatFiles: body.replaceExisting === true,
           ecrit: true,
           writtenPaths,

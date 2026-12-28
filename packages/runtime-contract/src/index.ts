@@ -259,6 +259,9 @@ export interface RuntimeAdapter {
    */
   readFile(path: string): Promise<{ content: string; encoding?: 'utf8' | 'base64' }>;
 
+  /** Save an editor buffer only while the previously read text still matches. */
+  writeFileIfCurrent?(path: string, content: string, previous: string, receipt?: FileWriteReceipt): Promise<void>;
+
   /**
    * Le troisième paramètre est UNION et non remplacé, pour ne pas casser le
    * chemin des binaires : les adaptateurs locaux y reçoivent déjà un encodage
