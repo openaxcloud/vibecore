@@ -7756,11 +7756,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     /**
      * Downscales images above the max edge and re-encodes opaque ones to JPEG
-     * (alpha PNGs stay PNG; already-small files pass through untouched). Any
-     * processing failure falls back to the original file — it already passed
-     * the size gate in decideImageAttachment.
+     * (alpha PNGs stay PNG; already-small files pass through untouched). Only a
+     * successfully decoded image can fall back to the original on canvas failure.
      */
-    const optimizeImageFile = async (file: File): Promise<File> => {
+    const optimizeImageFile = async (file: File): Promise<File | null> => {
+      let decoded = false;
       let hasAlpha = false;
 
       if (file.type === 'image/png') {
@@ -7777,6 +7777,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           element.onerror = () => reject(new Error(t('baseChatAst.images.decodeFailed', { file: file.name })));
           element.src = objectUrl;
         });
+
+        decoded = true;
 
         const plan = planImageReencode({
           width: image.naturalWidth,
@@ -7812,6 +7814,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         return new File([blob], `${baseName}.${extension}`, { type: plan.outputType });
       } catch (error) {
+        if (!decoded) {
+          return null;
+        }
+
         console.warn('Image optimization failed; attaching the original file.', error);
 
         return file;
@@ -7828,6 +7834,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const attachImageFile = (file: File, source: 'selected' | 'pasted') => {
       const decision = decideImageAttachment({
         fileSizeBytes: file.size,
+        fileType: file.type,
         currentAttachmentCount: uploadedFiles.length,
         language,
       });
@@ -7839,6 +7846,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
 
       void optimizeImageFile(file).then((processedFile) => {
+        if (!processedFile) {
+          toast.error(t('baseChatAst.images.decodeFailed', { file: file.name }));
+
+          return;
+        }
+
         const reader = new FileReader();
 
         reader.onload = (event) => {

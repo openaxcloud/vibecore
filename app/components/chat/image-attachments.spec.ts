@@ -15,6 +15,11 @@ import {
 } from './image-attachments';
 
 describe('decideImageAttachment', () => {
+  it.each(['text/plain', 'application/pdf', ''])('rejects a non-image MIME type (%s) before preview', (fileType) => {
+    const decision = decideImageAttachment({ fileType, fileSizeBytes: 4, currentAttachmentCount: 0, language: 'fr' });
+    expect(decision).toEqual({ action: 'reject', reason: 'invalid-type', message: 'Sélectionnez un fichier image.' });
+  });
+
   it('accepts a small file when the composer has room', () => {
     const decision = decideImageAttachment({ fileSizeBytes: 1024, currentAttachmentCount: 0 });
     expect(decision).toEqual({ action: 'accept' });
