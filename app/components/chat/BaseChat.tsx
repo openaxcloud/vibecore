@@ -27,6 +27,8 @@ import { latestTurnModelOutput } from '~/lib/model-output-evidence';
 import { SkillResources, type SkillResourceSnapshot } from './SkillResources';
 import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
 import { useDesktopTabHandoff, useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
+import { MobileToolMenuMode, ToolMenuModeButton, useToolMenuMode } from './ToolMenuMode';
+import { groupToolRows, useToolGroup } from './ide-tool-groups';
 import { useMobileModalFocus } from './useMobileModalFocus';
 import { useHydrated } from 'remix-utils/use-hydrated';
 import { hasStandaloneBody, useProjectPreviewEntry } from './useProjectPreviewEntry';
@@ -4461,9 +4463,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [projectFilePaths],
     );
 
+    const { grouped: groupedTools, toggle: toggleToolMenu } = useToolMenuMode(import.meta.env.VITE_IDE_TOOL_MENU);
+
+    const { group: mobileGroup, navigate: navigateMobileGroup } = useToolGroup(
+      mobileToolsSheetOpen && groupedTools,
+      mobileToolsFocusRef,
+    );
     const filteredMobileToolsSheetItems = useMemo(
-      () => mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery),
-      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery],
+      () =>
+        groupedTools
+          ? groupToolRows(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, mobileGroup, t)
+          : mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery),
+      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, groupedTools, mobileGroup, t],
     );
 
     const recentProjectFiles = useMemo(() => projectFilePaths.slice(0, 5), [projectFilePaths]);
@@ -6462,6 +6473,26 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const activateMobileTool = useCallback(
       (toolId: string) => {
+        if ((toolId.startsWith('group-') || toolId === 'back') && navigateMobileGroup(toolId)) {
+          return;
+        }
+
+        if (toolId === 'run') {
+          // Only the explicit sheet command can resume a stopped workspace.
+          if (!groupedTools || !mobileToolsSheetOpen) {
+            return;
+          }
+
+          setMobileIdePanel('preview');
+          setProjectPanelSearchParam('preview');
+          closeMobileOverlays();
+          void workbenchStore
+            .startPreviewServer({ intent: 'user' })
+            .catch(() => toast.error(t('baseChatAst.preview.startFailed')));
+
+          return;
+        }
+
         if (toolId.startsWith('file:')) {
           const path = toolId.slice(5);
 
@@ -6574,6 +6605,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         closeMobileOverlays();
       },
       [
+        navigateMobileGroup,
+        groupedTools,
+        mobileToolsSheetOpen,
+        t,
         visibleProjectFilePaths,
         openProjectFile,
         closeMobileOverlays,
@@ -6614,7 +6649,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       const handleOpenProjectIdePanel = (event: Event) => {
         const panel = (event as CustomEvent<{ panel?: string }>).detail?.panel;
 
-        if (!panel) {
+        if (!panel || panel === 'run') {
           return;
         }
 
@@ -9551,6 +9586,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 closeWorkspacePanel(panel, leaf.id, tabId);
               }}
               onOpenTool={(panel) => openIdeTool(panel, leaf.id)}
+              groupedActions={{
+                grouped: groupedTools,
+                toggle: toggleToolMenu,
+                agent: focusAgentPanel,
+                paths: visibleProjectFilePaths,
+                run: () => {
+                  openWorkspacePanel('preview', { paneId: leaf.id });
+                  void workbenchStore
+                    .startPreviewServer({ intent: 'user' })
+                    .catch(() => toast.error(t('baseChatAst.preview.startFailed')));
+                },
+              }}
               onCloseOthers={(tabId) => closePaneTabs(leaf.id, 'others', tabId)}
               onCloseToRight={(tabId) => closePaneTabs(leaf.id, 'right', tabId)}
               onCloseAll={() => closePaneTabs(leaf.id, 'all')}
@@ -9636,6 +9683,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         onProjectEditorSave,
         saveProjectEditorFile,
         openIdeTool,
+        groupedTools,
+        toggleToolMenu,
+        visibleProjectFilePaths,
+        focusAgentPanel,
+        openWorkspacePanel,
         paneDropTarget,
         projectId,
         recentProjectFiles,
@@ -11987,6 +12039,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               </button>
             </div>
           </footer>
+        )}
+        {showMobileChrome && mobileToolsSheetOpen && (
+          <MobileToolMenuMode
+            dialog={mobileToolsFocusRef}
+            grouped={groupedTools}
+            toggle={() => {
+              setMobileToolsQuery('');
+              toggleToolMenu();
+            }}
+            label={groupedTools ? t('chat.groups.all') : t('chat.groups.browse')}
+          />
         )}
         {projectIdeMode && guidedTourOpen ? (
           <ProjectIdeGuidedTour
@@ -14516,6 +14579,7 @@ function IdeTabBar({
   onSelect,
   onClose,
   onOpenTool,
+  groupedActions,
   onCloseOthers,
   onCloseToRight,
   onCloseAll,
@@ -14553,6 +14617,13 @@ function IdeTabBar({
   trailing?: React.ReactNode;
   onSelect: (tabId: string, panel: IdeWorkspacePanel) => void;
   onClose?: (tabId: string, panel: IdeWorkspacePanel) => void;
+  groupedActions?: {
+    grouped: boolean;
+    toggle: () => void;
+    paths: readonly string[];
+    agent: () => void;
+    run: () => void;
+  };
   onOpenTool?: (panel: IdeWorkspacePanel | IdeRightPanel) => void;
   onCloseOthers?: (tabId: string) => void;
   onCloseToRight?: (tabId: string) => void;
@@ -14710,7 +14781,7 @@ function IdeTabBar({
     };
   }, [handoff, paneId, activeTabId]);
 
-  const toolMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolMenuRef = useMobileModalFocus<HTMLDivElement>(open && Boolean(groupedActions));
   const commandPaletteShortcut = formatKeybindingCombo('cmd+k');
 
   const closeToolMenu = useCallback(
@@ -14939,13 +15010,12 @@ function IdeTabBar({
   const normalizedToolQuery = toolQuery.trim().toLowerCase();
 
   /*
-   * Browsing shows the GRID (aliased tools hidden — that is the duplicate card
-   * Avi hit); searching shows everything, because a query for "domains" that
-   * returns nothing is a worse answer than a shortcut row. Either way the row
-   * opens Deploy → Domains, never a second copy of the screen.
+   * The explicitly expanded inventory includes shortcuts such as Domains.
+   * A selection still routes to the owner tab. Keep the compact catalog for
+   * hosts that do not supply the grouped menu actions.
    */
   const tools: Array<[IdeWorkspacePanel | IdeRightPanel, string, string, string, string, string]> = (
-    normalizedToolQuery ? projectEditorToolsByCategory('search') : projectEditorToolsByCategory()
+    normalizedToolQuery || groupedActions ? projectEditorToolsByCategory('search') : projectEditorToolsByCategory()
   ).flatMap(([category, categoryTools]) =>
     categoryTools.map(
       (tool) =>
@@ -14983,6 +15053,38 @@ function IdeTabBar({
       .entries(),
   );
 
+  const { group, navigate } = useToolGroup(open && Boolean(groupedActions?.grouped), toolMenuRef);
+
+  const groupedRows =
+    open && groupedActions
+      ? groupToolRows(
+          [
+            {
+              id: 'agent',
+              section: 'tools',
+              title: t('chat.copy.agent_5ce2e6f4'),
+              description: '',
+              icon: 'i-ph:sparkle',
+            },
+            ...projectEditorToolList('search').map(({ id, icon }) => ({
+              id,
+              icon,
+              section: 'tools' as const,
+              title:
+                id === 'files'
+                  ? t('mobileIdeTabs.files.title')
+                  : id === 'preview'
+                    ? t('mobileIdeTabs.preview.title')
+                    : toolDisplayTitle(id, t),
+              description: t(IDE_TOOL_DESCRIPTIONS[id as keyof typeof IDE_TOOL_DESCRIPTIONS]),
+            })),
+          ],
+          groupedActions.paths,
+          toolQuery,
+          group,
+          t,
+        )
+      : [];
   const toolMenu = open ? (
     <div className="bolt-project-tool-modal" data-testid="ide-add-tab-command-palette">
       <div
@@ -15019,68 +15121,171 @@ function IdeTabBar({
             </button>
           </div>
         </div>
-        <div className="bolt-project-tool-menu-body">
-          {!normalizedToolQuery && (
-            <>
-              <div className="bolt-project-tool-section">{t('chat.copy.recentFiles_2944f38c')}</div>
-              {filteredRecentFiles.map((filePath) => (
+        {groupedActions && (groupedActions.grouped || normalizedToolQuery) ? (
+          <div className="bolt-project-tool-menu-body">
+            <div
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(220px,100%),1fr))', gap: 4 }}
+            >
+              {groupedRows.map((item) => (
                 <button
-                  key={`recent-file-${filePath}`}
+                  key={item.id}
                   type="button"
                   className="bolt-project-tool-item"
+                  style={{ border: '1px solid var(--vc-ide-border-subtle)' }}
+                  data-testid={'tool-item-' + item.id}
                   onClick={() => {
-                    onOpenFile?.(filePath, false);
+                    if (navigate(item.id)) {
+                      return;
+                    }
+
+                    if (item.id === 'agent' || item.id === 'run') {
+                      groupedActions[item.id]();
+                    } else if (item.id.startsWith('file:')) {
+                      onOpenFile?.(item.id.slice(5), false);
+                    } else {
+                      onOpenTool?.(item.id as IdeWorkspacePanel | IdeRightPanel);
+                    }
+
                     closeToolMenu();
                   }}
                 >
-                  <span className="i-ph:file-code" aria-hidden />
-                  <span>
-                    <strong>{filePath.split('/').pop() || filePath}</strong>
-                    <small>{filePath.replace(WORK_DIR, '')}</small>
+                  <span className={item.icon} aria-hidden />
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    <strong>{item.title}</strong>
+                    <small>{item.description}</small>
                   </span>
-                  <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
-                </button>
-              ))}
-            </>
-          )}
-          <div className="bolt-project-tool-section">{t('chat.copy.tools_9d0e510b')}</div>
-          {toolGroups.map(([category, groupTools]) => (
-            <div key={category} className="bolt-project-tool-group" role="group" aria-label={category}>
-              <div className="bolt-project-tool-section">{category}</div>
-              {groupTools.map(([id, title, description, icon, color]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="bolt-project-tool-item"
-                  data-testid={`feature-${id}`}
-                  onClick={() => {
-                    onOpenTool?.(id);
-                    closeToolMenu();
-                  }}
-                >
-                  <span className={icon} style={{ color }} aria-hidden />
-                  <span>
-                    <strong>{title}</strong>
-                    <small>{description}</small>
-                  </span>
-                  {tabs.some((tab) => tab.panel === id) && <em>{t('chat.copy.open_cf9b7706')}</em>}
-                  <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
+                  {item.id.startsWith('group-') && (
+                    <span
+                      className="bolt-project-tool-item-chevron i-ph:caret-right"
+                      style={{ opacity: 1 }}
+                      aria-hidden
+                    />
+                  )}
                 </button>
               ))}
             </div>
-          ))}
-          {!filteredTools.length && (
-            <PanelEmptyState
-              icon="i-ph:sparkle"
-              title={t('chat.copy.noFeaturesFound_295ba03b')}
-              description={t('chat.copy.tryADifferentSearchTerm_0ba628a3')}
-              className="m-2"
-            />
-          )}
-        </div>
+            {!groupedRows.length && (
+              <div role="status" className="bolt-project-tool-section">
+                {t('chat.copy.noFeaturesFound_295ba03b')}
+              </div>
+            )}
+            {!normalizedToolQuery && group === 'code' && filteredRecentFiles.length > 0 && (
+              <>
+                <div className="bolt-project-tool-section">{t('chat.copy.recentFiles_2944f38c')}</div>
+                {filteredRecentFiles.map((file) => (
+                  <button
+                    type="button"
+                    key={file}
+                    className="bolt-project-tool-item"
+                    onClick={() => {
+                      onOpenFile?.(file, false);
+                      closeToolMenu();
+                    }}
+                  >
+                    {file.replace(WORK_DIR, '')}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="bolt-project-tool-menu-body">
+            {groupedActions &&
+              groupedRows
+                .filter((item) => item.id === 'agent' || item.id === 'run')
+                .map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    className="bolt-project-tool-item"
+                    data-testid={'feature-' + item.id}
+                    onClick={() => {
+                      if (item.id === 'agent' || item.id === 'run') {
+                        groupedActions[item.id]();
+                        closeToolMenu();
+                      }
+                    }}
+                  >
+                    <span className={item.icon} aria-hidden />
+                    {item.title}
+                  </button>
+                ))}
+            {!normalizedToolQuery && (
+              <>
+                <div className="bolt-project-tool-section">{t('chat.copy.recentFiles_2944f38c')}</div>
+                {filteredRecentFiles.map((filePath) => (
+                  <button
+                    key={`recent-file-${filePath}`}
+                    type="button"
+                    className="bolt-project-tool-item"
+                    onClick={() => {
+                      onOpenFile?.(filePath, false);
+                      closeToolMenu();
+                    }}
+                  >
+                    <span className="i-ph:file-code" aria-hidden />
+                    <span>
+                      <strong>{filePath.split('/').pop() || filePath}</strong>
+                      <small>{filePath.replace(WORK_DIR, '')}</small>
+                    </span>
+                    <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
+                  </button>
+                ))}
+              </>
+            )}
+            <div className="bolt-project-tool-section">{t('chat.copy.tools_9d0e510b')}</div>
+            {toolGroups.map(([category, groupTools]) => (
+              <div key={category} className="bolt-project-tool-group" role="group" aria-label={category}>
+                <div className="bolt-project-tool-section">{category}</div>
+                {groupTools.map(([id, title, description, icon, color]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="bolt-project-tool-item"
+                    data-testid={`feature-${id}`}
+                    onClick={() => {
+                      onOpenTool?.(id);
+                      closeToolMenu();
+                    }}
+                  >
+                    <span className={icon} style={{ color }} aria-hidden />
+                    <span>
+                      <strong>{title}</strong>
+                      <small>{description}</small>
+                    </span>
+                    {tabs.some((tab) => tab.panel === id) && <em>{t('chat.copy.open_cf9b7706')}</em>}
+                    <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
+                  </button>
+                ))}
+              </div>
+            ))}
+            {!filteredTools.length && (
+              <PanelEmptyState
+                icon="i-ph:sparkle"
+                title={t('chat.copy.noFeaturesFound_295ba03b')}
+                description={t('chat.copy.tryADifferentSearchTerm_0ba628a3')}
+                className="m-2"
+              />
+            )}
+          </div>
+        )}
+        {groupedActions && (
+          <ToolMenuModeButton
+            grouped={groupedActions.grouped}
+            toggle={() => {
+              setToolQuery('');
+              groupedActions.toggle();
+            }}
+            label={groupedActions.grouped ? t('chat.groups.all') : t('chat.groups.browse')}
+          />
+        )}
         <div className="bolt-project-tool-footer">
           <span>
-            {t('baseChatAst.tool.featureAvailable', { count: filteredTools.length })}
+            {groupedActions
+              ? normalizedToolQuery
+                ? t('baseChatAst.common.matches') + ' · ' + groupedRows.length
+                : t('chat.groups.hint')
+              : t('baseChatAst.tool.featureAvailable', { count: filteredTools.length })}
             {normalizedToolQuery ? t('chat.copy.matchingValue0_5feb64b4', { value0: toolQuery.trim() }) : ''}
           </span>
           <span>

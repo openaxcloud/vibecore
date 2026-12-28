@@ -43,7 +43,7 @@ const relatedTools = [
   ['overview', 'collaborators', 'share', 'security', 'settings', 'commands'],
 ].flat();
 
-type ToolRow = {
+export type ToolRow = {
   id: string;
   section: 'search' | 'tools';
   title: string;
