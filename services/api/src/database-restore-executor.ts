@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hasCutoverEvidence } from './database-restore-completion.js';
 import {
   DatabaseRestoreError,
   type DatabaseRestorePorts,
@@ -142,7 +143,10 @@ export class DatabaseRestoreCoordinator {
       ...execution.restore,
       phase: execution.phase,
       failureCode: execution.failureCode,
-      applicationCutoverVerified: execution.phase === 'COMPLETED' && Boolean(execution.readback && execution.release),
+      applicationCutoverVerified:
+        execution.phase === 'COMPLETED' &&
+        execution.restore.status === 'COMPLETED' &&
+        hasCutoverEvidence(execution.restore, execution.instance, execution),
     };
   }
 

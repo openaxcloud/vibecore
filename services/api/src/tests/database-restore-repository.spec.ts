@@ -901,6 +901,51 @@ run('restore repository (dedicated local PostgreSQL)', () => {
     }
   });
 
+  it('rechecks journal evidence on every GET even when both stored statuses say COMPLETED', async () => {
+    const { input, routeApp, headers } = await writeRouteFixture();
+
+    try {
+      const row = await prisma.databaseRestore.create({
+        data: {
+          databaseInstanceId: input.instance.id,
+          targetTimestamp: new Date(input.targetTimestamp),
+          status: 'COMPLETED',
+          completedAt: new Date(),
+          execution: {
+            create: {
+              phase: 'COMPLETED',
+              expectedBindingVersion: 0,
+              appliedBindingVersion: 1,
+              originalSecretEncrypted: 'unused-fixture',
+              targetId: randomUUID(),
+            },
+          },
+        },
+      });
+
+      const read = async () => {
+        const response = await routeApp.inject({
+          method: 'GET',
+          url: '/projects/' + input.project.id + '/database',
+          headers,
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).not.toContain('unused-fixture');
+
+        return response.json().restores[0];
+      };
+
+      expect(await read()).toMatchObject({ status: 'COMPLETED', applicationCutoverVerified: false });
+      await prisma.databaseRestoreExecution.update({
+        where: { restoreId: row.id },
+        data: { readback: {}, release: {}, archive: { manifestSha256: 'invalid' } },
+      });
+      expect(await read()).toMatchObject({ status: 'COMPLETED', applicationCutoverVerified: false });
+    } finally {
+      await routeApp.close();
+    }
+  });
+
   async function writeRouteFixture() {
     const input = await seed();
     await store.upsertProjectSecret({
@@ -1574,6 +1619,18 @@ run('restore repository (dedicated local PostgreSQL)', () => {
         release: { ...scope, receiptId: 'fixture-release', targetId: execution.targetId, bindingVersion: 1 },
       }),
     ).toBe(true);
+    await prisma.databaseRestoreExecution.update({
+      where: { restoreId: execution.restore.id },
+      data: { release: {} },
+    });
+    await expect(repository.complete(execution.restore.id, 'fixture-attempt')).rejects.toMatchObject({
+      code: 'RESTORE_BINDING_CHANGED',
+    });
+    expect((await store.listDatabaseRestores(input.instance.id))[0].status).toBe('RUNNING');
+    await prisma.databaseRestoreExecution.update({
+      where: { restoreId: execution.restore.id },
+      data: { release: { ...scope, receiptId: 'fixture-release', targetId: execution.targetId, bindingVersion: 1 } },
+    });
     expect(await repository.complete(execution.restore.id, 'fixture-attempt')).toMatchObject({
       phase: 'COMPLETED',
       active: false,
@@ -1581,6 +1638,15 @@ run('restore repository (dedicated local PostgreSQL)', () => {
     expect((await store.listDatabaseRestores(input.instance.id))[0]).toMatchObject({
       status: 'COMPLETED',
       applicationCutoverVerified: true,
+    });
+
+    await prisma.databaseRestoreExecution.update({
+      where: { restoreId: execution.restore.id },
+      data: { archive: { manifestSha256: 'invalid' } },
+    });
+    expect((await store.listDatabaseRestores(input.instance.id))[0]).toMatchObject({
+      status: 'COMPLETED',
+      applicationCutoverVerified: false,
     });
 
     /*

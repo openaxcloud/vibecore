@@ -33,6 +33,7 @@ import {
 import { rolePermissions, type PermissionKey } from '@vibecore/rbac';
 import { appPublicEnglish } from './app-public-copy.js';
 import { guardDatabaseBindingMutation, guardProjectRestoreMutation } from './database-restore-binding.js';
+import { hasCutoverEvidence } from './database-restore-completion.js';
 import { DatabaseRestoreError } from './database-restore-contract.js';
 import { horodatageMessageMonotone } from './horodatage-message.js';
 import {
@@ -257,6 +258,7 @@ function mapDatabaseRestore(row: {
   startedAt: Date | null;
   completedAt: Date | null;
   execution?: { phase: string } | null;
+  databaseInstance?: { id: string; projectId: string; organizationId: string; environment: string };
 }): DatabaseRestoreRecord {
   return {
     id: row.id,
@@ -272,7 +274,11 @@ function mapDatabaseRestore(row: {
     ...(row.execution
       ? {
           phase: row.execution.phase,
-          applicationCutoverVerified: row.execution.phase === 'COMPLETED' && row.status === 'COMPLETED',
+          applicationCutoverVerified:
+            row.execution.phase === 'COMPLETED' &&
+            row.status === 'COMPLETED' &&
+            !!row.databaseInstance &&
+            hasCutoverEvidence(row, row.databaseInstance, row.execution),
         }
       : {}),
   };
@@ -3439,7 +3445,23 @@ export class PrismaApiStore implements ApiStore {
     const rows = await this.prisma.databaseRestore.findMany({
       where: { databaseInstanceId },
       orderBy: { createdAt: 'desc' },
-      include: { execution: { select: { phase: true } } },
+      include: {
+        databaseInstance: { select: { id: true, projectId: true, organizationId: true, environment: true } },
+        execution: {
+          select: {
+            phase: true,
+            expectedBindingVersion: true,
+            appliedBindingVersion: true,
+            pendingFenceTokens: true,
+            targetId: true,
+            archive: true,
+            target: true,
+            quiescence: true,
+            readback: true,
+            release: true,
+          },
+        },
+      },
     });
 
     return rows.map(mapDatabaseRestore);

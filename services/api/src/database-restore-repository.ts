@@ -3,6 +3,7 @@ import { assertNoAdmittedRestoreWork } from './database-restore-work-admission.j
 import { hashToken } from '@vibecore/auth';
 import { Prisma, type DatabaseClient } from '@vibecore/database';
 import { decryptJson } from '@vibecore/security';
+import { hasCutoverEvidence } from './database-restore-completion.js';
 import {
   DatabaseRestoreError,
   type DatabaseRestoreRepository,
@@ -358,8 +359,7 @@ export class PrismaDatabaseRestoreRepository implements DatabaseRestoreRepositor
         instance.activeTargetRef !== row.targetId ||
         instance.bindingVersion !== row.appliedBindingVersion ||
         !sameSecretValue(secret?.valueEncrypted, row.targetConnectionEncrypted) ||
-        !row.readback ||
-        !row.release
+        !hasCutoverEvidence(row.restore, instance, row)
       ) {
         throw new DatabaseRestoreError('RESTORE_BINDING_CHANGED');
       }

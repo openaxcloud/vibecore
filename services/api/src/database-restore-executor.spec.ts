@@ -326,6 +326,32 @@ describe('durable restore coordinator (explicit driver fixtures)', () => {
     expect(JSON.stringify(done)).not.toMatch(/connectionUri|private|encrypted/);
   });
 
+  it('withdraws verification if archive or readback evidence changes after completion', async () => {
+    const f = fixture();
+
+    const request = await f.coordinator.request({
+      instance,
+      expectedOrganizationId: instance.organizationId,
+      targetTimestamp,
+    });
+    await f.coordinator.execute(request.id);
+
+    const row = f.repository.rows.get(request.id)!;
+    const read = async () => (await f.coordinator.evidence(request.id))?.applicationCutoverVerified;
+
+    expect(await read()).toBe(true);
+
+    const archive = row.archive!;
+    row.archive = undefined;
+    expect(await read()).toBe(false);
+    row.archive = { ...archive, manifestSha256: 'missing' };
+    expect(await read()).toBe(false);
+    row.archive = archive;
+    row.readback = { ...row.readback!, observedReadbackSha256: 'b'.repeat(64) };
+    expect(await read()).toBe(false);
+    expect(row.restore.status).toBe('COMPLETED');
+  });
+
   it('refuses unavailable capabilities before creating any row', async () => {
     const f = fixture({ available: async () => false });
     await expect(
