@@ -46,39 +46,54 @@ for (const [width, height, language] of [
     ]);
 
     let count = 1;
-    await page.route('**/agent-patch-proposals', (route) =>
-      route.fulfill({
-        json: {
-          proposals: Array.from({ length: count }, (_, i) => {
-            const relativePath = 'src/pages/checkout/confirmation-' + (i + 1) + '.tsx';
-            return {
-              id: 'qa:' + i,
-              actionId: String(i),
-              artifactId: 'qa',
-              messageId: 'prior',
-              filePath: '/home/project/' + relativePath,
-              relativePath,
-              status: 'failed',
-              error: fr ? 'Écriture non confirmée.' : 'Write not confirmed.',
-              originalContent: '',
-              proposedContent: 'export default 1;',
-              hunks: [
-                {
-                  id: 'h',
-                  oldStart: 0,
-                  oldLines: 0,
-                  newStart: 1,
-                  newLines: 1,
-                  lines: [{ id: 'l', type: 'add', content: 'export default 1;' }],
-                },
-              ],
-              createdAt: '2026-10-22T00:00:00Z',
-              updatedAt: '2026-10-22T00:00:00Z',
-            };
-          }),
-        },
-      }),
-    );
+
+    // WebKit can restore proposals directly from the API on reload.
+    const endpoint = api + '/projects/' + project.id + '/agent-patch-proposals';
+
+    const proposal = (i: number) => {
+      const relativePath = 'src/pages/checkout/confirmation-' + (i + 1) + '.tsx';
+      return {
+        id: project.id + ':qa:' + i,
+        actionId: String(i),
+        artifactId: 'qa',
+        messageId: 'prior',
+        filePath: '/home/project/' + relativePath,
+        relativePath,
+        status: 'failed',
+        error: fr ? 'Écriture non confirmée.' : 'Write not confirmed.',
+        originalContent: '',
+        proposedContent: 'export default 1;',
+        hunks: [
+          {
+            id: 'h',
+            oldStart: 0,
+            oldLines: 0,
+            newStart: 1,
+            newLines: 1,
+            lines: [{ id: 'l', type: 'add', content: 'export default 1;' }],
+          },
+        ],
+      };
+    };
+
+    const persistFailures = async (start: number) => {
+      for (let i = start; i < count; i++) {
+        const data = proposal(i);
+        const saved = await request.put(endpoint + '/' + encodeURIComponent(data.id), { headers, data });
+        expect(saved.status()).toBe(200);
+      }
+
+      const restored = await request.get(endpoint, { headers });
+      expect(restored.status()).toBe(200);
+
+      const { proposals } = await restored.json();
+      expect(proposals).toHaveLength(count);
+      expect(proposals).toEqual(
+        expect.arrayContaining(Array.from({ length: count }, (_, i) => expect.objectContaining(proposal(i)))),
+      );
+    };
+
+    await persistFailures(0);
     await page.addInitScript(
       ({ id, viewer }) => {
         sessionStorage.setItem(JSON.stringify(['ide.chat.draft', viewer, id]), 'QA draft');
@@ -98,6 +113,7 @@ for (const [width, height, language] of [
                     controller.enqueue(new TextEncoder().encode(type + ':' + JSON.stringify(value) + '\n'));
                   frame('f', { messageId: crypto.randomUUID() });
                   frame('0', 'QA response');
+
                   let artifactOpen = false;
                   window.addEventListener(
                     'qa-file',
@@ -155,7 +171,29 @@ for (const [width, height, language] of [
     };
 
     const inspect = async () => {
-      await summary.click();
+      // Sample the rendered target at mount, before an entrance animation can settle.
+      const [initial] = await Promise.all([
+        page.evaluate(
+          () =>
+            new Promise<{ height: number; scale: string }>((resolve) => {
+              const observer = new MutationObserver(() => {
+                const diff = document.querySelector('[role="dialog"] .bolt-project-agent-patch-card summary');
+
+                if (diff) {
+                  observer.disconnect();
+                  resolve({
+                    height: diff.getBoundingClientRect().height,
+                    scale: getComputedStyle(diff.closest('[role="dialog"]')!).scale,
+                  });
+                }
+              });
+              observer.observe(document.body, { childList: true, subtree: true });
+            }),
+        ),
+        summary.click(),
+      ]);
+      console.log('Initial diff target', width, count, initial);
+      expect(initial.height).toBeGreaterThanOrEqual(44);
       await expect(dialog).toBeVisible();
       expect(await dialog.evaluate((node) => node.closest('[role="log"]') === null)).toBe(true);
       await expect(dialog.locator('.bolt-project-agent-patch-review-list')).toBeVisible();
@@ -265,6 +303,7 @@ for (const [width, height, language] of [
     ).toBeHidden({ timeout: 15000 });
     await measure('terminal');
     count = 40;
+    await persistFailures(1);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(summary).toBeVisible({ timeout: 30000 });
     await expectCompactStatus();
@@ -292,6 +331,7 @@ for (const [width, height, language] of [
     await page.locator('.bolt-composer-send-button-toolbar').click();
     await expect(log.getByText('QA response', { exact: true })).toHaveCount(2, { timeout: 20000 });
     await page.evaluate(() => window.dispatchEvent(new Event('qa-file')));
+
     // A deferred file is still pending while the artifact is open. It cannot signal a completed write.
     const activity = log.getByTestId('project-activity').last();
     await expect(activity).toHaveAttribute('data-phase', 'preparing', { timeout: 15000 });

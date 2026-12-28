@@ -4033,6 +4033,11 @@ body
   font-size: var(--vc-type-label-size) !important;
 }
 
+// Keep the review controls at their full touch size from the first frame.
+body [role='dialog']:has(> .bolt-project-agent-patch-review) {
+  animation-name: vc-fade-in;
+}
+
 body .bolt-project-command-palette {
   animation: vc-fade-in 100ms ease-out both;
 }
