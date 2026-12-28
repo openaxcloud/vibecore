@@ -123,6 +123,8 @@ import {
   useComposerHandoffLayoutEffect,
 } from './composer-handoff';
 import { devServerStatusText } from './dev-server-status';
+import { clampTerminalHeight, terminalDragHeight } from './pinned-terminal-layout';
+import { matchingIdeFiles, matchesToolAlias, mobileToolResults } from './ide-tool-search';
 import { etatDeConnexionBarre } from './connexion-barre-etat';
 
 import {
@@ -593,7 +595,7 @@ function readProjectBottomTerminalUiState() {
     const parsed = JSON.parse(stored ?? '{}');
 
     return {
-      height: typeof parsed.height === 'number' ? Math.min(720, Math.max(320, parsed.height)) : 420,
+      height: typeof parsed.height === 'number' ? clampTerminalHeight(parsed.height) : 420,
       open: typeof parsed.open === 'boolean' ? parsed.open : false,
       stored: Boolean(stored),
     };
@@ -3590,20 +3592,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         ECODE_MOBILE_TOOLS.map((item) => ({ ...item, title: t(item.titleKey), description: t(item.descriptionKey) })),
       [t],
     );
-    const filteredMobileToolsSheetItems = useMemo(() => {
-      const query = mobileToolsQuery.trim().toLowerCase();
-
-      if (!query) {
-        return localizedMobileTools;
-      }
-
-      return localizedMobileTools.filter(
-        (item) =>
-          item.title.toLowerCase().includes(query) ||
-          item.description.toLowerCase().includes(query) ||
-          item.id.toLowerCase().includes(query),
-      );
-    }, [localizedMobileTools, mobileToolsQuery]);
     const filteredMobileOpenTabs = useMemo(() => {
       const query = mobileTabSearchQuery.trim().toLowerCase();
 
@@ -3903,6 +3891,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [terminalBottomOpen, setTerminalBottomOpen] = useState<boolean>(initialBottomTerminalUiState.open);
     const [terminalBottomHeight, setTerminalBottomHeight] = useState<number>(initialBottomTerminalUiState.height);
     const [bottomTerminalView, setBottomTerminalView] = useBottomTerminalView(terminalBottomOpen && !useMobileIde);
+    const showingPinnedLogs = !useMobileIde && terminalBottomOpen && bottomTerminalView === 'output';
     const [editorMinimapEnabled, setEditorMinimapEnabled] = useState(true);
     const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile' | 'custom'>('desktop');
 
@@ -4446,6 +4435,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const visibleProjectFilePaths = useMemo(
       () => projectFilePaths.filter((filePath) => !isIdeHiddenPath(filePath)),
       [projectFilePaths],
+    );
+
+    const filteredMobileToolsSheetItems = useMemo(
+      () => mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery),
+      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery],
     );
 
     const recentProjectFiles = useMemo(() => projectFilePaths.slice(0, 5), [projectFilePaths]);
@@ -5600,7 +5594,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           }
 
           if (!localBottomTerminalUiState.stored && typeof ui?.terminalBottomHeight === 'number') {
-            setTerminalBottomHeight(Math.min(720, Math.max(320, ui.terminalBottomHeight)));
+            setTerminalBottomHeight(clampTerminalHeight(ui.terminalBottomHeight));
           }
 
           if (ui?.cursorPositions && typeof ui.cursorPositions === 'object') {
@@ -6439,6 +6433,19 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const activateMobileTool = useCallback(
       (toolId: string) => {
+        if (toolId.startsWith('file:')) {
+          const path = toolId.slice(5);
+
+          if (visibleProjectFilePaths.includes(path)) {
+            openProjectFile(path, { preview: false });
+            setMobileIdePanel('editor');
+            setProjectPanelSearchParam('editor');
+            closeMobileOverlays();
+          }
+
+          return;
+        }
+
         const normalizedToolId = toolId === 'deployment' ? 'deployments' : toolId;
 
         if (normalizedToolId === 'commands') {
@@ -6538,6 +6545,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         closeMobileOverlays();
       },
       [
+        visibleProjectFilePaths,
+        openProjectFile,
         closeMobileOverlays,
         ensureMobileOpenTab,
         mobilePanelsFocusRef,
@@ -6925,27 +6934,29 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         event.preventDefault();
 
         const startY = event.clientY;
-        const startHeight = terminalBottomHeight;
 
         /*
          * Drive the live drag straight through the DOM CSS vars instead of React
          * state: setTerminalBottomHeight on every mousemove frame re-rendered the
-         * entire (very large) BaseChat and wrote localStorage per frame. Capture
-         * the two elements that carry the height vars, mutate them during the
-         * drag, and commit to state only once on mouseup.
+         * entire (very large) BaseChat and wrote localStorage per frame. Use the measured height
+         * so a restored preference above the visible cap never creates a dead zone.
          */
         const terminalShell = (event.currentTarget as HTMLElement).closest(
           '.bolt-project-bottom-terminal-shell',
         ) as HTMLElement | null;
 
-        const mainPanes = terminalShell?.parentElement?.querySelector('.bolt-project-main-panes') as HTMLElement | null;
+        if (!terminalShell?.parentElement) {
+          return;
+        }
 
-        let nextHeight = startHeight;
+        const startHeight = terminalShell.getBoundingClientRect().height;
+        const available = terminalShell.parentElement.clientHeight;
+
+        let nextHeight = terminalBottomHeight;
 
         const onMove = (moveEvent: MouseEvent) => {
-          nextHeight = Math.min(720, Math.max(320, startHeight + startY - moveEvent.clientY));
-          terminalShell?.style.setProperty('--project-terminal-height', `${nextHeight}px`);
-          mainPanes?.style.setProperty('--project-terminal-bottom-height', `${nextHeight}px`);
+          nextHeight = terminalDragHeight(startHeight + startY - moveEvent.clientY, available);
+          terminalShell.style.setProperty('--project-terminal-height', nextHeight + 'px');
         };
 
         const onUp = () => {
@@ -9921,11 +9932,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     <div
                       className="bolt-project-main-panes"
                       data-window-id={projectEditorWindowId}
-                      style={
-                        {
-                          '--project-terminal-bottom-height': terminalBottomOpen ? `${terminalBottomHeight}px` : '0px',
-                        } as React.CSSProperties
-                      }
+                      style={{ flex: '1 1 0%' }}
                     >
                       {renderPaneNode(paneTree)}
                       {floatingPanes.map((floating) => {
@@ -9953,7 +9960,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     {terminalBottomOpen && (
                       <div
                         className="bolt-project-bottom-terminal-shell"
-                        style={{ '--project-terminal-height': `${terminalBottomHeight}px` } as React.CSSProperties}
+                        style={
+                          {
+                            '--project-terminal-height': `${terminalBottomHeight}px`,
+                            minHeight: 0,
+                            maxHeight: '40%',
+                            display:
+                              activeWorkspacePanel === 'terminal' && bottomTerminalView === 'terminal'
+                                ? 'none'
+                                : undefined,
+                          } as React.CSSProperties
+                        }
                       >
                         <div
                           className="bolt-project-terminal-resize-handle"
@@ -10383,7 +10400,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const commandPaletteEntries = useMemo(
       () =>
         [
-          ...projectFilePaths.slice(0, 20).map((filePath) => ({
+          ...matchingIdeFiles(projectFilePaths, commandPaletteQuery, 20).map((filePath) => ({
             id: `file:${filePath}`,
             section: t('baseChatAst.common.files'),
             title: filePath.replace(WORK_DIR, '') || filePath,
@@ -10460,6 +10477,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             const query = commandPaletteQuery.trim().toLocaleLowerCase(language);
 
             if (!query) {
+              return true;
+            }
+
+            if (entry.kind === 'file') {
+              return true;
+            }
+
+            if (entry.kind === 'tool' && matchesToolAlias(entry.panel, query)) {
               return true;
             }
 
@@ -11771,31 +11796,29 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   type="button"
                   className="bolt-project-statusbar-pill bolt-project-statusbar-logs bolt-project-statusbar-tier-secondary"
                   onClick={() => {
-                    setBottomTerminalView('output');
-
                     if (useMobileIde) {
-                      setMobileIdePanel('terminal');
+                      activateMobileTool('logs');
+                    } else if (showingPinnedLogs) {
+                      setTerminalBottomOpen(false);
                     } else {
-                      setTerminalBottomOpen((value) => !value);
+                      openBottomTerminal('output');
                     }
                   }}
                   title={
                     useMobileIde
                       ? t('chat.copy.showWorkspaceLogs_fb555ca7')
-                      : terminalBottomOpen
+                      : showingPinnedLogs
                         ? t('chat.copy.hideWorkspaceLogs_47034470')
                         : t('chat.copy.showWorkspaceLogs_fb555ca7')
                   }
                   aria-label={t('chat.copy.value0WorkspaceLogsValue1LogLines_8bbbae16', {
-                    value0: terminalBottomOpen ? t('baseChatAst.common.hide') : t('baseChatAst.common.show'),
+                    value0: showingPinnedLogs ? t('baseChatAst.common.hide') : t('baseChatAst.common.show'),
                     value1: workspaceLogs.length,
                   })}
                 >
                   <span className="i-ph:list-magnifying-glass" aria-hidden />
                   <span className="bolt-project-statusbar-label">
-                    {!useMobileIde && terminalBottomOpen
-                      ? t('chat.copy.hideLogs_d1fea8c5')
-                      : t('chat.copy.logs_126dd3b7')}
+                    {showingPinnedLogs ? t('chat.copy.hideLogs_d1fea8c5') : t('chat.copy.logs_126dd3b7')}
                   </span>
                   <span className="bolt-project-statusbar-count">{workspaceLogs.length}</span>
                 </button>
@@ -11913,8 +11936,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 title={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 className="bolt-project-statusbar-icon-button"
                 onClick={() => {
-                  setBottomTerminalView('terminal');
-                  setTerminalBottomOpen((value) => !value);
+                  if (terminalBottomOpen && bottomTerminalView === 'terminal' && !useMobileIde) {
+                    setTerminalBottomOpen(false);
+                  } else {
+                    openBottomTerminal('terminal');
+                  }
                 }}
               >
                 <span className="i-ph:terminal-window" aria-hidden />
@@ -13190,8 +13216,9 @@ function ProjectBottomTerminal({
             type="button"
             aria-label={t('chat.copy.refreshRuntimeLogs_1554f590')}
             onClick={() => {
-              onActiveChange('terminal');
-              void workbenchStore.refreshRuntimePorts().catch(() => undefined);
+              void workbenchStore
+                .refreshRuntimePorts()
+                .catch(() => toast.error(t('idePanels.preview.refreshPortsFailed')));
             }}
           >
             <span className="i-ph:arrow-clockwise" aria-hidden />
@@ -14904,7 +14931,9 @@ function IdeTabBar({
     .slice(0, 5);
   const filteredTools = tools.filter(
     ([id, title, description, , , category]) =>
-      !normalizedToolQuery || [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
+      !normalizedToolQuery ||
+      matchesToolAlias(id, normalizedToolQuery) ||
+      [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
   );
   const toolGroups = Array.from(
     filteredTools
@@ -14982,7 +15011,7 @@ function IdeTabBar({
           )}
           <div className="bolt-project-tool-section">{t('chat.copy.tools_9d0e510b')}</div>
           {toolGroups.map(([category, groupTools]) => (
-            <div key={category} className="bolt-project-tool-group">
+            <div key={category} className="bolt-project-tool-group" role="group" aria-label={category}>
               <div className="bolt-project-tool-section">{category}</div>
               {groupTools.map(([id, title, description, icon, color]) => (
                 <button
