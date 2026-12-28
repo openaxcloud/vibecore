@@ -1,6 +1,7 @@
 import type { CommandEvent, RuntimeAdapter, TerminalSession } from '@vibecore/runtime-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoltShell, newShellProcess } from './shell';
+import { ActionRunner } from '~/lib/runtime/action-runner';
 import type { ITerminal } from '~/types/terminal';
 
 vi.mock('~/lib/stores/qrCodeStore', () => ({ expoUrlAtom: { set: vi.fn() } }));
@@ -359,6 +360,9 @@ describe('BoltShell.executeCommand abort (bug 2)', () => {
     // Start a long-running command; its exit marker never arrives.
     const first = shell.executeCommand('run-1', 'sleep 999');
     await flush();
+    session.emit(PROMPT);
+    await flush();
+    expect(session.written).toContain('sleep 999\n');
     session.emit('starting long task...\n');
     await flush();
 
@@ -384,7 +388,7 @@ describe('BoltShell.executeCommand abort (bug 2)', () => {
         setTimeout(() => reject(new Error('first executeCommand never settled after abort')), 1000),
       ),
     ]);
-    expect(firstResult).toBeDefined();
+    expect(firstResult).toBeUndefined();
 
     /*
      * Now feed the second command's real output + exit. Only one consumer
@@ -405,4 +409,123 @@ describe('BoltShell.executeCommand abort (bug 2)', () => {
     expect(second!.exitCode).toBe(0);
     expect(second!.output).toContain('hi');
   });
+});
+
+describe('local agent command dispatch', () => {
+  it('discards A on Stop during the prompt wait, then accepts B and manual input', async () => {
+    const { shell, session, terminal } = await newReadyShell();
+    const stop = new AbortController();
+    const a = shell.executeCommand('runner', 'echo A', undefined, stop.signal);
+    stop.abort();
+    session.emit(PROMPT);
+    await flush();
+    expect(terminal.inputs).not.toContain('echo A\n');
+    expect(await a).toBeUndefined();
+
+    const b = shell.executeCommand('runner', 'echo B');
+    session.emit(PROMPT);
+    await flush();
+    session.emit(EXIT(0));
+    expect((await b)?.exitCode).toBe(0);
+    terminal.input('manual\n');
+    expect(session.written.filter((s) => s !== '\x03')).toEqual(['echo B\n', 'manual\n']);
+  });
+
+  it('a superseded prompt waiter cannot deliver even under the same runner ID', async () => {
+    const { shell, session, terminal } = await newReadyShell();
+    const a = shell.executeCommand('same', 'echo A');
+    const b = shell.executeCommand('same', 'echo B');
+    session.emit(PROMPT);
+    await flush();
+    expect(terminal.inputs.filter((s) => s !== '\x03')).toEqual(['echo B\n']);
+    session.emit(EXIT(0));
+    expect(await a).toBeUndefined();
+    expect((await b)?.exitCode).toBe(0);
+  });
+
+  it('Stop after handoff returns unknown and never replays the command', async () => {
+    const { shell, session } = await newReadyShell();
+    const stop = new AbortController();
+    const a = shell.executeCommand('run', 'echo delivered', undefined, stop.signal);
+    session.emit(PROMPT);
+    await flush();
+    expect(session.written).toContain('echo delivered\n');
+    stop.abort();
+    session.emit(EXIT(0));
+    expect(await a).toBeUndefined();
+    expect(session.written.filter((s) => s === 'echo delivered\n')).toHaveLength(1);
+  });
+});
+
+it.each(['lost write acknowledgement', 'stream ended', 'exit missing code'])(
+  'keeps a single shell effect with %s',
+  async (fault) => {
+    const { shell, session, terminal } = await newReadyShell();
+    const input = terminal.input.bind(terminal);
+    const effects: string[] = [];
+
+    terminal.input = (data) => {
+      input(data);
+
+      if (data === '\x03') {
+        session.emit(PROMPT);
+      } else {
+        effects.push(data);
+
+        if (fault === 'lost write acknowledgement') {
+          throw new Error('synthetic acknowledgement loss');
+        }
+
+        if (fault === 'stream ended') {
+          session.end();
+        } else {
+          session.emit('\x1b]654;exit\x07');
+        }
+      }
+    };
+
+    const runner = new ActionRunner({} as RuntimeAdapter, () => shell);
+
+    const command = {
+      artifactId: 'art',
+      messageId: 'msg',
+      actionId: 'effect-1',
+      action: { type: 'shell' as const, content: 'echo once' },
+    };
+    runner.addAction(command);
+    await runner.runAction(command);
+    await runner.runAction(command);
+    expect(effects).toEqual(['echo once\n']);
+    expect(runner.actions.get()[command.actionId].status).toBe('unconfirmed');
+  },
+);
+
+it('retries a pre-dispatch prompt failure without doubling the command effect', async () => {
+  const { shell, session, terminal } = await newReadyShell();
+  const input = terminal.input.bind(terminal);
+
+  let prompts = 0;
+
+  terminal.input = (data) => {
+    if (data === '\x03' && ++prompts === 1) {
+      throw new Error('fixture: prompt not yet available');
+    }
+
+    input(data);
+    session.emit(data === '\x03' ? PROMPT : EXIT(0));
+  };
+
+  const runner = new ActionRunner({} as RuntimeAdapter, () => shell);
+
+  const command = {
+    artifactId: 'art',
+    messageId: 'msg',
+    actionId: 'safe-retry',
+    action: { type: 'shell' as const, content: 'echo once' },
+  };
+  runner.addAction(command);
+  await runner.runAction(command);
+  expect(prompts).toBe(2);
+  expect(session.written.filter((s) => s === 'echo once\n')).toHaveLength(1);
+  expect(runner.actions.get()[command.actionId].status).toBe('complete');
 });

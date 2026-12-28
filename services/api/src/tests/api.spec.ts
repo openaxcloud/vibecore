@@ -250,6 +250,7 @@ async function startRuntimeServices(
   options: {
     logs?: string[];
     commandStdout?: string;
+    commandCode?: number | null;
     commandStderr?: string;
     agentUnavailable?: boolean;
     packageCapabilityMissing?: boolean;
@@ -314,7 +315,7 @@ async function startRuntimeServices(
         commandBodies.push({ command: payload.command, args: payload.args, timeoutMs: payload.timeoutMs });
         response.end(
           JSON.stringify({
-            code: 0,
+            code: options.commandCode === undefined ? 0 : options.commandCode,
             stdout: options.commandStdout ?? `ran ${payload.command}`,
             stderr: options.commandStderr ?? '',
           }),
@@ -6286,6 +6287,33 @@ ReactDOM.createRoot(document.getElementById('root')!).render(<main>Recovered pre
       });
       expect(command.statusCode).toBe(409);
       expect(runtime.calls).not.toContain('POST /commands/run');
+    } finally {
+      await runtime.close();
+      await app.close();
+    }
+  });
+
+  it('distinguishes the compatibility sentinel from a confirmed command exit', async () => {
+    const runtime = await startRuntimeServices({ commandCode: null });
+    const app = await buildTestApiApp({ store: new TestApiStore() });
+    try {
+      const actor = await register(app, { email: 'manual-terminal@example.test', organizationName: 'Fixture' });
+      const headers = { authorization: `Bearer ${actor.token}` };
+      const project = await app.inject({
+        method: 'POST',
+        url: `/orgs/${actor.organization.id}/projects`,
+        headers,
+        payload: { name: 'Fixture' },
+      });
+      const r = await app.inject({
+        method: 'POST',
+        url: `/api/runtime/workspaces/${project.json().project.id}/commands`,
+        headers,
+        payload: { command: 'sh', args: ['-lc', 'fixture-only'] },
+      });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toMatchObject({ exitCode: 1, exitCodeConfirmed: false });
+      expect(runtime.commandBodies).toHaveLength(1);
     } finally {
       await runtime.close();
       await app.close();

@@ -140,6 +140,8 @@ export const Artifact = memo(({ artifactId, projectBuild }: ArtifactProps) => {
       dynamicTitle = isRestore
         ? copy['chatRenderers.artifact.restoreFailedTitle']
         : copy['chatRenderers.artifact.setupFailedTitle'];
+    } else if (bundledState === 'unconfirmed') {
+      dynamicTitle = copy['chatRenderers.artifact.status.unconfirmed'];
     } else if (bundledState === 'complete') {
       dynamicTitle = isRestore
         ? copy['chatRenderers.artifact.restoredTitle']
@@ -205,17 +207,11 @@ export const Artifact = memo(({ artifactId, projectBuild }: ArtifactProps) => {
             aria-live="polite"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <div
-                className={classNames(
-                  'text-lg',
-                  getIconColor(
-                    bundledState === 'complete' ? 'complete' : bundledState === 'failed' ? 'failed' : 'running',
-                  ),
-                )}
-                aria-hidden="true"
-              >
+              <div className={classNames('text-lg', getIconColor(bundledState))} aria-hidden="true">
                 {bundledState === 'complete' ? (
                   <div className="i-ph:check"></div>
+                ) : bundledState === 'unconfirmed' ? (
+                  <div className="i-ph:question"></div>
                 ) : bundledState === 'failed' ? (
                   <div className="i-ph:x"></div>
                 ) : (
@@ -231,7 +227,9 @@ export const Artifact = memo(({ artifactId, projectBuild }: ArtifactProps) => {
                     ? isRestore
                       ? copy['chatRenderers.artifact.restoreFailed']
                       : copy['chatRenderers.artifact.setupFailed']
-                    : copy['chatRenderers.artifact.creatingInitialFiles']}
+                    : bundledState === 'unconfirmed'
+                      ? copy['chatRenderers.artifact.status.unconfirmed']
+                      : copy['chatRenderers.artifact.creatingInitialFiles']}
               </div>
             </div>
             {bundledState === 'failed' ? (
@@ -314,6 +312,8 @@ export function openArtifactInWorkbench(filePath: any) {
 
 function statusLabel(status: ActionState['status'], copy: ChatRenderersCopy): string {
   switch (status) {
+    case 'unconfirmed':
+      return copy['chatRenderers.artifact.status.unconfirmed'];
     case 'pending':
       return copy['chatRenderers.artifact.status.pending'];
     case 'running':
@@ -426,6 +426,8 @@ const ActionList = memo(({ actions, projectBuild }: ActionListProps) => {
                     <div className="i-ph:circle-duotone"></div>
                   ) : status === 'complete' ? (
                     <div className={previewUnverified ? 'i-ph:question' : 'i-ph:check'}></div>
+                  ) : status === 'unconfirmed' ? (
+                    <div className="i-ph:question"></div>
                   ) : status === 'failed' || status === 'aborted' ? (
                     <div className="i-ph:x"></div>
                   ) : null}

@@ -77,7 +77,7 @@ beforeEach(() => {
   });
 });
 
-async function execute(panel: string) {
+async function execute(panel: string, overrides: Record<string, string> = {}) {
   const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
 
   const response = toResponse(
@@ -96,6 +96,7 @@ async function execute(panel: string) {
                   : 'scan',
           script: 'fixture-only',
           workflowId: '42',
+          ...overrides,
         }),
       }),
       params: { projectId: 'fixture', panel },
@@ -131,7 +132,7 @@ for (const panel of ['terminal', 'workflows', 'security']) {
             : panel === 'workflows'
               ? stored.VIBECORE_WORKFLOWS_STATE.runs[0]
               : stored.VIBECORE_SECURITY_STATE.scans[0];
-        expect(record.status).toBe('failed');
+        expect(record.status).toBe(panel === 'terminal' && failure !== 'exit' ? 'unconfirmed' : 'failed');
         expect(body.ok).toBe(false);
         expect(status).toBe(422);
         expect((body.run ?? body.scan).id).toBe(record.id);
@@ -252,6 +253,7 @@ describe('workflow schedule lookup', () => {
         body: new URLSearchParams({
           intent: 'set-schedule',
           workflowId: '42',
+
           scheduleEnabled: String(Boolean(cron)),
           cron,
         }),
@@ -264,4 +266,115 @@ describe('workflow schedule lookup', () => {
     expect(toResponse(outcome)).toMatchObject({ status: 503 });
     expect(apiRequest.mock.calls.filter(([, , options]) => options?.method && options.method !== 'GET')).toEqual([]);
   });
+});
+
+it('records a lost terminal or SSH acknowledgement without inventing an exit code', async () => {
+  stored.VIBECORE_TERMINAL_STATE = {
+    sshConnections: [
+      { id: 'test', name: 'Fixture', host: 'fixture.invalid', username: 'fixture', status: 'connected' },
+    ],
+    scriptRuns: [],
+  };
+  result = new Error('synthetic response lost after handoff');
+  failureIndex = -1;
+
+  for (const intent of ['run-script', 'connect-ssh', 'git-ssh']) {
+    const response = await execute('terminal', { intent, connectionId: 'test', repoUrl: 'ssh://fixture.invalid/repo' });
+    expect(response.body).toMatchObject({
+      ok: false,
+      code: 'PANEL_EXECUTION_UNCONFIRMED',
+      run: { status: 'unconfirmed', exitCode: null },
+    });
+  }
+  expect(commandIndex).toBe(3);
+  expect(stored.VIBECORE_TERMINAL_STATE.sshConnections[0].status).toBe('unconfirmed');
+  result = { exitCode: 0, output: 'confirmed' };
+  failureIndex = commandIndex;
+  expect((await execute('terminal')).body.ok).toBe(true);
+  expect(commandIndex).toBe(4);
+});
+
+it('refuses an empty script before handoff', async () => {
+  await expect(execute('terminal', { script: ' ' })).rejects.toMatchObject({ data: { code: 'SCRIPT_REQUIRED' } });
+  expect(commandIndex).toBe(0);
+});
+
+it.each([{}, { pulled: false, branch: 'main' }, { pulled: true, branch: 'other' }, new Error('lost acknowledgement')])(
+  'stops sync when the pull receipt is missing or inconsistent',
+  async (receipt) => {
+    const calls: string[] = [];
+    apiRequest.mockImplementation(async (_request, path) => {
+      if (path === '/projects/fixture') {
+        return { project: { gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+      }
+
+      calls.push(path);
+
+      if (receipt instanceof Error) {
+        throw receipt;
+      }
+
+      return receipt;
+    });
+    await expect(execute('git', { intent: 'sync' })).rejects.toMatchObject({
+      data: { code: expect.stringMatching(/^GIT_OPERATION_/) },
+    });
+    expect(calls).toEqual(['/projects/fixture/git/pull']);
+  },
+);
+
+it('preserves the distinction between a legacy signal sentinel and an explicit exit 1', async () => {
+  result = { exitCode: 1, exitCodeConfirmed: false, output: '' } as typeof result;
+  expect((await execute('terminal')).body.run).toMatchObject({ status: 'unconfirmed', exitCode: null });
+  failureIndex = commandIndex;
+  result = { exitCode: 1, output: 'confirmed exit' };
+  expect((await execute('terminal')).body.run).toMatchObject({ status: 'failed', exitCode: 1 });
+});
+
+it('continues sync once after a matching positive pull receipt', async () => {
+  const calls: string[] = [];
+  apiRequest.mockImplementation(async (_request, path) => {
+    if (path === '/projects/fixture') {
+      return { project: { gitRepositoryUrl: 'https://fixture.invalid/repo' } };
+    }
+
+    calls.push(path);
+
+    return path.endsWith('/pull') ? { pulled: true, branch: 'main' } : { pushed: true, branch: 'main' };
+  });
+  expect((await execute('git', { intent: 'sync' })).body.ok).toBe(true);
+  expect(calls).toEqual(['/projects/fixture/git/pull', '/projects/fixture/git/push']);
+});
+
+it('performs one captive SSH pull and no push after its acknowledgement is lost', async () => {
+  const calls: string[] = [];
+  apiRequest.mockImplementation(async (_request, path, init) => {
+    if (path.endsWith('/workspaces')) {
+      return { workspaces: [{ id: 'w', gitRepositoryUrl: 'ssh://fixture.invalid/repo' }] };
+    }
+
+    if (path.endsWith('/env-vars')) {
+      return {
+        envVars: [
+          {
+            key: 'VIBECORE_TERMINAL_STATE',
+            value: JSON.stringify({ sshConnections: [{ id: 'fixture', host: 'fixture.invalid' }] }),
+          },
+        ],
+      };
+    }
+
+    if (path.endsWith('/commands')) {
+      calls.push(JSON.parse(init.body).args[1]);
+      throw new Error('synthetic lost receipt');
+    }
+
+    throw new Error('unexpected fixture call');
+  });
+  await expect(execute('git', { intent: 'sync', workspaceId: 'w' })).rejects.toMatchObject({
+    data: { code: 'GIT_OPERATION_UNCONFIRMED' },
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toContain('git merge --ff-only FETCH_HEAD');
+  expect(calls[0]).not.toContain('git push ');
 });

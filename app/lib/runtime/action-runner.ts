@@ -209,7 +209,7 @@ async function callSelfRepairEndpoint(prompt: string, signal?: AbortSignal, proj
   return extractSelfRepairContent(payload.content);
 }
 
-export type ActionStatus = 'pending' | 'running' | 'complete' | 'aborted' | 'failed';
+export type ActionStatus = 'unconfirmed' | 'pending' | 'running' | 'complete' | 'aborted' | 'failed';
 
 /**
  * L'action à exécuter pour cet appel, après un éventuel réarmement de reprise.
@@ -293,6 +293,8 @@ export type ActionStateUpdate =
   | (Omit<BaseActionUpdate, 'status'> & { status: 'failed'; error: string });
 
 type ActionsMap = MapStore<Record<string, ActionState>>;
+
+class UnconfirmedShellResult extends Error {}
 
 class ActionCommandError extends Error {
   readonly _output: string;
@@ -521,7 +523,12 @@ export class ActionRunner {
     const actions = this.actions.get();
 
     Object.entries(actions).forEach(([actionId, action]) => {
-      if (action.status === 'complete' || action.status === 'failed' || action.status === 'aborted') {
+      if (
+        action.status === 'unconfirmed' ||
+        action.status === 'complete' ||
+        action.status === 'failed' ||
+        action.status === 'aborted'
+      ) {
         return;
       }
 
@@ -608,6 +615,14 @@ export class ActionRunner {
 
     if (action?.type === 'start' && action.status === 'pending' && !action.abortSignal.aborted) {
       this.#updateAction(actionId, { status: 'running' });
+    }
+  }
+
+  restoreShellOutcome(actionId: string) {
+    const action = this.actions.get()[actionId];
+
+    if (action?.type === 'shell' && !action.executed) {
+      this.#updateAction(actionId, { status: 'unconfirmed', executed: true });
     }
   }
 
@@ -834,6 +849,11 @@ export class ActionRunner {
         return;
       }
 
+      if (error instanceof UnconfirmedShellResult || (action.type === 'shell' && error instanceof ToolTimeoutError)) {
+        this.#updateAction(actionId, { status: 'unconfirmed' });
+        return;
+      }
+
       this.#updateAction(actionId, { status: 'failed', error: this.#formatActionError(error) });
       logger.error(`[${action.type}]:Action failed\n\n`, error);
 
@@ -869,6 +889,7 @@ export class ActionRunner {
 
         if (
           action.abortSignal.aborted ||
+          error instanceof UnconfirmedShellResult ||
           error instanceof ActionCommandError ||
           error instanceof ToolTimeoutError ||
           error instanceof JsonValidationError ||
@@ -1016,18 +1037,23 @@ export class ActionRunner {
       action.content = validationResult.modifiedCommand;
     }
 
-    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
-      logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
-      action.abort();
-    });
+    const resp = await shell.executeCommand(
+      this.runnerId.get(),
+      action.content,
+      () => {
+        logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
+        action.abort();
+      },
+      action.abortSignal,
+    );
     logger.debug(`${action.type} Shell Response: [exit code:${resp?.exitCode}]`);
 
-    if (!resp || resp.exitCode !== 0) {
-      const enhancedError = this.#createEnhancedShellError(
-        action.content,
-        resp?.exitCode ?? 1,
-        resp?.output ?? actionRunnerText('actionRunner.error.noShellResponse'),
-      );
+    if (!resp) {
+      throw new UnconfirmedShellResult();
+    }
+
+    if (resp.exitCode !== 0) {
+      const enhancedError = this.#createEnhancedShellError(action.content, resp.exitCode, resp.output);
       throw new ActionCommandError(enhancedError.title, enhancedError.details);
     }
   }
@@ -1077,10 +1103,15 @@ export class ActionRunner {
       return { exitCode: 0, output: '' };
     }
 
-    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
-      logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
-      action.abort();
-    });
+    const resp = await shell.executeCommand(
+      this.runnerId.get(),
+      action.content,
+      () => {
+        logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
+        action.abort();
+      },
+      action.abortSignal,
+    );
     logger.debug(`${action.type} Shell Response: [exit code:${resp?.exitCode}]`);
 
     if (resp?.exitCode != 0) {
@@ -1132,10 +1163,15 @@ export class ActionRunner {
     const installCommand = installCommandForStartCommand(action.content, pkg.packageManager);
     logger.debug(`[start]: node_modules incomplet — exécution de « ${installCommand} » avant « ${action.content} »`);
 
-    const resp = await shell.executeCommand(this.runnerId.get(), installCommand, () => {
-      logger.debug('[start]: Aborting dependency install before start', action);
-      action.abort();
-    });
+    const resp = await shell.executeCommand(
+      this.runnerId.get(),
+      installCommand,
+      () => {
+        logger.debug('[start]: Aborting dependency install before start', action);
+        action.abort();
+      },
+      action.abortSignal,
+    );
 
     if (resp?.exitCode !== 0 && !action.abortSignal.aborted) {
       throw new ActionCommandError(
@@ -1878,7 +1914,11 @@ export class ActionRunner {
         merged.startedAt = now;
       }
 
-      const terminal = newState.status === 'complete' || newState.status === 'failed' || newState.status === 'aborted';
+      const terminal =
+        newState.status === 'unconfirmed' ||
+        newState.status === 'complete' ||
+        newState.status === 'failed' ||
+        newState.status === 'aborted';
 
       if (terminal && !merged.finishedAt) {
         merged.finishedAt = now;
@@ -1929,6 +1969,11 @@ export class ActionRunner {
       const action = this.actions.get()[actionId];
 
       if (!action || action.status !== 'running') {
+        return;
+      }
+
+      if (action.type === 'shell') {
+        this.#updateAction(actionId, { status: 'unconfirmed' });
         return;
       }
 

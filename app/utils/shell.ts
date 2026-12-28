@@ -133,6 +133,7 @@ export async function newShellProcess(
 export type ExecutionResult = { output: string; exitCode: number } | undefined;
 
 export class BoltShell {
+  #commandAttempt = 0;
   #initialized: (() => void) | undefined;
   #readyPromise: Promise<void>;
   #runtime: RuntimeAdapter | undefined;
@@ -212,20 +213,23 @@ export class BoltShell {
     const inputGate = createInteractiveInputGate({ write: (data) => session.write(data) });
 
     void (async () => {
-      for await (const event of session.events) {
-        const data = event.data ?? '';
+      try {
+        for await (const event of session.events) {
+          const data = event.data ?? '';
 
-        if (!data) {
-          continue;
+          if (!data) {
+            continue;
+          }
+
+          inputGate.observeOutput(data);
+
+          terminal.write(stripInternalOscMarkers(data));
+          this.#pushOutput(data);
+          this.#watchExpoUrl(data);
         }
-
-        inputGate.observeOutput(data);
-
-        terminal.write(stripInternalOscMarkers(data));
-        this.#pushOutput(data);
-        this.#watchExpoUrl(data);
+      } catch {
+        // A disconnected event stream may end without an exit receipt.
       }
-
       this.#pushOutput(undefined);
     })();
 
@@ -265,10 +269,22 @@ export class BoltShell {
     return this.#process;
   }
 
-  async executeCommand(sessionId: string, command: string, abort?: () => void): Promise<ExecutionResult> {
-    if (!this.process || !this.terminal) {
+  async executeCommand(
+    sessionId: string,
+    command: string,
+    abort?: () => void,
+    signal?: AbortSignal,
+  ): Promise<ExecutionResult> {
+    if (signal?.aborted || !this.process || !this.terminal) {
       return undefined;
     }
+
+    const attempt = ++this.#commandAttempt;
+    const terminal = this.terminal;
+    const process = this.process;
+
+    const current = () =>
+      attempt === this.#commandAttempt && !signal?.aborted && this.terminal === terminal && this.process === process;
 
     const state = this.executionState.get();
 
@@ -298,8 +314,17 @@ export class BoltShell {
      * interrupt the current execution
      *  this.#shellInputStream?.write('\x03');
      */
-    this.terminal.input('\x03');
-    await this.waitTillOscCode('prompt');
+    if (!current()) {
+      return undefined;
+    }
+
+    terminal.input('\x03');
+
+    const prompt = await this.waitTillOscCode('prompt', signal);
+
+    if (!current() || !prompt.matched) {
+      return undefined;
+    }
 
     /*
      * Defensively normalize known jsh/BusyBox quirks (e.g. obsolete
@@ -309,14 +334,26 @@ export class BoltShell {
     const normalizedCommand = normalizeShellCommand(command.trim());
 
     //start a new execution
-    this.terminal.input(normalizedCommand + '\n');
+    try {
+      terminal.input(normalizedCommand + '\n');
+    } catch {
+      // The PTY may have received bytes before the input handler threw.
+      return undefined;
+    }
 
     //wait for the execution to finish
-    const executionPromise = this.getCurrentExecutionResult();
+    const executionPromise = this.getCurrentExecutionResult(signal).catch(() => undefined);
     this.executionState.set({ sessionId, active: true, executionPrms: executionPromise, abort });
 
     const resp = await executionPromise;
-    this.executionState.set({ sessionId, active: false });
+
+    if (this.executionState.get()?.executionPrms === executionPromise) {
+      this.executionState.set({ sessionId, active: false });
+    }
+
+    if (!current()) {
+      return undefined;
+    }
 
     if (resp) {
       try {
@@ -329,20 +366,22 @@ export class BoltShell {
     return resp;
   }
 
-  async getCurrentExecutionResult(): Promise<ExecutionResult> {
-    const { output, exitCode } = await this.waitTillOscCode('exit');
-    return { output, exitCode };
+  async getCurrentExecutionResult(signal?: AbortSignal): Promise<ExecutionResult> {
+    const { output, exitCode, matched } = await this.waitTillOscCode('exit', signal);
+    return matched ? { output, exitCode } : undefined;
   }
 
   onQRCodeDetected?: (qrCode: string) => void;
 
-  async waitTillOscCode(waitCode: string) {
+  async waitTillOscCode(waitCode: string, signal?: AbortSignal) {
     let fullOutput = '';
     let exitCode: number = 0;
     let buffer = ''; // <-- Add a buffer to accumulate output
 
-    if (!this.#process) {
-      return { output: fullOutput, exitCode };
+    let matched = false;
+
+    if (!this.#process || signal?.aborted) {
+      return { output: fullOutput, exitCode, matched };
     }
 
     /*
@@ -373,6 +412,7 @@ export class BoltShell {
       wakeWaiter = undefined;
     };
     this.#activeWaitCancel = cancel;
+    signal?.addEventListener('abort', cancel, { once: true });
 
     // Regex for Expo URL
     const expoUrlRegex = /(exp:\/\/[^\s]+)/;
@@ -433,17 +473,11 @@ export class BoltShell {
           buffer = buffer.slice(matchEnd);
 
           if (osc === 'exit') {
-            /*
-             * A truncated/split exit marker can match `osc === 'exit'` with the
-             * `=code:pid` group absent, leaving `exitStr` undefined → parseInt(NaN).
-             * A NaN exit code defeats every `exitCode !== 0` check downstream, so
-             * fall back to 0 when the code is missing/unparseable.
-             */
-            const parsed = parseInt(exitStr ?? '', 10);
-            exitCode = Number.isNaN(parsed) ? 0 : parsed;
+            exitCode = exitStr === undefined ? NaN : Number(exitStr);
           }
 
           if (osc === waitCode) {
+            matched = osc !== 'exit' || Number.isSafeInteger(exitCode);
             break;
           }
         }
@@ -453,12 +487,14 @@ export class BoltShell {
        * Deregister so a later cancel/loop does not act on a finished wait. Only
        * clear if no newer loop has already replaced our handle.
        */
+      signal?.removeEventListener('abort', cancel);
+
       if (this.#activeWaitCancel === cancel) {
         this.#activeWaitCancel = undefined;
       }
     }
 
-    return { output: fullOutput, exitCode };
+    return { output: fullOutput, exitCode, matched };
   }
 
   /*

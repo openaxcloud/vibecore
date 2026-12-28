@@ -3562,7 +3562,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
     if (intent === 'run-script') {
       const script = body.script ?? '';
 
-      const run = await runTerminalCommand(
+      const run = await runPanelCommand(
         request,
         workspaceId,
         script,
@@ -3683,7 +3683,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         username: connection.username,
       });
 
-      const run = await runTerminalCommand(request, workspaceId, command, `SSH ${connection.name}`, now, language);
+      const run = await runPanelCommand(request, workspaceId, command, `SSH ${connection.name}`, now, language);
       execution = { kind: 'run', value: run };
       state.scriptRuns.unshift(run);
       state.scriptRuns = state.scriptRuns.slice(0, 20);
@@ -3691,7 +3691,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         item.id === connection.id
           ? {
               ...item,
-              status: run.exitCode === 0 ? 'connected' : 'disconnected',
+              status: run.status === 'unconfirmed' ? 'unconfirmed' : run.exitCode === 0 ? 'connected' : 'disconnected',
               lastCheckedAt: run.finishedAt,
               lastError: run.exitCode === 0 ? undefined : run.output.slice(-500),
               updatedAt: run.finishedAt,
@@ -3720,7 +3720,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       }
 
       const command = buildGitSshLsRemoteScript({ keyEnvVar: terminalSshSecretKey(connection.id), repoUrl });
-      const run = await runTerminalCommand(request, workspaceId, command, `git ls-remote ${repoUrl}`, now, language);
+      const run = await runPanelCommand(request, workspaceId, command, `git ls-remote ${repoUrl}`, now, language);
       execution = { kind: 'run', value: run };
       state.scriptRuns.unshift(run);
       state.scriptRuns = state.scriptRuns.slice(0, 20);
@@ -3783,10 +3783,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
             language,
           });
         } else {
-          await apiRequest(request, `/projects/${projectId}/git/push`, {
-            method: 'POST',
-            body: JSON.stringify({ branch: branchName, workspaceId }),
-          });
+          await runPanelGit(request, projectId, 'push', branchName, workspaceId, language);
         }
       }
     } else if (intent === 'push' || intent === 'pull' || intent === 'sync') {
@@ -3825,19 +3822,10 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
           });
         }
       } else if (intent === 'sync') {
-        await apiRequest(request, `/projects/${projectId}/git/pull`, {
-          method: 'POST',
-          body: JSON.stringify({ branch: branchName, workspaceId }),
-        });
-        await apiRequest(request, `/projects/${projectId}/git/push`, {
-          method: 'POST',
-          body: JSON.stringify({ branch: branchName, workspaceId }),
-        });
+        await runPanelGit(request, projectId, 'pull', branchName, workspaceId, language);
+        await runPanelGit(request, projectId, 'push', branchName, workspaceId, language);
       } else {
-        await apiRequest(request, `/projects/${projectId}/git/${intent}`, {
-          method: 'POST',
-          body: JSON.stringify({ branch: branchName, workspaceId }),
-        });
+        await runPanelGit(request, projectId, intent, branchName, workspaceId, language);
       }
     } else if (intent === 'configure-remote') {
       await apiRequest(request, `/projects/${projectId}/git/remote`, {
@@ -3960,7 +3948,11 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       {
         ok,
         [execution.kind]: execution.value,
-        ...(!ok ? { code: 'PANEL_EXECUTION_FAILED', error: copy['apiRuntime.panel.executionFailed'] } : {}),
+        ...(execution.value.status === 'unconfirmed'
+          ? { code: 'PANEL_EXECUTION_UNCONFIRMED', error: copy['apiRuntime.panel.executionUnconfirmed'] }
+          : !ok
+            ? { code: 'PANEL_EXECUTION_FAILED', error: copy['apiRuntime.panel.executionFailed'] }
+            : {}),
       },
       { status: ok ? 200 : 422 },
     );
@@ -4814,7 +4806,7 @@ function normalizeTerminalState(input: any, language?: string | null) {
           host: String(connection.host || ''),
           port: Number(connection.port) || 22,
           username: String(connection.username || ''),
-          status: ['connected', 'connecting', 'disconnected'].includes(connection.status)
+          status: ['connected', 'connecting', 'disconnected', 'unconfirmed'].includes(connection.status)
             ? connection.status
             : 'disconnected',
           createdAt: connection.createdAt,
@@ -5213,7 +5205,7 @@ async function runWorkspaceSshGit(input: {
         ? buildGitSshPullScript({ keyEnvVar, repoUrl: input.remoteUrl, branch: input.branch })
         : buildGitSshFetchScript({ keyEnvVar, repoUrl: input.remoteUrl, branch: input.branch });
 
-  const run = await runTerminalCommand(
+  const run = await runPanelCommand(
     input.request,
     workspaceId,
     script,
@@ -5221,6 +5213,13 @@ async function runWorkspaceSshGit(input: {
     new Date().toISOString(),
     input.language,
   );
+
+  if (run.exitCode === null) {
+    throw json(
+      { error: run.output, code: run.status === 'unconfirmed' ? 'GIT_OPERATION_UNCONFIRMED' : 'GIT_OPERATION_REFUSED' },
+      { status: 422 },
+    );
+  }
 
   if (run.exitCode !== 0) {
     console.error('Git over SSH failed:', { operation: input.op, exitCode: run.exitCode, output: run.output });
@@ -5237,6 +5236,64 @@ async function runWorkspaceSshGit(input: {
   }
 
   return { output: run.output };
+}
+
+async function runPanelGit(
+  request: Request,
+  projectId: string,
+  operation: 'pull' | 'push',
+  branch: string,
+  workspaceId: string | undefined,
+  language?: string | null,
+) {
+  const copy = getApiRuntimeRoutesCopy(language);
+
+  const unknown = () =>
+    json({ error: copy['apiRuntime.panel.executionUnconfirmed'], code: 'GIT_OPERATION_UNCONFIRMED' }, { status: 422 });
+
+  let receipt;
+
+  try {
+    receipt = await apiRequest<{ pulled?: boolean; pushed?: boolean; branch?: string }>(
+      request,
+      `/projects/${projectId}/git/${operation}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ branch, workspaceId }),
+      },
+    );
+  } catch (error) {
+    if (error instanceof Response && error.status < 500 && error.status !== 408 && error.status !== 499) {
+      throw error;
+    }
+
+    throw unknown();
+  }
+
+  if (receipt?.branch !== branch) {
+    throw unknown();
+  }
+
+  const acknowledged = operation === 'pull' ? receipt.pulled : receipt.pushed;
+
+  if (acknowledged === false) {
+    throw json({ error: copy['apiRuntime.panel.executionFailed'], code: 'GIT_OPERATION_FAILED' }, { status: 422 });
+  }
+
+  if (acknowledged !== true) {
+    throw unknown();
+  }
+}
+
+async function dispatchPanelScript(request: Request, workspaceId: string, command: string) {
+  return apiRequest<{ exitCode?: number; exitCodeConfirmed?: boolean; output?: string }>(
+    request,
+    `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/commands`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ command: 'sh', args: ['-lc', command], timeoutMs: 120_000 }),
+    },
+  );
 }
 
 async function runTerminalCommand(
@@ -5257,14 +5314,7 @@ async function runTerminalCommand(
   const finishedAt = new Date().toISOString();
 
   try {
-    const result = await apiRequest<{ exitCode?: number; output?: string }>(
-      request,
-      `/api/runtime/workspaces/${encodeURIComponent(workspaceId)}/commands`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ command: 'sh', args: ['-lc', command], timeoutMs: 120_000 }),
-      },
-    );
+    const result = await dispatchPanelScript(request, workspaceId, command);
 
     return {
       id: randomUUID(),
@@ -5288,6 +5338,56 @@ async function runTerminalCommand(
       output: panelErrorMessage(error, language),
       startedAt,
       finishedAt,
+    };
+  }
+}
+
+async function runPanelCommand(
+  request: Request,
+  workspaceId: string,
+  script: string,
+  name: string,
+  startedAt: string,
+  language?: string | null,
+) {
+  const copy = getApiRuntimeRoutesCopy(language);
+  const command = script.trim();
+
+  if (!command) {
+    throw json({ error: copy['apiRuntime.panel.scriptRequired'], code: 'SCRIPT_REQUIRED' }, { status: 400 });
+  }
+
+  try {
+    const result = await dispatchPanelScript(request, workspaceId, command);
+
+    const confirmed = result?.exitCodeConfirmed !== false && Number.isInteger(result?.exitCode);
+
+    return {
+      id: randomUUID(),
+      name,
+      script: command,
+      exitCode: confirmed ? result.exitCode! : null,
+      status: !confirmed ? 'unconfirmed' : result.exitCode === 0 ? 'succeeded' : 'failed',
+      output: confirmed ? (result.output ?? '') : copy['apiRuntime.panel.executionUnconfirmed'],
+      startedAt,
+      finishedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    const rejected = error instanceof Response && [400, 401, 403, 404].includes(error.status);
+
+    if (error instanceof Response && error.status >= 300 && error.status < 400) {
+      throw error;
+    }
+
+    return {
+      id: randomUUID(),
+      name,
+      script: command,
+      exitCode: null,
+      status: rejected ? 'failed' : 'unconfirmed',
+      output: rejected ? panelErrorMessage(error, language) : copy['apiRuntime.panel.executionUnconfirmed'],
+      startedAt,
+      finishedAt: new Date().toISOString(),
     };
   }
 }

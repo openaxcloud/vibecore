@@ -20146,6 +20146,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     return {
       exitCode: result.code ?? 1,
+      ...(Number.isInteger(result.code) ? {} : { exitCodeConfirmed: false }),
       output,
       localRuntime: result.localRuntime === true,
       events: [

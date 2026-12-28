@@ -953,7 +953,7 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     expect(runtimeAdapterMock.readFile).toHaveBeenCalledWith('tsconfig.json');
   });
 
-  it('marks reloaded message actions complete without replaying them', async () => {
+  it('keeps a reloaded shell outcome unconfirmed without replaying the command', async () => {
     const store = new WorkbenchStore();
     const artifact = artifactData();
     const command = shellAction();
@@ -964,8 +964,9 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     store.runAction(command);
 
     await vi.waitFor(() => {
-      expect(actionStatus(store, 'shell-1')).toBe('complete');
+      expect(actionStatus(store, 'shell-1')).toBe('unconfirmed');
     });
+    expect(store.boltTerminal.executeCommand).not.toHaveBeenCalled();
 
     expect(store.agentPatchProposals.get()).toEqual({});
   });
