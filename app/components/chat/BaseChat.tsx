@@ -402,7 +402,7 @@ import { fournisseurParDefaut, fournisseursOffrables } from '~/components/deploy
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
 import { publicationSelection, validPublicationId } from '~/components/deploy/publication-selection';
 import { causeDeLEchec, intentionDeRepublication, lignesDeJournal } from '~/components/deploy/publication';
-import { ligneRuntimeLisible } from '~/lib/ide/runtime-log-line';
+import { ligneRuntimeLisible, unreachablePreviewPort } from '~/lib/ide/runtime-log-line';
 import {
   formatBaseChatAstDate,
   formatBaseChatAstDateTime,
@@ -23831,6 +23831,31 @@ function ProjectDebuggerPanel({
   const activeSession = sessions.find((session: any) => session.status === 'paused') ?? sessions[0];
   const processes = data.runtimeProcesses?.processes ?? data.runtimeProcesses ?? [];
   const logs = data.runtimeLogs?.logs ?? [];
+  const workspace = useStore(workbenchStore.workspaceStatus);
+  const previews = useStore(workbenchStore.previews);
+  const stopped = useStore(workbenchStore.previewStoppedByUser);
+
+  const matchingWorkspace = Boolean(
+    workspace?.id && workspace.id === (data.runtimeLogs?.workspaceId ?? data.workspaceId),
+  );
+
+  function previewSignal(port: number) {
+    const preview = matchingWorkspace ? previews.find((item) => item.port === port) : undefined;
+
+    if (matchingWorkspace && stopped) {
+      return t('chat.debugger.previewStopped');
+    }
+
+    if (preview?.serving === false) {
+      return t('chat.debugger.portUnavailable', { port });
+    }
+
+    if (preview?.serving === true && preview.ready) {
+      return t('chat.debugger.portServing', { port });
+    }
+
+    return t('chat.debugger.portUnknown', { port });
+  }
 
   const hasLiveDebugger = sessions.some(
     (session: any) =>
@@ -24152,14 +24177,27 @@ function ProjectDebuggerPanel({
               <div className="mt-3 max-h-44 overflow-auto font-mono text-xs text-bolt-elements-textSecondary">
                 {logs.slice(-12).map((log: any, index: number) => {
                   // L'agent journalise en JSON, parfois tronqué : on montre ce qu'un humain lit.
-                  const lisible = ligneRuntimeLisible(String(log.message ?? ''));
+                  const message = String(log.message ?? '');
+                  const lisible = ligneRuntimeLisible(message);
+                  const port = unreachablePreviewPort(message);
+
+                  const time =
+                    log.timestampSource === 'source' && log.timestamp
+                      ? formatBaseChatAstDateTime(language, log.timestamp, { dateStyle: 'medium', timeStyle: 'medium' })
+                      : null;
 
                   return (
                     <div key={`${log.timestamp}-${index}`} data-level={lisible.niveau ?? undefined}>
+                      {time ? (
+                        <time dateTime={log.timestamp} className="mr-1">
+                          {time}
+                        </time>
+                      ) : null}
                       {lisible.niveau ? (
                         <span className="mr-1 uppercase text-bolt-elements-textTertiary">[{lisible.niveau}]</span>
                       ) : null}
                       {lisible.texte}
+                      {port !== undefined ? <p data-testid="debugger-preview-signal">{previewSignal(port)}</p> : null}
                     </div>
                   );
                 })}
