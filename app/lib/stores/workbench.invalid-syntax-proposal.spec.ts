@@ -939,3 +939,88 @@ it('Stop after dispatch cannot undo a physical write or convert a late ACK into 
   expect(store.artifacts.get()[row.artifactId].runner.actions.get()[row.actionId].status).toBe('aborted');
   expect(restart).not.toHaveBeenCalled();
 });
+
+it.each(['command', 'directory', 'normal'])('coordinates batch Stop with build phase %s', async (phase) => {
+  const store = reviewedStore();
+  const restart = vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+  const batch = chatBatch(store, 'building');
+  batch.feed(server);
+  batch.close();
+  await store.attendreLaFinDesTaches();
+
+  const [proposal] = batch.rows();
+  const runner = store.artifacts.get()[proposal.artifactId].runner;
+
+  const build: ActionCallbackData = {
+    messageId: proposal.messageId,
+    artifactId: proposal.artifactId,
+    actionId: 'build',
+    action: { type: 'build', content: '' },
+  };
+
+  let release!: () => void;
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  const statuses: string[] = [];
+
+  const unsubscribe = store.deployAlert.subscribe((alert) => {
+    if (alert?.buildStatus) {
+      statuses.push(alert.buildStatus);
+    }
+  });
+
+  try {
+    runtimeAdapterMock.runCommand.mockImplementationOnce(async () => {
+      if (phase === 'command') {
+        await gate;
+      }
+
+      return { exitCode: 0, output: 'compiled' };
+    });
+
+    if (phase === 'directory') {
+      runtimeAdapterMock.listFiles.mockImplementationOnce(async () => {
+        await gate;
+        return [];
+      });
+    }
+
+    runner.addAction(build);
+
+    const running = runner.runAction(build);
+    await vi.waitFor(() =>
+      expect(phase === 'command' ? runtimeAdapterMock.runCommand : runtimeAdapterMock.listFiles).toHaveBeenCalledTimes(
+        1,
+      ),
+    );
+
+    if (phase === 'normal') {
+      await running;
+      expect(statuses).toEqual(['running', 'complete']);
+      expect(runner.buildOutput?.output).toBe('compiled');
+      expect(runner.actions.get().build.status).toBe('complete');
+
+      return;
+    }
+
+    store.abortAllActions();
+    await running;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await store.applyAutomaticAgentPatchProposal(proposal.id)).toBe('ignored');
+    expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
+    expect(runtimeAdapterMock.createFile).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+    expect(runtimeAdapterMock.runCommand).toHaveBeenCalledTimes(1);
+    expect(runtimeAdapterMock.listFiles).toHaveBeenCalledTimes(phase === 'command' ? 0 : 1);
+    expect(runner.actions.get().build.status).toBe('aborted');
+    expect(runner.buildOutput).toBeUndefined();
+    expect(statuses).toEqual(['running']);
+  } finally {
+    release();
+    unsubscribe();
+  }
+});

@@ -2081,17 +2081,6 @@ export class ActionRunner {
       );
     }
 
-    // Trigger build success alert
-    this.onDeployAlert?.({
-      type: 'success',
-      title: actionRunnerText('actionRunner.build.completedTitle'),
-      description: actionRunnerText('actionRunner.build.completedDescription'),
-      stage: 'deploying',
-      buildStatus: 'complete',
-      deployStatus: 'running',
-      source: 'netlify',
-    });
-
     // Check for common build directories
     const commonBuildDirs = ['dist', 'build', 'out', 'output', '.next', 'public'];
 
@@ -2124,6 +2113,17 @@ export class ActionRunner {
     };
 
     this.buildOutput = buildResult;
+
+    // Trigger build success alert
+    this.onDeployAlert?.({
+      type: 'success',
+      title: actionRunnerText('actionRunner.build.completedTitle'),
+      description: actionRunnerText('actionRunner.build.completedDescription'),
+      stage: 'deploying',
+      buildStatus: 'complete',
+      deployStatus: 'running',
+      source: 'netlify',
+    });
 
     return buildResult;
   }
