@@ -10692,7 +10692,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const ownerStatus = await store.getDeploymentOwnerStatus(deploymentId);
 
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status !== 'READY') {
       return reply.code(404).send({ error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'), code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND' });
     }
 
@@ -10816,13 +10816,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
      */
     const ownerStatus = await store.getDeploymentOwnerStatus(deploymentId);
 
-    /*
-     * Stop serving when the owning project is soft-deleted OR the deployment was
-     * CANCELED. The synchronous static build runs outside any lock, so a cancel
-     * that lands mid-build still produces a snapshot on disk; gate the serve on
-     * the deployment's terminal status so a canceled build isn't publicly served.
-     */
-    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status === 'CANCELED') {
+    // Snapshot files can exist before completion and survive a failed or canceled build.
+    if (!ownerStatus || ownerStatus.projectDeletedAt || ownerStatus.status !== 'READY') {
       return reply.code(404).send({
         error: appPublicEnglish('STATIC_DEPLOY_ARTIFACT_NOT_FOUND'),
         code: 'STATIC_DEPLOY_ARTIFACT_NOT_FOUND',

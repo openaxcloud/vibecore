@@ -96,6 +96,25 @@ describe('password-protected static deployments (endpoint)', () => {
   const serve = (app: any, deploymentId: string, cookies?: Record<string, string>) =>
     app.inject({ method: 'GET', url: `/static-deployments/${deploymentId}/`, ...(cookies ? { cookies } : {}) });
 
+  it.each(['QUEUED', 'BUILDING', 'FAILED'] as const)(
+    'withholds materialized bytes and unlock while an ordinary deployment is %s',
+    async (status) => {
+      const { app, store, projectId, deploymentId } = await setup();
+      try {
+        await store.updateDeployment(projectId, deploymentId, { status });
+        const host = await app.listen({ host: '127.0.0.1', port: 0 });
+        const url = host + '/static-deployments/' + deploymentId + '/';
+        for (const response of [await fetch(url), await fetch(url + '__access', { method: 'POST' })]) {
+          expect(response.status).toBe(404);
+          expect(await response.text()).not.toContain('SECRET CONTENT');
+          expect(response.headers.get('set-cookie')).toBeNull();
+        }
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
   it('serves publicly by default', async () => {
     const { app, deploymentId } = await setup();
     const res = await serve(app, deploymentId);
