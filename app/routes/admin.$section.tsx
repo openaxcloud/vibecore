@@ -3224,7 +3224,17 @@ function ProviderRow({
             {adminT(row.keyConfigured ? 'admin.route.keySet' : 'admin.route.noKeyLower')}
           </StatusPill>
         </div>
-        <RowFeedback data={saveKey.data} />
+        {saveKey.state === 'idle' && (
+          <RowFeedback
+            data={{
+              error: saveKey.data?.error,
+              message:
+                saveKey.data?.ok === true && !saveKey.data.error && row.keyConfigured && !keyDraft
+                  ? `${row.displayName} — ${adminT('admin.route.configuredStatus')}`
+                  : undefined,
+            }}
+          />
+        )}
       </td>
       <td className="px-4 py-3 text-bolt-elements-textSecondary">{p95Label}</td>
       <td className="px-4 py-3">
