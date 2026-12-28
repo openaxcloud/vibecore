@@ -723,7 +723,7 @@ export class WorkspaceManager {
       throw Object.assign(admissionUnavailable('WORKSPACE_ADMISSION_STALE'), { statusCode: 409 });
     }
 
-    const mutation = { uncertain: false, reused: false, created: false };
+    const mutation = { uncertain: false, podUid: undefined as string | undefined };
 
     try {
       if (record.admission.state === 'ACTIVE') {
@@ -752,13 +752,11 @@ export class WorkspaceManager {
 
       let safelyStopped = false;
 
-      if (!mutation.uncertain && (!mutation.reused && record.admission.state !== 'ACTIVE' || mutation.created || (error instanceof Error && terminalPodErrors.has(error)))) {
+      if (!mutation.uncertain) {
         try {
-          await this.k8s.delete('Pod', input.namespace, record.podName);
-          await this.k8s.delete('Service', input.namespace, record.serviceName);
-          safelyStopped = !(await this.k8s.getPod(input.namespace, record.podName));
+          safelyStopped = await this.#cleanupFailedPod(input.namespace, record.podName, error, mutation.podUid);
         } catch {
-          /* The generation remains held after an uncertain cleanup. */
+          // A failed read or delete leaves admission held.
         }
       }
 
@@ -952,7 +950,7 @@ export class WorkspaceManager {
   private async _provisionWorkspace(
     input: StartWorkspaceInput,
     attempt?: WorkspaceAdmission,
-    mutation?: { uncertain: boolean; reused: boolean; created: boolean },
+    mutation?: { uncertain: boolean; podUid?: string },
   ) {
     const generation = attempt?.generation;
 
@@ -1091,7 +1089,7 @@ export class WorkspaceManager {
       }
     }
 
-    let cleanupOwnedPod = false;
+    let createdPodUid: string | undefined;
     try {
       /*
        * Create the PVC only if it doesn't already exist. startWorkspace is
@@ -1150,14 +1148,14 @@ export class WorkspaceManager {
         if (!this.k8s.createResource) throw new Error('Atomic workspace pod creation unavailable');
         if (mutation) mutation.uncertain = true;
         try {
-          await this.k8s.createResource(desiredPod);
+          createdPodUid = (await this.k8s.createResource(desiredPod)).metadata.uid;
+          if (mutation) mutation.podUid = createdPodUid;
           createdPod = true;
         } catch (error) {
           if (!/\bAlreadyExists\b/.test(String(error))) throw error;
         }
         if (mutation) mutation.uncertain = false;
       }
-      if (mutation) { mutation.reused = !createdPod; mutation.created = createdPod; }
       if (!createdPod) {
         const live = existingPod ?? await this.k8s.getPod(input.namespace, record.podName);
         for (const [key, value] of Object.entries(desiredPod.metadata.labels ?? {})) {
@@ -1169,7 +1167,7 @@ export class WorkspaceManager {
           podTemplateFingerprint(previous ? JSON.parse(previous).spec : live?.spec);
         if (existingFingerprint !== fingerprint) throw new Error('Workspace configuration changed; controlled restart required');
       }
-      cleanupOwnedPod = createdPod;
+
 
       await apply(workspaceService(runtimeInput));
       await this.waitForReadiness(input.namespace, record.podName);
@@ -1261,12 +1259,7 @@ export class WorkspaceManager {
        * (DB error, or the row was concurrently deleted), the cleanup must still
        * happen — otherwise the Pod/Service leak until GC.
        */
-      if (cleanupOwnedPod || (error instanceof Error && terminalPodErrors.has(error))) {
-        await Promise.allSettled([
-          this.k8s.delete('Pod', input.namespace, record.podName),
-          this.k8s.delete('Service', input.namespace, record.serviceName),
-        ]);
-      }
+      await this.#cleanupFailedPod(input.namespace, record.podName, error, createdPodUid).catch(() => false);
 
       const publicKey = (error as WorkspaceManagerPublicError | undefined)?.publicMessageKey ?? 'workspaceStartFailed';
 
@@ -2106,6 +2099,16 @@ export class WorkspaceManager {
     }
   }
 
+  async #cleanupFailedPod(namespace: string, name: string, error: unknown, createdUid?: string) {
+    // A Service routes by stable workspace labels and may already serve a new pod.
+    // Leave it for explicit lifecycle cleanup. Never delete either object by name here.
+    const uid = createdUid ?? (error instanceof Error ? terminalPodErrors.get(error) : undefined);
+    if (uid && this.k8s.deletePodByUid) {
+      await this.k8s.deletePodByUid(namespace, name, uid);
+    }
+    return !(await this.k8s.getPod(namespace, name));
+  }
+
   private async waitForReadiness(namespace: string, podName: string) {
     const startedAt = Date.now();
 
@@ -2145,7 +2148,7 @@ export class WorkspaceManager {
 
         if (failure) {
           const error = workspaceManagerError(failure.messageKey, { code: failure.code });
-          terminalPodErrors.add(error);
+          if (pod.metadata.uid) terminalPodErrors.set(error, pod.metadata.uid);
           throw error;
         }
 
@@ -2457,7 +2460,7 @@ function podTemplateFingerprint(spec: Record<string, unknown> | undefined) {
   return createHash('sha256').update(canonical).digest('hex');
 }
 
-const terminalPodErrors = new WeakSet<Error>();
+const terminalPodErrors = new WeakMap<Error, string>();
 
 export function detectPodTerminalFailure(
   pod: PodStatusView,

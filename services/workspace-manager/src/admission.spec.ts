@@ -36,6 +36,20 @@ describe('workspace admission: real local store, instrumented Kubernetes', () =>
         ? ({ ...object, status: { conditions: [{ type: 'Ready', status: 'True' }] } } as K8sObject)
         : undefined;
     });
+    vi.spyOn(k8s, 'createResource').mockImplementation(async object => {
+      const id = key(object.kind, object.metadata.name);
+      if (objects.has(id)) throw new Error('AlreadyExists');
+      const created = { ...object, metadata: { ...object.metadata, uid: crypto.randomUUID() } };
+      objects.set(id, created);
+      return created;
+    });
+    vi.spyOn(k8s, 'deletePodByUid').mockImplementation(async (_ns, name, uid) => {
+      const id = key('Pod', name);
+      if (!objects.has(id)) return 'absent';
+      if (objects.get(id)?.metadata.uid !== uid) return 'conflict';
+      objects.delete(id);
+      return 'accepted';
+    });
     vi.spyOn(k8s, 'apply').mockImplementation(async (object) => {
       objects.set(key(object.kind, object.metadata.name), object);
       return object;
@@ -254,7 +268,7 @@ describe('workspace admission: real local store, instrumented Kubernetes', () =>
     expect((await store.get(reserved.id))?.admission?.state).toBe('RESERVED');
   });
 
-  it('reapplies changed runtime configuration on ACTIVE and preserves the PVC', async () => {
+  it('preserves running image on ACTIVE and preserves the PVC', async () => {
     const reserved = await store.reserveAdmission(reservation);
     const generation = reserved.admission!.generation;
     const running = await manager.startAdmittedWorkspace({ ...startInput, admissionGeneration: generation });
@@ -271,7 +285,8 @@ describe('workspace admission: real local store, instrumented Kubernetes', () =>
     );
 
     const pod = objects.get(key('Pod', reserved.podName));
-    expect(JSON.stringify(pod)).toContain('agent:changed');
+    expect(JSON.stringify(pod)).toContain(startInput.image);
+    expect(k8s.createResource).toHaveBeenCalledTimes(1);
 
     const stopped = await manager.stopAdmittedWorkspace('workspaces', reserved.id, generation);
     expect(stopped?.admission?.state).toBe('RELEASED');
@@ -376,16 +391,40 @@ describe('workspace admission: real local store, instrumented Kubernetes', () =>
     ).toBe('RUNNING');
   });
 
+  it.each(['conflict', 'absent', 'error'] as const)('reconciles UID cleanup %s without deleting a shared Service', async outcome => {
+    const record = await store.reserveAdmission(reservation);
+    const podKey = key('Pod', record.podName);
+    const serviceKey = key('Service', record.serviceName);
+    const read = vi.mocked(k8s.getPod).getMockImplementation()!;
+    let oldUid: string | undefined;
+    vi.mocked(k8s.getPod).mockImplementation(async (ns, name) => {
+      const live = await read(ns, name);
+      if (!live || oldUid) return live;
+      oldUid = live.metadata.uid;
+      return { ...live, status: { phase: 'Failed' } };
+    });
+    vi.mocked(k8s.deletePodByUid).mockImplementationOnce(async (_ns, _name, uid) => {
+      expect(uid).toBe(oldUid);
+      if (outcome === 'error') throw new Error('Kubernetes unavailable');
+      if (outcome === 'absent') {
+        objects.delete(podKey);
+        return 'absent';
+      }
+      const old = objects.get(podKey)!;
+      objects.set(podKey, { ...old, metadata: { ...old.metadata, uid: 'successor' } });
+      return 'conflict';
+    });
+    await manager.startAdmittedWorkspace({ ...startInput, admissionGeneration: record.admission!.generation });
+    expect(k8s.deletePodByUid).toHaveBeenCalledTimes(1);
+    expect(k8s.delete).not.toHaveBeenCalled();
+    expect(objects.has(serviceKey)).toBe(true);
+    expect(objects.get(podKey)?.metadata.uid).toBe(outcome === 'error' ? oldUid : outcome === 'conflict' ? 'successor' : undefined);
+    expect((await store.get(record.id))?.admission?.state).toBe(outcome === 'absent' ? 'RELEASED' : 'PROVISIONING');
+  });
+
   it('does not release a failed pod apply even when no pod is currently observable', async () => {
     const reserved = await store.reserveAdmission(reservation);
-    const apply = vi.mocked(k8s.apply).getMockImplementation()!;
-    vi.mocked(k8s.apply).mockImplementation(async (object) => {
-      if (object.kind === 'Pod') {
-        throw new Error('pod apply timed out; server may still commit');
-      }
-
-      return apply(object);
-    });
+    vi.mocked(k8s.createResource).mockRejectedValueOnce(new Error('pod create timed out; server may still commit'));
 
     const failed = await manager.startAdmittedWorkspace({
       ...startInput,
@@ -441,13 +480,15 @@ describe('workspace admission: real local store, instrumented Kubernetes', () =>
     const original = manager.startAdmittedWorkspace(input);
     await committed;
 
+    const livePod = objects.get(key('Pod', reserved.podName));
     const successor = await manager.startAdmittedWorkspace({ ...input, image: 'agent:successor' });
     const assertion = expect(original).rejects.toMatchObject({ statusCode: 409, code: 'WORKSPACE_ADMISSION_STALE' });
     continueFirst();
     await assertion;
     expect((await store.get(reserved.id))?.admission).toEqual(successor.admission);
     expect(k8s.delete).not.toHaveBeenCalled();
-    expect(JSON.stringify(objects.get(key('Pod', reserved.podName)))).toContain('agent:successor');
+    expect(objects.get(key('Pod', reserved.podName))).toBe(livePod);
+    expect(JSON.stringify(livePod)).toContain(startInput.image);
   });
 
   it('only a released admission can adopt another organization, with a new generation', async () => {

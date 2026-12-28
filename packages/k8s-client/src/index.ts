@@ -360,6 +360,7 @@ export interface K8sObject {
 export interface WorkspaceK8sClient {
   apply(object: K8sObject): Promise<K8sObject>;
   /** Atomic creation only: existing objects must never be patched or replaced. */
+  deletePodByUid?(namespace: string, name: string, uid: string): Promise<'accepted' | 'absent' | 'conflict'>;
   createResource?(object: K8sObject): Promise<K8sObject>;
   delete(kind: string, namespace: string, name: string): Promise<void>;
   get(kind: string, namespace: string, name: string): Promise<K8sObject | undefined>;
@@ -1368,6 +1369,28 @@ export class KubectlWorkspaceK8sClient implements WorkspaceK8sClient {
         { timeout: KUBECTL_TIMEOUT_MS },
       );
       return JSON.parse(stdout) as K8sObject;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  async deletePodByUid(namespace: string, name: string, uid: string): Promise<'accepted' | 'absent' | 'conflict'> {
+    if (!uid || ![namespace, name].every(part => /^[a-z0-9][a-z0-9.-]*$/.test(part))) {
+      throw new Error('Missing or invalid pod identity');
+    }
+    const dir = await mkdtemp(join(tmpdir(), 'vibecore-pod-delete-'));
+    const file = join(dir, 'options.json');
+    try {
+      await writeFile(file, JSON.stringify({ apiVersion: 'v1', kind: 'DeleteOptions', preconditions: { uid } }));
+      await execFile(this.kubectl, [...this.configArgs, 'delete', '--raw',
+        `/api/v1/namespaces/${namespace}/pods/${name}`, '-f', file, `--request-timeout=${KUBECTL_REQUEST_TIMEOUT}`],
+        { timeout: KUBECTL_TIMEOUT_MS });
+      return 'accepted';
+    } catch (error) {
+      const stderr = (error as { stderr?: string }).stderr ?? '';
+      if (/Error from server \(NotFound\)/.test(stderr)) return 'absent';
+      if (/Error from server \(Conflict\)/.test(stderr)) return 'conflict';
+      throw error;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
