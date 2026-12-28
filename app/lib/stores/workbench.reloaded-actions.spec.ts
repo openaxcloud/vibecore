@@ -1162,8 +1162,9 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
         installAttempts += 1;
 
         if (installAttempts === 1) {
-          /* First install drops mid-stream: the adapter's synthetic error. */
-          yield { type: 'error', error: { message: 'Command stream closed before completion' } };
+          /* The package manager reports a network failure and actually exits. */
+          yield { type: 'stderr', data: '502 Bad Gateway' };
+          yield { type: 'exit', exitCode: 1 };
 
           return;
         }
@@ -1333,9 +1334,84 @@ describe('WorkbenchStore reloaded and review-first actions', () => {
     );
     expect(runtimeAdapterMock.streamCommand).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ command: 'npm', args: ['install', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'] }),
+      expect.objectContaining({
+        command: 'npm',
+        args: ['install', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'],
+      }),
     );
   });
+
+  it.each(['missing ACK', 'Stop', 'installed', 'nested pnpm lock'])(
+    'handles imported script setup: %s',
+    async (scenario) => {
+      const dir = scenario === 'nested pnpm lock' ? 'client/' : '';
+      runtimeFiles.set(
+        dir + 'package.json',
+        JSON.stringify({ scripts: { dev: 'node prepare.js && vite' }, devDependencies: { vite: '6.4.6' } }),
+      );
+
+      if (dir) {
+        runtimeFiles.set(dir + 'pnpm-lock.yaml', 'lockfileVersion: "9.0"');
+      } else {
+        runtimeFiles.set('Procfile', 'web: npm run dev');
+      }
+
+      const listFiles = runtimeAdapterMock.listFiles.getMockImplementation()!;
+
+      if (scenario === 'installed') {
+        runtimeAdapterMock.listFiles.mockImplementation(async (path?: string) =>
+          path === 'node_modules'
+            ? [{ type: 'file', name: 'vite', path: 'node_modules/vite', content: '', encoding: 'utf8' }]
+            : listFiles(),
+        );
+      }
+
+      const store = new WorkbenchStore();
+      await store.loadRuntimeFiles('.');
+
+      let release!: () => void;
+
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      const calls: { command: string; args?: string[]; cwd?: string }[] = [];
+      runtimeAdapterMock.streamCommand.mockImplementation(async function* (request) {
+        calls.push(request);
+
+        if (scenario === 'missing ACK') {
+          yield { type: 'error', error: { message: 'Command stream closed before completion' } };
+          return;
+        }
+
+        if (scenario === 'Stop') {
+          await gate;
+        }
+
+        yield { type: 'exit', exitCode: 0 };
+      });
+
+      await store.startPreviewServer();
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
+
+      if (scenario === 'Stop') {
+        await store.stopPreviewServer({ raison: 'utilisateur' });
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls.filter((r) => r.command === 'npm').map((r) => r.args?.[0])).toEqual(['install']);
+      } else if (scenario === 'missing ACK') {
+        await vi.waitFor(() => expect(store.previewServerState.get().status).toBe('error'));
+        expect(calls).toHaveLength(1);
+      } else if (scenario === 'installed') {
+        runtimeAdapterMock.listFiles.mockImplementation(listFiles);
+        expect(calls.map((r) => r.args)).toEqual([['run', 'dev']]);
+      } else {
+        await vi.waitFor(() => expect(calls).toHaveLength(2));
+        expect(calls[0]).toMatchObject({ command: 'pnpm', args: ['install', '--prod=false'], cwd: 'client' });
+        expect(calls[1]).toMatchObject({ args: ['run', 'dev'], cwd: 'client' });
+      }
+    },
+  );
 
   it('does not prepare a sibling package for a root Procfile npm start', async () => {
     runtimeFiles.set('Procfile', 'web: npm start');

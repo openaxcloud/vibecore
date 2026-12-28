@@ -238,14 +238,7 @@ export interface AgentPatchProposal {
 const WORKSPACE_LOG_LIMIT = 500;
 const WORKSPACE_LOG_FLUSH_INTERVAL_MS = 100;
 
-/*
- * Bounded retry for a preview SETUP command (npm/pnpm/yarn install). A freshly
- * provisioned pod is most fragile during the long install: the workspace-agent
- * WS can drop mid-stream (surfaced as a synthetic "stream closed before
- * completion"), the LB can idle-kill it, or a registry blip can 502. Those are
- * worth re-running; a deterministic install error (unknown package, ERESOLVE)
- * is not. Total attempts = 1 try + 2 retries, with exponential backoff.
- */
+// Retry transient package-manager failures only after a confirmed process exit.
 const PREVIEW_SETUP_RETRY_ATTEMPTS = 3;
 const PREVIEW_SETUP_RETRY_BASE_DELAY_MS = 1000;
 
@@ -1800,8 +1793,8 @@ export class WorkbenchStore {
           }
         }
 
+        // npm scripts resolve their tools from the project's installed dependencies.
         const hasRuntimeDeps = Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }).some(
-          // npm scripts resolve their tools from the project's installed dependencies.
           (dep) => command.command === 'npm' || (dep !== 'vite' && dep !== 'typescript'),
         );
 
@@ -2138,15 +2131,6 @@ export class WorkbenchStore {
     return this.startPreviewServer({ forceInstall: true, forceRestart: true, ...options });
   }
 
-  /*
-   * Run a preview setup command (npm/pnpm/yarn install) with a bounded retry on
-   * TRANSIENT failure. #streamWorkspaceCommand returns a non-zero exit (not a
-   * throw) both for a genuine install error and for an interrupted command
-   * stream; we re-run only when the recent log tail looks transient
-   * (stream-closed / 502 / network), with exponential backoff, so a single
-   * cold-start drop mid-install doesn't blank the preview while a real package
-   * error still fails fast.
-   */
   async #runSetupCommandWithRetry(setupCommand: PreviewCommand, epoch: number): Promise<number> {
     let exitCode = 0;
 
@@ -2155,12 +2139,23 @@ export class WorkbenchStore {
 
       const tailStart = this.#currentWorkspaceLogLength();
 
+      let exitObserved = false;
+
       exitCode = await this.#streamWorkspaceCommand(setupCommand, {
         exitMessage: workbenchText('workbenchRuntime.preview.setupExited'),
         epoch,
+        onEvent(event) {
+          if (event.type === 'exit' && Number.isInteger(event.exitCode)) {
+            exitObserved = true;
+          }
+        },
       });
 
       this.#assertPreviewRunCurrent(epoch);
+
+      if (!exitObserved) {
+        throw new Error(workbenchText('workbenchRuntime.preview.streamInterrupted'));
+      }
 
       if (exitCode === 0) {
         return 0;
