@@ -1230,6 +1230,19 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     request,
   }) => {
     test.setTimeout(150_000);
+
+    // Une apparition même transitoire avant le geste doit faire échouer le test.
+    await page.addInitScript(() => {
+      const observer = () => {
+        if (document.querySelector('.bolt-agent-scroll-to-bottom')) {
+          document.documentElement.dataset.pastillePrematuree = 'true';
+        } else {
+          requestAnimationFrame(observer);
+        }
+      };
+
+      requestAnimationFrame(observer);
+    });
     await ouvrirIde(page, request, { fil: true, long: true });
 
     /*
@@ -1242,7 +1255,16 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     const rangee = page.locator('.bolt-chat-message-row').last();
 
     await expect(rangee).toBeVisible({ timeout: 60_000 });
-    await page.waitForTimeout(1500);
+
+    /*
+     * WebKit peut rendre les lignes mesurables avant la première notification ResizeObserver.
+     * Laisser passer une peinture, puis contrôler la position sans forcer le défilement.
+     */
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+
+    const fil = page.locator('.bolt-project-agent-transcript').locator('..');
 
     const geometrie = () =>
       page.evaluate(() => {
@@ -1250,6 +1272,7 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
         const derniere = rows[rows.length - 1];
         const transcript = document.querySelector('.bolt-project-agent-transcript')?.getBoundingClientRect();
         const pastille = document.querySelector('.bolt-agent-scroll-to-bottom')?.getBoundingClientRect();
+
         // Le conteneur englobe aussi la pastille ; mesurer le bord visible du champ de saisie.
         const composeur = document.querySelector('[data-testid="ide-agent-composer"]')?.getBoundingClientRect();
 
@@ -1272,21 +1295,19 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
 
     expect(enBas.pastille, 'en bas du fil, pas de pastille').toBeNull();
 
-    /*
-     * Remonter le fil : la boîte qui défile est la plus PROFONDE des boîtes défilantes contenant les messages
-     * (StickToBottom en intercale une ; un conteneur extérieur qui déborde ne ferait pas apparaître la pastille).
-     */
-    await page.evaluate(() => {
-      const boite = [...document.querySelectorAll<HTMLElement>('*')]
-        .filter(
-          (el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.querySelector('.bolt-chat-message-row'),
-        )
-        .sort((a, b) => a.clientHeight - b.clientHeight)[0];
+    const initial = await fil.evaluate((el) => {
+      const prematuree = document.documentElement.dataset.pastillePrematuree === 'true';
+      const depart = el.scrollTop;
+      const ecart = el.scrollHeight - el.clientHeight - depart;
 
-      if (boite) {
-        boite.scrollTop = Math.max(0, boite.scrollTop - 600);
-      }
+      el.scrollTop = Math.max(0, depart - 600);
+
+      return { prematuree, ecart, remontee: depart - el.scrollTop };
     });
+
+    expect(initial.prematuree, 'aucune pastille avant la remontée').toBe(false);
+    expect(Math.abs(initial.ecart), 'le fil démarre réellement en bas').toBeLessThanOrEqual(2);
+    expect(initial.remontee, 'la remontée dépasse le seuil de proximité du bas').toBeGreaterThan(70);
 
     const pastille = page.locator('.bolt-agent-scroll-to-bottom');
 
@@ -1322,7 +1343,6 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     expect(espaceLibre).toBeLessThanOrEqual(14);
 
     const champ = page.locator('.bolt-project-chatbox textarea');
-    const fil = page.locator('.bolt-project-agent-transcript').locator('..');
     const position = await fil.evaluate((el) => el.scrollTop);
     await champ.fill('Brouillon local');
     await expect(apercu).toBeHidden();
