@@ -3765,6 +3765,10 @@ export class TestApiStore implements ApiStore {
     const key = `${input.provider}:${input.externalId}`;
     const existing = this.oauthConnections.get(key);
 
+    if (existing && existing.userId !== input.userId && (input.provider === 'github' || input.provider === 'google')) {
+      throw Object.assign(new Error('OAuth account already linked'), { statusCode: 409, code: 'OAUTH_ALREADY_LINKED' });
+    }
+
     const record: OAuthConnectionRecord = {
       id: existing?.id ?? id('oauth'),
       userId: input.userId,

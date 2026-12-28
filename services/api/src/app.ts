@@ -11915,7 +11915,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           .send({ error: appPublicEnglish('OAUTH_PROVIDER_DISABLED'), code: 'OAUTH_PROVIDER_DISABLED' });
       }
 
-      let profile;
+      let profile: Awaited<ReturnType<typeof resolveOAuthProfile>>;
 
       try {
         profile = await resolveOAuthProfile(provider, body, {
@@ -11930,51 +11930,56 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       try {
-        // A linked provider identity survives changes to its profile email.
-        const linked = await store.findOAuthConnectionByExternalId(provider, profile.externalId);
+        const { user, organizationId } = await store.withSerializedMutation(
+          `social-login:${provider}:${profile.externalId}`,
+          async () => {
+            // A linked provider identity survives changes to its profile email.
+            const linked = await store.findOAuthConnectionByExternalId(provider, profile.externalId);
 
-        let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
+            let user = linked ? await store.findUserById(linked.userId) : await store.findUserByEmail(profile.email);
 
-        if (linked && !user) {
-          return reply
-            .code(409)
-            .send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
-        }
+            if (linked && !user) {
+              throw Object.assign(new Error('OAuth account unavailable'), { statusCode: 409, code: 'OAUTH_SESSION_FAILED' });
+            }
 
-        if (!user) {
-          user = await store.createUser({
-            email: profile.email,
-            name: profile.name,
-            passwordHash: hashPassword(createOpaqueToken('oauth')),
-            language: transactionalLocaleForRequest(request),
-          });
-        }
+            if (!user) {
+              user = await store.createUser({
+                email: profile.email,
+                name: profile.name,
+                passwordHash: hashPassword(createOpaqueToken('oauth')),
+                language: transactionalLocaleForRequest(request),
+              });
+            }
 
-        await store.upsertOAuthConnection({
-          userId: user.id,
-          provider,
-          externalId: profile.externalId,
-          accessToken: profile.accessToken,
-          refreshToken: profile.refreshToken,
-        });
-
-        // Auto-create organization for users who don't have one (new OAuth users)
-        let organizationId = orgIdFromRequest(request);
-
-        if (!organizationId) {
-          const existingOrgs = await store.listOrganizations(user.id);
-
-          if (existingOrgs.length > 0) {
-            organizationId = existingOrgs[0].id;
-          } else {
-            const org = await store.createOrganization({
-              name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
-              slug: `org-${user.id.slice(-8)}`,
-              ownerUserId: user.id,
+            await store.upsertOAuthConnection({
+              userId: user.id,
+              provider,
+              externalId: profile.externalId,
+              accessToken: profile.accessToken,
+              refreshToken: profile.refreshToken,
             });
-            organizationId = org.id;
-          }
-        }
+
+            // Auto-create organization for users who don't have one (new OAuth users)
+            let organizationId = orgIdFromRequest(request);
+
+            if (!organizationId) {
+              const existingOrgs = await store.listOrganizations(user.id);
+
+              if (existingOrgs.length > 0) {
+                organizationId = existingOrgs[0].id;
+              } else {
+                const org = await store.createOrganization({
+                  name: defaultOrganizationName(profile.name ?? profile.email, transactionalLocaleForRequest(request)),
+                  slug: `org-${user.id.slice(-8)}`,
+                  ownerUserId: user.id,
+                });
+                organizationId = org.id;
+              }
+            }
+
+            return { user, organizationId };
+          },
+        );
 
         const token = createOpaqueToken('session');
         await createLoginSession({ store, userId: user.id, organizationId, token, request, markReauthenticated: true });
@@ -11986,7 +11991,20 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         });
 
         return { token, user: { id: user.id, email: user.email, name: user.name } };
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && 'statusCode' in error && error.statusCode === 409 && 'code' in error) {
+          if (error.code === 'OAUTH_ALREADY_LINKED') {
+            return reply.code(409).send({
+              error: appPublicEnglish('OAUTH_ACCOUNT_ALREADY_LINKED', { value1: provider }),
+              code: error.code,
+            });
+          }
+
+          if (error.code === 'OAUTH_SESSION_FAILED') {
+            return reply.code(409).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: error.code });
+          }
+        }
+
         request.log.error({ provider, code: 'OAUTH_SESSION_FAILED' }, 'oauth session persistence failed');
         return reply.code(500).send({ error: appPublicEnglish('OAUTH_SESSION_FAILED'), code: 'OAUTH_SESSION_FAILED' });
       }

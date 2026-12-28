@@ -104,11 +104,13 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
   }
 
   it.each(['github', 'google'])('reopens the first workspace after the %s profile email changes', async (provider) => {
-    const subject = randomUUID();
+    let subject = randomUUID();
+    let verified = true;
 
     let email = subject + '@example.test';
 
     const codeSet = new Set<string>();
+    const profiles = new Map<string, { id: string; email: string; name: string; email_verified: boolean }>();
 
     const upstream = createServer(async (req, res) => {
       res.setHeader('Content-Type', 'application/json');
@@ -123,13 +125,13 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
         const code = new URLSearchParams(Buffer.concat(chunks).toString()).get('code');
 
         if (code && codeSet.delete(code)) {
-          res.end(JSON.stringify({ access_token: 'synthetic' }));
+          res.end(JSON.stringify({ access_token: code }));
           return;
         }
 
         res.writeHead(400);
       } else if (req.url === '/profile') {
-        res.end(JSON.stringify({ id: subject, email, name: 'Fixture', email_verified: true }));
+        res.end(JSON.stringify(profiles.get(req.headers.authorization?.slice(7) ?? '')));
         return;
       }
 
@@ -158,7 +160,7 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
         vi.stubEnv(provider.toUpperCase() + '_' + key, value);
       }
 
-      async function exchange() {
+      async function exchange(expectedStatus = 200, profileEmail = email) {
         const start = await fetch(api + '/auth/oauth/' + provider + '/start');
         const { authorizationUrl } = (await start.json()) as { authorizationUrl: string };
         const parameters = new URL(authorizationUrl).searchParams;
@@ -167,6 +169,7 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
         const state = parameters.get('state');
         const code = randomUUID();
         codeSet.add(code);
+        profiles.set(code, { id: subject, email: profileEmail, name: 'Fixture', email_verified: verified });
 
         const callback = (returnedState = state) =>
           fetch(api + '/auth/oauth/' + provider + '/callback', {
@@ -180,7 +183,11 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
         expect(badState.headers.get('set-cookie')).toBeNull();
 
         const response = await callback();
-        expect(response.status).toBe(200);
+        expect(response.status).toBe(expectedStatus);
+        if (expectedStatus !== 200) {
+          expect(response.headers.get('set-cookie')).toBeNull();
+          expect(await response.clone().json()).not.toHaveProperty('token');
+        }
 
         const replay = await callback();
         expect(replay.status).toBe(401);
@@ -189,7 +196,8 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
         return (await response.json()) as { token: string; user: { id: string } };
       }
 
-      const first = await exchange();
+      const [first, concurrent] = await Promise.all([exchange(), exchange(200, randomUUID() + '@example.test')]);
+      expect(concurrent.user.id).toBe(first.user.id);
       const orgs = await request('GET', '/orgs', first.token);
       const org = orgs.json().organizations[0].id;
       const created = await request('POST', '/orgs/' + org + '/projects', first.token, { name: 'Test project' });
@@ -199,18 +207,47 @@ describe.skipIf(!target)('owner projects and membership on disposable PostgreSQL
       const workspace = await request('POST', path, first.token, { name: 'Fixture workspace' });
       expect(workspace.statusCode).toBe(201);
 
-      email = randomUUID() + '@example.test';
+      const other = await register();
+      email = other.email;
 
       const next = await exchange();
       expect(next.user.id).toBe(first.user.id);
 
+      const lookup = vi.spyOn(store, 'findUserById').mockResolvedValueOnce(undefined);
+      try {
+        await exchange(409);
+      } finally {
+        lookup.mockRestore();
+      }
+
       const reopened = await request('GET', path, next.token);
       expect(reopened.statusCode).toBe(200);
       expect(reopened.json().workspaces).toContainEqual(expect.objectContaining({ id: workspace.json().workspace.id }));
-      expect(await observer.findUserByEmail(email)).toBeUndefined();
+      expect((await observer.findUserByEmail(email))?.id).toBe(other.id);
+      subject = randomUUID();
+      verified = false;
+      await exchange(401);
+      expect(await observer.findOAuthConnectionByExternalId(provider, subject)).toBeNull();
+      verified = true;
+      expect((await exchange()).user.id).toBe(other.id);
     } finally {
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
+  });
+
+  it('keeps a single owner for simultaneous social identity claims', async () => {
+    const a = await register();
+    const b = await register();
+    const externalId = randomUUID();
+    const claim = (client: PrismaApiStore, userId: string) =>
+      client.upsertOAuthConnection({ provider: 'github', externalId, userId, accessToken: 'fixture' });
+    const results = await Promise.allSettled([claim(store, a.id), claim(observer, b.id)]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { statusCode: 409, code: 'OAUTH_ALREADY_LINKED' },
+    });
+    const owner = (await observer.findOAuthConnectionByExternalId('github', externalId))!.userId;
+    await expect(claim(store, owner)).resolves.toMatchObject({ userId: owner });
   });
 
   async function zipFixture(limit = 1) {
