@@ -19299,13 +19299,15 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {visibleObjects.map((object) => (
                   <div
                     key={object.key}
-                    className="flex items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs"
+                    role="group"
+                    aria-label={object.key}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs"
                   >
                     {/* UNIF lot 7 — ligne fichier : icône Phosphor + taille en Badge, actions en PanelButton. */}
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 grow basis-56 items-center gap-2">
                       <span className="i-ph:file shrink-0 text-bolt-elements-textSecondary" aria-hidden />
                       <div className="min-w-0">
-                        <strong className="block truncate text-bolt-elements-textPrimary">
+                        <strong className="block [overflow-wrap:anywhere] text-bolt-elements-textPrimary">
                           {object.key.replace(prefix, '')}
                         </strong>
                         <span className="flex flex-wrap items-center gap-1 text-bolt-elements-textSecondary">
@@ -19316,7 +19318,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                         </span>
                       </div>
                     </div>
-                    <div className="bolt-project-object-actions flex shrink-0 items-center gap-2">
+                    <div className="bolt-project-object-actions flex max-w-full flex-wrap items-center gap-2">
                       <PanelButton
                         type="button"
                         variant="outline"
