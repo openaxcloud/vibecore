@@ -14498,8 +14498,20 @@ function ProjectFilesTool({
     }
 
     if (kind === 'file') {
+      const isCurrent = workbenchStore.captureRuntimeScope();
+      const created = await workbenchStore.createFile(target, '').catch(() => false);
+
+      // A successful write in a previous project must not open a tab here.
+      if (!isCurrent()) {
+        return;
+      }
+
+      if (!created || workbenchStore.files.get()[target]?.type !== 'file') {
+        toast.error(`${t('chat.copy.error_7f2f6a15')} — ${t('chat.copy.newFile_3cb7ea0f')} (${target})`);
+        return;
+      }
+
       onFileOpen(target);
-      await workbenchStore.createFile(target, '');
     } else {
       await workbenchStore.createFolder(target);
     }
