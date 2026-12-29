@@ -22,6 +22,7 @@
  */
 import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
 import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
+import { PortSummary } from './PortSummary';
 import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import { totalAiUsage } from '~/lib/ai-usage-totals';
@@ -16026,7 +16027,9 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'ports') {
-    return <ProjectPortsPanel data={data} projectId={projectId} onSubmit={onSubmit} busy={busy} />;
+    return (
+      <ProjectPortsPanel standalone reload={reload} data={data} projectId={projectId} onSubmit={onSubmit} busy={busy} />
+    );
   }
 
   if (panel === 'monitoring') {
@@ -20537,11 +20540,15 @@ function ProjectPackagesPanel({ data, onSubmit, busy }: { data: any; onSubmit: a
  * both persisted server-side (VIBECORE_PORTS_STATE) via the ide-panel action.
  */
 function ProjectPortsPanel({
+  standalone = false,
+  reload,
   data,
   projectId,
   onSubmit,
   busy,
 }: {
+  standalone?: boolean;
+  reload?: () => void | Promise<void>;
   data: any;
   projectId?: string;
   onSubmit: any;
@@ -20555,7 +20562,16 @@ function ProjectPortsPanel({
 
   return (
     <div className="bolt-project-managed-panel bolt-project-ports-panel">
-      <section className="grid gap-3">
+      <section
+        className="grid gap-3"
+        data-ports-list={standalone || undefined}
+        aria-busy={standalone ? busy : undefined}
+      >
+        {standalone && reload && (
+          <button type="button" disabled={busy} onClick={() => void reload()}>
+            {t('chat.copy.refresh_56e3badc')}
+          </button>
+        )}
         <p className="text-xs text-bolt-elements-textSecondary">
           {t('chat.copy.portsOpenedByTheRunningWorkspace_ef815c2c')}
         </p>
@@ -20570,27 +20586,33 @@ function ProjectPortsPanel({
               return (
                 <div
                   key={String(portNumber)}
+                  role={standalone ? 'group' : undefined}
+                  aria-label={standalone ? t('baseChatAst.port.number', { port: portNumber }) : undefined}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-3 py-2 text-xs"
                 >
-                  <div className="min-w-0">
-                    <strong className="text-bolt-elements-textPrimary">
-                      :{portNumber}
-                      {isPrimary ? t('chat.copy.primary_f37ab377') : ''}
-                    </strong>
-                    <span
-                      className={`ml-2 ${entry.ready ? 'text-[var(--status-success-text)]' : 'text-[var(--status-warning-text)]'}`}
-                    >
-                      {entry.ready ? t('chat.copy.ready_75c05337') : t('chat.copy.starting_9493af05')}
-                    </span>
-                    <span className="ml-2 rounded bg-bolt-elements-background-depth-3 px-1.5 py-0.5 text-bolt-elements-textSecondary">
-                      {visibility[String(portNumber)] ?? t('chat.copy.public_61c9b2b1')}
-                    </span>
-                    {entry.url ? (
-                      <div className="mt-0.5 truncate font-mono text-bolt-elements-textSecondary">{entry.url}</div>
-                    ) : null}
-                  </div>
+                  {standalone ? (
+                    <PortSummary entry={entry} primary={isPrimary} visibility={vis} />
+                  ) : (
+                    <div className="min-w-0">
+                      <strong className="text-bolt-elements-textPrimary">
+                        :{portNumber}
+                        {isPrimary ? t('chat.copy.primary_f37ab377') : ''}
+                      </strong>
+                      <span
+                        className={`ml-2 ${entry.ready ? 'text-[var(--status-success-text)]' : 'text-[var(--status-warning-text)]'}`}
+                      >
+                        {entry.ready ? t('chat.copy.ready_75c05337') : t('chat.copy.starting_9493af05')}
+                      </span>
+                      <span className="ml-2 rounded bg-bolt-elements-background-depth-3 px-1.5 py-0.5 text-bolt-elements-textSecondary">
+                        {visibility[String(portNumber)] ?? t('chat.copy.public_61c9b2b1')}
+                      </span>
+                      {entry.url ? (
+                        <div className="mt-0.5 truncate font-mono text-bolt-elements-textSecondary">{entry.url}</div>
+                      ) : null}
+                    </div>
+                  )}
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {entry.url ? (
+                    {!standalone && entry.url ? (
                       <a href={entry.url} target="_blank" rel="noreferrer" className="underline">
                         {t('chat.copy.openPreview_7a3aa872')}
                       </a>
@@ -20599,7 +20621,9 @@ function ProjectPortsPanel({
                       <input type="hidden" name="intent" value="set-primary" />
                       <input type="hidden" name="port" value={String(portNumber)} />
                       <button type="submit" disabled={busy || isPrimary}>
-                        {isPrimary ? t('chat.copy.primary_a9a96ec0') : t('chat.copy.setPrimary_582333f3')}
+                        {isPrimary
+                          ? t(standalone ? 'chat.ports.primary' : 'chat.copy.primary_a9a96ec0')
+                          : t(standalone ? 'chat.ports.setPrimary' : 'chat.copy.setPrimary_582333f3')}
                       </button>
                     </form>
                     <form onSubmit={onSubmit}>
