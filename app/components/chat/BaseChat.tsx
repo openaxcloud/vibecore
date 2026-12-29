@@ -12354,12 +12354,15 @@ function ProjectIdeApiServicePanel({
 
   // A cold settings panel must not offer Tab an export button that the first load will unmount.
   const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
+
   // Cached or stale rows must not enable actions, even if a new snapshot updates comments.
   const [verifiedRoster, setVerifiedRoster] = useState<unknown[]>();
+
   const rosterKnown =
     payload?.project?.id === projectId &&
     Array.isArray(verifiedRoster) &&
     verifiedRoster === payload?.data?.collaborators;
+
   const captureActionFocus = usePanelActionFocus(busy);
   const publicationRequest = useRef(0);
   const [selectionParams, setSelectionParams] = useSearchParams();
@@ -12559,6 +12562,7 @@ function ProjectIdeApiServicePanel({
 
         if (panel === 'collaborators') {
           const rows = result.data?.collaborators;
+
           const readable =
             response.ok &&
             !result.error &&
@@ -12880,11 +12884,14 @@ function ProjectIdeApiServicePanel({
       const invitation = panel === 'collaborators' && intent === 'default';
 
       if (invitation) {
-        // A generic acknowledgement cannot identify the collaborator. Never infer a
-        // match from a display name, a changed count or an unrelated new row.
+        /*
+         * A generic acknowledgement cannot identify the collaborator. Never infer a
+         * match from a display name, a changed count or an unrelated new row.
+         */
         const identity = String(formData.get('userId') ?? '').trim();
         const role = formData.get('roleKey');
         const fresh = await loadPanel({ silent: true, afterWrite: true });
+
         const confirmed =
           result?.ok === true &&
           fresh?.panel === panel &&
@@ -12900,6 +12907,7 @@ function ProjectIdeApiServicePanel({
           window.dispatchEvent(
             new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
           );
+
           return false;
         }
       }

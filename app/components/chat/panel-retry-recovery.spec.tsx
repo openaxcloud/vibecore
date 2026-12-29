@@ -980,6 +980,7 @@ describe('collaborators lifecycle', () => {
   });
 
   const failure = { status: 'error', data: null, error: { code: 'PANEL_NOT_FOUND', retryable: false } };
+
   const success = {
     panel: 'collaborators',
     project: { id: 'fixture' },
