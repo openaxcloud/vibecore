@@ -1627,6 +1627,7 @@ async function* providerStream(
     const messagesProtocol = config.kind === 'anthropic';
 
     let reportFinished = false;
+    let stopped = false;
 
     function* parseLine(rawLine: string): Generator<string, boolean> {
       const line = rawLine.trim();
@@ -1637,7 +1638,7 @@ async function* providerStream(
 
       const jsonLine = line.startsWith('data:') ? line.slice(5).trim() : line;
 
-      if (!messagesProtocol && jsonLine === '[DONE]') {
+      if (config.kind === 'openai-compatible' && jsonLine === '[DONE]') {
         return true;
       }
 
@@ -1699,6 +1700,22 @@ async function* providerStream(
         throw streamFailure();
       }
 
+      /*
+       * Compatible servers may finish with stop and trailing usage instead of [DONE].
+       * Keep reading so a later provider error still wins over the stop reason.
+       */
+      if (config.kind === 'openai-compatible' && choice?.finish_reason != null) {
+        stopped = choice.finish_reason === 'stop';
+      }
+
+      if (config.kind === 'gemini' && candidate?.finishReason != null) {
+        stopped = candidate.finishReason === 'STOP';
+      }
+
+      if (config.kind === 'ollama' && payload.done === true) {
+        return payload.done_reason == null || payload.done_reason === 'stop';
+      }
+
       return false;
     }
 
@@ -1727,7 +1744,8 @@ async function* providerStream(
           return;
         }
 
-        if (messagesProtocol) {
+        // Transport EOF cannot establish success on its own, even before the first delta.
+        if (!stopped) {
           throw streamFailure();
         }
 
