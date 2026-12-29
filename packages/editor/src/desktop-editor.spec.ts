@@ -19,7 +19,7 @@ type TestUri = { path: string; toString: () => string };
 type TestModel = {
   isDisposed: () => boolean;
   uri: TestUri;
-  getValue: () => string;
+  getValue: (eol?: number, preserveBOM?: boolean) => string;
   setValue: (value: string) => void;
   dispose: () => void;
   getOffsetAt: (position: { lineNumber: number; column: number }) => number;
@@ -95,7 +95,7 @@ vi.mock('monaco-editor/esm/vs/editor/editor.api', async () => {
     const model: TestModel = {
       uri,
       isDisposed: () => disposed,
-      getValue: () => value,
+      getValue: (_, preserveBOM) => (preserveBOM ? value : value.replace(/^\uFEFF/, '')),
       getOffsetAt: ({ lineNumber, column }) =>
         value
           .split('\n')
@@ -1055,4 +1055,23 @@ it('hands off a focused editor created before its registration render commits to
   } finally {
     pushed.mockRestore();
   }
+});
+
+it('keeps the UTF-8 BOM on edits and avoids resetting undo history on controlled echoes', async () => {
+  pendingMonaco.release();
+  pendingTabFocus.release();
+
+  const onChange = vi.fn();
+  const props = { filePath: '/bom.txt', value: '\uFEFFété\r\n', onChange };
+  const mounted = render(createElement(DesktopCodeEditor, props));
+  await waitFor(() => expect(pendingMonaco.created).toHaveLength(1));
+
+  const model = pendingMonaco.created[0].getModel();
+  const edited = '\uFEFFété!\r\n';
+  act(() => model.setValue(edited));
+  expect(onChange).toHaveBeenCalledWith({ value: edited, source: 'monaco' });
+
+  const reset = vi.spyOn(model, 'setValue');
+  mounted.rerender(createElement(DesktopCodeEditor, { ...props, value: edited }));
+  expect(reset).not.toHaveBeenCalled();
 });
