@@ -20567,6 +20567,12 @@ function ProjectPortsPanel({
               const isPrimary = primaryPort != null && Number(primaryPort) === Number(portNumber);
               const vis = visibility[String(portNumber)] ?? 'public';
 
+              const previewLabel = t('chat.copy.openPreview_7a3aa872');
+              const primaryLabel = isPrimary ? t('chat.copy.primary_a9a96ec0') : t('chat.copy.setPrimary_582333f3');
+
+              const visibilityLabel =
+                vis === 'public' ? t('chat.copy.makePrivate_df1b5c0a') : t('chat.copy.makePublic_012e4893');
+
               return (
                 <div
                   key={String(portNumber)}
@@ -20578,36 +20584,52 @@ function ProjectPortsPanel({
                       {isPrimary ? t('chat.copy.primary_f37ab377') : ''}
                     </strong>
                     <span
-                      className={`ml-2 ${entry.ready ? 'text-[var(--status-success-text)]' : 'text-[var(--status-warning-text)]'}`}
+                      className={`ml-2 ${entry.ready === true ? 'text-[var(--status-success-text)]' : 'text-[var(--status-warning-text)]'}`}
                     >
-                      {entry.ready ? t('chat.copy.ready_75c05337') : t('chat.copy.starting_9493af05')}
+                      {entry.ready === true
+                        ? t('chat.copy.ready_75c05337')
+                        : entry.ready === false
+                          ? t('chat.copy.starting_9493af05')
+                          : t('chat.copy.unknown_50d8b4a9')}
                     </span>
                     <span className="ml-2 rounded bg-bolt-elements-background-depth-3 px-1.5 py-0.5 text-bolt-elements-textSecondary">
                       {visibility[String(portNumber)] ?? t('chat.copy.public_61c9b2b1')}
                     </span>
                     {entry.url ? (
-                      <div className="mt-0.5 truncate font-mono text-bolt-elements-textSecondary">{entry.url}</div>
+                      <div className="mt-0.5 [overflow-wrap:anywhere] font-mono text-bolt-elements-textSecondary">
+                        {entry.url}
+                      </div>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     {entry.url ? (
-                      <a href={entry.url} target="_blank" rel="noreferrer" className="underline">
-                        {t('chat.copy.openPreview_7a3aa872')}
+                      <a
+                        aria-label={`${previewLabel} :${portNumber}`}
+                        href={entry.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline"
+                      >
+                        {previewLabel}
                       </a>
                     ) : null}
                     <form onSubmit={onSubmit}>
                       <input type="hidden" name="intent" value="set-primary" />
                       <input type="hidden" name="port" value={String(portNumber)} />
-                      <button type="submit" disabled={busy || isPrimary}>
-                        {isPrimary ? t('chat.copy.primary_a9a96ec0') : t('chat.copy.setPrimary_582333f3')}
+                      <button aria-label={`${primaryLabel} :${portNumber}`} type="submit" disabled={busy || isPrimary}>
+                        {primaryLabel}
                       </button>
                     </form>
                     <form onSubmit={onSubmit}>
                       <input type="hidden" name="intent" value="set-visibility" />
                       <input type="hidden" name="port" value={String(portNumber)} />
                       <input type="hidden" name="visibility" value={vis === 'public' ? 'private' : 'public'} />
-                      <button type="submit" disabled={busy || !projectId}>
-                        {vis === 'public' ? t('chat.copy.makePrivate_df1b5c0a') : t('chat.copy.makePublic_012e4893')}
+                      <button
+                        aria-label={`${visibilityLabel} :${portNumber}`}
+                        type="submit"
+                        disabled={busy || !projectId}
+                      >
+                        {visibilityLabel}
                       </button>
                     </form>
                   </div>
