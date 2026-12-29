@@ -364,7 +364,10 @@ export class PrismaApiStore implements ApiStore {
   async disconnect(): Promise<void> {
     const clients = this.#lockClient ? [this.prisma, this.#lockClient] : [this.prisma];
     const results = await Promise.allSettled(clients.map(async (client) => client.$disconnect()));
-    if (results.some((result) => result.status === 'rejected')) throw new Error('API_DATABASE_DISCONNECT_FAILED');
+
+    if (results.some((result) => result.status === 'rejected')) {
+      throw Object.assign(new Error(), { code: 'API_DATABASE_DISCONNECT_FAILED' });
+    }
   }
 
   async createUser(input: {

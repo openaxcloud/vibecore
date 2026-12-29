@@ -10,6 +10,7 @@ if (process.env.VIBECORE_QUALIFICATION_ROLE === 'issuer' && process.env.PRIVATE_
 const { qualificationConfig } = await import('@vibecore/security');
 const config = await qualificationConfig('issuer');
 if (!config) startOpenTelemetry();
+
 let registryPool: import('pg').Pool | undefined;
 async function issuerOptions(c: NonNullable<typeof config>) {
   try {
@@ -41,34 +42,46 @@ async function issuerOptions(c: NonNullable<typeof config>) {
 }
 const supervisor = !config && process.env.PRIVATE_GIT_SUPERVISOR_ENABLED === '1';
 const store = supervisor ? new PrismaApiStore() : createDefaultStore();
+
 const app = await buildApiApp({
   store,
   ...(config ? await issuerOptions(config) : supervisor ? { privateGithub: await privateGitSupervisor(store.prisma) } : {}),
 });
+
 const port = config ? 3189 : Number(process.env.API_PORT ?? 3001);
 if (!config && port === 3189) throw Object.assign(new Error(), { code: 'QUALIFICATION_PORT_RESERVED' });
 const host = process.env.API_HOST ?? '0.0.0.0';
 
 let shuttingDown = false;
+
 // A busy keep-alive socket can become idle after Fastify's initial idle sweep.
 app.addHook('onResponse', async () => {
-  if (shuttingDown) app.server.closeIdleConnections();
+  if (shuttingDown) {
+    app.server.closeIdleConnections();
+  }
 });
 
 await app.listen({ port, host });
 
 async function shutdown() {
-  if (shuttingDown) return;
+  if (shuttingDown) {
+    return;
+  }
+
   shuttingDown = true;
+
   let failed = false;
+
   try {
     // Fastify stops accepting connections and drains HTTP before its onClose hooks.
     await app.close();
   } catch {
     failed = true;
   }
+
   // A failed onClose hook must not skip cleanup, nor may one rejection cut another short.
   const results = await Promise.allSettled([store.disconnect(), registryPool?.end()]);
+
   if (failed || results.some((result) => result.status === 'rejected')) {
     console.error('API shutdown failed');
     process.exit(1);
