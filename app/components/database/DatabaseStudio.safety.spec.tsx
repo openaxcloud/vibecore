@@ -303,3 +303,48 @@ it('shows a safe error for malformed encoded rows instead of an empty-success gr
   await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
   expect(screen.queryByText('{invalid')).toBeNull();
 });
+
+describe('DatabaseStudio page presentation', () => {
+  it('replaces stale rows while paging, then retains typed headers on a successful empty page', async () => {
+    let finish!: (response: unknown) => void;
+
+    const columns = ['id', 'Name'];
+    const rows = Array.from({ length: 50 }, (_, id) => [id, `Sample ${id}`]);
+
+    const action = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, result: { columns, rows } })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    mount(true, action);
+
+    const table = await screen.findByTestId('studio-table');
+    fireEvent.click(table);
+    await screen.findByText('Sample 49');
+    expect(table.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(screen.getByTestId('studio-page-suivante'));
+    await screen.findByText('Running query…');
+    expect(screen.queryByText('Sample 49')).toBeNull();
+    expect(screen.queryByText('Export CSV')).toBeNull();
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+    finish({ ok: true, result: { columns, rows: [] } });
+    await screen.findByText('No rows returned');
+    expect(screen.getByRole('status').textContent).toContain('offset 50');
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['idinteger', 'Nametext']);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('studio-page-precedente').hasAttribute('disabled')).toBe(false);
+    expect(screen.getByTestId('studio-page-suivante').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('treats explicit failure with an empty payload as an error', async () => {
+    mount(true, async () => ({ ok: false, result: { columns: ['id'], rows: [] } }));
+    fireEvent.click(await screen.findByTestId('studio-table'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Query failed');
+    expect(screen.queryByText('No rows returned')).toBeNull();
+    expect(screen.queryByRole('columnheader')).toBeNull();
+  });
+});
