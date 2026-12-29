@@ -324,21 +324,24 @@ export const FileTree = memo(
       });
     };
 
-    const onCopyPath = (fileOrFolder: FileNode | FolderNode) => {
+    const copyToClipboard = async (value: string) => {
+      const scope = getCurrentChatId();
+
       try {
-        navigator.clipboard.writeText(fileOrFolder.fullPath);
+        await navigator.clipboard.writeText(value);
       } catch (error) {
+        if (scope === getCurrentChatId()) {
+          toast.error(copy.toast.copyPathFailed);
+        }
+
         logger.error(error);
       }
     };
 
-    const onCopyRelativePath = (fileOrFolder: FileNode | FolderNode) => {
-      try {
-        navigator.clipboard.writeText(fileOrFolder.fullPath.substring((rootFolder || '').length));
-      } catch (error) {
-        logger.error(error);
-      }
-    };
+    const onCopyPath = (node: FileNode | FolderNode) => copyToClipboard(node.fullPath);
+
+    const onCopyRelativePath = (node: FileNode | FolderNode) =>
+      copyToClipboard(path.relative(rootFolder || '/', node.fullPath));
 
     const performDroppedUpload = useCallback(
       async (droppedFiles: File[], targetFolder: string) => {
@@ -795,7 +798,17 @@ function FileContextMenu({
   const copy = getFileTreeCopy(i18n.resolvedLanguage ?? i18n.language);
   const [isCreatingFile, setIsCreatingFile] = useState(false);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
-  const [isRenaming, setIsRenaming] = useState(false);
+  const projectId = getCurrentChatId();
+
+  // A rendered A → B → A transition must not revive A's previous pending action.
+  const project = useMemo(() => ({ id: projectId }), [projectId]);
+  const currentProject = useRef(project);
+  const [renameProject, setRenameProject] = useState<typeof project>();
+
+  useEffect(() => {
+    currentProject.current = project;
+  }, [project]);
+
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const contextTriggerRef = useRef<HTMLDivElement>(null);
@@ -1044,13 +1057,81 @@ function FileContextMenu({
     }
   };
 
+  /*
+   * Each store call binds to the project active at invocation. Recheck after every
+   * asynchronous read/write, before starting the next step or reporting success.
+   */
+  const inProject = () => currentProject.current === project && project.id === getCurrentChatId();
+
+  const copyEntry = async (files: FileMap, destination: string) => {
+    const write = async (source: string, target: string, entry: FileMap[string]) => {
+      if (!inProject()) {
+        return false;
+      }
+
+      if (!entry) {
+        throw new Error(FILE_CONTENT_UNAVAILABLE_ERROR);
+      }
+
+      const content = entry.type === 'file' ? await resolveContentForCopy(source, entry) : undefined;
+
+      if (!inProject()) {
+        return false;
+      }
+
+      if (workbenchStore.files.get()[target]) {
+        toast.error(formatFileTreeCopy(copy.toast.alreadyExists, { name: path.basename(target) }));
+        return false;
+      }
+
+      const accepted =
+        entry.type === 'folder'
+          ? await workbenchStore.createFolder(target)
+          : await workbenchStore.createFile(target, content);
+
+      if (accepted === false) {
+        throw new Error('Copy refused');
+      }
+
+      return inProject();
+    };
+
+    if (!isFolder) {
+      const entry = files[fullPath];
+
+      if (entry?.type !== 'file') {
+        throw new Error(FILE_CONTENT_UNAVAILABLE_ERROR);
+      }
+
+      return write(fullPath, destination, entry);
+    }
+
+    // The tree can infer a parent folder from its children. Create the root once.
+    if (!(await write(fullPath, destination, { type: 'folder' }))) {
+      return false;
+    }
+
+    for (const [source, entry] of Object.entries(files)) {
+      if (entry && source.startsWith(`${fullPath}/`)) {
+        if (!(await write(source, destination + source.slice(fullPath.length), entry))) {
+          return false;
+        }
+      }
+    }
+
+    return inProject();
+  };
+
   const handleRename = async (nextName: string) => {
     if (!nextName || nextName === '.' || nextName === '..' || /[/\\]/.test(nextName)) {
       toast.error(copy.toast.invalidName);
       return;
     }
 
-    const scope = getCurrentChatId();
+    if (!inProject() || renameProject !== project) {
+      return;
+    }
+
     const nextPath = path.join(path.dirname(fullPath), nextName);
     const files = workbenchStore.files.get();
 
@@ -1060,7 +1141,7 @@ function FileContextMenu({
      * and then delete it — destroying the file/folder. Bail out early.
      */
     if (nextPath === fullPath) {
-      setIsRenaming(false);
+      setRenameProject(undefined);
       return;
     }
 
@@ -1072,7 +1153,7 @@ function FileContextMenu({
 
     if ('locked' in renameLock ? renameLock.locked : renameLock.isLocked) {
       toast.error(formatFileTreeCopy(copy.toast.lockedCannotRename, { entityLower }));
-      setIsRenaming(false);
+      setRenameProject(undefined);
 
       return;
     }
@@ -1085,7 +1166,7 @@ function FileContextMenu({
      */
     if (files[nextPath]) {
       toast.error(formatFileTreeCopy(copy.toast.alreadyExists, { name: nextName }));
-      setIsRenaming(false);
+      setRenameProject(undefined);
 
       return;
     }
@@ -1097,59 +1178,35 @@ function FileContextMenu({
      */
     if (isFolder && nextPath.startsWith(`${fullPath}/`)) {
       toast.error(copy.toast.renameIntoSelf);
-      setIsRenaming(false);
+      setRenameProject(undefined);
 
       return;
     }
 
     try {
-      if (isFolder) {
-        const folderEntries = Object.entries(files).filter(
-          ([entryPath]) => entryPath === fullPath || entryPath.startsWith(`${fullPath}/`),
-        );
-
-        await workbenchStore.createFolder(nextPath);
-
-        for (const [entryPath, entry] of folderEntries) {
-          const renamedPath = `${nextPath}${entryPath.slice(fullPath.length)}`;
-
-          if (entry?.type === 'folder') {
-            await workbenchStore.createFolder(renamedPath);
-          } else if (entry?.type === 'file') {
-            if (!(await workbenchStore.createFile(renamedPath, await resolveContentForCopy(entryPath, entry)))) {
-              throw new Error(formatFileTreeCopy(copy.toast.lockedCannotRename, { entityLower }));
-            }
-          }
-        }
-
-        await workbenchStore.deleteFolder(fullPath);
-      } else {
-        const entry = files[fullPath];
-
-        if (entry?.type !== 'file') {
-          throw new Error(FILE_CONTENT_UNAVAILABLE_ERROR);
-        }
-
-        /*
-         * Hydrate BEFORE the delete: if the runtime read throws, resolveContentForCopy
-         * rejects and we land in catch without ever creating an empty copy or deleting
-         * the original — so a transient runtime error can never lose the file.
-         */
-        const copyContent = await resolveContentForCopy(fullPath, entry);
-
-        if (!(await workbenchStore.createFile(nextPath, copyContent))) {
-          throw new Error(formatFileTreeCopy(copy.toast.lockedCannotRename, { entityLower }));
-        }
-
-        await workbenchStore.deleteFile(fullPath);
+      if (!(await copyEntry(files, nextPath)) || !inProject()) {
+        return;
       }
 
-      if (scope === getCurrentChatId()) {
-        onPathRenamed?.(fullPath, nextPath);
+      const removed = isFolder
+        ? await workbenchStore.deleteFolder(fullPath)
+        : await workbenchStore.deleteFile(fullPath);
+
+      if (!inProject()) {
+        return;
       }
 
+      if (removed === false) {
+        throw new Error('Rename refused');
+      }
+
+      onPathRenamed?.(fullPath, nextPath);
       toast.success(formatFileTreeCopy(copy.toast.renamed, { entityTitle }));
     } catch (error) {
+      if (!inProject()) {
+        return;
+      }
+
       toast.error(
         appliedChangeUnconfirmed(error)
           ? copy.toast.changeUnconfirmed
@@ -1157,7 +1214,7 @@ function FileContextMenu({
       );
       logger.error(error);
     } finally {
-      setIsRenaming(false);
+      setRenameProject((active) => (active === project ? undefined : active));
     }
   };
 
@@ -1181,34 +1238,14 @@ function FileContextMenu({
     }
 
     try {
-      if (isFolder) {
-        await workbenchStore.createFolder(duplicatePath);
-
-        for (const [entryPath, entry] of Object.entries(files)) {
-          if (!entryPath.startsWith(`${fullPath}/`)) {
-            continue;
-          }
-
-          const copiedPath = `${duplicatePath}${entryPath.slice(fullPath.length)}`;
-
-          if (entry?.type === 'folder') {
-            await workbenchStore.createFolder(copiedPath);
-          } else if (entry?.type === 'file') {
-            await workbenchStore.createFile(copiedPath, await resolveContentForCopy(entryPath, entry));
-          }
-        }
-      } else {
-        const entry = files[fullPath];
-
-        if (entry?.type !== 'file') {
-          throw new Error(FILE_CONTENT_UNAVAILABLE_ERROR);
-        }
-
-        await workbenchStore.createFile(duplicatePath, await resolveContentForCopy(fullPath, entry));
+      if ((await copyEntry(files, duplicatePath)) && inProject()) {
+        toast.success(formatFileTreeCopy(copy.toast.duplicated, { entityTitle }));
+      }
+    } catch (error) {
+      if (!inProject()) {
+        return;
       }
 
-      toast.success(formatFileTreeCopy(copy.toast.duplicated, { entityTitle }));
-    } catch (error) {
       toast.error(formatFileTreeCopy(copy.toast.duplicateFailed, { entityLower }));
       logger.error(error);
     }
@@ -1407,7 +1444,7 @@ function FileContextMenu({
               </ContextMenuItem>
             </ContextMenu.Group>
             <ContextMenu.Group className="p-1">
-              <ContextMenuItem onSelect={() => setIsRenaming(true)}>{copy.menu.rename}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => setRenameProject(project)}>{copy.menu.rename}</ContextMenuItem>
               <ContextMenuItem onSelect={handleDuplicate}>{copy.menu.duplicate}</ContextMenuItem>
               <ContextMenuItem onSelect={onCopyPath}>{copy.menu.copyPath}</ContextMenuItem>
               <ContextMenuItem onSelect={onCopyRelativePath}>{copy.menu.copyRelativePath}</ContextMenuItem>
@@ -1480,13 +1517,13 @@ function FileContextMenu({
           onCancel={() => setIsCreatingFolder(false)}
         />
       )}
-      {isRenaming && (
+      {renameProject === project && (
         <InlineInput
           depth={depth}
           placeholder={copy.placeholder.newName}
           initialValue={fileName}
           onSubmit={handleRename}
-          onCancel={() => setIsRenaming(false)}
+          onCancel={() => setRenameProject(undefined)}
         />
       )}
       <ConfirmationDialog

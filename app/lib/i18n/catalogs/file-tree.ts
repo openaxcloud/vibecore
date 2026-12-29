@@ -57,6 +57,7 @@ export interface FileTreeCopy {
     renameFailed: string;
     duplicated: string;
     duplicateFailed: string;
+    copyPathFailed: string;
     revealed: string;
     locked: string;
     lockFailed: string;
@@ -200,6 +201,7 @@ export const fileTreeEn: FileTreeCopy = {
     invalidName: 'Enter a name other than “.” or “..”, without path separators.',
     renameFailed: 'Failed to rename {{entityLower}}',
     duplicated: '{{entityTitle}} duplicated',
+    copyPathFailed: 'Could not copy the path to the clipboard.',
     duplicateFailed: 'Failed to duplicate {{entityLower}}',
     revealed: '{{name}} revealed in project files',
     locked: '{{entityTitle}} locked successfully',
@@ -345,6 +347,7 @@ export const fileTreeFr: FileTreeCopy = {
     invalidName: 'Saisissez un nom autre que « . » ou « .. », sans séparateur de chemin.',
     renameFailed: 'Impossible de renommer le {{entityLower}}',
     duplicated: '{{entityTitle}} dupliqué',
+    copyPathFailed: 'Impossible de copier le chemin dans le presse-papiers.',
     duplicateFailed: 'Impossible de dupliquer le {{entityLower}}',
     revealed: '{{name}} affiché dans les fichiers du projet',
     locked: '{{entityTitle}} verrouillé avec succès',
