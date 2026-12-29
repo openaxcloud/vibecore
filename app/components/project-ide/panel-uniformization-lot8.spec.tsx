@@ -106,7 +106,7 @@ describe('UNIF-14 — point 2 : Security (exports + Cancel scan)', () => {
   it('« Cancel scan » est un PanelButton danger ; la classe maison a disparu du JSX et de la feuille', () => {
     const cancel = sliceBetween(
       baseChatSource,
-      "t('chat.copy.scanning_bd5e8d69')",
+      "t('chat.copy.runFullScan_aedc848e')",
       "t('chat.copy.cancelScan_b37844ba')",
     );
     expect(cancel).toContain('<PanelButton type="button" variant="danger"');

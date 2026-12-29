@@ -23603,8 +23603,13 @@ function ProjectSecurityPanel({
 
   const latestScan = scans[0];
   const previousScan = scans[1];
-  const latestCounts = latestScan?.counts ?? securityCountsFromVulnerabilities(activeVulnerabilities);
-  const previousCounts = previousScan?.counts ?? {};
+
+  const hasCompletedResults = (scan: any) =>
+    scan?.status === 'completed' &&
+    !scan.coverage?.some((entry: { completeness: string }) => entry.completeness !== 'complete');
+
+  const latestCounts = latestScan?.counts;
+  const previousCounts = previousScan?.counts;
   const schedule = settings.schedule ?? {};
   const githubSecurityUrl = githubSecurityHref(project);
 
@@ -23619,6 +23624,18 @@ function ProjectSecurityPanel({
   const exportJsonReport = () => downloadSecurityReport('json', project, state, t);
 
   const scanRunning = scanState.status === 'running';
+  const pending = scanRunning || ['queued', 'running'].includes(latestScan?.status);
+  const failed = ['failed', 'timeout', 'cancelled'].includes(scanState.status) || latestScan?.status === 'failed';
+  const reportReady = !pending && !failed && hasCompletedResults(latestScan);
+
+  const unavailable = pending
+    ? t('baseChatAst.security.pending')
+    : failed || latestScan || scanState.status === 'completed'
+      ? t('baseChatAst.security.resultsUnavailable')
+      : t('baseChatAst.security.noScan');
+
+  const showStoredFindings = (activeTab === 'active' || activeTab === 'hidden') && visibleVulnerabilities.length > 0;
+  const canCompare = latestCounts && previousCounts && hasCompletedResults(previousScan);
   const scanElapsedMs = scanRunning && scanState.startedAt ? Date.now() - scanState.startedAt : 0;
   const scanStage = scanProgressStage(t, scanState.progress, scanElapsedMs);
 
@@ -23638,16 +23655,25 @@ function ProjectSecurityPanel({
 
   const printReport = () => {
     const report = buildSecurityReport(project, state, t);
-    const printable = window.open('', '_blank', 'noopener,noreferrer');
 
-    if (!printable) {
-      return;
-    }
+    // Printing an isolated document avoids relying on a noopener window handle.
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    frame.srcdoc = renderSecurityReportHtml(report, t, language);
 
-    printable.document.write(renderSecurityReportHtml(report, t, language));
-    printable.document.close();
-    printable.focus();
-    printable.print();
+    frame.onload = () => {
+      const printable = frame.contentWindow;
+
+      if (!printable) {
+        frame.remove();
+
+        return;
+      }
+
+      printable.addEventListener('afterprint', () => frame.remove(), { once: true });
+      printable.print();
+    };
+    document.body.appendChild(frame);
   };
 
   return (
@@ -23660,7 +23686,7 @@ function ProjectSecurityPanel({
         <form onSubmit={runScan} className="bolt-project-security-scan-form">
           <input name="intent" value="scan" type="hidden" />
           <PanelButton disabled={busy || scanRunning}>
-            {scanRunning ? t('chat.copy.scanning_bd5e8d69') : t('chat.copy.runFullScan_aedc848e')}
+            {scanRunning ? t('baseChatAst.security.pending') : t('chat.copy.runFullScan_aedc848e')}
           </PanelButton>
           {/* UNIF-14 — « Cancel scan » sur le PanelButton commun (variant danger). */}
           {scanRunning ? (
@@ -23784,6 +23810,7 @@ function ProjectSecurityPanel({
             onSelect={setActiveTab}
           />
 
+          {activeTab !== 'settings' && !reportReady && <PanelRows rows={[]} empty={unavailable} />}
           {activeTab === 'settings' ? (
             <form onSubmit={onSubmit} className="bolt-project-security-settings">
               <input name="intent" value="settings" type="hidden" />
@@ -23848,11 +23875,13 @@ function ProjectSecurityPanel({
               </label>
               <PanelButton disabled={busy}>{t('chat.copy.saveScannerSettings_82310df7')}</PanelButton>
             </form>
+          ) : !reportReady && !showStoredFindings ? null : activeTab === 'compare' && !canCompare ? (
+            <PanelRows rows={[]} empty={t('baseChatAst.security.needHistory')} />
           ) : activeTab === 'reports' ? (
             <section className="bolt-project-security-reports">
               <article>
                 <strong>{t('chat.copy.exportAuditPackage_913ca7d5')}</strong>
-                <p>{t('chat.copy.generateAReportFromTheCurrent_99a3cc7e')}</p>
+                <p>{t('baseChatAst.security.reportScope')}</p>
                 {/* UNIF-14 — les 3 exports (SARIF / JSON / Print) sur le PanelButton commun. */}
                 <div>
                   <PanelButton type="button" variant="outline" size="sm" onClick={exportSarifReport}>
@@ -24166,8 +24195,10 @@ function renderSecurityReportHtml(report: any, t: TFunction, language: string) {
     .map(
       (finding: any) => `
         <tr>
-          <td>${escape(finding.severity)}</td>
-          <td>${escape(finding.title)}</td>
+          <td>${escape(platformStateLabel(t, finding.severity))}</td>
+          <td>${escape(finding.title)} (${escape(
+            t(finding.hidden ? 'baseChatAst.common.hidden' : 'baseChatAst.common.active'),
+          )})</td>
           <td>${escape(finding.source)}</td>
           <td>${escape(finding.recommendation || finding.details)}</td>
         </tr>

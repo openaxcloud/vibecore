@@ -272,6 +272,13 @@ export default function OrganizationMembersPage() {
   // userId of the member the remove-member confirmation dialog is open for, or null.
   const [memberPendingRemove, setMemberPendingRemove] = useState<string | null>(null);
 
+  const [memberSearch, setMemberSearch] = useState('');
+  const query = memberSearch.trim().toLowerCase();
+
+  const matches = memberships.map(
+    (member) => !query || [member.userName, member.userEmail].some((value) => value?.toLowerCase().includes(query)),
+  );
+
   const ownerCount = memberships.filter((member) => member.roleKey === 'owner').length;
   const confirmMatches = confirmText.trim() === orgName;
 
@@ -375,6 +382,15 @@ export default function OrganizationMembersPage() {
             <p className="mt-1 text-xs text-bolt-elements-textSecondary">
               {copy['organizationMembers.members.description']}
             </p>
+            <label className="mt-3 block text-sm text-bolt-elements-textPrimary">
+              {copy['organizationMembers.members.search']}
+              <input
+                type="search"
+                value={memberSearch}
+                onChange={(event) => setMemberSearch(event.target.value)}
+                className="mt-1 block min-h-[44px] w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3"
+              />
+            </label>
           </div>
           {memberships.map((member, memberIndex) => {
             /*
@@ -402,6 +418,7 @@ export default function OrganizationMembersPage() {
             return (
               <div
                 key={member.id}
+                style={matches[memberIndex] ? undefined : { display: 'none' }}
                 className="grid gap-3 border-b border-bolt-elements-borderColor p-4 last:border-b-0 md:grid-cols-[minmax(0,1fr)_minmax(180px,220px)_auto]"
               >
                 <div className="min-w-0">
@@ -489,8 +506,10 @@ export default function OrganizationMembersPage() {
               </div>
             );
           })}
-          {memberships.length === 0 && (
-            <div className="p-4 text-bolt-elements-textSecondary">{copy['organizationMembers.members.empty']}</div>
+          {!matches.some(Boolean) && (
+            <div role="status" className="p-4 text-bolt-elements-textSecondary">
+              {copy['organizationMembers.members.empty']}
+            </div>
           )}
         </section>
 

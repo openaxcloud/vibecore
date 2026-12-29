@@ -259,6 +259,34 @@ describe('organization members i18n', () => {
     expect(screen.queryByText('Pending invitations')).toBeNull();
   });
 
+  it('filters names and emails locally while keeping pending invitations separate', () => {
+    renderPage({
+      ...loaderData,
+      invitations: [
+        ...loaderData.invitations,
+        { ...loaderData.invitations[0], id: 'accepted', email: 'accepted@example.test', acceptedAt: '2025-01-01' },
+      ],
+    });
+
+    const search = screen.getByRole('searchbox', { name: /nom ou adresse e-mail/i });
+    const filter = (value: string) => fireEvent.change(search, { target: { value } });
+
+    filter('  MÉLANIE ');
+    expect(screen.getByText('Mélanie Durand')).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /Avi Cohen/ })).toBeNull();
+    filter('AVI@');
+    expect(screen.getByText('Avi Cohen')).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /Mélanie Durand/ })).toBeNull();
+    filter('absent');
+    expect(screen.getByRole('status').textContent).toBe('Aucun membre trouvé.');
+    expect(screen.getByText('future@acme.example')).toBeTruthy();
+    expect(screen.queryByText('accepted@example.test')).toBeNull();
+    filter('');
+    expect(screen.getByText('Mélanie Durand')).toBeTruthy();
+    expect(screen.getByText('Avi Cohen')).toBeTruthy();
+    expect(submitMock).not.toHaveBeenCalled();
+  });
+
   it('refreshes the editable role when another session changed the stored membership', () => {
     const page = renderPage(loaderData);
     const role = () => screen.getByRole('combobox', { name: /Mélanie Durand/u }) as HTMLSelectElement;

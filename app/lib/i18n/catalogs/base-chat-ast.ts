@@ -646,6 +646,11 @@ export const baseChatAstEn = {
   'baseChatAst.security.secretSources': 'API keys, tokens and passwords in source code',
   'baseChatAst.security.staticRisks': 'Unsafe DOM sinks and command execution patterns',
   'baseChatAst.security.privacyRisks': 'Client-side privacy risk signals',
+  'baseChatAst.security.pending': 'Scan in progress…',
+  'baseChatAst.security.resultsUnavailable': 'No completed results available for this attempt.',
+  'baseChatAst.security.needHistory': 'Comparison requires two completed scans with counts.',
+  'baseChatAst.security.reportScope':
+    'JSON and print include hidden findings. SARIF results include active findings only.',
   'baseChatAst.security.noScan': 'No scan yet',
   'baseChatAst.security.runToPopulate': 'Run a scan to populate security findings',
   'baseChatAst.security.repositoryDetected': 'Repository detected',
@@ -1444,6 +1449,11 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.security.secretSources': 'Clés API, jetons et mots de passe dans le code source',
   'baseChatAst.security.staticRisks': 'Points d’injection DOM non sécurisés et motifs d’exécution de commandes',
   'baseChatAst.security.privacyRisks': 'Signaux de risque pour la confidentialité côté client',
+  'baseChatAst.security.pending': 'Analyse en cours…',
+  'baseChatAst.security.resultsUnavailable': 'Aucun résultat complet disponible pour cette tentative.',
+  'baseChatAst.security.needHistory': 'La comparaison nécessite deux analyses terminées avec des décomptes.',
+  'baseChatAst.security.reportScope':
+    'Le JSON et l’impression incluent les résultats masqués. Les résultats SARIF se limitent aux éléments actifs.',
   'baseChatAst.security.noScan': 'Aucune analyse',
   'baseChatAst.security.runToPopulate': 'Exécutez une analyse pour renseigner les résultats de sécurité',
   'baseChatAst.security.repositoryDetected': 'Dépôt détecté',
