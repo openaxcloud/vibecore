@@ -24,6 +24,7 @@ import {
   ramenerDansLEcran,
   type AppuiEnCours,
 } from './message-context-menu';
+import './MessageContextMenu.scss';
 
 export interface MenuContextuelDeMessage {
   /**

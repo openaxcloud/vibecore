@@ -56,6 +56,7 @@ describe('UNIF lot 7 — point 1 : toolbar Object Storage sur PanelButton/PanelI
 
   it('les 5 actions (Refresh, Upload files, Upload folder, Create folder, Ensure bucket) sont des PanelButton sm', () => {
     expect(countOccurrences(toolbar, '<PanelButton')).toBe(5);
+    expect(toolbar).toContain("intent: 'ensure-bucket'");
     expect(countOccurrences(toolbar, 'size="sm"')).toBeGreaterThanOrEqual(5);
 
     // Plus aucun bouton nu stylé par la feuille SCSS dans la toolbar.
@@ -71,7 +72,7 @@ describe('UNIF lot 7 — point 1 : toolbar Object Storage sur PanelButton/PanelI
 
 describe('UNIF lot 7 — point 1 : actions par objet et fil d’Ariane', () => {
   it('Download / Move / Delete sont 3 PanelButton (outline, outline, danger)', () => {
-    const actions = sliceBetween(baseChatSource, 'bolt-project-object-actions', 'baseChatAst.storage.objectDeleted');
+    const actions = sliceBetween(baseChatSource, 'bolt-project-object-actions', 'setDeleteTarget({ key: object.key })');
     expect(countOccurrences(actions, '<PanelButton')).toBe(3);
     expect(countOccurrences(actions, 'variant="outline"')).toBe(2);
     expect(countOccurrences(actions, 'variant="danger"')).toBe(1);
@@ -106,9 +107,10 @@ describe('UNIF lot 7 — point 2 : chips/lignes Object Storage', () => {
     expect(row).toContain('formatObjectStorageSize');
   });
 
-  it('la croix typographique « × » du chip dossier est remplacée par l’icône i-ph:x', () => {
+  it('la corbeille du dossier ouvre la confirmation', () => {
     const folderChips = sliceBetween(baseChatSource, 'visibleFolders.map', 'visibleObjects.length');
-    expect(folderChips).toContain('i-ph:x');
+    expect(folderChips).toContain('i-ph:trash');
+    expect(folderChips).toContain('setDeleteTarget({ prefix: folder })');
     expect(folderChips).not.toContain('×');
   });
 });
