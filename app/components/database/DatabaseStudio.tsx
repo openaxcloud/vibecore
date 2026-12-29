@@ -233,6 +233,9 @@ type DatabaseStudioProps = {
   projectId: string;
   schemaFourni?: unknown;
   connexionFournie?: string;
+
+  /** Inspection failed. Only the owning workbench may retry this connection. */
+  onRetrySchema?: () => void;
 };
 
 export function DatabaseStudio(props: DatabaseStudioProps) {
@@ -258,6 +261,7 @@ function ConnectionStudio({
   schemaFourni,
   connexionFournie,
   onConnectionChange,
+  onRetrySchema,
 }: DatabaseStudioProps & { onConnectionChange: (key: string) => void }) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
@@ -268,6 +272,7 @@ function ConnectionStudio({
 
   const base = `/api/projects/${encodeURIComponent(projectId)}/ide-panel/database`;
   const connFetcher = useFetcher();
+  const inspectionFailed = Boolean(onRetrySchema);
   const schemaFetcher = useFetcher();
 
   /*
@@ -313,12 +318,13 @@ function ConnectionStudio({
   const [pendingSql, setPendingSql] = useState<string | null>(null);
 
   useEffect(() => {
-    if (connFetcher.state === 'idle' && !connFetcher.data) {
+    if (!inspectionFailed && connFetcher.state === 'idle' && !connFetcher.data) {
       connFetcher.load(base);
     }
-  }, [connFetcher, base]);
+  }, [connFetcher, base, inspectionFailed]);
 
-  const connections = useMemo(() => readConnections(connFetcher.data), [connFetcher.data]);
+  const connectionData = inspectionFailed ? schemaFourni : connFetcher.data;
+  const connections = useMemo(() => readConnections(connectionData), [connectionData]);
 
   useEffect(() => {
     if (connectionKey) {
@@ -346,7 +352,7 @@ function ConnectionStudio({
       ? ((schemaFetcher.data as { error?: unknown }).error as string | undefined)
       : undefined;
 
-  const visibleSchemaError = schemaError ? copy['databaseStudio.safeConnectionError'] : undefined;
+  const visibleSchemaError = inspectionFailed || schemaError ? copy['databaseStudio.safeConnectionError'] : undefined;
 
   const connectionError = connFetcher.data && typeof connFetcher.data === 'object' && 'error' in connFetcher.data;
   const running = queryFetcher.state !== 'idle';
@@ -435,7 +441,7 @@ function ConnectionStudio({
    * through here; destructive statements are held for confirmation first.
    */
   const runQuery = (queryText: string) => {
-    if (running || !queryText.trim() || !connectionKey) {
+    if (inspectionFailed || running || !queryText.trim() || !connectionKey) {
       return;
     }
 
@@ -472,7 +478,7 @@ function ConnectionStudio({
   }
 
   const queryError =
-    queryFetcher.data?.error ?? queryFetcher.data?.result?.error ?? (invalidResult ? 'invalid-result' : undefined);
+    queryFetcher.data?.ok === false || invalidResult || queryFetcher.data?.error || queryFetcher.data?.result?.error;
 
   const command = queryFetcher.data?.result?.command;
 
@@ -498,6 +504,7 @@ function ConnectionStudio({
         <label className="text-[12px] text-bolt-elements-textSecondary">{copy['databaseStudio.connection']}</label>
         <select
           aria-label={copy['databaseStudio.connection']}
+          disabled={inspectionFailed}
           value={connectionKey}
           onChange={(e) => onConnectionChange(e.target.value)}
           className="min-h-11 min-w-0 max-w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2 py-1 text-[13px]"
@@ -510,12 +517,12 @@ function ConnectionStudio({
         </select>
         <button
           type="button"
-          onClick={() => loadSchema(connectionKey)}
+          onClick={onRetrySchema ?? (() => loadSchema(connectionKey))}
           disabled={loadingSchema}
           className="inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-[12px] text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary disabled:opacity-60"
         >
           <RefreshCw className={classNames('h-3.5 w-3.5', loadingSchema && 'animate-spin')} aria-hidden />
-          {copy['databaseStudio.refreshSchema']}
+          {inspectionFailed ? copy['databaseWorkbench.retry'] : copy['databaseStudio.refreshSchema']}
         </button>
       </div>
 
@@ -525,7 +532,7 @@ function ConnectionStudio({
           <div className="mb-2 flex items-center gap-1.5 px-1 text-[12px] font-medium text-bolt-elements-textSecondary">
             <Table2 className="h-3.5 w-3.5" aria-hidden /> {copy['databaseStudio.tables']}
           </div>
-          {activeConnection?.declaredKind === 'postgres' ? (
+          {!inspectionFailed && activeConnection?.declaredKind === 'postgres' ? (
             <button
               type="button"
               data-testid="studio-create-table"
@@ -564,10 +571,11 @@ function ConnectionStudio({
                   <button
                     type="button"
                     data-testid="studio-table"
+                    aria-current={selectedTable?.schema === t.schema && selectedTable?.nom === t.nom}
                     disabled={running}
                     title={(colonnesParTable.get(columnLookupKey(t)) ?? []).map((c) => `${c.nom} ${c.type}`).join(', ')}
                     onClick={() => parcourirLaTable(t, 0)}
-                    className="w-full truncate rounded px-2 py-1 text-left font-mono text-[12px] text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
+                    className="min-h-11 w-full rounded px-2 py-1 text-left font-mono text-[13px] [overflow-wrap:anywhere] text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 aria-[current=true]:bg-bolt-elements-background-depth-3 aria-[current=true]:font-bold"
                   >
                     {t.schema ? `${t.schema}.${t.nom}` : t.nom}
                   </button>
@@ -612,6 +620,7 @@ function ConnectionStudio({
             <>
               <div className="flex flex-col gap-2">
                 <textarea
+                  disabled={inspectionFailed}
                   value={sql}
                   onChange={(e) => setSql(e.target.value)}
                   spellCheck={false}
@@ -635,7 +644,7 @@ function ConnectionStudio({
                       setEditMode(false);
                       runQuery(sql);
                     }}
-                    disabled={running || !connectionKey}
+                    disabled={inspectionFailed || running || !connectionKey}
                     className="inline-flex items-center gap-1.5 rounded-md bg-[var(--vc-ide-accent-action)] px-3 py-1.5 text-[13px] font-medium text-[var(--vc-ide-on-accent-action)] hover:opacity-90 disabled:opacity-60"
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden />
@@ -655,14 +664,16 @@ function ConnectionStudio({
                       {copy['databaseStudio.production']}
                     </span>
                   ) : null}
-                  <QueryHistoryControl
-                    entries={history}
-                    onPick={setSql}
-                    onRemove={(statement) => setHistory(removeQueryHistory(projectId, statement))}
-                    onClear={() => setHistory(clearQueryHistory(projectId))}
-                  />
+                  {!inspectionFailed ? (
+                    <QueryHistoryControl
+                      entries={history}
+                      onPick={setSql}
+                      onRemove={(statement) => setHistory(removeQueryHistory(projectId, statement))}
+                      onClear={() => setHistory(clearQueryHistory(projectId))}
+                    />
+                  ) : null}
 
-                  {result && result.rows.length ? (
+                  {!running && !queryError && result && result.rows.length ? (
                     <button
                       type="button"
                       onClick={() => downloadCsv(result.columns, result.rows)}
@@ -729,7 +740,15 @@ function ConnectionStudio({
                 aria-busy={running}
                 className="bolt-database-studio-results min-h-0 flex-1 overflow-auto rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2"
               >
-                {visibleQueryError ? (
+                {running ? (
+                  <div
+                    role="status"
+                    className="flex items-center justify-center gap-2 p-4 text-sm text-bolt-elements-textSecondary"
+                  >
+                    <RefreshCw className="h-4 w-4 animate-spin" aria-hidden />
+                    {copy['databaseStudio.runningQuery']}
+                  </div>
+                ) : visibleQueryError ? (
                   <div className="p-3" role="alert">
                     <p className="text-[12px] font-medium text-[var(--status-error-text)]">
                       {copy['databaseStudio.queryFailed']}
@@ -738,7 +757,7 @@ function ConnectionStudio({
                       {visibleQueryError}
                     </p>
                   </div>
-                ) : result && result.rows.length ? (
+                ) : result && (result.rows.length || (changedRows === undefined && result.columns.length)) ? (
                   <table className="w-full border-collapse text-left font-mono text-[12px]">
                     <thead className="sticky top-0 bg-bolt-elements-background-depth-3">
                       <tr>
@@ -750,8 +769,9 @@ function ConnectionStudio({
                           return (
                             <th
                               key={c}
+                              scope="col"
                               data-testid="studio-entete"
-                              className="border-b border-bolt-elements-borderColor px-3 py-1.5 font-medium"
+                              className="whitespace-nowrap border-b border-bolt-elements-borderColor px-3 py-1.5 font-medium"
                             >
                               <span className="text-bolt-elements-textPrimary">{c}</span>
                               {type ? (
@@ -806,35 +826,32 @@ function ConnectionStudio({
                       ))}
                     </tbody>
                   </table>
-                ) : running ? (
-                  <EmptyState
-                    variant="compact"
-                    icon="i-ph:circle-notch"
-                    title={copy['databaseStudio.runningQuery']}
-                    className="m-3"
-                  />
-                ) : result ? (
-                  <EmptyState
-                    variant="compact"
-                    icon="i-ph:rows"
-                    title={
-                      changedRows !== undefined
-                        ? text(copy['databaseStudio.rowsChanged'], { count: changedRows })
-                        : copy['databaseStudio.noRows']
-                    }
-                    description={
-                      changedRows !== undefined
-                        ? undefined
-                        : selectedTable
-                          ? formatDatabaseStudioCopy(copy['databaseStudio.pageEmpty'], {
-                              limit: String(LIGNES_PAR_PAGE),
-                              offset: String(decalage),
-                            })
-                          : copy['databaseStudio.noRowsDescription']
-                    }
-                    className="m-3"
-                  />
-                ) : (
+                ) : null}
+                {!running && !visibleQueryError && result && !result.rows.length ? (
+                  <div role="status" className="sticky left-0">
+                    <EmptyState
+                      variant="compact"
+                      icon="i-ph:rows"
+                      title={
+                        changedRows !== undefined
+                          ? text(copy['databaseStudio.rowsChanged'], { count: changedRows })
+                          : copy['databaseStudio.noRows']
+                      }
+                      description={
+                        changedRows !== undefined
+                          ? undefined
+                          : selectedTable
+                            ? formatDatabaseStudioCopy(copy['databaseStudio.pageEmpty'], {
+                                limit: String(LIGNES_PAR_PAGE),
+                                offset: String(decalage),
+                              })
+                            : copy['databaseStudio.noRowsDescription']
+                      }
+                      className="m-3"
+                    />
+                  </div>
+                ) : null}
+                {!running && !visibleQueryError && !result ? (
                   <EmptyState
                     variant="compact"
                     icon="i-ph:table"
@@ -842,7 +859,7 @@ function ConnectionStudio({
                     description={copy['databaseStudio.noResultsDescription']}
                     className="m-3"
                   />
-                )}
+                ) : null}
               </div>
               {selectedTable ? (
                 <div
@@ -867,7 +884,7 @@ function ConnectionStudio({
                   <button
                     type="button"
                     data-testid="studio-page-suivante"
-                    disabled={running || (result?.rows.length ?? 0) < LIGNES_PAR_PAGE}
+                    disabled={running || Boolean(queryError) || (result?.rows.length ?? 0) < LIGNES_PAR_PAGE}
                     onClick={() => parcourirLaTable(selectedTable, decalage + LIGNES_PAR_PAGE)}
                     className="min-h-11 rounded-md border border-bolt-elements-borderColor px-2.5 py-1 text-[12px] text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary disabled:opacity-50"
                   >
