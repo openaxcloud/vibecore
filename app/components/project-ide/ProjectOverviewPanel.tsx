@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { PanelButton } from './PanelPrimitives';
 import {
   formatProjectOverviewPanelCopy,
   formatProjectOverviewPanelCount,
@@ -63,8 +64,8 @@ function fallbackOverview(data: ProjectOverviewPanelProps['data'], project: Proj
       sourceType: project.sourceType,
       workspaceStatus: data.workspace?.status ?? 'No workspace',
       runtimeMode: data.workspace?.runtimeMode ?? 'unavailable',
-      branch: data.git?.branch ?? project.gitDefaultBranch ?? 'main',
-      fileCount: data.files?.length ?? 0,
+      branch: data.git?.branch ?? project.gitDefaultBranch,
+      fileCount: data.files?.length,
       activeMemberCount: collaborators.length,
       scriptCount: 0,
     },
@@ -78,7 +79,7 @@ function fallbackOverview(data: ProjectOverviewPanelProps['data'], project: Proj
       status: 'member',
     })) as ProjectOverviewMember[],
     activity: recentActivity.slice(0, 5),
-  } satisfies ProjectOverviewInsights;
+  } satisfies Omit<ProjectOverviewInsights, 'summary'> & { summary: Partial<ProjectOverviewInsights['summary']> };
 }
 
 function OverviewMetric({
@@ -144,14 +145,12 @@ function OverviewGauge({
         <div
           className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-bolt-elements-background-depth-3"
           role="progressbar"
+          aria-label={label}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
         >
-          <div
-            className="h-full rounded-full bg-[var(--vc-ide-accent-action)]"
-            style={{ width: `${Math.max(2, percent)}%` }}
-          />
+          <div className="h-full rounded-full bg-[var(--vc-ide-accent-action)]" style={{ width: `${percent}%` }} />
         </div>
       )}
       {detail ? (
@@ -226,14 +225,18 @@ function StackList({
   );
 }
 
+const previewLimit = 6;
+
 function ScriptList({ scripts, copy }: { scripts: ProjectOverviewScript[]; copy: ProjectOverviewPanelCopy }) {
+  const [expanded, setExpanded] = useState(false);
+
   if (!scripts.length) {
     return <EmptyOverviewBlock>{copy['projectOverview.empty.scripts']}</EmptyOverviewBlock>;
   }
 
   return (
     <div className="grid gap-2">
-      {scripts.slice(0, 6).map((script) => (
+      {(expanded ? scripts : scripts.slice(0, previewLimit)).map((script) => (
         <div
           key={`${script.manifestPath}:${script.name}`}
           className="min-w-0 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2"
@@ -254,6 +257,11 @@ function ScriptList({ scripts, copy }: { scripts: ProjectOverviewScript[]; copy:
           </code>
         </div>
       ))}
+      {scripts.length > previewLimit && (
+        <PanelButton type="button" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? copy['projectOverview.scripts.less'] : copy['projectOverview.scripts.more']}
+        </PanelButton>
+      )}
     </div>
   );
 }
@@ -301,13 +309,15 @@ function MemberList({
   copy: ProjectOverviewPanelCopy;
   language?: string;
 }) {
+  const [expanded, setExpanded] = useState(false);
+
   if (!members.length) {
     return <EmptyOverviewBlock>{copy['projectOverview.empty.members']}</EmptyOverviewBlock>;
   }
 
   return (
     <div className="grid gap-2">
-      {members.slice(0, 6).map((member, index) => (
+      {(expanded ? members : members.slice(0, previewLimit)).map((member, index) => (
         <div
           key={`${member.userId}:${member.id}:${index}`}
           className="min-w-0 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2"
@@ -327,6 +337,11 @@ function MemberList({
           </div>
         </div>
       ))}
+      {members.length > previewLimit && (
+        <PanelButton type="button" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? copy['projectOverview.members.less'] : copy['projectOverview.members.more']}
+        </PanelButton>
+      )}
     </div>
   );
 }
@@ -384,7 +399,14 @@ export function ProjectOverviewPanel({ data, project }: ProjectOverviewPanelProp
     activity: resolved.activity ?? [],
   };
 
-  const fileCount = Number.isFinite(overview.summary.fileCount) ? Math.max(0, overview.summary.fileCount) : 0;
+  const { fileCount } = overview.summary;
+
+  const filesLabel =
+    typeof fileCount === 'number' && Number.isFinite(fileCount) && fileCount >= 0
+      ? formatProjectOverviewPanelNumber(fileCount, language)
+      : copy['projectOverview.value.unknown'];
+
+  const branchLabel = overview.summary.branch || copy['projectOverview.value.unknown'];
   const scriptCount = Number.isFinite(overview.summary.scriptCount) ? Math.max(0, overview.summary.scriptCount) : 0;
 
   const activeMemberCount = Number.isFinite(overview.summary.activeMemberCount)
@@ -474,21 +496,21 @@ export function ProjectOverviewPanel({ data, project }: ProjectOverviewPanelProp
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <OverviewMetric
             label={copy['projectOverview.metric.files']}
-            value={formatProjectOverviewPanelNumber(fileCount, language)}
+            value={filesLabel}
             detail={copy['projectOverview.metric.filesDetail']}
             ariaLabel={metricAriaLabel(
               copy['projectOverview.metric.files'],
-              formatProjectOverviewPanelNumber(fileCount, language),
+              filesLabel,
               copy['projectOverview.metric.filesDetail'],
             )}
           />
           <OverviewMetric
             label={copy['projectOverview.metric.branch']}
-            value={overview.summary.branch || 'main'}
+            value={branchLabel}
             detail={copy['projectOverview.metric.branchDetail']}
             ariaLabel={metricAriaLabel(
               copy['projectOverview.metric.branch'],
-              overview.summary.branch || 'main',
+              branchLabel,
               copy['projectOverview.metric.branchDetail'],
             )}
           />

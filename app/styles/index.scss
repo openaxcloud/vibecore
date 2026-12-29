@@ -15161,6 +15161,11 @@ body :where(.lucide, svg[data-lucide]) {
   }
 }
 
+/* Le canvas de 300 px ne doit pas imposer sa largeur intrinsèque à la grille. */
+.bolt-project-monitoring-sparkline {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .bolt-project-monitoring-chart {
   height: 220px;
   min-height: 220px;
