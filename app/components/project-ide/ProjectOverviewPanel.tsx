@@ -145,14 +145,12 @@ function OverviewGauge({
         <div
           className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-bolt-elements-background-depth-3"
           role="progressbar"
+          aria-label={label}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
         >
-          <div
-            className="h-full rounded-full bg-[var(--vc-ide-accent-action)]"
-            style={{ width: `${Math.max(2, percent)}%` }}
-          />
+          <div className="h-full rounded-full bg-[var(--vc-ide-accent-action)]" style={{ width: `${percent}%` }} />
         </div>
       )}
       {detail ? (

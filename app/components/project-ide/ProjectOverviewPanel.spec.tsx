@@ -342,6 +342,32 @@ describe('<ProjectOverviewPanel /> i18n', () => {
     expect(screen.getAllByRole('progressbar')).toHaveLength(2);
   });
 
+  it.each([
+    ['fr', 'Mémoire', 'Processeur'],
+    ['en', 'Memory', 'CPU'],
+  ])('names each measured gauge and shows no fill for zero (%s)', (locale, memory, cpu) => {
+    language = locale;
+    render(
+      <ProjectOverviewPanel
+        project={{}}
+        data={{
+          resources: {
+            memory: { used: 0, limit: 1024 },
+            cpu: { ratio: 0.42, limitCores: 2 },
+            storage: { used: null, limit: null },
+          },
+        }}
+      />,
+    );
+
+    const bars = screen.getAllByRole('progressbar');
+
+    expect(bars).toHaveLength(2);
+    expect.soft((bars[0].firstElementChild as HTMLElement).style.width).toBe('0%');
+    expect(screen.getByRole('progressbar', { name: memory }).getAttribute('aria-valuenow')).toBe('0');
+    expect(screen.getByRole('progressbar', { name: cpu }).getAttribute('aria-valuenow')).toBe('42');
+  });
+
   it('has zero scanner findings and explicit responsive, theme, empty-state and command safeguards', async () => {
     const file = 'app/components/project-ide/ProjectOverviewPanel.tsx';
     const source = readFileSync(file, 'utf8');
