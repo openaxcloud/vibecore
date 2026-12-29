@@ -1,0 +1,265 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FileTree } from './FileTree';
+import type { FileMap } from '~/lib/stores/files';
+
+const fixture = vi.hoisted(() => ({
+  scope: 'A',
+  files: {} as FileMap,
+  read: vi.fn<() => Promise<{ content: string }>>(),
+  createFile: vi.fn(async () => true),
+  createFolder: vi.fn(async () => true),
+  deleteFile: vi.fn(async () => true),
+  deleteFolder: vi.fn(async () => true),
+  renamed: vi.fn(),
+  success: vi.fn(),
+  error: vi.fn(),
+}));
+
+vi.mock('~/utils/fileLocks', () => ({ getCurrentChatId: () => fixture.scope }));
+vi.mock('~/lib/persistence/lockedFiles', () => ({
+  isFileLocked: () => ({ locked: false }),
+  isFolderLocked: () => ({ locked: false }),
+}));
+vi.mock('~/lib/runtime/RuntimeAdapterProvider', () => ({
+  useRuntimeAdapter: () => ({ workdir: '/home/project', readFile: fixture.read }),
+}));
+vi.mock('~/lib/stores/workbench', async () => {
+  const { atom } = await import('nanostores');
+
+  return {
+    workbenchStore: {
+      ...fixture,
+      files: { get: () => fixture.files },
+      workspaceLoading: atom(false),
+      workspaceError: atom(undefined),
+      workspaceStatus: atom(undefined),
+      isFileLocked: () => ({ locked: false }),
+      isFolderLocked: () => ({ isLocked: false }),
+    },
+  };
+});
+vi.mock('react-toastify', () => ({ toast: { success: fixture.success, error: fixture.error } }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'en' } }) }));
+vi.mock('~/components/ui/Dialog', () => ({ ConfirmationDialog: () => null }));
+vi.mock('~/components/git/GitStatusBadge', () => ({ GitStatusBadge: () => null }));
+
+const source = '/home/project/src/item.txt';
+const file = { type: 'file', content: '', isBinary: false } as const;
+
+function selectAction(action: string, row = 'item.txt') {
+  const view = render(
+    <FileTree files={fixture.files} rootFolder="/home/project" hideRoot onPathRenamed={fixture.renamed} />,
+  );
+  fireEvent.contextMenu(screen.getByText(row));
+  fireEvent.click(screen.getByRole('menuitem', { name: action }));
+
+  if (action === 'Rename') {
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'next' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  }
+
+  return view;
+}
+
+beforeEach(() => {
+  fixture.scope = 'A';
+  fixture.files = { [source]: file };
+  fixture.read.mockResolvedValue({ content: 'A' });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe.each(['Rename', 'Duplicate'])('%s', (action) => {
+  it('abandons a late read after switching projects', async () => {
+    selectAction(action);
+    await act(async () => {
+      fixture.scope = 'B';
+      fixture.files = { [source]: { ...file, content: 'B' } };
+    });
+    expect(fixture.read).toHaveBeenCalledOnce();
+    expect(fixture.createFile).not.toHaveBeenCalled();
+    expect(fixture.deleteFile).not.toHaveBeenCalled();
+    expect(fixture.renamed).not.toHaveBeenCalled();
+    expect(fixture.success).not.toHaveBeenCalled();
+    expect(fixture.error).not.toHaveBeenCalled();
+  });
+
+  it('does not resume an earlier read when the original project reopens', async () => {
+    const view = selectAction(action);
+
+    for (const scope of ['B', 'A']) {
+      fixture.scope = scope;
+      fixture.files = { [source]: { ...file, content: scope } };
+      view.rerender(
+        <FileTree files={fixture.files} rootFolder="/home/project" hideRoot onPathRenamed={fixture.renamed} />,
+      );
+    }
+
+    await act(async () => Promise.resolve());
+    expect(fixture.read).toHaveBeenCalledOnce();
+    expect(fixture.createFile).not.toHaveBeenCalled();
+    expect(fixture.deleteFile).not.toHaveBeenCalled();
+    expect(fixture.success).not.toHaveBeenCalled();
+  });
+
+  it('refuses a destination occupied during the read', async () => {
+    const dest = action === 'Rename' ? 'next' : 'item copy.txt';
+    selectAction(action);
+    await act(async () => {
+      fixture.files = { ...fixture.files, ['/home/project/src/' + dest]: file };
+    });
+    expect(fixture.createFile).not.toHaveBeenCalled();
+    expect(fixture.deleteFile).not.toHaveBeenCalled();
+    expect(fixture.error).toHaveBeenCalledWith(expect.stringContaining('already exists'));
+  });
+
+  it('reports a refused write without success', async () => {
+    fixture.createFile.mockResolvedValueOnce(false);
+    selectAction(action);
+    await waitFor(() => expect(fixture.error).toHaveBeenCalledOnce());
+    expect(fixture.success).not.toHaveBeenCalled();
+    expect(fixture.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('stops a folder operation at a refused child', async () => {
+    fixture.files['/home/project/src'] = { type: 'folder' };
+    fixture.createFile.mockResolvedValueOnce(false);
+    selectAction(action, 'src');
+    await waitFor(() => expect(fixture.error).toHaveBeenCalledOnce());
+    expect(fixture.createFolder).toHaveBeenCalledOnce();
+    expect(fixture.deleteFolder).not.toHaveBeenCalled();
+    expect(fixture.success).not.toHaveBeenCalled();
+  });
+});
+
+it('does not remove the source after switching projects during creation', async () => {
+  fixture.createFile.mockImplementationOnce(async () => {
+    fixture.scope = 'B';
+    return true;
+  });
+  selectAction('Rename');
+  await act(async () => Promise.resolve());
+  expect(fixture.createFile).toHaveBeenCalledOnce();
+  expect(fixture.deleteFile).not.toHaveBeenCalled();
+  expect(fixture.success).not.toHaveBeenCalled();
+});
+
+it('copies a path relative to the root', () => {
+  const writeText = vi.fn(async () => undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  selectAction('Copy relative path');
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('src/item.txt');
+});
+
+it.each(['Copy path', 'Copy relative path'])('handles a rejected clipboard promise for %s', async (action) => {
+  const denied = Promise.reject(new Error('synthetic refusal'));
+
+  // Observe the same rejection in the red run without leaking it to the test runner.
+  void denied.catch(() => undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText: () => denied } });
+  selectAction(action);
+  await act(async () => Promise.resolve());
+  expect(fixture.error).toHaveBeenCalledOnce();
+  expect(fixture.success).not.toHaveBeenCalled();
+});
+
+function switchProjects(view: ReturnType<typeof selectAction>, mode: 'keep' | 'absent' | 'remount') {
+  for (const scope of ['B', 'A']) {
+    fixture.scope = scope;
+    fixture.files = mode === 'absent' && scope === 'B' ? {} : { [source]: { ...file, content: scope } };
+    view.rerender(
+      <FileTree
+        key={mode === 'remount' ? scope : undefined}
+        files={fixture.files}
+        rootFolder="/home/project"
+        hideRoot
+        onPathRenamed={fixture.renamed}
+      />,
+    );
+  }
+}
+
+function pending<T>() {
+  let resolve!: (value: T) => void;
+
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+
+  return { promise, resolve };
+}
+
+function expectNoFeedback() {
+  expect(fixture.renamed).not.toHaveBeenCalled();
+  expect(fixture.success).not.toHaveBeenCalled();
+  expect(fixture.error).not.toHaveBeenCalled();
+}
+
+describe.each(['keep', 'absent', 'remount'] as const)('A → B → A (%s)', (mode) => {
+  it.each([
+    ['Rename', true],
+    ['Rename', false],
+    ['Duplicate', true],
+    ['Duplicate', false],
+  ] as const)('ignores a pending read for %s (locked on return: %s)', async (action, locked) => {
+    const read = pending<{ content: string }>();
+    fixture.read.mockReturnValueOnce(read.promise);
+
+    const view = selectAction(action);
+    expect(fixture.read).toHaveBeenCalledOnce();
+    switchProjects(view, mode);
+    fixture.files[source] = { ...file, content: 'new A', isLocked: locked };
+    await act(async () => read.resolve({ content: 'stale' }));
+    expect(fixture.createFile).not.toHaveBeenCalled();
+    expect(fixture.deleteFile).not.toHaveBeenCalled();
+    expectNoFeedback();
+  });
+
+  it.each(['Rename', 'Duplicate'])('stops after an already issued write for %s', async (action) => {
+    const write = pending<boolean>();
+    fixture.createFile.mockReturnValueOnce(write.promise);
+
+    const view = selectAction(action);
+    await waitFor(() => expect(fixture.createFile).toHaveBeenCalledOnce());
+    switchProjects(view, mode);
+    await act(async () => write.resolve(true));
+    expect(fixture.createFile).toHaveBeenCalledOnce();
+    expect(fixture.deleteFile).not.toHaveBeenCalled();
+    expectNoFeedback();
+  });
+});
+
+it.each(['absent', 'remount'] as const)('ignores a pending delete after switching (%s)', async (mode) => {
+  const removal = pending<boolean>();
+  fixture.deleteFile.mockReturnValueOnce(removal.promise);
+
+  const view = selectAction('Rename');
+  await waitFor(() => expect(fixture.deleteFile).toHaveBeenCalledOnce());
+  switchProjects(view, mode);
+  await act(async () => removal.resolve(true));
+  expect(fixture.deleteFile).toHaveBeenCalledOnce();
+  expectNoFeedback();
+});
+
+it('confirms a successful rename if its own deletion removed the source row in the same project', async () => {
+  const removal = pending<boolean>();
+  fixture.deleteFile.mockReturnValueOnce(removal.promise);
+
+  const view = selectAction('Rename');
+  await waitFor(() => expect(fixture.deleteFile).toHaveBeenCalledOnce());
+
+  const target = '/home/project/src/next';
+  fixture.files = { [target]: file };
+  view.rerender(<FileTree files={fixture.files} rootFolder="/home/project" hideRoot onPathRenamed={fixture.renamed} />);
+  expect(screen.queryByText('item.txt')).toBeNull();
+  await act(async () => removal.resolve(true));
+  expect(fixture.renamed).toHaveBeenCalledExactlyOnceWith(source, target);
+  expect(fixture.success).toHaveBeenCalledOnce();
+});

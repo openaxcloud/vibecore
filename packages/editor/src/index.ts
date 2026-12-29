@@ -4,7 +4,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { bracketMatching, indentOnInput, syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
-import { searchKeymap } from '@codemirror/search';
+import { getSearchQuery, openSearchPanel, search, searchKeymap, searchPanelOpen } from '@codemirror/search';
 import { Compartment, EditorState, EditorSelection, Prec, type Extension } from '@codemirror/state';
 import {
   Decoration,
@@ -15,13 +15,15 @@ import {
   highlightActiveLine,
   keymap,
   lineNumbers,
+  type Panel,
+  showPanel,
   ViewPlugin,
   WidgetType,
 } from '@codemirror/view';
 import type * as MonacoTypes from 'monaco-editor';
 import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
-import { formatEditorCopy, getEditorCopy, type EditorCopy } from './editor-copy.js';
+import { formatEditorCopy, getEditorCopy, resolveEditorUiLanguage, type EditorCopy } from './editor-copy.js';
 import {
   claimDesktopEditorFocus,
   portableSelectionForDocument,
@@ -1050,6 +1052,8 @@ export function preloadDesktopCodeEditor() {
   desktopEditorModule ??= Promise.all([
     import('monaco-editor/esm/vs/editor/editor.api'),
 
+    import('monaco-editor/esm/vs/editor/contrib/find/browser/findController.js'),
+
     // editor.api excludes contributions: load the native keyboard escape from Tab indentation.
     import('monaco-editor/esm/vs/editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.js'),
   ])
@@ -1885,6 +1889,125 @@ export function createEnvMaskingExtension(getFilePath: () => string | undefined)
   );
 }
 
+// Keep CodeMirror's query, keymap, selection and replacement semantics.
+function fileSearchPanel(view: EditorView): Panel {
+  const dom = document.createElement('div');
+  const button = document.createElement('button');
+  const status = document.createElement('output');
+
+  dom.className = 'cm-file-search';
+  button.type = 'button';
+  button.textContent = view.state.phrase('Find in file');
+  button.onclick = () => openSearchPanel(view);
+  dom.appendChild(button);
+  dom.appendChild(status);
+
+  // Cache positions for navigation and bound work for very frequent matches.
+  const limit = 1000;
+  const matches = new Map<number, { to: number; index: number }>();
+
+  let truncated = false;
+
+  return {
+    dom,
+    top: true,
+    update({ state, startState, docChanged, selectionSet }) {
+      const open = searchPanelOpen(state);
+      const wasOpen = searchPanelOpen(startState);
+
+      button.hidden = open;
+
+      if (!open) {
+        if (wasOpen) {
+          status.textContent = '';
+          matches.clear();
+        }
+
+        return;
+      }
+
+      const query = getSearchQuery(state);
+      const refresh = !wasOpen || docChanged || !query.eq(getSearchQuery(startState));
+
+      if (!refresh && !selectionSet) {
+        return;
+      }
+
+      if (!query.valid) {
+        status.textContent = query.search ? state.phrase('Invalid expression') : state.phrase('Find in file');
+
+        return;
+      }
+
+      if (refresh) {
+        matches.clear();
+
+        const cursor = query.getCursor(state);
+
+        let match = cursor.next();
+
+        while (!match.done && matches.size < limit) {
+          matches.set(match.value.from, { to: match.value.to, index: matches.size + 1 });
+          match = cursor.next();
+        }
+
+        truncated = !match.done;
+      }
+
+      const { from, to } = state.selection.main;
+      const current = matches.get(from);
+      const position = current?.to === to ? current.index : '–';
+
+      status.textContent = matches.size
+        ? `${position} / ${matches.size}${truncated ? '+' : ''}`
+        : state.phrase('No matches');
+    },
+  };
+}
+
+function fileSearchExtensions(): Extension {
+  const french = resolveEditorUiLanguage(readEditorUiLanguage()) === 'fr';
+
+  return [
+    search({ top: true }),
+    showPanel.of(fileSearchPanel),
+    EditorState.phrases.of({
+      'Find in file': french ? 'Rechercher dans le fichier' : 'Find in file',
+      Find: french ? 'Rechercher' : 'Find',
+      Replace: french ? 'Remplacer' : 'Replace',
+      next: french ? 'Suivant' : 'Next',
+      previous: french ? 'Précédent' : 'Previous',
+      all: french ? 'Tout sélectionner' : 'Select all',
+      'match case': french ? 'Respecter la casse' : 'Match case',
+      regexp: french ? 'Expression régulière' : 'Regular expression',
+      'by word': french ? 'Mot entier' : 'Whole word',
+      replace: french ? 'Remplacer une occurrence' : 'Replace one',
+      'replace all': french ? 'Tout remplacer' : 'Replace all',
+      close: french ? 'Fermer' : 'Close',
+      'No matches': french ? 'Aucun résultat' : 'No matches',
+      'Invalid expression': french ? 'Expression invalide' : 'Invalid expression',
+    }),
+    EditorView.theme({
+      '.cm-file-search': { padding: '0 6px', lineHeight: '32px' },
+      '.cm-file-search button': { font: 'inherit', minHeight: '40px', textDecoration: 'underline' },
+      '.cm-panel.cm-search': { paddingRight: '44px', maxHeight: '45vh', overflowY: 'auto' },
+      '.cm-panel.cm-search button, .cm-panel.cm-search label': {
+        minHeight: '36px',
+        display: 'inline-flex',
+        alignItems: 'center',
+      },
+      '.cm-panel.cm-search [name=close]': { width: '40px', justifyContent: 'center', fontSize: '22px' },
+      '.cm-panel.cm-search .cm-textfield': {
+        boxSizing: 'border-box',
+        marginRight: '0',
+        width: '100%',
+        minHeight: '36px',
+        fontSize: '16px',
+      },
+    }),
+  ];
+}
+
 function codeMirrorExtensions(
   props: EditorAdapterProps,
   compartments?: { editable: Compartment; readOnly: Compartment },
@@ -1907,6 +2030,7 @@ function codeMirrorExtensions(
 
   return [
     lineNumbers(),
+    fileSearchExtensions(),
     EditorState.allowMultipleSelections.of(true),
     history(),
     drawSelection(),
