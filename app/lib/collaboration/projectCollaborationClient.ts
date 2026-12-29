@@ -28,6 +28,7 @@ export type CollaborationSnapshot = {
   status: CollaborationConnectionStatus;
   sessionId: string;
   presence: CollaborationPresence[];
+  presenceReady?: boolean;
   comments: CollaborationComment[];
   lastEvent?: CollaborationEvent;
   error?: string;
@@ -114,6 +115,7 @@ function applyEvent(snapshot: CollaborationSnapshot, event: CollaborationEvent):
 
     return {
       ...snapshot,
+      presenceReady: Array.isArray(readyEvent.presence),
       presence: Array.isArray(readyEvent.presence) ? readyEvent.presence : [],
       comments: [...commentsById.values()],
       lastEvent: event,
@@ -305,7 +307,7 @@ export class ProjectCollaborationClient {
     }
 
     this.#connecting = true;
-    this.#setSnapshot({ status, error: undefined, errorCode: undefined });
+    this.#setSnapshot({ status, presenceReady: false, error: undefined, errorCode: undefined });
 
     try {
       const response = await this.#fetch(this.#ticketEndpoint, { headers: { accept: 'application/json' } });

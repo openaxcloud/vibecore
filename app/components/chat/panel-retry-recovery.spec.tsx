@@ -980,7 +980,25 @@ describe('collaborators lifecycle', () => {
   });
 
   const failure = { status: 'error', data: null, error: { code: 'PANEL_NOT_FOUND', retryable: false } };
-  const success = { status: 'ok', data: { attempt: 'loaded', collaborators: [] } };
+  const success = {
+    panel: 'collaborators',
+    project: { id: 'fixture' },
+    status: 'ok',
+    data: { attempt: 'loaded', collaborators: [] },
+  };
+
+  it.each([
+    { ...success, data: {} },
+    { ...success, data: { collaborators: [{}] } },
+    { ...success, project: { id: 'another' } },
+    { ...success, panel: 'overview' },
+  ])('keeps an unverifiable roster out of the panel (%j)', async (invalid) => {
+    const { Panel } = wrapper(async () => Response.json(invalid));
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="collaborators" />));
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+  });
 
   it.each([404, 200])('keeps a failed read (%i) out of the roster until explicit recovery', async (status) => {
     const fetcher = vi

@@ -105,6 +105,16 @@ describe('ProjectCollaborationClient', () => {
     client.connect();
     await vi.advanceTimersByTimeAsync(0);
     FakeWebSocket.instances[0].emit('open', {});
+    expect(client.snapshot.presenceReady).toBe(false);
+    FakeWebSocket.instances[0].emit('message', {
+      data: JSON.stringify({ type: 'collaboration.ready', projectId: 'project-1' }),
+    });
+    expect(client.snapshot.presenceReady).toBe(false);
+    FakeWebSocket.instances[0].emit('message', {
+      data: JSON.stringify({ type: 'collaboration.ready', projectId: 'project-1', presence: [] }),
+    });
+    expect(client.snapshot.presenceReady).toBe(true);
+    expect(client.snapshot.presence).toEqual([]);
     client.updatePresence({ filePath: 'src/App.tsx', cursor: { line: 4, column: 2 } });
     expect(JSON.parse(FakeWebSocket.instances[0].sent.at(-1)!).payload.filePath).toBe('src/App.tsx');
 
@@ -112,6 +122,7 @@ describe('ProjectCollaborationClient', () => {
     await vi.advanceTimersByTimeAsync(10);
     await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
     FakeWebSocket.instances[1].emit('open', {});
+    expect(client.snapshot.presenceReady).toBe(false);
 
     expect(JSON.parse(FakeWebSocket.instances[1].sent.at(-1)!).payload).toMatchObject({
       filePath: 'src/App.tsx',

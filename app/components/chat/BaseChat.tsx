@@ -12354,6 +12354,12 @@ function ProjectIdeApiServicePanel({
 
   // A cold settings panel must not offer Tab an export button that the first load will unmount.
   const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
+  // Cached or stale rows must not enable actions, even if a new snapshot updates comments.
+  const [verifiedRoster, setVerifiedRoster] = useState<unknown[]>();
+  const rosterKnown =
+    payload?.project?.id === projectId &&
+    Array.isArray(verifiedRoster) &&
+    verifiedRoster === payload?.data?.collaborators;
   const captureActionFocus = usePanelActionFocus(busy);
   const publicationRequest = useRef(0);
   const [selectionParams, setSelectionParams] = useSearchParams();
@@ -12400,6 +12406,7 @@ function ProjectIdeApiServicePanel({
       : projectPanelRefreshIntervalMs(panel);
 
   const rendersEmptyStateActions =
+    panel === 'collaborators' ||
     panel === 'studio' ||
     panel === 'deployments' ||
     panel === 'env' ||
@@ -12473,6 +12480,10 @@ function ProjectIdeApiServicePanel({
 
       loadingPanelRef.current = true;
 
+      if (panel === 'collaborators' && (options?.retry || options?.afterWrite)) {
+        setVerifiedRoster(undefined);
+      }
+
       if (!options?.silent) {
         setBusy(true);
       }
@@ -12525,7 +12536,7 @@ function ProjectIdeApiServicePanel({
         const result = partage.corps as {
           panel?: string;
           project?: { id?: string };
-          data?: { selectedWorkspaceId?: string };
+          data?: { selectedWorkspaceId?: string; collaborators?: Array<{ userId?: string; roleKey?: string }> };
           error?: { code: string; message: string; retryable: boolean } | string;
           status?: 'ok' | 'empty' | 'error';
         };
@@ -12544,6 +12555,29 @@ function ProjectIdeApiServicePanel({
           }
 
           return undefined;
+        }
+
+        if (panel === 'collaborators') {
+          const rows = result.data?.collaborators;
+          const readable =
+            response.ok &&
+            !result.error &&
+            (result.status === 'ok' || result.status === 'empty') &&
+            result.panel === panel &&
+            result.project?.id === projectId &&
+            Array.isArray(rows) &&
+            rows.every((row) => typeof row?.userId === 'string' && row.userId.trim().length > 0);
+
+          setVerifiedRoster(readable ? rows : undefined);
+
+          if (!readable) {
+            setActionNotice(undefined);
+
+            if (response.ok) {
+              setError(t('baseChatAst.panel.loadFailed'));
+              return undefined;
+            }
+          }
         }
 
         if (!response.ok) {
@@ -12590,6 +12624,11 @@ function ProjectIdeApiServicePanel({
 
         return result;
       } catch (requestError) {
+        if (panel === 'collaborators') {
+          setVerifiedRoster(undefined);
+          setActionNotice(undefined);
+        }
+
         console.error('IDE panel request failed', { panel, requestError });
         setError(t('baseChatAst.panel.loadFailed'));
 
@@ -12666,9 +12705,6 @@ function ProjectIdeApiServicePanel({
         ...current,
         data: {
           ...(current.data ?? {}),
-          presence: dedupeCollaborationPresence(
-            collaborationRealtime.snapshot?.presence ?? current.data?.presence ?? [],
-          ),
           comments: collaborationRealtime.snapshot?.comments ?? current.data?.comments ?? [],
         },
       };
@@ -12710,7 +12746,7 @@ function ProjectIdeApiServicePanel({
       (entree as React.FormEvent<HTMLFormElement>).preventDefault();
     }
 
-    if (!projectId) {
+    if (!projectId || (panel === 'collaborators' && (busy || !rosterKnown))) {
       return false;
     }
 
@@ -12841,6 +12877,33 @@ function ProjectIdeApiServicePanel({
         return false;
       }
 
+      const invitation = panel === 'collaborators' && intent === 'default';
+
+      if (invitation) {
+        // A generic acknowledgement cannot identify the collaborator. Never infer a
+        // match from a display name, a changed count or an unrelated new row.
+        const identity = String(formData.get('userId') ?? '').trim();
+        const role = formData.get('roleKey');
+        const fresh = await loadPanel({ silent: true, afterWrite: true });
+        const confirmed =
+          result?.ok === true &&
+          fresh?.panel === panel &&
+          fresh.project?.id === projectId &&
+          identity &&
+          role &&
+          fresh.data?.collaborators?.some((row) => row.userId === identity && row.roleKey === role);
+
+        if (!confirmed) {
+          const message = t('baseChatAst.collaboration.inviteUnconfirmed');
+          setActionNotice(undefined);
+          setError(message);
+          window.dispatchEvent(
+            new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
+          );
+          return false;
+        }
+      }
+
       const checkWrite =
         ((panel === 'secrets' || panel === 'env') && intent === 'upsert') ||
         (panel === 'database' && intent === 'upsert-secret') ||
@@ -12941,7 +13004,7 @@ function ProjectIdeApiServicePanel({
 
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
 
-      if (!checkWrite) {
+      if (!checkWrite && !invitation) {
         void loadPanel({ silent: true });
       }
 
@@ -12988,6 +13051,8 @@ function ProjectIdeApiServicePanel({
     panel === 'collaborators'
       ? {
           ...payload?.data,
+          rosterKnown,
+          presence: snapshot?.status === 'connected' && snapshot.presenceReady ? snapshot.presence : undefined,
           realtime: { status: snapshot?.status, error: snapshot?.error, lastEvent: snapshot?.lastEvent },
         }
       : (payload?.data ?? {});
@@ -16203,7 +16268,9 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'collaborators') {
-    const collaborators = data.collaborators ?? [];
+    const collaborators = data.rosterKnown ? data.collaborators : [];
+    const unavailable = busy || !data.rosterKnown;
+    const presenceKnown = Array.isArray(data.presence);
     const presence = dedupeCollaborationPresence(data.presence ?? []);
     const comments = data.comments ?? [];
     const activity = data.activity ?? [];
@@ -16230,10 +16297,12 @@ function ProjectIdePanelContent({
             <div>
               <h3>{t('chat.copy.presence_89a8a335')}</h3>
               <p>
-                {t('baseChatAst.counts.presenceOnline', {
-                  shown: formatBaseChatAstNumber(language, presence.length),
-                  count: presence.length,
-                })}
+                {presenceKnown
+                  ? t('baseChatAst.counts.presenceOnline', {
+                      shown: formatBaseChatAstNumber(language, presence.length),
+                      count: presence.length,
+                    })
+                  : t('baseChatAst.collaboration.presenceUnknown')}
               </p>
             </div>
             <span className="bolt-project-collaboration-live">{realtimeLabel}</span>
@@ -16242,7 +16311,7 @@ function ProjectIdePanelContent({
             <div className="bolt-project-empty-panel">{t('baseChatAst.collaboration.realtimeError')}</div>
           ) : null}
           <div className="bolt-project-collaboration-users">
-            {presence.length ? (
+            {!presenceKnown ? null : presence.length ? (
               presence.map((user: any, index: number) => (
                 <div key={user.sessionId} className="bolt-project-collaboration-user">
                   <span className="bolt-project-collaboration-avatar">
@@ -16286,7 +16355,9 @@ function ProjectIdePanelContent({
             </div>
           </div>
           <div className="bolt-project-collaboration-list">
-            {collaborators.length ? (
+            {!data.rosterKnown ? (
+              <p>{t('baseChatAst.collaboration.rosterUnknown')}</p>
+            ) : collaborators.length ? (
               collaborators.map((collaborator: any, index: number) => (
                 <div key={collaborator.id} className="bolt-project-collaboration-row">
                   <span>
@@ -16306,7 +16377,7 @@ function ProjectIdePanelContent({
                       name="allowed"
                       value={terminalPermissions[collaborator.userId]?.allowed ? 'false' : 'true'}
                     />
-                    <PanelButton disabled={busy} variant="outline">
+                    <PanelButton disabled={unavailable} variant="outline">
                       {terminalPermissions[collaborator.userId]?.allowed
                         ? t('chat.copy.revokeTerminal_be5ec95d')
                         : t('chat.copy.allowTerminal_7d1efbc3')}
@@ -16329,7 +16400,7 @@ function ProjectIdePanelContent({
                     placeholder={t('chat.copy.emailOrUsername_5af65060')}
                     autoComplete="username email"
                     required
-                    pattern="(^[^@\s]+@[^@\s]+\.[^@\s]+$)|(^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$)"
+                    pattern="(^[^@\s]+@[^@\s]+\.[^@\s]+$)|(^[a-zA-Z0-9][a-zA-Z0-9._\-]{1,62}$)"
                     title={t('chat.copy.enterAValidEmailAddressOr_b9c2422c')}
                     aria-describedby="collaborator-identity-help"
                   />
@@ -16369,7 +16440,7 @@ function ProjectIdePanelContent({
                   )}
                 </div>
                 <div>
-                  <PanelButton disabled={busy}>{t('chat.copy.inviteToProject_d1cc986a')}</PanelButton>
+                  <PanelButton disabled={unavailable}>{t('chat.copy.inviteToProject_d1cc986a')}</PanelButton>
                 </div>
               </>
             )}
@@ -16421,7 +16492,7 @@ function ProjectIdePanelContent({
                   placeholder={t('chat.copy.comment_153d7a58')}
                   required
                 />
-                <PanelButton disabled={busy}>{t('chat.copy.addComment_7d3764e4')}</PanelButton>
+                <PanelButton disabled={unavailable}>{t('chat.copy.addComment_7d3764e4')}</PanelButton>
               </>
             )}
           </CollaborationDraftForm>
@@ -16446,7 +16517,7 @@ function ProjectIdePanelContent({
                 placeholder={t('chat.copy.expiresInMinutes_13812bb6')}
                 defaultValue="1440"
               />
-              <PanelButton disabled={busy}>{t('chat.copy.createExpiringLink_7830b037')}</PanelButton>
+              <PanelButton disabled={unavailable}>{t('chat.copy.createExpiringLink_7830b037')}</PanelButton>
             </form>
             <form onSubmit={onSubmit} className="bolt-project-collaboration-form">
               <input type="hidden" name="intent" value="ai-sharing" />
@@ -16456,7 +16527,7 @@ function ProjectIdePanelContent({
                 <option value="comment">{t('chat.copy.aiComments_a8a02d41')}</option>
                 <option value="pair-programming">{t('chat.copy.aiPairProgramming_4e0c4554')}</option>
               </select>
-              <PanelButton disabled={busy} variant="outline">
+              <PanelButton disabled={unavailable} variant="outline">
                 {aiConversation.shared
                   ? t('chat.copy.disableSharedAi_d3aeb47b')
                   : t('chat.copy.enableSharedAi_f00bcdcb')}
