@@ -3,7 +3,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { requireDatabaseSetup } from './helpers/ide-db-setup';
 import { expect, test } from './helpers/ide-failure-diagnostics';
-import { showAllTools } from './helpers/show-all-tools';
+import { expectGroupedToolsRoot, showAllTools } from './helpers/show-all-tools';
 
 /**
  * Lot IDE-MOBILE-2026-09-06 — « fixe tous les panneaux, tout sans exception ».
@@ -428,16 +428,58 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     entier(niveaux, 'puce de niveau');
   });
 
+  test('feuille « + » : Journaux, Secrets, Git et Publier par groupe, retour puis tous les outils', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    await page.context().addCookies([{ name: 'vibecore-lang', value: 'fr', url: appBaseUrl }]);
+    await ouvrirIde(page, request, { fil: true });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+    await page.getByTestId('button-add-tab').click();
+
+    const sheet = page.getByTestId('tools-sheet');
+
+    await expectGroupedToolsRoot(page);
+
+    for (const [group, destinations] of [
+      ['runtime', [['logs', 'Journaux']]],
+      ['data', [['secrets', 'Secrets']]],
+      [
+        'versions',
+        [
+          ['git', 'Git'],
+          ['deployments', 'Publier'],
+        ],
+      ],
+    ] as const) {
+      await sheet.getByTestId(`tool-item-group-${group}`).click();
+
+      for (const [id, title] of destinations) {
+        const item = sheet.getByTestId(`tool-item-${id}`);
+
+        await expect(item).toBeVisible();
+        await expect(item).toHaveAccessibleName(title);
+      }
+
+      await sheet.getByTestId('tool-item-back').click();
+      await expectGroupedToolsRoot(page);
+    }
+
+    await showAllTools(page);
+  });
+
   test('feuille « + » : titres 13 px, descriptions 12 px entières, une colonne', async ({ page, request }) => {
     test.setTimeout(150_000);
     await ouvrirIde(page, request, { fil: true });
     await page.getByTestId('button-add-tab').click();
     await expect(page.getByTestId('tools-sheet')).toBeVisible({ timeout: 15_000 });
 
+    const titresAttendus = await expectGroupedToolsRoot(page);
     const titres = await mesurer(page, '.bolt-mobile-more-item-copy > span');
     const descriptions = await mesurer(page, '.bolt-mobile-more-item-copy > small');
 
-    expect(titres.length).toBeGreaterThan(10);
+    expect(titres.map(({ text }) => text)).toEqual(titresAttendus);
 
     for (const m of titres) {
       expect(m.font, `titre « ${m.text} » à ${m.font}px`).toBe(13);
