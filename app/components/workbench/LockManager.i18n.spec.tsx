@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,7 +26,7 @@ vi.mock('~/components/ui/use-toast', () => ({
   toast: { error: mocks.toastError, success: mocks.toastSuccess },
 }));
 
-import { LockManager } from './LockManager';
+import { LockDetails, LockManager } from './LockManager';
 import {
   formatLockManagerPlural,
   getLockManagerCopy,
@@ -39,6 +40,7 @@ function withLocale(language: 'en' | 'fr', node: ReactNode) {
 }
 
 beforeEach(() => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
   mocks.unlockFile.mockReturnValue(true);
   mocks.unlockFolder.mockReturnValue(true);
   mocks.filesGet.mockReturnValue({
@@ -51,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe('LockManager i18n', () => {
@@ -74,7 +77,7 @@ describe('LockManager i18n', () => {
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'src/customer.ts' }));
 
-    const unlockSelected = screen.getByRole('button', { name: 'Tout déverrouiller' });
+    const unlockSelected = screen.getByRole('button', { name: 'Déverrouiller la sélection' });
     expect(unlockSelected.getAttribute('title')).toBe('Déverrouiller tous les éléments sélectionnés');
     expect(unlockSelected.className).toContain('whitespace-normal');
     fireEvent.click(unlockSelected);
@@ -97,13 +100,13 @@ describe('LockManager i18n', () => {
     expect(screen.getByRole('checkbox', { name: 'Sélectionner tous les éléments' }).hasAttribute('disabled')).toBe(
       true,
     );
-    expect(screen.queryByRole('button', { name: 'Tout déverrouiller' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Déverrouiller la sélection' })).toBeNull();
   });
 
   it('keeps English fallback and locale-aware plurals', () => {
     const french = getLockManagerCopy('fr');
 
-    expect(getLockManagerCopy('de-DE')['lockManager.unlockSelected']).toBe('Unlock all');
+    expect(getLockManagerCopy('de-DE')['lockManager.unlockSelected']).toBe('Unlock selection');
     expect(
       formatLockManagerPlural('fr', 2, {
         one: french['lockManager.count.items_one'],
@@ -159,7 +162,7 @@ it('only counts confirmed unlocks and keeps the rejected selection for retry', a
   mocks.unlockFolder.mockReturnValue(true);
   render(withLocale('fr', <LockManager />));
   fireEvent.click(await screen.findByRole('checkbox', { name: 'Sélectionner tous les éléments' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Tout déverrouiller' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Déverrouiller la sélection' }));
   expect(mocks.toastSuccess).toHaveBeenCalledWith('1 élément sélectionné déverrouillé.');
   expect(mocks.toastError).toHaveBeenCalled();
   expect(screen.getByText('1 élément • 1 sélectionné')).toBeTruthy();
@@ -170,8 +173,99 @@ it('never offers to unlock a selection hidden by a filter', async () => {
   render(withLocale('fr', <LockManager />));
   fireEvent.click(await screen.findByRole('checkbox', { name: 'src/customer.ts' }));
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'folders' } });
-  expect(screen.queryByRole('button', { name: 'Tout déverrouiller' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Déverrouiller la sélection' })).toBeNull();
   expect(screen.getByRole('checkbox', { name: 'Sélectionner tous les éléments' }).getAttribute('aria-checked')).toBe(
     'false',
   );
+});
+
+it('shows only supplied metadata and keeps long paths readable', () => {
+  render(
+    <LockDetails
+      language="fr"
+      item={{
+        path: '/home/project/src/file name.ts',
+        type: 'file',
+        owner: 'Camille Demo',
+        duration: '12 min',
+        reason: 'Relecture',
+      }}
+    />,
+  );
+
+  for (const text of [
+    'Fichier verrouillé',
+    'src/file name.ts',
+    'Propriétaire · Camille Demo',
+    'Durée · 12 min',
+    'Motif · Relecture',
+  ]) {
+    expect(screen.getByText(text)).toBeTruthy();
+  }
+});
+
+it('sorts, searches and returns to the complete list without acting', () => {
+  render(withLocale('en', <LockManager />));
+
+  const first = () => screen.getAllByRole('listitem')[0].textContent;
+  expect(first()).toContain('assets');
+  fireEvent.click(screen.getByRole('button', { name: 'Sort by path' }));
+  expect(first()).toContain('src/customer.ts');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'missing' } });
+  expect(screen.getByText('No matching locks')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to all locks' }));
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  expect(screen.queryByText(/Owner/)).toBeNull();
+});
+
+it('cancels both scopes without any mutation or success', () => {
+  vi.mocked(window.confirm).mockReturnValue(false);
+  render(withLocale('en', <LockManager />));
+  fireEvent.click(screen.getByRole('button', { name: 'Unlock src/customer.ts' }));
+  expect(window.confirm).toHaveBeenCalledWith('Unlock src/customer.ts?');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all items' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Unlock selection' }));
+  expect(window.confirm).toHaveBeenCalledWith('Unlock the visible selection (2)?');
+  expect(mocks.unlockFile).not.toHaveBeenCalled();
+  expect(mocks.unlockFolder).not.toHaveBeenCalled();
+  expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  expect(screen.getByText('2 items • 2 selected')).toBeTruthy();
+});
+
+it('recovers from read errors and shows inherited locks', () => {
+  mocks.filesGet
+    .mockImplementationOnce(() => {
+      throw new Error('fixture');
+    })
+    .mockReturnValue({ '/home/project/lib/a': { type: 'file', isLocked: true, lockedByFolder: '/home/project/lib' } });
+  render(withLocale('en', <LockManager />));
+  expect(screen.getByRole('alert').textContent).toBe('Could not load locks.');
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(screen.getByText('Locked by folder lib')).toBeTruthy();
+});
+
+it('renders a loading state before the first read', () => {
+  expect(renderToString(withLocale('fr', <LockManager />))).toContain('Chargement des verrous…');
+  expect(mocks.filesGet).not.toHaveBeenCalled();
+});
+
+it('refreshes the displayed source of a lock without changing the item path', () => {
+  vi.useFakeTimers();
+
+  try {
+    const fixture = { type: 'file', isLocked: true, lockedByFolder: '/home/project/src' };
+
+    mocks.filesGet.mockReturnValue({ '/home/project/src/lib/item.ts': fixture });
+    render(withLocale('fr', <LockManager />));
+    expect(screen.getByText('Verrouillé par le dossier src')).toBeTruthy();
+    fixture.lockedByFolder = '/home/project/src/lib';
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByText('Verrouillé par le dossier src/lib')).toBeTruthy();
+    expect(mocks.unlockFile).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
