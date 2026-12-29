@@ -33,7 +33,7 @@ import { toast } from 'react-toastify';
 import { Inspector, type ElementInfo } from './Inspector';
 import { PortDropdown } from './PortDropdown';
 import styles from './Preview.module.scss';
-import { LocalPreviewFrame, PreviousPreviewFailure } from './PreviewRecovery';
+import { LocalPreviewFrame, PreviousPreviewFailure, useReportPreviewPort } from './PreviewRecovery';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { decisionDeRepointage } from './cadre-apercu-repointage';
 import { evaluatePreviewReadyEdge, resolvePreviewAddress, type PreviewReadyEdgeState } from './preview-address';
@@ -796,6 +796,8 @@ export const Preview = memo(
 
     const activePreview =
       !previewFrameSuppressed && normalizedActivePreviewIndex >= 0 ? previews[normalizedActivePreviewIndex] : undefined;
+
+    useReportPreviewPort(projectId, activePreview?.port);
 
     const [displayPath, setDisplayPath] = useState('/');
     const [addressInput, setAddressInput] = useState('/');

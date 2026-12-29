@@ -54,6 +54,7 @@ it.each([mobileIdeTabsFr, mobileIdeTabsEn])('routes every mobile panel and a fil
       MobileReplitAgentIcon: () => null,
       MOBILE_TOOL_TO_MANAGEMENT_PANEL,
       resolveProjectEditorToolOpen,
+      mobileTabsFocusRef: React.createRef<HTMLElement>(),
       mobileToolsFocusRef: {},
       mobilePanelsFocusRef: {},
       keyboardServiceTarget: {},

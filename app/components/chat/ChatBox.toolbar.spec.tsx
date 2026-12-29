@@ -16,7 +16,6 @@ vi.mock('remix-utils/client-only', () => ({
 vi.mock('./APIKeyManager', () => ({ APIKeyManager: () => null }));
 vi.mock('./ComposerMentionsOverlay', () => ({ ComposerMentionsOverlay: () => null }));
 vi.mock('./ComposerSlashOverlay', () => ({ ComposerSlashOverlay: () => null }));
-vi.mock('./FilePreview', () => ({ default: () => null }));
 vi.mock('./ScreenshotStateManager', () => ({ ScreenshotStateManager: () => null }));
 vi.mock('./SendButton.client', () => ({
   SendButton: ({ show, disabled, onClick }: React.ButtonHTMLAttributes<HTMLButtonElement> & { show: boolean }) =>
@@ -114,6 +113,21 @@ describe('<ChatBox /> toolbar', () => {
     cleanup();
     vi.clearAllMocks();
     window.localStorage.clear();
+  });
+
+  it('returns focus to the attachment picker when the focused preview is removed', () => {
+    renderChatBox({
+      uploadedFiles: [new File(['test'], 'tiny.png', { type: 'image/png' })],
+      imageDataList: ['data:image/png;base64,AA=='],
+    });
+
+    const remove = screen.getByRole('button', { name: 'Remove tiny.png' });
+    remove.focus();
+    fireEvent.click(remove);
+    expect(baseProps.setUploadedFiles).toHaveBeenCalledWith([]);
+    expect(baseProps.setImageDataList).toHaveBeenCalledWith([]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Attach images' }));
+    expect(baseProps.handleSendMessage).not.toHaveBeenCalled();
   });
 
   it('can stop an active request even when no providers are available for new requests', () => {
