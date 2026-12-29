@@ -32356,23 +32356,6 @@ body:has(.bolt-project-statusbar)
     display: none !important;
   }
 
-  .bolt-project-chatbox .bolt-composer-send-button-toolbar {
-    position: relative !important;
-    top: auto !important;
-    right: auto !important;
-    bottom: auto !important;
-    display: inline-flex !important;
-    width: 36px !important;
-    min-width: 36px !important;
-    height: 36px !important;
-    min-height: 36px !important;
-    align-self: center;
-    justify-self: end;
-    flex: 0 0 36px;
-    border-radius: 10px !important;
-    transform: none !important;
-  }
-
   /*
    * TACTILE-001 — la barre d'outils du composer doit contenir des cibles de
    * 44px : sa hauteur fixe de 36px les écrasait. `height` devient un plancher.
@@ -32454,24 +32437,30 @@ body:has(.bolt-project-statusbar)
   }
 }
 
-@media (min-width: 1025px) {
-  .bolt-project-chatbox .bolt-composer-send-button-toolbar {
-    position: relative !important;
-    top: auto !important;
-    right: auto !important;
-    bottom: auto !important;
-    display: inline-flex !important;
-    width: 38px !important;
-    min-width: 38px !important;
-    height: 38px !important;
-    min-height: 38px !important;
-    align-self: center;
-    justify-self: end;
-    flex: 0 0 38px;
-    border-radius: 10px !important;
-    transform: none !important;
+.bolt-project-chatbox .bolt-composer-send-button-toolbar {
+  --send-size: 38px;
+
+  @media (max-width: 1199px) {
+    --send-size: var(--vc-touch-min, 44px);
   }
 
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  display: inline-flex !important;
+  width: var(--send-size) !important;
+  min-width: var(--send-size) !important;
+  height: var(--send-size) !important;
+  min-height: var(--send-size) !important;
+  align-self: center;
+  justify-self: end;
+  flex: 0 0 var(--send-size);
+  border-radius: 10px !important;
+  transform: none !important;
+}
+
+@media (min-width: 1025px) {
   .bolt-project-chatbox .bolt-chatbox-toolbar {
     align-items: center;
   }
@@ -33448,6 +33437,11 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
 /* Phone IDE. Keep the keyboard and safe-area offsets owned by the shell.
  * Tighten the space around controls, never their hit targets. */
 @media (max-width: 480px) {
+  // Keep the 44px toolbar and its padding inside the 58dvh scroll container.
+  html[data-vc-clavier='ouvert'] .bolt-responsive-ide-mobile .bolt-project-chatbox textarea {
+    max-height: min(140px, calc(58dvh - 64px)) !important;
+  }
+
   .bolt-responsive-ide-mobile {
     --mobile-nav-height: 52px;
     --vc-ide-topbar-height: 44px;
@@ -33571,14 +33565,6 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
     }
     .bolt-project-chatbox .bolt-chatbox-toolbar-secondary {
       gap: 0;
-    }
-    .bolt-project-chatbox .bolt-composer-send-button-toolbar {
-      width: 44px !important;
-      height: 44px !important;
-      min-width: 44px !important;
-      min-height: 44px !important;
-      flex-basis: 44px;
-      border-radius: 50% !important;
     }
     .bolt-project-chatbox .bolt-chatbox-mode-trigger,
     .bolt-project-chatbox .bolt-composer-chip {
