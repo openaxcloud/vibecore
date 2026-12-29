@@ -15,6 +15,7 @@ test('mobile chat preserves one stream over suspension and honours stop and time
     ![baseURL, api].every((base) => base && ['localhost', '127.0.0.1'].includes(new URL(base).hostname)),
     'Local stack only',
   );
+
   const registration = await request.post(api + '/auth/register', {
     data: { email: `manual-${crypto.randomUUID()}@local.test`, password: 'Password123!', name: 'Manual QA' },
   });
@@ -44,16 +45,23 @@ test('mobile chat preserves one stream over suspension and honours stop and time
   await page.context().route('**/api/chat', (route) => route.abort());
   await page.context().addInitScript(() => {
     const original = window.fetch.bind(window);
+
     window.fetch = (input, init) => {
       const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
-      if (path !== '/api/chat') return original(input, init);
+
+      if (path !== '/api/chat') {
+        return original(input, init);
+      }
+
       const turn = Number(localStorage.getItem('turns')) + 1;
       localStorage.setItem('turns', String(turn));
+
       const body = JSON.parse(String(init?.body));
       localStorage.setItem(
         'request' + turn,
         JSON.stringify({ conversation: body.conversationId, user: body.messages.at(-1).id }),
       );
+
       const stream = new ReadableStream({
         start(controller) {
           const frame = (type: string, value: unknown) =>
@@ -70,23 +78,29 @@ test('mobile chat preserves one stream over suspension and honours stop and time
           });
         },
       });
+
       return Promise.resolve(new Response(stream, { headers: { 'x-vercel-ai-data-stream': 'v1' } }));
     };
   });
+
   const composer = page.locator('.bolt-project-chatbox textarea');
+
   const send = async (prompt: string) => {
     await composer.fill(prompt);
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
   };
+
   const url = '/projects/' + project.id + '/ide';
   await page.clock.install();
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await expect(composer).toBeVisible({ timeout: 70000 });
   await expect(page.getByRole('log').getByText(greeting)).toBeVisible({ timeout: 40000 });
+
   const before = performance.now();
   await send('First synthetic prompt');
   await expect(page.getByText('Reply number 1', { exact: true })).toBeVisible({ timeout: 30000 });
   console.log('send through first visible fragment (wall ms)', Math.round(performance.now() - before));
+
   const stop = page.getByRole('button', { name: 'Stop generation', exact: true });
   const abort = () => page.evaluate(() => localStorage.getItem('abort1'));
   await page.evaluate(() => {
@@ -101,6 +115,7 @@ test('mobile chat preserves one stream over suspension and honours stop and time
   });
   await page.clock.fastForward(12000);
   await expect(stop).toBeVisible();
+
   for (const [pause, resume] of [
     ['pagehide', 'pageshow'],
     ['offline', 'online'],
@@ -112,6 +127,7 @@ test('mobile chat preserves one stream over suspension and honours stop and time
     await page.clock.fastForward(12000);
     await expect(stop).toBeVisible();
   }
+
   const delta = performance.now();
   await page.evaluate(() => window.dispatchEvent(new Event('delta')));
   await expect(page.getByText('Reply number 1 continued', { exact: true })).toBeVisible();
@@ -122,7 +138,10 @@ test('mobile chat preserves one stream over suspension and honours stop and time
   await expect(page.getByTestId('agent-stop-notice')).toBeVisible();
   await send('Second synthetic prompt');
   await expect(page.getByText('Reply number 2', { exact: true })).toBeVisible();
-  for (let i = 0; i < 6; i++) await page.clock.fastForward(10000);
+
+  for (let i = 0; i < 6; i++) {
+    await page.clock.fastForward(10000);
+  }
   await page.clock.fastForward(1000);
   expect(await page.evaluate(() => localStorage.getItem('abort2'))).toBe('yes');
   await expect(stop).toBeHidden();
@@ -133,21 +152,30 @@ test('mobile chat preserves one stream over suspension and honours stop and time
   expect(elapsed).toBeLessThan(62000);
   await send('Third synthetic prompt');
   await expect(page.getByText('Reply number 3', { exact: true })).toBeVisible();
+
   const { conversation, user } = await page.evaluate(() => JSON.parse(localStorage.getItem('request3')!));
   expect(conversation).toBeTruthy();
+
   const { createHash } = await import('node:crypto');
+
   const userId =
     'aimsg_' +
     createHash('sha256')
       .update(conversation + ':' + user)
       .digest('hex')
       .slice(0, 32);
+
   const complete = 'Reply number 3 received in order';
+
   let reads = 0;
   await page.context().route('**/ai/conversations/' + conversation + '/messages', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
+    if (route.request().method() !== 'GET') {
+      return route.continue();
+    }
+
     reads++;
-    await route.fulfill({
+
+    return route.fulfill({
       json: {
         messages: [
           { id: userId, role: 'user', content: 'Third synthetic prompt' },
@@ -162,6 +190,7 @@ test('mobile chat preserves one stream over suspension and honours stop and time
   });
   await expect(stop).toBeHidden();
   expect(reads).toBe(0);
+
   const reconnect = performance.now();
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(page.getByText(complete, { exact: true })).toBeVisible();
@@ -171,6 +200,7 @@ test('mobile chat preserves one stream over suspension and honours stop and time
   expect(await page.evaluate(() => localStorage.getItem('turns'))).toBe('3');
   await send('Fourth synthetic prompt');
   await expect(page.getByText('Reply number 4', { exact: true })).toBeVisible();
+
   const other = await page.context().newPage();
   await other.goto(url, { waitUntil: 'domcontentloaded' });
   await expect(other.locator('.bolt-project-chatbox textarea')).toBeVisible({ timeout: 60000 });
