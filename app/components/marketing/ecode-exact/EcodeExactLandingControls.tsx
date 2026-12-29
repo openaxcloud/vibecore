@@ -676,7 +676,7 @@ export function BuildModeSelector({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="build-mode-selector-title"
@@ -688,17 +688,20 @@ export function BuildModeSelector({
         }
       }}
     >
-      <div className="max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-xl border border-border bg-background shadow-2xl">
-        <div className="border-b border-border bg-muted/60 px-4 pb-4 pt-5 sm:px-6 sm:pt-6">
-          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-xl border border-border bg-background shadow-2xl">
+        <div className="border-b border-border bg-muted/60 px-3 py-2 sm:px-6 sm:pb-4 sm:pt-6">
+          <div className="flex min-w-0 items-start justify-between gap-2 sm:gap-3">
             <div className="min-w-0">
-              <div className="mb-2 flex min-w-0 items-center gap-2">
-                <Sparkles className="h-5 w-5 shrink-0 text-ecode-accent" aria-hidden="true" />
-                <h2 id="build-mode-selector-title" className="min-w-0 break-words text-[15px] font-semibold">
+              <div className="mb-1 flex min-w-0 items-center gap-2 sm:mb-2">
+                <Sparkles className="hidden h-5 w-5 shrink-0 text-ecode-accent sm:block" aria-hidden="true" />
+                <h2
+                  id="build-mode-selector-title"
+                  className="min-w-0 break-words text-[15px] font-semibold max-sm:text-balance"
+                >
                   {copy.buildMode.title}
                 </h2>
               </div>
-              <p className="break-words text-[13px] leading-relaxed text-muted-foreground">
+              <p className="break-words text-[13px] leading-snug text-muted-foreground sm:leading-relaxed">
                 {projectName ? <span className="font-medium">{projectName}: </span> : null}
                 {copy.buildMode.approach}
               </p>
@@ -707,7 +710,7 @@ export function BuildModeSelector({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-11 w-11 shrink-0 self-end sm:self-start"
+              className="h-11 w-11 shrink-0"
               onClick={() => onOpenChange(false)}
               aria-label={copy.buildMode.close}
             >
@@ -730,8 +733,8 @@ export function BuildModeSelector({
           ) : null}
         </div>
 
-        <div className="space-y-4 p-4 sm:p-6">
-          <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-1 p-2 sm:space-y-4 sm:p-6">
+          <div className="grid gap-2 sm:gap-4 md:grid-cols-2">
             {buildOptions.map((option) => {
               const Icon = option.icon;
               const isHovered = hoveredOption === option.id;
@@ -744,7 +747,7 @@ export function BuildModeSelector({
                   onMouseEnter={() => setHoveredOption(option.id)}
                   onMouseLeave={() => setHoveredOption(null)}
                   className={cn(
-                    'relative min-w-0 rounded-xl border-2 p-4 text-left transition-all duration-200',
+                    'relative min-w-0 rounded-xl border-2 p-2 text-left transition-all duration-200 sm:p-4 max-sm:[@media(max-height:760px)]:[--vc-type-interface-size:12px] max-sm:[@media(max-height:760px)]:[--vc-type-line-height:1.333] max-sm:[@media(max-height:760px)]:py-1',
                     'hover:shadow-lg md:hover:scale-[1.02]',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ecode-accent)] focus-visible:ring-offset-2',
                     getEmphasisClasses(option.emphasis, 'border'),
@@ -752,7 +755,7 @@ export function BuildModeSelector({
                   )}
                   data-testid={`build-option-${option.id}`}
                 >
-                  <div className="mb-3 flex justify-end">
+                  <div className="mb-1 flex justify-end sm:mb-3">
                     <Badge
                       className={cn(
                         'max-w-full whitespace-normal border-0 px-2 text-right text-[11px] leading-snug',
@@ -767,7 +770,7 @@ export function BuildModeSelector({
                   <div className="flex min-w-0 items-start gap-3">
                     <div
                       className={cn(
-                        'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg',
+                        'hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg sm:flex',
                         getEmphasisClasses(option.emphasis, 'icon'),
                       )}
                     >
@@ -775,20 +778,20 @@ export function BuildModeSelector({
                     </div>
                     <div className="min-w-0 flex-1">
                       <h3 className="break-words text-[13px] font-semibold leading-snug">{option.title}</h3>
-                      <p className="mb-3 break-words text-[11px] leading-relaxed text-muted-foreground">
+                      <p className="mb-1 break-words text-[11px] leading-snug text-muted-foreground sm:mb-3 sm:leading-relaxed">
                         {option.description}
                       </p>
-                      <div className="mb-3 flex min-w-0 items-center gap-1">
+                      <div className="mb-1 flex min-w-0 items-center gap-1 sm:mb-3">
                         <Clock className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                         <span className="min-w-0 break-words text-[11px] text-muted-foreground">
                           {option.timeEstimate}
                         </span>
                       </div>
-                      <ul className="space-y-1.5">
+                      <ul className="space-y-0.5 max-sm:[@media(max-height:760px)]:space-y-0 sm:space-y-1.5">
                         {option.features.map((feature, index) => (
                           <li
                             key={`${option.id}-${index}`}
-                            className="flex min-w-0 items-start gap-2 text-[11px] leading-relaxed text-muted-foreground"
+                            className="flex min-w-0 items-baseline gap-2 text-[11px] leading-tight text-muted-foreground sm:items-start sm:leading-relaxed"
                           >
                             <AnimatedDot
                               emphasis={option.emphasis}
@@ -801,7 +804,10 @@ export function BuildModeSelector({
                       </ul>
                     </div>
                     <ChevronRight
-                      className={cn('mt-1 h-4 w-4 shrink-0 transition-transform', isHovered && 'translate-x-1')}
+                      className={cn(
+                        'mt-1 hidden h-4 w-4 shrink-0 transition-transform sm:block',
+                        isHovered && 'translate-x-1',
+                      )}
                       aria-hidden="true"
                     />
                   </div>
