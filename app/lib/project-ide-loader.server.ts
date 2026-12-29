@@ -24,7 +24,8 @@ export type ProjectLoaderData = {
     organizationId?: string;
     gitDefaultBranch?: string;
 
-    /** Number of deployments; drives the top bar's Publish vs Republish label. */
+    /** Only an active production release enables Republish. */
+    hasPublishedDeployment?: boolean;
     deploymentCount?: number;
   };
   workspace: {

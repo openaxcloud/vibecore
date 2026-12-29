@@ -4,7 +4,8 @@ import { projectDeploymentSummary, projectLifecycle, projectLifecycleDisplayLabe
 describe('project card presentation', () => {
   it('derives lifecycle from real archive and deployment data', () => {
     expect(projectLifecycle({ deploymentCount: 0 })).toBe('draft');
-    expect(projectLifecycle({ deploymentCount: 2 })).toBe('deployed');
+    expect(projectLifecycle({ deploymentCount: 2 })).toBe('draft');
+    expect(projectLifecycle({ hasPublishedDeployment: true })).toBe('deployed');
     expect(projectLifecycle({ deletedAt: '2026-07-13T08:00:00.000Z', deploymentCount: 2 })).toBe('archived');
   });
 

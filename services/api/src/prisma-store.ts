@@ -14,6 +14,8 @@ import { promises as dnsPromises } from 'node:dns';
 import { redactAuditMetadata, type AuditEvent } from '@vibecore/audit';
 import { hashToken } from '@vibecore/auth';
 import {
+  isPublicationActive,
+  toEntitlementPlanKey,
   reserveExplicitRunBudget,
   applyExplicitBudgetExtension,
   type ExplicitBudgetExtensionInput,
@@ -302,6 +304,29 @@ export interface ZipReceipt {
   sourceRef: string;
   stagedFileCount: number;
 }
+
+/*
+ * Keep attempt counts for deletion safeguards. Only the latest READY production
+ * release determines publication, even after a later preview or failed build.
+ */
+const projectPublicationInclude = {
+  _count: { select: { deployments: true } },
+  deployments: {
+    where: { environmentName: 'production', status: 'READY' },
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: { createdAt: true },
+  },
+  organization: {
+    select: {
+      subscriptions: {
+        where: { status: 'ACTIVE' },
+        take: 1,
+        select: { plan: { select: { key: true } } },
+      },
+    },
+  },
+} satisfies Prisma.ProjectInclude;
 
 export class PrismaApiStore implements ApiStore {
   readonly backupProvenance: PrismaDatabaseBackupProvenanceRepository;
@@ -1137,11 +1162,9 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async getProject(id: string) {
-    // Count deployments so callers (e.g. the IDE top bar) can show Publish vs
-    // Republish without a second query; mapProject surfaces it as deploymentCount.
     const project = await this.prisma.project.findUnique({
       where: { id },
-      include: { _count: { select: { deployments: true } } },
+      include: projectPublicationInclude,
     });
     return project ? mapProject(project) : undefined;
   }
@@ -1153,6 +1176,7 @@ export class PrismaApiStore implements ApiStore {
         deletedAt: null,
         organization: { slug: input.organizationSlug },
       },
+      include: projectPublicationInclude,
     });
     return project ? mapProject(project) : undefined;
   }
@@ -1276,7 +1300,7 @@ export class PrismaApiStore implements ApiStore {
       await this.prisma.project.findMany({
         where: { organizationId, ...(options.includeArchived ? {} : { deletedAt: null }) },
         orderBy: { createdAt: 'desc' },
-        include: { _count: { select: { deployments: true } } },
+        include: projectPublicationInclude,
       })
     ).map(mapProject);
   }
@@ -7802,6 +7826,17 @@ function mapProject(project: any): ProjectRecord {
     updatedAt: toIso(project.updatedAt)!,
     deletedAt: toIso(project.deletedAt),
     runtimeDeletionPending: project.runtimeDeletionPending ?? false,
+    ...(Array.isArray(project.deployments) && {
+      hasPublishedDeployment: Boolean(
+        !project.deletedAt &&
+          project.deployments[0]?.createdAt &&
+          isPublicationActive({
+            plan: toEntitlementPlanKey(project.organization?.subscriptions?.[0]?.plan?.key),
+            publishedAt: project.deployments[0].createdAt,
+            now: new Date(),
+          }),
+      ),
+    }),
     ...(typeof project._count?.deployments === 'number' ? { deploymentCount: project._count.deployments } : {}),
   };
 }

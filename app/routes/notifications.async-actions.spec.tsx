@@ -7,6 +7,7 @@ import { I18nextProvider } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NotificationFeedSection, PreferencesMatrixSection } from './notifications';
+import { TopBarNotifications } from '~/components/dashboard/SaaSLayout';
 import type { SupportedLanguage } from '~/lib/i18n/language';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 
@@ -176,4 +177,40 @@ describe('notification async action recovery', () => {
     );
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/notifications/notification%2F1/read');
   });
+});
+
+it('refreshes the bell immediately after individual and bulk inbox reads', async () => {
+  let unreadCount = 2;
+
+  const notifications = ['First', 'Second'].map((title, index) => ({
+    id: String(index),
+    title,
+    read: false,
+    category: 'system',
+    body: null,
+    linkUrl: null,
+    createdAt: '2026-07-14T12:00:00.000Z',
+    readAt: null,
+  }));
+
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/notifications') {
+      return Response.json({ notifications, unreadCount });
+    }
+
+    return Response.json({ ok: true, unreadCount: --unreadCount });
+  });
+
+  renderDataRoute(
+    <>
+      <TopBarNotifications />
+      <NotificationFeedSection unavailable={false} feed={{ notifications, unreadCount }} />
+    </>,
+  );
+
+  await screen.findByRole('button', { name: 'Notifications (2 unread)' });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Mark read' })[0]);
+  await screen.findByRole('button', { name: 'Notifications (1 unread)' });
+  fireEvent.click(screen.getByRole('button', { name: 'Mark all as read' }));
+  await screen.findByRole('button', { name: 'Notifications' });
 });

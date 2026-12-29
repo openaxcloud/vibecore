@@ -633,7 +633,7 @@ export interface ProjectCard {
   previewImageUrl?: string;
   ideUrl?: string;
 
-  /** Real lifecycle derived from API data (deployments count / soft-delete). */
+  /** Real lifecycle derived from API data (active production release / soft-delete). */
   lifecycle?: ProjectLifecycle;
 
   /** Raw updatedAt ISO string — drives the relative "Updated ..." label. */
@@ -2644,7 +2644,9 @@ const TOP_BAR_FEED_LIMIT = 8;
 const TOP_BAR_FEED_POLL_MS = 60_000;
 const TOP_BAR_FEED_TIMEOUT_MS = 12_000;
 
-function TopBarNotifications() {
+export const NOTIFICATION_FEED_CHANGED = 'vc:notification-feed-changed';
+
+export function TopBarNotifications() {
   const { t } = useTranslation();
   const [feedState, setFeedState] = useState<TopBarNotificationState>({ feed: null, phase: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
@@ -2736,6 +2738,14 @@ function TopBarNotifications() {
       activeControllers.forEach((controller) => controller.abort());
     };
   }, [reloadToken]);
+
+  // A confirmed inbox read invalidates the snapshot, including any poll already in flight.
+  useEffect(() => {
+    const refresh = () => setReloadToken((current) => current + 1);
+    window.addEventListener(NOTIFICATION_FEED_CHANGED, refresh);
+
+    return () => window.removeEventListener(NOTIFICATION_FEED_CHANGED, refresh);
+  }, []);
 
   // Fold a successful "Mark all read" back into the polled snapshot immediately.
   useEffect(() => {
