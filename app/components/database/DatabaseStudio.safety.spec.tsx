@@ -4,6 +4,7 @@ import { Request as FetchRequest } from 'node-fetch';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseStudio } from './DatabaseStudio';
+import { DatabaseWorkbench } from './DatabaseWorkbench';
 
 vi.stubGlobal('Request', FetchRequest);
 
@@ -302,4 +303,131 @@ it('shows a safe error for malformed encoded rows instead of an empty-success gr
   fireEvent.click(await screen.findByTestId('studio-table'));
   await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
   expect(screen.queryByText('{invalid')).toBeNull();
+});
+
+describe('DatabaseStudio page presentation', () => {
+  it('replaces stale rows while paging, then retains typed headers on a successful empty page', async () => {
+    let finish!: (response: unknown) => void;
+
+    const columns = ['id', 'Name'];
+    const rows = Array.from({ length: 50 }, (_, id) => [id, `Sample ${id}`]);
+
+    const action = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, result: { columns, rows } })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    mount(true, action);
+
+    const table = await screen.findByTestId('studio-table');
+    fireEvent.click(table);
+    await screen.findByText('Sample 49');
+    expect(table.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(screen.getByTestId('studio-page-suivante'));
+    await screen.findByText('Running query…');
+    expect(screen.queryByText('Sample 49')).toBeNull();
+    expect(screen.queryByText('Export CSV')).toBeNull();
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+    finish({ ok: true, result: { columns, rows: [] } });
+    await screen.findByText('No rows returned');
+    expect(screen.getByRole('status').textContent).toContain('offset 50');
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['idinteger', 'Nametext']);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('studio-page-precedente').hasAttribute('disabled')).toBe(false);
+    expect(screen.getByTestId('studio-page-suivante').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('treats explicit failure with an empty payload as an error', async () => {
+    mount(true, async () => ({ ok: false, result: { columns: ['id'], rows: [] } }));
+    fireEvent.click(await screen.findByTestId('studio-table'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Query failed');
+    expect(screen.queryByText('No rows returned')).toBeNull();
+    expect(screen.queryByRole('columnheader')).toBeNull();
+  });
+});
+
+describe('DatabaseWorkbench schema revalidation', () => {
+  function mountWorkbench() {
+    const list = { connections: ['A', 'B'].map((key) => ({ key, name: key, kind: 'postgres' })) };
+    const reads: string[] = [];
+    const pending = new Map<string, () => void>();
+
+    const router = createMemoryRouter([
+      { path: '/', element: <DatabaseWorkbench projectId="fixture" initialData={list} /> },
+      {
+        path: '/api/projects/fixture/ide-panel/database',
+        loader: ({ request }) => {
+          const key = new URL(request.url).searchParams.get('schemaKey');
+
+          if (!key) {
+            return { data: list };
+          }
+
+          return new Promise((resolve) => {
+            pending.set(key, () => {
+              pending.delete(key);
+              resolve({ data: { schema: { tables: [{ table_name: `table_${key}` }] } } });
+            });
+          });
+        },
+        action: async ({ request }) => {
+          const form = await request.formData();
+
+          reads.push(String(form.get('connectionKey')));
+
+          const rows = reads.length === 1 ? Array.from({ length: 50 }, (_, index) => [`value_${index}`]) : [];
+
+          return { ok: true, result: { columns: ['id'], rowsJson: JSON.stringify(rows) } };
+        },
+      },
+    ]);
+
+    render(<RouterProvider router={router} />);
+
+    return { pending, reads };
+  }
+
+  it('keeps the selected table and its page through automatic schema reloads', async () => {
+    const { pending, reads } = mountWorkbench();
+
+    fireEvent.click(screen.getAllByTestId('db-carte')[1]);
+    await waitFor(() => expect(pending.has('B')).toBe(true));
+    pending.get('B')!();
+    fireEvent.click(await screen.findByTestId('db-table'));
+
+    const table = await screen.findByTestId('studio-table');
+
+    fireEvent.click(table);
+    await waitFor(() => expect(pending.has('B')).toBe(true));
+    expect(screen.getByTestId('studio-table')).toBe(table);
+    pending.get('B')!();
+    expect(await screen.findByText('value_49')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('studio-page-suivante'));
+    await waitFor(() => expect(pending.has('B')).toBe(true));
+    pending.get('B')!();
+    expect(await screen.findByText(/No rows on this page.*offset 50/)).toBeTruthy();
+    expect(screen.getByTestId('studio-entete').textContent).toBe('id');
+    expect(screen.getByTestId('studio-page-precedente').hasAttribute('disabled')).toBe(false);
+    expect(reads).toEqual(['B', 'B']);
+  });
+
+  it('never renders the retained schema from A while B is loading', async () => {
+    const { pending } = mountWorkbench();
+
+    fireEvent.click(screen.getAllByTestId('db-carte')[0]);
+    await waitFor(() => expect(pending.has('A')).toBe(true));
+    pending.get('A')!();
+    fireEvent.click(await screen.findByTestId('db-table'));
+    expect((await screen.findByTestId('studio-table')).textContent).toContain('table_A');
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'B' } });
+    await waitFor(() => expect(pending.has('B')).toBe(true));
+    expect(screen.queryByTestId('studio-table')).toBeNull();
+    expect(screen.getByRole('status')).toBeTruthy();
+    pending.get('B')!();
+    expect((await screen.findByTestId('studio-table')).textContent).toContain('table_B');
+  });
 });

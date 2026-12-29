@@ -1,5 +1,5 @@
 import { ChevronRight, RefreshCw, Table2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFetcher } from 'react-router';
 import { DatabaseHeading } from './DatabaseHeading';
@@ -231,8 +231,6 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
     reason?: string;
   }>();
 
-  const schemaFetcher = useFetcher();
-
   /*
    * RP-DB-07 — le rejet de la note dev/prod est relu au MONTAGE, pas au rendu :
    * `localStorage` n'existe pas pendant le rendu serveur, et le lire là ferait
@@ -324,7 +322,7 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
 
   const environments = useMemo(() => readEnvironments(data, copy), [data, copy]);
   const active = environments.find((e) => e.key === openKey) ?? null;
-  const loading = fetcher.state !== 'idle';
+  const loading = fetcher.state !== 'idle' || (data === undefined && loadedBaseRef.current !== base);
 
   /*
    * RP-DB-10 — le schéma est chargé ICI, et non plus dans l'onglet Aperçu.
@@ -338,22 +336,45 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
    */
   const cleDuSchema = active?.key ?? null;
 
+  // Router retains fetcher.data during a load. Scope it to this panel and connection.
+  const panelId = useId();
+  const schemaFetcher = useFetcher({ key: JSON.stringify([panelId, cleDuSchema]) });
+  const schemaUrl = cleDuSchema ? `${base}?schemaKey=${encodeURIComponent(cleDuSchema)}` : null;
+
   useEffect(() => {
-    if (!cleDuSchema) {
+    if (!schemaUrl) {
       return;
     }
 
-    schemaFetcher.load(`${base}?schemaKey=${encodeURIComponent(cleDuSchema)}`);
+    schemaFetcher.load(schemaUrl);
 
     // `schemaFetcher` est volontairement absent : son identité change à chaque rendu.
-  }, [base, cleDuSchema]);
+  }, [schemaUrl]);
 
   /*
    * La taille RÉELLE de la base, mesurée par l'API (`pg_database_size`) et
    * rendue avec le schéma. La liste des connexions n'en porte aucune : lue
    * là, la carte « Stockage » restait vide alors que la donnée existait.
    */
-  const tailleOccupee = active?.usedBytes ?? tailleDeLaBase(container(schemaFetcher.data));
+  const schemaLoading = schemaFetcher.state !== 'idle' || schemaFetcher.data === undefined;
+  const response = container(schemaFetcher.data);
+  const schema = container(response.schema ?? response);
+
+  /*
+   * Le fetcher est propre à cette connexion. Garder le schéma valide pendant sa
+   * revalidation évite de démonter le studio et de perdre la page après une lecture.
+   */
+  const schemaReady =
+    schemaFetcher.data?.ok !== false &&
+    !schemaFetcher.data?.error &&
+    response.ok !== false &&
+    !response.error &&
+    schema.ok !== false &&
+    !schema.error &&
+    Array.isArray(schema.tables) &&
+    (schema.tables.length === 0 || tablesDuSchema(response).length > 0);
+
+  const tailleOccupee = active?.usedBytes ?? (schemaReady ? tailleDeLaBase(response) : undefined);
 
   /*
    * BUG-QA-DB-IDE-BRICK-001 — un provisionnement échoué rendait l'IDE inutilisable.
@@ -375,10 +396,18 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
    * chargement. Seul le cas « aucune donnée du tout » a besoin de la garde
    * `loadAttempted`, pour distinguer « pas encore essayé » de « essayé, rien reçu ».
    */
+  const list = container(data);
+  const envelope = data as { ok?: boolean; error?: unknown } | null;
+
+  const hasList =
+    Array.isArray(list.connections) ||
+    Array.isArray(list.databases) ||
+    (Array.isArray(list.environments) && list.environments.length === 0);
+  const listFailed =
+    !hasList || envelope?.ok === false || Boolean(envelope?.error) || Boolean(list.error) || list.ok === false;
   const loadFailed =
     fetcher.state === 'idle' &&
-    ((Boolean(data) && typeof container(data).error === 'string' && environments.length === 0) ||
-      (loadAttempted && data === undefined));
+    ((data !== undefined && environments.length === 0 && listFailed) || (loadAttempted && data === undefined));
 
   // Root view — Dev/Prod usage cards.
   if (!active) {
@@ -561,16 +590,33 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
       </nav>
 
       <div className="bolt-database-workbench-body min-h-0 flex-1 overflow-auto">
-        {tab === 'overview' ? (
+        {tab !== 'settings' && !schemaReady ? (
+          schemaLoading ? (
+            <p className="p-3 text-[13px]" role="status">
+              {copy['databaseWorkbench.loadingSchema']}
+            </p>
+          ) : (
+            <div className="p-3 text-[13px]" role="alert">
+              <p>{copy['databaseStudio.safeConnectionError']}</p>
+              <button
+                type="button"
+                className="min-h-11 underline"
+                onClick={() => schemaUrl && schemaFetcher.load(schemaUrl)}
+              >
+                {copy['databaseWorkbench.retry']}
+              </button>
+            </div>
+          )
+        ) : null}
+        {tab === 'overview' && schemaReady ? (
           <OverviewTab
             schema={schemaFetcher.data}
-            chargement={schemaFetcher.state !== 'idle'}
             onPickTable={() => setTab('mydata')}
             copy={copy}
             language={language}
           />
         ) : null}
-        {tab === 'mydata' ? (
+        {tab === 'mydata' && schemaReady ? (
           <DatabaseStudio projectId={projectId} schemaFourni={schemaFetcher.data} connexionFournie={active.key} />
         ) : null}
         {tab === 'settings' ? (
@@ -592,13 +638,11 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
 /* Overview — "Tables" cards (name + row count) from the connection schema. */
 function OverviewTab({
   schema,
-  chargement,
   onPickTable,
   copy,
   language,
 }: {
   schema: unknown;
-  chargement: boolean;
   onPickTable: () => void;
   copy: DatabaseStudioCopy;
   language: string;
@@ -620,7 +664,7 @@ function OverviewTab({
       </h3>
       {tables.length === 0 ? (
         <p className="break-words text-[12px] text-bolt-elements-textTertiary [overflow-wrap:anywhere]" role="status">
-          {chargement ? copy['databaseWorkbench.loadingSchema'] : copy['databaseWorkbench.noTables']}
+          {copy['databaseWorkbench.noTables']}
         </p>
       ) : (
         <div className="grid gap-2 sm:grid-cols-2">
