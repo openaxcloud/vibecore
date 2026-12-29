@@ -374,6 +374,20 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
     Array.isArray(schema.tables) &&
     (schema.tables.length === 0 || tablesDuSchema(response).length > 0);
 
+  // La route peut renvoyer la liste et une erreur d’inspection dans une même réponse HTTP 200.
+  const inspectionFailed =
+    tab === 'mydata' &&
+    !schemaLoading &&
+    !schemaReady &&
+    schemaFetcher.data?.status === 'ok' &&
+    !schemaFetcher.data?.error &&
+    schemaFetcher.data?.ok !== false &&
+    !response.error &&
+    response.ok !== false &&
+    typeof response.schemaError === 'string' &&
+    Boolean(response.schemaError) &&
+    readEnvironments(response).some((env) => env.key === cleDuSchema);
+
   const tailleOccupee = active?.usedBytes ?? (schemaReady ? tailleDeLaBase(response) : undefined);
 
   /*
@@ -590,7 +604,7 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
       </nav>
 
       <div className="bolt-database-workbench-body min-h-0 flex-1 overflow-auto">
-        {tab !== 'settings' && !schemaReady ? (
+        {tab !== 'settings' && !schemaReady && !inspectionFailed ? (
           schemaLoading ? (
             <p className="p-3 text-[13px]" role="status">
               {copy['databaseWorkbench.loadingSchema']}
@@ -616,8 +630,14 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
             language={language}
           />
         ) : null}
-        {tab === 'mydata' && schemaReady ? (
-          <DatabaseStudio projectId={projectId} schemaFourni={schemaFetcher.data} connexionFournie={active.key} />
+        {tab === 'mydata' && (schemaReady || inspectionFailed) ? (
+          <DatabaseStudio
+            key={inspectionFailed ? 'unavailable' : 'ready'}
+            projectId={projectId}
+            schemaFourni={schemaFetcher.data}
+            connexionFournie={active.key}
+            onRetrySchema={inspectionFailed && schemaUrl ? () => schemaFetcher.load(schemaUrl) : undefined}
+          />
         ) : null}
         {tab === 'settings' ? (
           <DatabaseSettings

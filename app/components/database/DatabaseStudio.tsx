@@ -233,6 +233,9 @@ type DatabaseStudioProps = {
   projectId: string;
   schemaFourni?: unknown;
   connexionFournie?: string;
+
+  /** Inspection failed. Only the owning workbench may retry this connection. */
+  onRetrySchema?: () => void;
 };
 
 export function DatabaseStudio(props: DatabaseStudioProps) {
@@ -258,6 +261,7 @@ function ConnectionStudio({
   schemaFourni,
   connexionFournie,
   onConnectionChange,
+  onRetrySchema,
 }: DatabaseStudioProps & { onConnectionChange: (key: string) => void }) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
@@ -268,6 +272,7 @@ function ConnectionStudio({
 
   const base = `/api/projects/${encodeURIComponent(projectId)}/ide-panel/database`;
   const connFetcher = useFetcher();
+  const inspectionFailed = Boolean(onRetrySchema);
   const schemaFetcher = useFetcher();
 
   /*
@@ -313,12 +318,13 @@ function ConnectionStudio({
   const [pendingSql, setPendingSql] = useState<string | null>(null);
 
   useEffect(() => {
-    if (connFetcher.state === 'idle' && !connFetcher.data) {
+    if (!inspectionFailed && connFetcher.state === 'idle' && !connFetcher.data) {
       connFetcher.load(base);
     }
-  }, [connFetcher, base]);
+  }, [connFetcher, base, inspectionFailed]);
 
-  const connections = useMemo(() => readConnections(connFetcher.data), [connFetcher.data]);
+  const connectionData = inspectionFailed ? schemaFourni : connFetcher.data;
+  const connections = useMemo(() => readConnections(connectionData), [connectionData]);
 
   useEffect(() => {
     if (connectionKey) {
@@ -346,7 +352,7 @@ function ConnectionStudio({
       ? ((schemaFetcher.data as { error?: unknown }).error as string | undefined)
       : undefined;
 
-  const visibleSchemaError = schemaError ? copy['databaseStudio.safeConnectionError'] : undefined;
+  const visibleSchemaError = inspectionFailed || schemaError ? copy['databaseStudio.safeConnectionError'] : undefined;
 
   const connectionError = connFetcher.data && typeof connFetcher.data === 'object' && 'error' in connFetcher.data;
   const running = queryFetcher.state !== 'idle';
@@ -435,7 +441,7 @@ function ConnectionStudio({
    * through here; destructive statements are held for confirmation first.
    */
   const runQuery = (queryText: string) => {
-    if (running || !queryText.trim() || !connectionKey) {
+    if (inspectionFailed || running || !queryText.trim() || !connectionKey) {
       return;
     }
 
@@ -498,6 +504,7 @@ function ConnectionStudio({
         <label className="text-[12px] text-bolt-elements-textSecondary">{copy['databaseStudio.connection']}</label>
         <select
           aria-label={copy['databaseStudio.connection']}
+          disabled={inspectionFailed}
           value={connectionKey}
           onChange={(e) => onConnectionChange(e.target.value)}
           className="min-h-11 min-w-0 max-w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2 py-1 text-[13px]"
@@ -510,12 +517,12 @@ function ConnectionStudio({
         </select>
         <button
           type="button"
-          onClick={() => loadSchema(connectionKey)}
+          onClick={onRetrySchema ?? (() => loadSchema(connectionKey))}
           disabled={loadingSchema}
           className="inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-[12px] text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary disabled:opacity-60"
         >
           <RefreshCw className={classNames('h-3.5 w-3.5', loadingSchema && 'animate-spin')} aria-hidden />
-          {copy['databaseStudio.refreshSchema']}
+          {inspectionFailed ? copy['databaseWorkbench.retry'] : copy['databaseStudio.refreshSchema']}
         </button>
       </div>
 
@@ -525,7 +532,7 @@ function ConnectionStudio({
           <div className="mb-2 flex items-center gap-1.5 px-1 text-[12px] font-medium text-bolt-elements-textSecondary">
             <Table2 className="h-3.5 w-3.5" aria-hidden /> {copy['databaseStudio.tables']}
           </div>
-          {activeConnection?.declaredKind === 'postgres' ? (
+          {!inspectionFailed && activeConnection?.declaredKind === 'postgres' ? (
             <button
               type="button"
               data-testid="studio-create-table"
@@ -613,6 +620,7 @@ function ConnectionStudio({
             <>
               <div className="flex flex-col gap-2">
                 <textarea
+                  disabled={inspectionFailed}
                   value={sql}
                   onChange={(e) => setSql(e.target.value)}
                   spellCheck={false}
@@ -636,7 +644,7 @@ function ConnectionStudio({
                       setEditMode(false);
                       runQuery(sql);
                     }}
-                    disabled={running || !connectionKey}
+                    disabled={inspectionFailed || running || !connectionKey}
                     className="inline-flex items-center gap-1.5 rounded-md bg-[var(--vc-ide-accent-action)] px-3 py-1.5 text-[13px] font-medium text-[var(--vc-ide-on-accent-action)] hover:opacity-90 disabled:opacity-60"
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden />
@@ -656,12 +664,14 @@ function ConnectionStudio({
                       {copy['databaseStudio.production']}
                     </span>
                   ) : null}
-                  <QueryHistoryControl
-                    entries={history}
-                    onPick={setSql}
-                    onRemove={(statement) => setHistory(removeQueryHistory(projectId, statement))}
-                    onClear={() => setHistory(clearQueryHistory(projectId))}
-                  />
+                  {!inspectionFailed ? (
+                    <QueryHistoryControl
+                      entries={history}
+                      onPick={setSql}
+                      onRemove={(statement) => setHistory(removeQueryHistory(projectId, statement))}
+                      onClear={() => setHistory(clearQueryHistory(projectId))}
+                    />
+                  ) : null}
 
                   {!running && !queryError && result && result.rows.length ? (
                     <button

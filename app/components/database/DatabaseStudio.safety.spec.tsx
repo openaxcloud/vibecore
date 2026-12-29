@@ -431,3 +431,71 @@ describe('DatabaseWorkbench schema revalidation', () => {
     expect((await screen.findByTestId('studio-table')).textContent).toContain('table_B');
   });
 });
+
+it('keeps My data visible but blocks actions until a failed schema inspection is retried', async () => {
+  const list = { connections: [{ key: 'DATABASE_URL', kind: 'postgres' }] };
+  const keys: string[] = [];
+  const action = vi.fn();
+
+  const router = createMemoryRouter([
+    { path: '/', element: <DatabaseWorkbench projectId="fixture" initialData={list} /> },
+    {
+      path: '/api/projects/fixture/ide-panel/database',
+      loader: ({ request }) => {
+        const key = new URL(request.url).searchParams.get('schemaKey');
+
+        if (!key) {
+          return { data: list };
+        }
+
+        keys.push(key);
+
+        const inspection = keys.length === 1 ? { schemaError: 'PRIVATE_DETAIL' } : schema();
+
+        return { panel: 'database', status: 'ok', data: { ...list, ...inspection } };
+      },
+      action,
+    },
+  ]);
+
+  render(<RouterProvider router={router} />);
+  fireEvent.click(screen.getByTestId('db-carte'));
+  fireEvent.click(screen.getByRole('tab', { name: 'My data' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load');
+  expect(document.body.textContent).not.toContain('PRIVATE_DETAIL');
+  expect(screen.queryByTestId('studio-table')).toBeNull();
+  expect(screen.queryByTestId('studio-create-table')).toBeNull();
+
+  const editor = screen.getByRole('textbox');
+
+  expect(editor.hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Run' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.keyDown(editor, { ctrlKey: true, key: 'Enter' });
+  expect(action).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect((await screen.findByTestId('studio-table')).textContent).toContain('Order Items');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(false);
+  expect(keys).toEqual(['DATABASE_URL', 'DATABASE_URL']);
+});
+
+it.each([
+  { status: 'error', error: { message: 'PRIVATE_DETAIL' } },
+  { status: 'ok', data: { connections: [{ key: 'OTHER' }], schemaError: 'PRIVATE_DETAIL' } },
+  { status: 'ok', data: { connections: [{ key: 'DATABASE_URL' }], schema: { tables: null } } },
+])('keeps the studio closed for a failed envelope, mismatched list or malformed schema (%#)', async (response) => {
+  const list = { connections: [{ key: 'DATABASE_URL', kind: 'postgres' }] };
+
+  const router = createMemoryRouter([
+    { path: '/', element: <DatabaseWorkbench projectId="fixture" initialData={list} /> },
+    { path: '/api/projects/fixture/ide-panel/database', loader: () => response },
+  ]);
+
+  render(<RouterProvider router={router} />);
+  fireEvent.click(screen.getByTestId('db-carte'));
+  fireEvent.click(screen.getByRole('tab', { name: 'My data' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load');
+  expect(document.body.textContent).not.toContain('PRIVATE_DETAIL');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByTestId('studio-table')).toBeNull();
+});
