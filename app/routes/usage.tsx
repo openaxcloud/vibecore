@@ -68,7 +68,7 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
   }
 
   const breakdownPromise = apiRequest<Breakdown>(request, `/orgs/${organization.id}/usage/breakdown`).then(
-    (breakdown) => ({ breakdown, unavailable: false as const }),
+    (breakdown) => ({ breakdown, unavailable: breakdown == null }),
     () => ({ breakdown: null as Breakdown, unavailable: true as const }),
   );
   const memberLimitsPromise = apiRequest<MemberLimitsData>(request, `/orgs/${organization.id}/usage/limits`).then(
@@ -156,6 +156,15 @@ export default function UsagePage() {
   const overrideFor = (key: string) => overrides.find((override) => override.key === key);
   const effectiveLimitFor = (key: string) => overrideFor(key)?.limit ?? data.quotas[key] ?? 0;
   const breakdown = data.breakdown;
+
+  const invalidBreakdown =
+    breakdown &&
+    (!Number.isFinite(breakdown.totalCents) ||
+      !Array.isArray(breakdown.categories) ||
+      breakdown.categories.some(
+        (category) => !Number.isFinite(category?.costCents) || !Number.isFinite(category.quantity),
+      ));
+
   const memberLimits = data.memberLimits;
   const hasQuotaData = data.usage.length > 0 || Object.keys(data.quotas).length > 0;
   const actionData = useActionData<typeof action>() as UsageFeedback | undefined;
@@ -232,7 +241,7 @@ export default function UsagePage() {
 
   return (
     <AppShell title={t('usage.page.title')} description={t('usage.page.description')}>
-      {data.breakdownUnavailable ? (
+      {data.breakdownUnavailable || invalidBreakdown ? (
         retrying ? (
           <AsyncPanelSkeleton label={t('usage.breakdown.loading')} rows={4} className="mb-6" />
         ) : (
@@ -243,26 +252,34 @@ export default function UsagePage() {
             className="mb-6"
           />
         )
-      ) : breakdown && breakdown.categories.length ? (
+      ) : breakdown &&
+        (breakdown.totalCents !== 0 ||
+          breakdown.categories.some((category) => category.quantity !== 0 || category.costCents !== 0) ||
+          breakdown.runtimeMinutes > 0 ||
+          breakdown.dbActiveHours > 0) ? (
         <section className="mb-6 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5 shadow-sm sm:p-6">
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-bolt-elements-textPrimary">{t('usage.breakdown.title')}</h2>
             <div className="flex flex-wrap items-center gap-2">
-              {breakdown.shadow || !breakdown.creditsEnabled ? (
+              {breakdown.shadow || breakdown.creditsEnabled === false ? (
                 <span className="rounded-full bg-[var(--status-warning-bg)] px-3 py-1 text-xs font-medium text-[var(--status-warning-text)]">
                   {t('usage.breakdown.projected')}
                 </span>
-              ) : null}
+              ) : (
+                <span className="text-xs text-bolt-elements-textSecondary">{t('usage.breakdown.unknown')}</span>
+              )}
               <span className="text-sm font-semibold text-bolt-elements-textPrimary">
                 {money(breakdown.totalCents)}
               </span>
             </div>
           </div>
+          <p className="text-xs text-bolt-elements-textSecondary">{t('usage.breakdown.scope')}</p>
           <p className="mb-4 text-xs text-bolt-elements-textSecondary">
             {t('usage.breakdown.period', {
-              start: breakdown.periodStart
-                ? formatBillingDate(breakdown.periodStart, data.language)
-                : t('billing.common.dateUnavailable'),
+              start:
+                breakdown.periodStart && Date.parse(breakdown.periodStart) > 0
+                  ? formatBillingDate(breakdown.periodStart, data.language)
+                  : t('billing.common.dateUnavailable'),
               end: breakdown.periodEnd
                 ? formatBillingDate(breakdown.periodEnd, data.language)
                 : t('billing.common.dateUnavailable'),

@@ -125,8 +125,9 @@ export interface ProjectRecord {
   deletedAt?: string;
   runtimeDeletionPending?: boolean;
 
-  /** Number of deployment records; drives the Deployed/Draft project filters. */
+  /** Attempt count, including failed builds and previews. */
   deploymentCount?: number;
+  hasPublishedDeployment?: boolean;
 }
 
 export interface WorkspaceRecord {

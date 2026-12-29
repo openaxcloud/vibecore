@@ -34,6 +34,7 @@ type ApiProject = {
   sourceType?: string;
   gitRepositoryUrl?: string;
   deploymentCount?: number;
+  hasPublishedDeployment?: boolean;
 };
 type BillingState = {
   plan: { name: string };

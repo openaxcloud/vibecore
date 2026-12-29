@@ -130,7 +130,8 @@ export const billingEn = {
   'billing.alert.updatePayment': 'Update payment method',
   'billing.alert.accessLimited': 'Billing is available only to organization owners or billing administrators.',
   'billing.credits.title': 'Credits & usage',
-  'billing.credits.description': 'Your included credits, purchased packs and effort-based agent usage.',
+  'billing.credits.description':
+    'Included credits, packs and agent usage. Amounts displayed in EUR without conversion. Source currency unconfirmed.',
   'billing.credits.preview': 'Preview (not charged)',
   'billing.credits.loading': 'Loading credits and usage',
   'billing.credits.errorTitle': 'Credits and usage could not load',
@@ -143,6 +144,8 @@ export const billingEn = {
   'billing.spend.disabled':
     'Usage-based billing is not enabled for this organization yet. Limits you set here will apply once it is enabled.',
   'billing.spend.uncapped': 'No usage limit is set — usage-based spend is uncapped.',
+  'billing.spend.unavailable': 'Usage-based spend unavailable for this period.',
+  'billing.history.recorded': 'Recorded credit entries. Payment status is unknown.',
   'billing.spend.used': '{spent} of {cap} used',
   'billing.spend.progressLabel': 'Pay-as-you-go spend',
   'billing.spend.reached': 'Usage limit reached — usage-based services are paused until you raise it.',
@@ -221,7 +224,10 @@ export const billingEn = {
     'Quota totals remain available, but the resource breakdown is hidden to avoid showing incomplete costs.',
   'usage.breakdown.title': 'Spend by resource',
   'usage.breakdown.projected': 'Projected (not charged)',
-  'usage.breakdown.period': 'This billing period ({start} – {end}), at metered rates, broken down by resource.',
+  'usage.breakdown.scope':
+    'Organization total without a breakdown by project. Displayed in EUR without conversion. Source currency unconfirmed.',
+  'usage.breakdown.unknown': 'Metered estimate · billing status unknown',
+  'usage.breakdown.period': 'Usage from {start} to {end} (UTC).',
   'usage.breakdown.emptyTitle': 'No metered spend yet',
   'usage.breakdown.emptyDescription': 'Resource costs will appear after this organization records billable usage.',
   'usage.access.title': 'Usage details are restricted',
@@ -467,7 +473,8 @@ export const billingFr = {
   'billing.alert.accessLimited':
     'La facturation est réservée aux propriétaires et aux administrateurs de facturation de l’organisation.',
   'billing.credits.title': 'Crédits et utilisation',
-  'billing.credits.description': 'Vos crédits inclus, packs achetés et utilisation de l’agent selon l’effort.',
+  'billing.credits.description':
+    'Crédits inclus, packs et utilisation de l’agent. Montants affichés en EUR sans conversion. Devise source non confirmée.',
   'billing.credits.preview': 'Aperçu (non facturé)',
   'billing.credits.loading': 'Chargement des crédits et de l’utilisation',
   'billing.credits.errorTitle': 'Impossible de charger les crédits et l’utilisation',
@@ -480,6 +487,8 @@ export const billingFr = {
   'billing.spend.disabled':
     'La facturation à l’usage n’est pas encore activée pour cette organisation. Les limites définies ici s’appliqueront dès son activation.',
   'billing.spend.uncapped': 'Aucune limite n’est définie : les dépenses à l’usage ne sont pas plafonnées.',
+  'billing.spend.unavailable': 'Dépenses à l’usage indisponibles pour cette période.',
+  'billing.history.recorded': 'Écritures de crédits enregistrées. Le statut du paiement est indéterminé.',
   'billing.spend.used': '{spent} utilisés sur {cap}',
   'billing.spend.progressLabel': 'Dépenses à l’usage',
   'billing.spend.reached':
@@ -564,8 +573,10 @@ export const billingFr = {
     'Les totaux des quotas restent disponibles, mais la ventilation par ressource est masquée pour éviter d’afficher des coûts incomplets.',
   'usage.breakdown.title': 'Dépenses par ressource',
   'usage.breakdown.projected': 'Projection (non facturée)',
-  'usage.breakdown.period':
-    'Cette période de facturation ({start} – {end}), aux tarifs mesurés, ventilée par ressource.',
+  'usage.breakdown.scope':
+    'Total de l’organisation sans ventilation par projet. Affichage en EUR sans conversion. Devise source non confirmée.',
+  'usage.breakdown.unknown': 'Estimation selon l’usage · statut de facturation indéterminé',
+  'usage.breakdown.period': 'Utilisation du {start} au {end} (UTC).',
   'usage.breakdown.emptyTitle': 'Aucune dépense mesurée',
   'usage.breakdown.emptyDescription':
     'Les coûts par ressource apparaîtront lorsque cette organisation enregistrera une utilisation facturable.',
@@ -849,6 +860,10 @@ export function formatBillingDate(
   language: SupportedLanguage | undefined = 'en',
   includeTime = false,
 ): string {
+  if (!Number.isFinite(Date.parse(value))) {
+    return billingMessage(language, 'billing.common.dateUnavailable');
+  }
+
   return new Intl.DateTimeFormat(localeFor(language), {
     day: '2-digit',
     month: 'short',

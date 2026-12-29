@@ -48,6 +48,7 @@ type ApiProject = {
   gitRepositoryUrl?: string;
   deletedAt?: string | null;
   deploymentCount?: number;
+  hasPublishedDeployment?: boolean;
 };
 
 type LifecycleFilter = 'all' | 'deployed' | 'draft' | 'archived';

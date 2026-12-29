@@ -23,6 +23,7 @@ type ApiProject = {
   sourceType?: string;
   gitRepositoryUrl?: string;
   deploymentCount?: number;
+  hasPublishedDeployment?: boolean;
 };
 
 export async function loader({ request }: EnterpriseLoaderArgs) {
