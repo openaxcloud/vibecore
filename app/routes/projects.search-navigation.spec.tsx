@@ -62,7 +62,11 @@ async function renderProjects(
             await new Promise((resolve) => setTimeout(resolve, navigationDelay));
           }
 
-          return { projects: [], failedOrganizationCount: 0, organizationCount: 1 };
+          return {
+            projects: [{ name: 'Alpha', lifecycle: 'draft' }],
+            failedOrganizationCount: 0,
+            organizationCount: 1,
+          };
         },
         Component: ProjectsPage,
         HydrateFallback: () => null,
@@ -104,6 +108,15 @@ it('preserves typed whitespace while debouncing its trimmed URL value', async ()
   expect(input.value).toBe(' Alpha ');
   expect(new URLSearchParams(router.state.location.search).get('lang')).toBe('fr');
   expect(new URLSearchParams(router.state.location.search).get('status')).toBe('draft');
+  router.dispose();
+});
+
+it('clears only the project search and status when no projects match', async () => {
+  const { router, input } = await renderProjects('/projects?lang=fr&q=missing&status=draft');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  await waitFor(() => expect(router.state.location.search).toBe('?lang=fr'));
+  expect(input.value).toBe('');
+  expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true');
   router.dispose();
 });
 

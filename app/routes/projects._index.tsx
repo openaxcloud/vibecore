@@ -227,7 +227,12 @@ export default function ProjectsPage() {
 
   const clearFilters = () => {
     setQuery('');
-    setSearchParams({}, { replace: true });
+
+    const next = new URLSearchParams(searchParams);
+
+    next.delete('q');
+    next.delete('status');
+    setSearchParams(next, { replace: true });
   };
 
   const filteredProjects = useMemo(() => {
