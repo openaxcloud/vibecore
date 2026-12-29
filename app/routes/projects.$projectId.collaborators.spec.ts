@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { handleCollaboratorActionError } from '~/lib/collaborator-action-error';
+import { handleCollaboratorActionError, handleLinkCreationError } from '~/lib/collaborator-action-error';
 
 describe('handleCollaboratorActionError', () => {
   it('re-throws redirect Responses (401 → /login) so the browser follows the re-auth navigation', async () => {
@@ -67,5 +67,23 @@ describe('handleCollaboratorActionError', () => {
     const boom = new Error('unexpected');
 
     await expect(handleCollaboratorActionError(boom)).rejects.toBe(boom);
+  });
+});
+
+describe('handleLinkCreationError', () => {
+  it.each([
+    ['en', 'Could not create the read-only link. Please try again.'],
+    ['fr', 'Impossible de créer le lien en lecture seule. Réessayez.'],
+  ])('keeps a 503 on the link form without an invite result (%s)', (language, linkError) => {
+    const result = handleLinkCreationError(new Response('Unavailable', { status: 503 }), language);
+
+    expect(result.data).toEqual({ linkError });
+    expect(result.init?.status).toBe(503);
+  });
+
+  it('propagates navigation responses', async () => {
+    const redirect = new Response(null, { status: 302 });
+
+    await expect(Promise.resolve().then(() => handleLinkCreationError(redirect))).rejects.toBe(redirect);
   });
 });
