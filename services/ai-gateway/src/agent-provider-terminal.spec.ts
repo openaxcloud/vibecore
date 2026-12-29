@@ -248,8 +248,11 @@ it('ignores events after the Messages terminal', async () => {
 it('does not replay an empty interrupted Messages stream', async () => {
   expect(await messages(start)).toMatchObject({ calls: ['primary'], status: 'failed', text: '' });
 });
-it('preserves the gateway compatibility path for EOF without a sentinel', async () => {
-  expect(await run(delta.trim())).toMatchObject({ calls: ['primary'], status: 'complete', text: report });
+it('does not replay empty OpenAI EOF on the backup', async () => {
+  expect(await run('')).toMatchObject({ calls: ['primary'], status: 'failed', text: '' });
+});
+it('keeps the final delta but interrupts the lane without a sentinel', async () => {
+  expect(await run(delta.trim())).toMatchObject({ calls: ['primary'], status: 'partial', text: report });
 });
 
 it('accepts Gemini candidate STOP followed by EOF without a separate sentinel', async () => {
@@ -257,6 +260,31 @@ it('accepts Gemini candidate STOP followed by EOF without a separate sentinel', 
   expect(await run(candidate, undefined, 'google-gemini')).toMatchObject({
     calls: ['primary'],
     status: 'complete',
+    text: report,
+  });
+});
+
+it('accepts an explicit compatible stop followed by usage and clean EOF', async () => {
+  expect(await run(delta + frame({ choices: [{ finish_reason: 'stop' }] }) + frame({ usage: {} }))).toMatchObject({
+    calls: ['primary'],
+    status: 'complete',
+    text: report,
+  });
+});
+
+it('does not mask an error after a compatible stop reason', async () => {
+  expect(await run(delta + frame({ choices: [{ finish_reason: 'stop' }] }) + failure)).toMatchObject({
+    calls: ['primary'],
+    status: 'partial',
+    text: report,
+  });
+});
+
+it('rejects Gemini EOF without STOP even after a useful candidate', async () => {
+  const candidate = frame({ candidates: [{ content: { parts: [{ text: report }] } }] });
+  expect(await run(candidate, undefined, 'google-gemini')).toMatchObject({
+    calls: ['primary'],
+    status: 'partial',
     text: report,
   });
 });
