@@ -32,18 +32,25 @@ export function PendingComposerShell({
   chatStarted,
   projectIdeMode,
   projectId,
+  viewerId,
   projectUrl,
   initialIdePanels,
 }: {
   chatStarted?: boolean;
   projectIdeMode?: boolean;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
 }) {
   const [pendingInput, setPendingInput] = useState('');
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const scope = composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname);
+
+  const scope = composerHandoffScope(
+    projectId,
+    typeof window === 'undefined' ? undefined : window.location.pathname,
+    viewerId,
+  );
 
   /*
    * Au démontage on relit la valeur RÉELLE du champ, pas l'état React : entre le
@@ -70,6 +77,7 @@ export function PendingComposerShell({
       chatStarted={chatStarted}
       projectIdeMode={projectIdeMode}
       projectId={projectId}
+      viewerId={viewerId}
       projectUrl={projectUrl}
       initialIdePanels={initialIdePanels}
       input={pendingInput}

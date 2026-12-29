@@ -38,7 +38,7 @@ export const accountSettingsConnectedEn = {
     'Manage integrations used by the agent and identity providers used to sign in to your account.',
   'accountSettingsConnected.provider.githubIntegration.title': 'GitHub',
   'accountSettingsConnected.provider.githubIntegration.detail':
-    'Connected for repository import, push and pull request creation.',
+    'Use GitHub to import repositories, push changes and create pull requests.',
   'accountSettingsConnected.provider.githubIdentity.title': 'GitHub (sign-in)',
   'accountSettingsConnected.provider.githubIdentity.detail': 'Use GitHub to sign in to this account.',
   'accountSettingsConnected.provider.googleIdentity.title': 'Google',
@@ -71,6 +71,7 @@ export const accountSettingsConnectedEn = {
     'Your account does not have permission to view this connection information.',
   'accountSettingsConnected.load.retry': 'Reload connected accounts',
   'accountSettingsConnected.status.needsReconnect': 'Needs reconnecting',
+  'accountSettingsConnected.status.linked': 'Linked',
   'accountSettingsConnected.status.connected': 'Connected',
   'accountSettingsConnected.status.notConnected': 'Not connected',
   'accountSettingsConnected.status.unavailable': 'Unavailable',
@@ -114,7 +115,7 @@ export const accountSettingsConnectedEn = {
   'accountSettingsConnected.error.unsupportedAction': 'This connected-account action is not supported.',
   'accountSettingsConnected.error.invalidProvider': 'Select a supported identity provider and try again.',
   'accountSettingsConnected.error.lastLoginMethod':
-    'This is your only sign-in method. Set a password or link another provider before unlinking it.',
+    'We could not confirm another sign-in method. Sign in with your password, reset it or link another provider before unlinking.',
   'accountSettingsConnected.error.connectionNotFound':
     'This connection no longer exists. Reload connected accounts and try again.',
   'accountSettingsConnected.error.sessionExpired': 'Your session expired. Sign in again and try again.',
@@ -149,7 +150,7 @@ export const accountSettingsConnectedFr: AccountSettingsConnectedCopy = {
     'Gérez les intégrations utilisées par l’agent et les fournisseurs d’identité utilisés pour vous connecter à votre compte.',
   'accountSettingsConnected.provider.githubIntegration.title': 'GitHub',
   'accountSettingsConnected.provider.githubIntegration.detail':
-    'Connecté pour importer des dépôts, effectuer des push et créer des pull requests.',
+    'Utilisez GitHub pour importer des dépôts, envoyer des modifications et créer des pull requests.',
   'accountSettingsConnected.provider.githubIdentity.title': 'GitHub (connexion)',
   'accountSettingsConnected.provider.githubIdentity.detail': 'Utilisez GitHub pour vous connecter à ce compte.',
   'accountSettingsConnected.provider.googleIdentity.title': 'Google',
@@ -183,6 +184,7 @@ export const accountSettingsConnectedFr: AccountSettingsConnectedCopy = {
     'Votre compte ne dispose pas de l’autorisation nécessaire pour consulter ces informations de connexion.',
   'accountSettingsConnected.load.retry': 'Recharger les comptes connectés',
   'accountSettingsConnected.status.needsReconnect': 'À reconnecter',
+  'accountSettingsConnected.status.linked': 'Associé',
   'accountSettingsConnected.status.connected': 'Connecté',
   'accountSettingsConnected.status.notConnected': 'Non connecté',
   'accountSettingsConnected.status.unavailable': 'Indisponible',
@@ -228,7 +230,7 @@ export const accountSettingsConnectedFr: AccountSettingsConnectedCopy = {
   'accountSettingsConnected.error.invalidProvider':
     'Sélectionnez un fournisseur d’identité pris en charge, puis réessayez.',
   'accountSettingsConnected.error.lastLoginMethod':
-    'Il s’agit de votre seule méthode de connexion. Définissez un mot de passe ou associez un autre fournisseur avant de la dissocier.',
+    'Aucune autre méthode de connexion confirmée. Connectez-vous avec votre mot de passe, réinitialisez-le ou associez un autre fournisseur avant de dissocier celui-ci.',
   'accountSettingsConnected.error.connectionNotFound':
     'Cette connexion n’existe plus. Rechargez les comptes connectés, puis réessayez.',
   'accountSettingsConnected.error.sessionExpired': 'Votre session a expiré. Connectez-vous de nouveau, puis réessayez.',

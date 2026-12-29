@@ -130,6 +130,22 @@ describe('<ChatBox /> toolbar', () => {
     expect(baseProps.handleSendMessage).not.toHaveBeenCalled();
   });
 
+  it('leaves IME confirmation to the editor and sends only on the next ordinary Enter', () => {
+    const handleSendMessage = vi.fn();
+    renderChatBox({ handleSendMessage, input: 'Été 日本語' });
+
+    const editor = screen.getByRole('textbox');
+
+    fireEvent.compositionStart(editor);
+    expect(fireEvent.keyDown(editor, { key: 'Enter', isComposing: true })).toBe(true);
+    fireEvent.compositionEnd(editor);
+    expect(fireEvent.keyDown(editor, { key: 'Enter', isComposing: false, keyCode: 229 })).toBe(true);
+    expect(handleSendMessage).not.toHaveBeenCalled();
+
+    expect(fireEvent.keyDown(editor, { key: 'Enter', keyCode: 13 })).toBe(false);
+    expect(handleSendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('can stop an active request even when no providers are available for new requests', () => {
     const handleStop = vi.fn();
     const { unmount } = renderChatBox({ isStreaming: true, providerList: [], input: '', handleStop });

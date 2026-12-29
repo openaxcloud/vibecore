@@ -141,6 +141,10 @@ describe('managed restore routes use the coordinated journal', () => {
       expect(busy.json().code).toBe('RESTORE_ADMISSION_BUSY');
       expect(f.repository.claim).not.toHaveBeenCalled();
       expect(await f.store.listDatabaseRestores(f.instance.id)).toEqual([]);
+      expect(await f.store.listProjectActivity(f.project.id, { action: 'database.restore.request' })).toEqual([]);
+      expect((await f.store.listAuditLogs(f.org.id)).filter((e) => e.action === 'database.restore.request')).toEqual(
+        [],
+      );
 
       const retry = await app!.inject(request);
       expect(retry.statusCode).toBe(202);
@@ -176,6 +180,23 @@ describe('managed restore routes use the coordinated journal', () => {
           }),
         );
         expect(f.repository.claim).toHaveBeenCalledTimes(1);
+
+        const { id: restoreId, requestedByUserId: actorUserId } = response.json().restore;
+        const action = 'database.restore.request';
+        const events = (await f.store.listAuditLogs(f.org.id)).filter((event) => event.action === action);
+
+        expect(actorUserId).toBeTruthy();
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+          organizationId: f.org.id,
+          resourceType: 'projectDatabase',
+          resourceId: f.project.id,
+          actorUserId,
+          metadata: { restoreId, targetTimestamp },
+        });
+        expect(await f.store.listProjectActivity(f.project.id, { action })).toMatchObject([
+          { actorUserId, projectId: f.project.id, metadata: { restoreId, targetTimestamp } },
+        ]);
 
         const read = await app!.inject({
           method: 'GET',

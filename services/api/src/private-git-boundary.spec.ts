@@ -1,3 +1,4 @@
+import git from 'isomorphic-git';
 import { describe, expect, it, vi } from 'vitest';
 import { privateGitBoundary } from './private-git-boundary.js';
 
@@ -22,5 +23,21 @@ describe('private Git API diagnostics', () => {
 
     await expect(result).rejects.toMatchObject({ statusCode: status, code });
     await expect(result).rejects.not.toThrow(marker);
+  });
+
+  it.each([
+    new git.Errors.PushRejectedError('tag-exists'),
+    Object.assign(new Error('not-fast-forward'), { status: 409 }),
+    { code: 'PushRejectedError', data: { reason: 'not-fast-forward' } },
+  ])('does not infer a branch conflict from another refusal or an untrusted payload', async (failure) => {
+    const broker = privateGitBoundary({
+      reserve: vi.fn(),
+      importReserved: vi.fn(),
+      activate: vi.fn(),
+      push: vi.fn().mockRejectedValue(failure),
+    });
+
+    const result = broker!.push({ actorId: 'fixture', projectId: 'p', organizationId: 'o', branch: 'main' });
+    await expect(result).rejects.toMatchObject({ statusCode: 500, code: 'PRIVATE_GIT_UNAVAILABLE' });
   });
 });

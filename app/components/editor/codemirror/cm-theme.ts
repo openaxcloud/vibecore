@@ -32,10 +32,9 @@ export function reconfigureEditorSettings(settings: EditorSettings = {}) {
 
 function getEditorTheme(settings: EditorSettings) {
   return EditorView.theme({
-    '&': {
-      fontSize: settings.fontSize ?? '12px',
-    },
     '&.cm-editor': {
+      '--vc-editor-font-size': settings.fontSize ?? '12px',
+      fontSize: 'var(--vc-editor-font-size)',
       height: '100%',
       background: 'var(--cm-backgroundColor)',
       color: 'var(--cm-textColor)',
@@ -48,6 +47,11 @@ function getEditorTheme(settings: EditorSettings) {
       '&:focus-visible': {
         outline: 'none',
       },
+    },
+
+    // The global interface typography targets individual divs and spans.
+    '.cm-scroller, .cm-content, .cm-line, .cm-line span, .cm-gutterElement': {
+      fontSize: 'inherit',
     },
     '.cm-line': {
       padding: '0 0 0 4px',

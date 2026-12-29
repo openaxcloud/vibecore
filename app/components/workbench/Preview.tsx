@@ -953,6 +953,15 @@ export const Preview = memo(
 
     const [selectedPreviewElement, setSelectedPreviewElement] = useState<ElementInfo | null>(null);
 
+    const [devToolsProject, setDevToolsProject] = useState(projectId);
+
+    if (devToolsProject !== projectId) {
+      setDevToolsProject(projectId);
+      setPreviewConsoleEvents([]);
+      setPreviewNetworkEvents([]);
+      setSelectedPreviewElement(null);
+    }
+
     const workspaceReady = !projectId || (!workspaceLoading && Boolean(workspaceStatus));
 
     const previewableFilesSignature = Object.keys(files)
@@ -3368,7 +3377,7 @@ export const Preview = memo(
                       />
 
                       <iframe
-                        key="device-runtime-preview"
+                        key={`device-runtime-preview:${projectId ?? ''}`}
                         ref={iframeRef}
                         title={t('idePanels.preview.iframeTitle')}
                         style={{
@@ -3389,7 +3398,7 @@ export const Preview = memo(
                   </div>
                 ) : (
                   <iframe
-                    key="runtime-preview"
+                    key={`runtime-preview:${projectId ?? ''}`}
                     ref={iframeRef}
                     title={t('idePanels.preview.iframeTitle')}
                     className="border-none w-full h-full bg-bolt-elements-background-depth-1"

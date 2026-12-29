@@ -201,7 +201,7 @@ export const fr: TranslationBundle = {
   'auth.verify.footerMiddle': 'ci-dessus, ou',
   'auth.verify.footerSignIn': 'connectez-vous',
   'auth.verify.footerSuffix': 'depuis un autre appareil.',
-  'auth.verify.tokenHint': 'Le jeton expire 24 heures après l’inscription.',
+  'auth.verify.tokenHint': 'Chaque lien de vérification expire au bout de 24 heures.',
   'auth.verify.submit': 'Vérifier l’adresse e-mail',
   'auth.verify.submitting': 'Vérification…',
   'auth.verify.resend': 'Renvoyer l’e-mail de vérification',
@@ -233,7 +233,7 @@ export const fr: TranslationBundle = {
   'auth.feedback.signupUnavailable':
     'La création de compte est temporairement indisponible. Réessayez dans quelques instants.',
   'auth.feedback.resetRequested':
-    'Si un compte correspond à cette adresse e-mail, nous venons d’envoyer les instructions de réinitialisation.',
+    'Demande reçue. Si vous avez un compte, vérifiez votre boîte de réception et vos courriers indésirables. Si vous ne recevez rien, réessayez dans quelques minutes.',
   'auth.feedback.resetRequestFailed': 'Impossible de lancer la réinitialisation du mot de passe. Réessayez.',
   'auth.feedback.resetRequestUnavailable':
     'La réinitialisation du mot de passe est temporairement indisponible. Réessayez dans quelques instants.',
@@ -245,14 +245,14 @@ export const fr: TranslationBundle = {
     'La réinitialisation du mot de passe est temporairement indisponible. Réessayez dans quelques instants.',
   'auth.feedback.emailAlreadyVerified':
     'Cette adresse e-mail est déjà vérifiée ; vous pouvez continuer à utiliser E-Code.',
-  'auth.feedback.verificationSentDev':
-    'Un nouvel e-mail de vérification a été envoyé. Jeton de développement : {token}',
+  'auth.feedback.verificationSentDev': 'Jeton de vérification pour le développement : {token}',
   'auth.feedback.verificationSent':
-    'Un nouvel e-mail de vérification est en route. Vérifiez votre boîte de réception et vos courriers indésirables.',
+    'Demande de vérification acceptée. Vérifiez votre boîte de réception et vos courriers indésirables.',
   'auth.feedback.emailVerified':
     'Adresse e-mail vérifiée. Vous pouvez fermer cet onglet et continuer à utiliser E-Code.',
   'auth.feedback.invalidVerificationToken': 'Ce lien de vérification est invalide ou a expiré. Demandez-en un nouveau.',
   'auth.feedback.verificationFailed': 'La vérification a échoué. Contrôlez le jeton ou demandez un nouvel e-mail.',
+  'auth.feedback.verificationRecent': 'Patientez une minute avant de demander un nouveau lien de vérification.',
   'auth.feedback.verificationUnavailable':
     'La vérification de l’adresse e-mail est temporairement indisponible. Réessayez dans quelques instants.',
 
@@ -290,6 +290,7 @@ export const fr: TranslationBundle = {
   'branches.switchedToast': 'Conversation changée',
   'branches.switchFailedToast': 'Impossible de basculer — conversation manquante',
   'branches.renamePrompt': 'Renommer la branche',
+  'branches.renameDescription': 'Saisissez un nouveau titre pour cette branche.',
   'branches.renameLabel': 'Titre de la branche',
   'branches.renameAction': 'Renommer',
   'branches.emptyTitleToast': 'Le titre ne peut pas être vide',

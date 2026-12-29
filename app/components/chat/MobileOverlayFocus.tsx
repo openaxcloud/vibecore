@@ -21,7 +21,12 @@ const regions = [
   'mobile-more-menu-sheet',
   'mobile-agent-menu-sheet',
 ] as const;
+
+const mobileFileRow = '[data-testid="mobile-files-panel"] button.bolt-file-tree-node';
+const filePath = (row: HTMLElement) => row.getAttribute('title') ?? row.dataset.vcTitleStash;
+
 type Control =
+  | { region: 'mobile-files-panel'; path: string; url: string }
   | { region: (typeof regions)[number]; testId: string }
   | { region: 'ide-service-panel'; panel: string; testId: 'ide-service-panel' | 'settings-export' };
 type FocusState = { tab?: TabFocus; opener: Control | null; pending: Control | null };
@@ -72,7 +77,17 @@ export function MobileOverlayFocusProvider({
 }
 
 function describe(root: HTMLElement, element: Element | null): Control | null {
-  if (!(element instanceof HTMLElement) || !root.contains(element) || !element.dataset.testid) {
+  if (!(element instanceof HTMLElement) || !root.contains(element)) {
+    return null;
+  }
+
+  if (element.matches(mobileFileRow)) {
+    const path = filePath(element);
+
+    return path ? { region: 'mobile-files-panel', path, url: window.location.href } : null;
+  }
+
+  if (!element.dataset.testid) {
     return null;
   }
 
@@ -93,6 +108,22 @@ function describe(root: HTMLElement, element: Element | null): Control | null {
 }
 
 function find(root: HTMLElement, control: Control): HTMLElement | undefined {
+  if (control.region === 'mobile-files-panel') {
+    if (control.url !== window.location.href) {
+      return undefined;
+    }
+
+    const matches = Array.from(root.querySelectorAll<HTMLButtonElement>(mobileFileRow)).filter(
+      (row) =>
+        filePath(row) === control.path &&
+        !row.disabled &&
+        row.getClientRects().length > 0 &&
+        getComputedStyle(row).visibility === 'visible',
+    );
+
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   if (control.region === 'ide-service-panel') {
     const service = root.querySelector<HTMLElement>('.bolt-workbench-mobile-service [data-testid="ide-service-panel"]');
 
@@ -125,7 +156,20 @@ export function useMobileOverlayFocus(ready: boolean, mobile: boolean) {
 
         // An intermediate shell may not yet have rendered mobile controls.
         if (active !== document.body) {
-          state.current.pending = describe(root, active);
+          const pending = describe(root, active);
+          state.current.pending = pending;
+
+          /*
+           * The route fallback can be replaced before Chat's history handoff exists.
+           * A file row may transfer focus only within this commit, never on a later visit.
+           */
+          if (pending?.region === 'mobile-files-panel') {
+            queueMicrotask(() => {
+              if (state.current?.pending === pending) {
+                state.current.pending = null;
+              }
+            });
+          }
         }
       }
     };

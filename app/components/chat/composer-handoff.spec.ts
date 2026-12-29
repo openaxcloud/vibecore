@@ -75,3 +75,14 @@ describe('passe-plat du composeur', () => {
     expect(takePendingComposerMode('project:p1')).toBe('agent');
   });
 });
+
+it('keeps pending project text and mode with the authenticated member', () => {
+  const owner = composerHandoffScope('shared', '/projects/shared/ide', 'one');
+  const member = composerHandoffScope('shared', '/projects/shared/ide', 'two');
+  setPendingComposerInput(owner, 'unsent');
+  setPendingComposerMode(owner, 'assistant');
+  expect(takePendingComposerInput(member)).toBeNull();
+  expect(takePendingComposerMode(member)).toBeNull();
+  expect(takePendingComposerInput(owner)).toBe('unsent');
+  expect(takePendingComposerMode(owner)).toBe('assistant');
+});

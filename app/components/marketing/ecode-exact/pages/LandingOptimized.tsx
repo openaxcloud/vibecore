@@ -89,28 +89,13 @@ export default function LandingOptimized() {
 
   const { data: templates = [], isLoading: templatesLoading } = useStaticTemplatesQuery<any[]>();
 
-  const handleStartBuilding = async (description: string) => {
-    const trimmed = description.trim();
+  // Keep the full draft editable while guarding both ways to open the picker.
+  const trimmed = appDescription.trim();
+  const tooLong = trimmed.length > PROMPT_MAX_CHARS;
+  const canStart = Boolean(trimmed) && !tooLong && !isBuilding;
 
-    if (!trimmed) {
-      return;
-    }
-
-    /*
-     * BUG-QA0928-PROMPT-TRONQUE — au-delà de la limite du composeur, l'idée
-     * partait quand même, puis était coupée à 8 000 caractères et soumise sans un
-     * mot. On le dit ICI, avec la longueur réelle, avant tout envoi.
-     */
-    if (trimmed.length > PROMPT_MAX_CHARS) {
-      const nombre = (valeur: number) => new Intl.NumberFormat(language).format(valeur);
-
-      toast({
-        title: copy.toast.tooLongTitle,
-        description: copy.toast.tooLongDescription
-          .replace('{characters}', nombre(trimmed.length))
-          .replace('{maximum}', nombre(PROMPT_MAX_CHARS)),
-      });
-
+  const handleStartBuilding = () => {
+    if (!canStart) {
       return;
     }
 
@@ -346,21 +331,17 @@ export default function LandingOptimized() {
                       <textarea
                         ref={ideaField}
                         rows={3}
+                        aria-invalid={tooLong || undefined}
+                        aria-describedby={tooLong ? 'idea-length-error' : undefined}
                         placeholder={copy.hero.placeholder}
                         aria-label={copy.hero.placeholder}
                         className="block w-full resize-y rounded-xl bg-transparent border-none outline-none focus-visible:ring-2 focus-visible:ring-ecode-accent text-base sm:text-[15px] placeholder:text-[var(--ecode-text-muted)] text-[var(--ecode-text)] px-4 sm:px-6 py-3 sm:py-4"
                         value={appDescription}
                         onChange={(e) => editDraft(e.target.value)}
                         onKeyDown={(e) => {
-                          if (
-                            e.key === 'Enter' &&
-                            !e.shiftKey &&
-                            !e.nativeEvent.isComposing &&
-                            appDescription.trim() &&
-                            !isBuilding
-                          ) {
+                          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && trimmed) {
                             e.preventDefault();
-                            handleStartBuilding(appDescription);
+                            handleStartBuilding();
                           }
                         }}
                         data-testid="input-app-description"
@@ -369,8 +350,8 @@ export default function LandingOptimized() {
                     <Button
                       size="lg"
                       className="min-w-0 whitespace-normal bg-[var(--vc-action-primary-strong)] px-6 py-3 text-base font-semibold leading-snug text-white shadow-lg transition-all duration-300 hover:brightness-90 sm:px-8 sm:py-4 sm:text-[15px] sm:hover:scale-105"
-                      onClick={() => appDescription.trim() && handleStartBuilding(appDescription)}
-                      disabled={!appDescription.trim() || isBuilding}
+                      onClick={handleStartBuilding}
+                      disabled={!canStart}
                       aria-busy={isBuilding}
                       data-testid="button-build-now"
                     >
@@ -378,6 +359,14 @@ export default function LandingOptimized() {
                       {isBuilding ? copy.hero.building : copy.hero.buildNow}
                     </Button>
                   </div>
+                  {tooLong && (
+                    <p id="idea-length-error" role="alert" className="px-4 py-2 text-sm">
+                      <strong>{copy.toast.tooLongTitle}</strong>{' '}
+                      {copy.toast.tooLongDescription
+                        .replace('{characters}', trimmed.length.toLocaleString(language))
+                        .replace('{maximum}', PROMPT_MAX_CHARS.toLocaleString(language))}
+                    </p>
+                  )}
                 </div>
               </div>
 
