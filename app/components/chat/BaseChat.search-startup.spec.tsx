@@ -61,14 +61,21 @@ it('renders the actual Search startup surface and tab before URL effects', () =>
   );
 });
 
-it.each([undefined, 'agent', 'files', 'invalid-panel'])('preserves Agent startup for %s', (panel) => {
+it.each([undefined, 'agent', 'chat', 'invalid-panel'])('preserves Agent startup for %s', (panel) => {
   expect(renderToStaticMarkup(<InitialSurface panel={panel} projectIdeMode />)).toContain(
     'data-surface="chat" data-tab="agent"',
   );
 });
 
-it('does not change the legacy chat startup', () => {
-  expect(renderToStaticMarkup(<InitialSurface panel="search" projectIdeMode={false} />)).toContain(
+// The replacement shell must already contain Files when README focus is handed off.
+it('renders explicit Files and its tab before URL effects', () => {
+  expect(renderToStaticMarkup(<InitialSurface panel="files" projectIdeMode />)).toContain(
+    'data-surface="files" data-tab="files"',
+  );
+});
+
+it.each(['search', 'files'])('does not change the legacy chat startup for %s', (panel) => {
+  expect(renderToStaticMarkup(<InitialSurface panel={panel} projectIdeMode={false} />)).toContain(
     'data-surface="chat" data-tab="agent"',
   );
 });
@@ -88,14 +95,28 @@ it('synchronizes only the explicit Editor surface before entering compact layout
   expect(view.container.querySelector('output')?.dataset.tab).toBe('editor');
 });
 
-it.each([undefined, 'agent', 'files', 'invalid-panel'])(
-  'does not redirect %s to Editor when entering compact layout',
-  (panel) => {
-    const view = render(<InitialSurface panel={panel} projectIdeMode compact={false} />);
-    view.rerender(<InitialSurface panel={panel} projectIdeMode compact />);
-    expect(view.container.querySelector('output')?.dataset.surface).toBe('chat');
-  },
-);
+it.each([
+  { panel: undefined, surface: 'chat', tab: 'agent' },
+  { panel: 'agent', surface: 'chat', tab: 'agent' },
+  { panel: 'files', surface: 'files', tab: 'files' },
+  { panel: 'invalid-panel', surface: 'chat', tab: 'agent' },
+])('does not redirect $panel to Editor when entering compact layout', ({ panel, surface, tab }) => {
+  const view = render(<InitialSurface panel={panel} projectIdeMode compact={false} />);
+  const output = view.getByRole('status');
+
+  expect(output.dataset).toMatchObject({ surface, tab });
+  view.rerender(<InitialSurface panel={panel} projectIdeMode compact />);
+  expect(view.getByRole('status').dataset).toMatchObject({ surface, tab });
+});
+
+it('keeps a pending Agent choice when the layout changes before the Files URL updates', () => {
+  const view = render(<InitialSurface panel="files" projectIdeMode compact />);
+  fireEvent.click(view.getByRole('status'));
+  view.rerender(<InitialSurface panel="files" projectIdeMode compact={false} />);
+  expect(view.getByRole('status').dataset).toMatchObject({ surface: 'chat', tab: 'agent' });
+  view.rerender(<InitialSurface panel="files" projectIdeMode compact />);
+  expect(view.getByRole('status').dataset).toMatchObject({ surface: 'chat', tab: 'agent' });
+});
 
 it('preserves a pending Agent choice until the URL changes and restores Editor on Back', () => {
   const view = render(<InitialSurface panel="editor" projectIdeMode compact />);
@@ -107,7 +128,7 @@ it('preserves a pending Agent choice until the URL changes and restores Editor o
   view.rerender(<InitialSurface panel="agent" projectIdeMode compact />);
   expect(view.container.querySelector('output')?.dataset.surface).toBe('chat');
   view.rerender(<InitialSurface panel="editor" projectIdeMode compact />);
-  expect(view.container.querySelector('output')?.dataset.surface).toBe('editor');
+  expect(view.getByRole('status').dataset).toMatchObject({ surface: 'editor', tab: 'editor' });
 });
 
 it.each(['terminal', 'shell'])('reserves the canonical Terminal startup surface before URL effects for %s', (panel) => {
