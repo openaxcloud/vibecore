@@ -1,7 +1,7 @@
+import { atom } from 'nanostores';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from 'react-toastify';
 
-import { AGENT_APPLIED_CONTAINER_ID } from './applied-files-notice-id';
 import {
   formatAppliedFilesToastCopy,
   formatAppliedFilesToastPlural,
@@ -9,9 +9,10 @@ import {
 } from '~/lib/i18n/catalogs/applied-files-toast';
 import { generationEstHonnete, type ConstatDeGeneration } from '~/lib/runtime/generation-incomplete';
 
-export { AGENT_APPLIED_CONTAINER_ID } from './applied-files-notice-id';
-
-export const AGENT_APPLIED_TOAST_ID = 'agent-auto-applied-files';
+// The project owns the receipt. No global portal, timeout or fallback over Preview.
+export const appliedFilesReceipt = atom<
+  (Parameters<typeof AppliedFilesToast>[0] & { isCurrent: () => boolean }) | undefined
+>();
 
 export function AppliedFilesToast({
   files,
@@ -33,16 +34,11 @@ export function AppliedFilesToast({
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const copy = getAppliedFilesToastCopy(language);
-  const visibleFiles = files.slice(0, 8);
-  const remainingCount = Math.max(files.length - visibleFiles.length, 0);
+  const [reviewed, setReviewed] = useState<string[]>();
 
   const appliedTitle = formatAppliedFilesToastPlural(language, files.length, {
     one: copy['appliedFilesToast.title_one'],
     other: copy['appliedFilesToast.title_other'],
-  });
-  const remainingLabel = formatAppliedFilesToastPlural(language, remainingCount, {
-    one: copy['appliedFilesToast.remaining_one'],
-    other: copy['appliedFilesToast.remaining_other'],
   });
 
   return (
@@ -64,26 +60,39 @@ export function AppliedFilesToast({
         <summary>{copy['appliedFilesToast.details']}</summary>
         {(!constat || generationEstHonnete(constat)) && <p>{copy['appliedFilesToast.description']}</p>}
         <ul>
-          {visibleFiles.map((file) => (
-            <li key={file} title={file}>
+          {files.map((file, index) => (
+            <li key={index + ':' + file} title={file}>
               {file}
             </li>
           ))}
-          {remainingCount > 0 ? <li>{remainingLabel}</li> : null}
         </ul>
       </details>
       <div className="bolt-agent-applied-toast-actions">
-        <button type="button" onClick={onUndoAll}>
-          {copy['appliedFilesToast.undoAll']}
-        </button>
-        <button
-          type="button"
-          onClick={onDismissAll}
-          aria-label={copy['appliedFilesToast.dismissAll']}
-          title={copy['appliedFilesToast.dismissAll']}
-        >
-          <span aria-hidden className="i-ph:x text-base" />
-        </button>
+        {reviewed === files ? (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setReviewed(undefined);
+                onUndoAll();
+              }}
+            >
+              {copy['appliedFilesToast.confirm']}
+            </button>
+            <button type="button" onClick={() => setReviewed(undefined)}>
+              {copy['appliedFilesToast.cancel']}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={() => setReviewed(files)}>
+              {copy['appliedFilesToast.undoAll']}
+            </button>
+            <button type="button" onClick={onDismissAll}>
+              {copy['appliedFilesToast.dismissAll']}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -91,7 +100,7 @@ export function AppliedFilesToast({
 
 export function showCoalescedAppliedToast(
   files: string[],
-  callbacks: { onUndoAll: () => void; onDismissAll?: () => void },
+  callbacks: { onUndoAll: () => void; onDismissAll?: () => void; isCurrent?: () => boolean },
 
   /*
    * Le constat d'honnêteté du tour, quand il y en a un. Absent = rien à
@@ -102,40 +111,33 @@ export function showCoalescedAppliedToast(
    * existe pour empêcher.
    */
   constat?: ConstatDeGeneration,
-): void {
-  const dismissAll = callbacks.onDismissAll ?? (() => toast.dismiss(AGENT_APPLIED_TOAST_ID));
+) {
+  const isCurrent = callbacks.isCurrent ?? (() => true);
 
-  const content = (
-    <AppliedFilesToast files={files} onDismissAll={dismissAll} onUndoAll={callbacks.onUndoAll} constat={constat} />
-  );
+  const clear = () => {
+    if (appliedFilesReceipt.get() === receipt) {
+      appliedFilesReceipt.set(undefined);
+    }
+  };
+  const receipt = {
+    files,
+    constat,
+    isCurrent,
+    onDismissAll: () => {
+      if (appliedFilesReceipt.get() !== receipt) {
+        return;
+      }
 
-  const honnete = !constat || generationEstHonnete(constat);
-  const type = honnete ? 'success' : 'warning';
+      clear();
+      callbacks.onDismissAll?.();
+    },
+    onUndoAll: () => {
+      if (appliedFilesReceipt.get() === receipt && isCurrent()) {
+        callbacks.onUndoAll();
+      }
+    },
+  };
+  appliedFilesReceipt.set(receipt);
 
-  /*
-   * Un bandeau d'avertissement ne se ferme pas tout seul : l'utilisateur doit
-   * avoir le temps de lire QUEL module manque avant de relancer.
-   */
-  const autoClose = honnete ? 4000 : (false as const);
-
-  const active = toast.isActive(AGENT_APPLIED_TOAST_ID);
-  const containerId = AGENT_APPLIED_CONTAINER_ID;
-
-  if (active) {
-    toast.update(AGENT_APPLIED_TOAST_ID, {
-      render: content,
-      type,
-      autoClose,
-      containerId,
-      closeButton: false,
-    });
-  } else {
-    toast(content, {
-      toastId: AGENT_APPLIED_TOAST_ID,
-      type,
-      autoClose,
-      containerId,
-      closeButton: false,
-    });
-  }
+  return clear;
 }

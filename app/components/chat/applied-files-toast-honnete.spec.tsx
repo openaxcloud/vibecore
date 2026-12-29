@@ -6,29 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConstatDeGeneration } from '~/lib/runtime/generation-incomplete';
 
-const appels: { rendu: unknown; options: Record<string, unknown> }[] = [];
-
-vi.mock('react-toastify', () => {
-  const toast = Object.assign(
-    (rendu: unknown, options: Record<string, unknown>) => {
-      appels.push({ rendu, options });
-    },
-    {
-      isActive: () => false,
-      dismiss: vi.fn(),
-      update: vi.fn(),
-      success: (rendu: unknown, options: Record<string, unknown>) => {
-        appels.push({ rendu, options });
-      },
-    },
-  );
-
-  return { toast };
-});
-
-const { showCoalescedAppliedToast } = await import('./AppliedFilesToast');
+const { appliedFilesReceipt, showCoalescedAppliedToast } = await import('./AppliedFilesToast');
 vi.mock('~/lib/stores/workbench', () => ({
-  workbenchStore: { revertAgentPatchProposal: vi.fn() },
+  workbenchStore: {
+    revertAgentPatchProposal: vi.fn(),
+    captureRuntimeScope: () => () => true,
+    agentPatchProposals: { get: () => ({}) },
+  },
 }));
 
 const { scheduleAppliedFilesToast } = await import('./schedule-applied-files-toast');
@@ -47,106 +31,34 @@ const SAIN: ConstatDeGeneration = {
   aucunFichier: false,
 };
 
-function props(): Record<string, unknown> {
-  return (appels.at(-1)?.rendu as { props: Record<string, unknown> }).props;
-}
-
-/**
- * LA MOITIÉ VISIBLE DE LA GARDE D'HONNÊTETÉ.
- *
- * `AppliedFilesToast` acceptait déjà une prop `constat` et savait afficher le
- * message honnête — c'était du code mort : RIEN ne la lui passait. Le bandeau
- * continuait d'annoncer « les patchs ont bien été appliqués » sur une
- * application sans point d'entrée. Ces tests tiennent le RELAIS, pas le
- * rendu (déjà couvert par AppliedFilesToast.i18n.spec.tsx).
- */
-describe('le bandeau « patchs appliqués » consulte le constat', () => {
+describe('le constat et le retour arrière restent accessibles dans le diagnostic', () => {
   beforeEach(() => {
-    appels.length = 0;
-  });
-
-  it('sans constat : succès, fermeture automatique — le cas normal est intact', () => {
-    showCoalescedAppliedToast(['src/App.tsx'], { onUndoAll: vi.fn() });
-
-    expect(appels).toHaveLength(1);
-    expect(appels[0].options.type).toBe('success');
-    expect(appels[0].options.autoClose).toBe(4000);
-    expect(props().constat).toBeUndefined();
-  });
-
-  it('constat SAIN : succès aussi — ce n’est pas la présence du constat qui alarme', () => {
-    showCoalescedAppliedToast(['src/App.tsx'], { onUndoAll: vi.fn() }, SAIN);
-
-    expect(appels[0].options.type).toBe('success');
-    expect(props().constat).toEqual(SAIN);
-  });
-
-  it('constat MALHONNÊTE : le constat est transmis au composant', () => {
-    showCoalescedAppliedToast(['src/App.tsx'], { onUndoAll: vi.fn() }, CASSE);
-
-    expect(props().constat).toEqual(CASSE);
-  });
-
-  it('constat MALHONNÊTE : plus de coche verte, et le bandeau ne se ferme pas tout seul', () => {
-    /*
-     * Le ton compte autant que le texte : une coche verte sur un projet qui ne
-     * démarre pas est exactement le mensonge que cette garde existe pour
-     * empêcher. Et un bandeau qui disparaît en quatre secondes ne laisse pas
-     * le temps de lire QUEL module manque.
-     */
-    showCoalescedAppliedToast(['src/App.tsx'], { onUndoAll: vi.fn() }, CASSE);
-
-    expect(appels[0].options.type).toBe('warning');
-    expect(appels[0].options.autoClose).toBe(false);
-  });
-});
-
-describe('le relais différé conserve le constat et Undo', () => {
-  beforeEach(() => {
-    appels.length = 0;
     vi.clearAllMocks();
     vi.useFakeTimers();
     constatDeGenerationStore.set(undefined);
   });
-
-  afterEach(async () => {
-    const dernier = appels.at(-1)?.rendu as { props: { onDismissAll?: () => void } } | undefined;
-    dernier?.props.onDismissAll?.();
-    await vi.runAllTimersAsync();
-    constatDeGenerationStore.set(undefined);
+  afterEach(() => {
+    appliedFilesReceipt.get()?.onDismissAll();
     vi.useRealTimers();
+  });
+
+  it.each([SAIN, CASSE, undefined])('conserve le constat même après quatre secondes (%j)', (constat) => {
+    showCoalescedAppliedToast(['src/App.tsx'], { onUndoAll: vi.fn() }, constat);
+    vi.advanceTimersByTime(5000);
+    expect(appliedFilesReceipt.get()).toMatchObject({ files: ['src/App.tsx'], constat });
   });
 
   it('lit le constat au flush et conserve les identités initiale et reprise pour Undo', async () => {
     scheduleAppliedFilesToast('initial.ts', 'initial');
     scheduleAppliedFilesToast('retry.ts', 'retry');
     scheduleAppliedFilesToast('retry.ts', 'retry');
-    expect(appels).toHaveLength(0);
-
-    // Le parseur peut terminer entre la confirmation d’écriture et le bandeau.
+    expect(appliedFilesReceipt.get()).toBeUndefined();
     constatDeGenerationStore.set(CASSE);
     vi.advanceTimersByTime(80);
-    expect(appels).toHaveLength(1);
-    expect(props().constat).toEqual(CASSE);
-    expect(appels[0].options).toMatchObject({
-      type: 'warning',
-      autoClose: false,
-    });
-    (props().onUndoAll as () => void)();
+    expect(appliedFilesReceipt.get()?.constat).toEqual(CASSE);
+    appliedFilesReceipt.get()!.onUndoAll();
     await vi.runAllTimersAsync();
     expect(vi.mocked(workbenchStore.revertAgentPatchProposal).mock.calls).toEqual([['initial'], ['retry']]);
-  });
-
-  it.each([SAIN, undefined])('ne réutilise pas un constat périmé après remise à zéro (%j)', (constat) => {
-    constatDeGenerationStore.set(CASSE);
-    scheduleAppliedFilesToast('next.ts', 'next');
-    constatDeGenerationStore.set(constat);
-    vi.advanceTimersByTime(80);
-    expect(props().constat).toEqual(constat);
-    expect(appels[0].options).toMatchObject({
-      type: 'success',
-      autoClose: 4000,
-    });
   });
 });
 

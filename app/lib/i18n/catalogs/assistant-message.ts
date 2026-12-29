@@ -17,7 +17,7 @@ export const assistantMessageEn = {
   'assistantMessage.activity.files': 'File and command details',
   'assistantMessage.activity.incomplete': 'This source is incomplete. No successful write is confirmed here.',
   'assistantMessage.activity.source': 'Source proposed by the assistant. This is not a write or test confirmation.',
-  'assistantMessage.project.writeRefused': 'Changes were refused. The preview does not include them.',
+  'assistantMessage.project.writeRefused': 'I couldn’t apply all the changes.',
   'assistantMessage.activity.simulatedContact':
     'The agent describes a simulated contact form. Real message delivery is unconfirmed. The form still needs a verified connection to a recipient.',
   'assistantMessage.activity.unconfirmedReply': 'Agent reply · result not confirmed',
@@ -193,7 +193,7 @@ export const assistantMessageFr: AssistantMessageCopy = {
     'Cette source est incomplète. Aucun enregistrement réussi n’est confirmé ici.',
   'assistantMessage.activity.source':
     'Source proposée par l’assistant. Cela ne confirme ni un enregistrement ni des tests.',
-  'assistantMessage.project.writeRefused': 'Des modifications ont été refusées. L’aperçu ne les inclut pas.',
+  'assistantMessage.project.writeRefused': 'Je n’ai pas pu appliquer toutes les modifications.',
   'assistantMessage.activity.simulatedContact':
     'L’agent décrit une simulation du formulaire de contact. Aucun envoi réel n’est confirmé. La connexion au destinataire reste à vérifier.',
   'assistantMessage.activity.unconfirmedReply': 'Réponse de l’agent · résultat non confirmé',

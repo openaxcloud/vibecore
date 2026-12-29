@@ -1,54 +1,59 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { I18nextProvider } from 'react-i18next';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppliedFilesNoticeDock, AppliedFilesNoticeHost } from './AppliedFilesNoticeDock';
+import { afterEach, expect, it, vi } from 'vitest';
+import { AgentPatchReviewQueue } from './AgentPatchReviewQueue';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 
-vi.mock('react-toastify', () => ({
-  ToastContainer: ({ containerId }: { containerId: string }) => (
-    <section id={containerId}>
-      <input aria-label="persistent notice state" defaultValue="original" />
-    </section>
-  ),
-}));
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
+vi.mock('./schedule-applied-files-toast', () => ({ scheduleAppliedFilesToast: vi.fn() }));
+vi.mock('~/lib/stores/workbench', () => ({ workbenchStore: {} }));
+afterEach(cleanup);
 
-describe('persistent applied-file notice host', () => {
-  it('moves the same DOM and focus between a visible dock and the global fallback', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
-      return (this.hidden ? [] : [{}]) as unknown as DOMRectList;
-    });
+it.each([14, 23])('mounts %i confirmed files and unconfirmed save guidance only on explicit inspection', (count) => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const undo = vi.fn();
+  const dismiss = vi.fn();
 
-    const tree = render(
-      <I18nextProvider i18n={createI18nInstance('fr')}>
-        <AppliedFilesNoticeDock />
-        <AppliedFilesNoticeHost />
-      </I18nextProvider>,
-    );
+  const receipt = {
+    files: Array.from({ length: count }, (_, i) => 'src/data/' + i + '.ts'),
+    onUndoAll: undo,
+    onDismissAll: vi.fn(),
+  };
 
-    const dock = tree.container.querySelector('.bolt-agent-applied-notice-dock') as HTMLElement;
-    const input = screen.getByLabelText('persistent notice state') as HTMLInputElement;
-    const host = input.closest('.bolt-agent-applied-notice-host')!;
-    await waitFor(() => expect(dock.contains(input)).toBe(true));
-    expect(document.querySelectorAll('#agent-applied-files-dock')).toHaveLength(1);
-    expect(document.querySelectorAll('#agent-applied-files-notices')).toHaveLength(1);
-    input.value = 'edited';
-    input.focus();
-    dock.hidden = true;
-    await waitFor(() => expect(host.parentElement).toBe(document.body));
-    expect(input.value).toBe('edited');
-    expect(document.activeElement).toBe(input);
-    dock.hidden = false;
-    await waitFor(() => expect(host.parentElement).toBe(dock));
-    expect(screen.getByLabelText('persistent notice state')).toBe(input);
-    expect(input.value).toBe('edited');
-    expect(document.activeElement).toBe(input);
-    expect(document.querySelectorAll('.bolt-agent-applied-notice-host')).toHaveLength(1);
-    tree.unmount();
-    expect(document.querySelectorAll('.bolt-agent-applied-notice-host')).toHaveLength(0);
-  });
+  const view = (active: boolean) => (
+    <I18nextProvider i18n={createI18nInstance('fr')}>
+      <AgentPatchReviewQueue
+        conversation
+        active={active}
+        panelHost={host}
+        proposals={[]}
+        applied={receipt}
+        storageWarning={{
+          source: 'storage',
+          type: 'error',
+          title: 'Enregistrement du projet à vérifier',
+          description: 'Gardez le projet ouvert.',
+          content: '',
+        }}
+        onDismissWarning={dismiss}
+      />
+    </I18nextProvider>
+  );
+
+  const ui = render(view(true));
+  expect(screen.getByRole('alert').textContent).toMatch(/non confirmé/);
+  expect(screen.queryByText(/fichiers appliqués/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Diagnostic avancé' }));
+  expect(host.textContent).toContain('Enregistrement du projet à vérifier');
+  expect(host.querySelectorAll('li')).toHaveLength(count);
+  fireEvent.click(host.querySelector('summary')!);
+  fireEvent.click(screen.getByRole('button', { name: 'Tout annuler' }));
+  expect(undo).not.toHaveBeenCalled();
+  ui.rerender(view(false));
+  expect(host.childElementCount).toBe(0);
+  ui.rerender(view(true));
+  expect(host.childElementCount).toBe(0);
+  expect(undo).not.toHaveBeenCalled();
+  expect(dismiss).not.toHaveBeenCalled();
+  host.remove();
 });

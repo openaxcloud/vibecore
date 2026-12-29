@@ -50,7 +50,6 @@ import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { cssTransition, ToastContainer } from 'react-toastify';
-import { AppliedFilesNoticeHost } from '~/components/chat/AppliedFilesNoticeDock';
 
 import { shouldShowGlobalRouteSplash } from './lib/global-route-splash';
 import { chargerLesCataloguesDuDocument, urlDuCatalogue } from './lib/i18n/catalogues-client';
@@ -968,7 +967,6 @@ function AppToastContainer() {
         newestOnTop={compactIde}
         theme={theme}
       />
-      <AppliedFilesNoticeHost />
     </>
   );
 }

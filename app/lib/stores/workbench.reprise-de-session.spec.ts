@@ -26,6 +26,7 @@ import { toast } from 'react-toastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workbenchStore, WorkbenchStore } from './workbench';
 import { AgentPatchReviewQueue } from '~/components/chat/AgentPatchReviewQueue';
+import { appliedFilesReceipt, AppliedFilesToast } from '~/components/chat/AppliedFilesToast';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import { shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
@@ -460,14 +461,17 @@ describe('à la réouverture, ce que la base a gardé d’un tour interrompu', (
     expect(runtimeFiles.get('src/App.tsx')).toBe(ORIGINAL);
     vi.mocked(toast).mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Réessayer cette modification' }));
-    await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(appliedFilesReceipt.get()).toBeDefined());
+    expect(toast).not.toHaveBeenCalled();
     expect(statuses).toEqual(expect.arrayContaining(['failed', 'applying', 'accepted']));
     expect(runtimeFiles.get('src/App.tsx')).toBe(content);
 
-    const notice = vi.mocked(toast).mock.calls[0][0];
+    const notice = createElement(AppliedFilesToast, appliedFilesReceipt.get()!);
     ui.unmount();
-    render(createElement(I18nextProvider, { i18n }, notice as ReturnType<typeof createElement>));
+    render(createElement(I18nextProvider, { i18n }, notice));
     fireEvent.click(screen.getByRole('button', { name: /annuler/i }));
+    expect(revert).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /confirmer/i }));
     await waitFor(() => expect(store.agentPatchProposals.get()[change.id].status).toBe('reverted'));
     expect(revert).toHaveBeenCalledExactlyOnceWith(change.id);
     expect(runtimeFiles.get('src/App.tsx')).toBe(ORIGINAL);

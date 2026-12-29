@@ -27,6 +27,7 @@ interface MessagesProps {
   id?: string;
   className?: string;
   isStreaming?: boolean;
+  preparing?: boolean;
   messages?: Array<
     Message & { contentIsParsed?: boolean; originalSource?: string; firstIdeaProvenance?: FirstIdeaProvenance }
   >;
@@ -237,10 +238,10 @@ export const Messages = forwardRef<HTMLDivElement, MessagesProps>(
           lisibles : c'est alors le texte lui-même qui dit que ça avance.
         */}
         {fautIlMontrerLAgentEnEcriture({
-          enCours: isStreaming,
-          dernierRole: messages.length ? (messages[messages.length - 1].role as 'user' | 'assistant') : undefined,
+          enCours: isStreaming && !props.preparing && lastVisibleMessageIndex >= 0,
+          dernierRole: messages[lastVisibleMessageIndex]?.role,
           caracteresDeLAgent: (() => {
-            const dernier = messages[messages.length - 1];
+            const dernier = messages[lastVisibleMessageIndex];
 
             return dernier && dernier.role === 'assistant'
               ? corpsDuMessage(dernier.content, dernier.parts).trim().length
@@ -258,7 +259,6 @@ export const Messages = forwardRef<HTMLDivElement, MessagesProps>(
               <span />
               <span />
             </span>
-            <span className="bolt-agent-typing-label">{copy['chatResiduals.messages.streaming']}</span>
           </div>
         ) : null}
       </div>

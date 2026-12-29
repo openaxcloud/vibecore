@@ -1,19 +1,41 @@
-import * as Dialog from '@radix-ui/react-dialog';
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { AppliedFilesToast } from './AppliedFilesToast';
 import { PatchEvidenceTarget } from './PatchEvidence';
 import { scheduleAppliedFilesToast } from './schedule-applied-files-toast';
+import { PanelErrorBoundary } from '~/components/ui/PanelBoundary';
+import { generationEstHonnete } from '~/lib/runtime/generation-incomplete';
 import { workbenchStore, type AgentPatchProposal } from '~/lib/stores/workbench';
+import type { ActionAlert } from '~/types/actions';
 import { canRetryAgentPatchAutomatically, propositionsAMontrer } from '~/utils/agent-auto-apply';
+
+function focusPanel(node: HTMLElement | null) {
+  node?.focus({ preventScroll: true });
+}
 
 export function AgentPatchReviewQueue({
   proposals,
   conversation = false,
+  panelHost,
+  applied,
+  active = true,
+  storageWarning,
+  onDismissWarning,
+  hasReplyNotice,
+  onKeep,
   expanded = false,
 }: {
   proposals: AgentPatchProposal[];
   autoApplyEnabled?: boolean;
   conversation?: boolean;
+  panelHost?: HTMLElement | null;
+  applied?: Parameters<typeof AppliedFilesToast>[0];
+  active?: boolean;
+  storageWarning?: ActionAlert;
+  onDismissWarning?: () => void;
+  hasReplyNotice?: boolean;
+  onKeep?: (proposal: AgentPatchProposal) => void;
   expanded?: boolean;
 }) {
   const { t } = useTranslation();
@@ -22,60 +44,123 @@ export function AgentPatchReviewQueue({
   const visibleProposals = useMemo(() => propositionsAMontrer(proposals, true), [proposals]);
   const [detailsOpen, setDetailsOpen] = useState(expanded);
 
-  if (!visibleProposals.length) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  const close = () => {
+    setDetailsOpen(false);
+    trigger.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!conversation || !detailsOpen) {
+      return undefined;
+    }
+
+    // The IDE handles Escape in window capture. Only claim it for focus inside this panel.
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        event.target instanceof Node &&
+        document.getElementById(panelId)?.contains(event.target)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    };
+
+    window.addEventListener('keydown', onKey, true);
+
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [conversation, detailsOpen, panelId]);
+
+  useEffect(() => {
+    if (!active) {
+      setDetailsOpen(false);
+    }
+  }, [active]);
+
+  if (!visibleProposals.length && !applied && !storageWarning) {
     return null;
   }
 
   const retryable = visibleProposals.filter(canRetryAgentPatchAutomatically);
 
   if (conversation) {
-    const safeRetry =
-      retryable.length === visibleProposals.length && !visibleProposals.some((row) => row.missingImport);
-
-    const status = t(safeRetry ? 'baseChatAst.patch.tryAgain' : 'baseChatAst.patch.startFresh');
-
+    const conflicts = visibleProposals.filter((row) => row.conflit && !row.stopped && row.status === 'pending');
     return (
-      <Dialog.Root>
-        <div
-          data-testid="agent-change-status"
-          className="flex items-center gap-2 text-sm text-bolt-elements-textPrimary"
-        >
-          <span role="status" className="min-w-0 flex-1">
-            {status}
+      <div data-testid="agent-change-status" className="text-sm text-bolt-elements-textPrimary">
+        {storageWarning && <span role="alert">{t('baseChatAst.patch.saveUnconfirmed')}</span>}
+        {!storageWarning &&
+          !hasReplyNotice &&
+          !visibleProposals.length &&
+          applied?.constat &&
+          !generationEstHonnete(applied.constat) && <span role="status">{t('baseChatAst.patch.incomplete')}</span>}
+        {!storageWarning && !hasReplyNotice && visibleProposals.length > 0 && !conflicts.length && (
+          <span role="status">
+            {t(
+              visibleProposals.every((row) => row.relueDeLaBase)
+                ? 'baseChatAst.patch.history'
+                : 'baseChatAst.patch.unapplied',
+            )}
           </span>
-          <Dialog.Trigger className="min-h-[44px] min-w-[44px] shrink-0 underline px-1">
-            {t('baseChatAst.patch.inspect')}
-          </Dialog.Trigger>
-        </div>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[9998] bg-black/50" />
-          <Dialog.Content
-            className="bolt-project-ide-shell fixed z-[9999] bg-bolt-elements-background-depth-1 text-bolt-elements-textPrimary rounded-xl shadow-xl"
-            style={{
-              left: '50%',
-              top: '50%',
-              transform: 'translate(-50%, -50%)',
-              width: 'min(44rem, 96vw)',
-              height: 'auto',
-              maxHeight: '90dvh',
-              overflowY: 'auto',
-              padding: '0 12px 12px',
-              overscrollBehavior: 'contain',
-              display: 'block',
-            }}
-          >
-            <div className="sticky top-0 z-1 flex items-center justify-between gap-2 bg-bolt-elements-background-depth-1">
-              <Dialog.Title className="text-sm font-semibold">{t('baseChatAst.patch.detailsOnly')}</Dialog.Title>
-              <Dialog.Close className="min-h-[44px] min-w-[44px] text-sm underline">
-                {t('baseChatAst.patch.close')}
-              </Dialog.Close>
-            </div>
-            <Dialog.Description className="sr-only">{status}</Dialog.Description>
-            <AgentPatchReviewQueue proposals={visibleProposals} expanded />
-            <PatchEvidenceTarget />
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+        )}
+        {conflicts.map((row) => (
+          <p key={row.id} className="break-words">
+            {t('baseChatAst.patch.conflict', { file: row.relativePath })}
+            <button type="button" className="min-h-[44px] underline px-2" onClick={() => onKeep?.(row)}>
+              {t('baseChatAst.patch.keep')}
+            </button>
+          </p>
+        ))}
+        <button
+          type="button"
+          ref={trigger}
+          className="min-h-[44px] underline px-1 text-xs text-bolt-elements-textSecondary"
+          aria-expanded={detailsOpen}
+          aria-controls={detailsOpen ? panelId : undefined}
+          onClick={() => setDetailsOpen(!detailsOpen)}
+        >
+          {t('baseChatAst.patch.inspect')}
+        </button>
+        {active &&
+          detailsOpen &&
+          panelHost &&
+          createPortal(
+            <aside
+              id={panelId}
+              aria-label={t('baseChatAst.patch.inspect')}
+              data-testid="agent-advanced-panel"
+              className="min-w-0 overflow-auto border-t border-bolt-elements-borderColor px-2 pb-2 text-sm text-bolt-elements-textPrimary"
+              style={{ maxHeight: 'min(38dvh, 45%)' }}
+              tabIndex={-1}
+              ref={focusPanel}
+            >
+              <div className="sticky top-0 z-1 flex items-center justify-between bg-bolt-elements-background-depth-1">
+                <strong>{t('baseChatAst.patch.inspect')}</strong>
+                <button type="button" className="min-h-[44px] min-w-[44px] underline" onClick={close}>
+                  {t('baseChatAst.patch.close')}
+                </button>
+              </div>
+              <PanelErrorBoundary panel={t('baseChatAst.patch.inspect')}>
+                {storageWarning && (
+                  <section>
+                    <strong>{storageWarning.title}</strong>
+                    <p>{storageWarning.description}</p>
+                    <button type="button" className="min-h-[44px] underline" onClick={onDismissWarning}>
+                      {t('baseChatAst.patch.dismissWarning')}
+                    </button>
+                  </section>
+                )}
+                {applied && <AppliedFilesToast {...applied} />}
+                <AgentPatchReviewQueue proposals={visibleProposals} expanded />
+                <PatchEvidenceTarget />
+              </PanelErrorBoundary>
+            </aside>,
+            panelHost,
+          )}
+      </div>
     );
   }
 

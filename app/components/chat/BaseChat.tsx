@@ -25,7 +25,6 @@ import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocu
 import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import { totalAiUsage } from '~/lib/ai-usage-totals';
-import { latestTurnModelOutput } from '~/lib/model-output-evidence';
 import { SkillResources, type SkillResourceSnapshot } from './SkillResources';
 import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
 import { focusSelectedTab } from './selector-focus';
@@ -108,7 +107,7 @@ import { computeComposerReservedSpace, shouldRewriteReservedSpace } from './comp
 import { toast } from 'react-toastify';
 
 import { scheduleAppliedFilesToast } from './schedule-applied-files-toast';
-import { AppliedFilesNoticeDock } from './AppliedFilesNoticeDock';
+import { appliedFilesReceipt } from './AppliedFilesToast';
 import { AvisEcrituresEnAttente } from '~/components/chat/AvisEcrituresEnAttente';
 import { getEcrituresEnAttenteCopy } from '~/lib/i18n/catalogs/ecritures-en-attente';
 import { demarrageRefusePourQuotaStore } from '~/lib/runtime/ecritures-en-attente';
@@ -242,7 +241,6 @@ import { Preview } from '~/components/workbench/Preview';
 import { Search } from '~/components/workbench/Search';
 import { LockManager } from '~/components/workbench/LockManager';
 import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
-import { ProjectAgentRunStatus } from '~/components/project-ide/ProjectAgentRunStatus';
 import { FloatingPaneFrame } from '~/components/project-ide/FloatingPaneFrame';
 import { panelIcon } from '~/components/project-ide/panel-meta';
 import {
@@ -261,7 +259,6 @@ import {
   PROJECT_AGENT_PANEL_MIN_WIDTH,
   clampProjectAgentPanelWidth,
   defaultProjectAgentPanelWidth,
-  projectAgentStopLabel,
 } from '~/lib/project-agent-layout';
 import { CODE_CONFLIT_DISTANT, type FileMap } from '~/lib/stores/files';
 import { buildRuntimeDiagnostics, useDiagnosticsStore, type Diagnostic } from '~/lib/stores/diagnostics';
@@ -3991,8 +3988,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     }, [handoffScope, onProjectAgentExecutionModeChange, setChatMode]);
 
     const isAgentRunning = projectIdeMode && isStreaming;
-    const observedModelOutput = latestTurnModelOutput(messages ?? []);
-    const stopAgentLabel = projectAgentStopLabel(observedModelOutput?.provider, observedModelOutput?.model, language);
     const [projectAgentPanelOpen, setProjectAgentPanelOpen] = useState(true);
 
     const [projectPlanFirst, setProjectPlanFirst] = useState(() => {
@@ -5034,14 +5029,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const projectHistoryLoadFailed = Boolean(transcriptError || memoireProjetEnEchec);
 
-    const mobileAgentStatusLabel = isAgentRunning
-      ? t('baseChatAst.mobile.working')
-      : projectHistoryLoadFailed
-        ? /* Annoncer « 0 message » alors qu'on n'a pas pu les lire serait faux. */
-          t('baseChatAst.transcript.errorTitle')
-        : chatStarted || visibleProjectMessageCount > 0
-          ? t('baseChatAst.mobile.messageCount', { count: visibleProjectMessageCount })
-          : t('baseChatAst.mobile.ready');
+    const mobileAgentStatusLabel = projectHistoryLoadFailed
+      ? t('baseChatAst.transcript.errorTitle')
+      : chatStarted || visibleProjectMessageCount > 0
+        ? t('baseChatAst.mobile.messageCount', { count: visibleProjectMessageCount })
+        : t('baseChatAst.mobile.ready');
 
     const shouldShowMobileAgentStartState =
       projectIdeMode && useMobileIde && visibleProjectMessageCount === 0 && !projectHistoryLoadFailed;
@@ -8174,8 +8166,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       activateMobileTool('editor');
     }, [activateMobileTool]);
 
+    const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null);
+
+    const receipt = useStore(appliedFilesReceipt);
+    const applied = receipt?.isCurrent() ? receipt : undefined;
+    const storageWarning = actionAlert?.source === 'storage' ? actionAlert : undefined;
+
     const shouldRenderAgentPatchReviewQueue =
       projectIdeMode && propositionsAMontrer(pendingAgentPatchProposals, projectAutoApply).length > 0;
+
+    const hasDiagnostics = shouldRenderAgentPatchReviewQueue || (projectIdeMode && Boolean(applied || storageWarning));
 
     const shouldRenderAgentComposer = !projectIdeMode || !useMobileIde || mobilePanel === 'chat';
 
@@ -8412,7 +8412,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
              * marge négative ; sa place sous l'en-tête est réglée en CSS
              * (`.bolt-agent-statusline-dock`).
              */}
-            {progressAnnotations.length > 0 && !requestToEdit && (
+            {!projectIdeMode && progressAnnotations.length > 0 && !requestToEdit && (
               <div className="bolt-agent-statusline-dock sticky top-0 z-10">
                 {/*
                  * BUG-UX-AGENT-DONE-FALSE : le % vient du ratio d'actions de
@@ -8486,6 +8486,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 return chatStarted ? (
                   <PatchEvidenceProvider enabled={shouldRenderAgentPatchReviewQueue}>
                     <Messages
+                      preparing={preparingFirstRequest}
                       refusedReplies={refusedReplies}
                       className={classNames(
                         'flex flex-col w-full max-w-chat mx-auto z-1',
@@ -8508,10 +8509,35 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       onRewindToMessage={onRewindToMessage}
                       addToolResult={addToolResult}
                     />
-                    {shouldRenderAgentPatchReviewQueue && (
+                    {hasDiagnostics && (
                       <div className="w-full max-w-chat mx-auto px-0 pb-4">
                         <AgentPatchReviewQueue
                           conversation
+                          panelHost={panelHost}
+                          applied={applied}
+                          storageWarning={storageWarning}
+                          onDismissWarning={clearAlert}
+                          active={!useMobileIde || mobilePanel === 'chat'}
+                          hasReplyNotice={
+                            chatMode === 'build' &&
+                            messages?.some(
+                              (m) =>
+                                m.role === 'assistant' &&
+                                !m.annotations?.includes('hidden') &&
+                                refusedReplies.has(m.id),
+                            )
+                          }
+                          onKeep={(proposal) => {
+                            if (workbenchStore.agentPatchProposals.get()[proposal.id] !== proposal) {
+                              return;
+                            }
+
+                            void workbenchStore.rejectAgentPatchProposal(proposal.id);
+
+                            if (actionAlert?.content === proposal.error) {
+                              clearAlert?.();
+                            }
+                          }}
                           proposals={pendingAgentPatchProposals}
                           autoApplyEnabled={projectAutoApply}
                         />
@@ -8534,7 +8560,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             {!projectIdeMode && <ScrollToBottom />}
           </StickToBottom.Content>
           {projectIdeMode && <ScrollToBottom docked desktop={!useMobileIde} />}
-          {projectIdeMode && <AppliedFilesNoticeDock />}
+          {hasDiagnostics && <div ref={setPanelHost} style={{ display: 'contents' }} />}
           {shouldRenderAgentComposer && (
             <div
               ref={agentComposerRef}
@@ -8580,17 +8606,21 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     }}
                   />
                 )}
-                {actionAlert && (
-                  <ChatAlert
-                    busy={isStreaming}
-                    alert={actionAlert}
-                    clearAlert={() => clearAlert?.()}
-                    postMessage={(message) => {
-                      sendMessage?.({} as any, message);
-                      clearAlert?.();
-                    }}
-                  />
-                )}
+                {actionAlert &&
+                  !(projectIdeMode && chatStarted && storageWarning) &&
+                  !pendingAgentPatchProposals.some(
+                    (row) => row.conflit && row.error && row.error === actionAlert.content,
+                  ) && (
+                    <ChatAlert
+                      busy={isStreaming}
+                      alert={actionAlert}
+                      clearAlert={() => clearAlert?.()}
+                      postMessage={(message) => {
+                        sendMessage?.({} as any, message);
+                        clearAlert?.();
+                      }}
+                    />
+                  )}
                 {/*
                  * AGM: no model names in the UI, ever — the "retry with a
                  * different model" dropdown is gone. An empty list hides the
@@ -8624,7 +8654,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   </div>
                 )}
               </div>
-              {projectIdeMode && isStreaming && (
+              {projectIdeMode && preparingFirstRequest && isStreaming && (
                 <div className="vc-sr-only" role="status" aria-live="polite">
                   {t('chat.copy.agentIsThinking_34aec774')}
                 </div>
@@ -10318,9 +10348,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                    * next to Plan (ChatBox `agentMode`/`setAgentMode`). No option
                    * lost — the execution mode + chatMode sync is identical.
                    */}
-                  {isAgentRunning && (
-                    <ProjectAgentRunStatus preparing={preparingFirstRequest} stopLabel={stopAgentLabel} />
-                  )}
                   {conversationHistoryOpen && (
                     <div
                       className="bolt-project-conversation-history"
@@ -10844,13 +10871,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             </div>
             {isMobileAgentActive ? (
               <div className="bolt-mobile-agent-context-bar" data-running={isAgentRunning ? 'true' : 'false'}>
-                <span className={isAgentRunning ? 'i-svg-spinners:3-dots-fade' : 'i-ph:check-circle'} aria-hidden />
-                <span>
-                  <strong>
-                    {isAgentRunning ? t('baseChatMobileHeader.agentWorking') : t('baseChatMobileHeader.agentReady')}
-                  </strong>
-                  <small>{mobileAgentContextLabel}</small>
-                </span>
+                <span>{mobileAgentContextLabel}</span>
                 <button
                   type="button"
                   aria-label={t('baseChatMobileHeader.focusPrompt')}

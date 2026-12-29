@@ -452,12 +452,12 @@ for (const interruption of ['stop', 'length', 'stalled restore'] as const) {
       .poll(async () => JSON.stringify((await state()).messages), { timeout: 15_000 })
       .toContain('Partial second line.');
 
-    const run = page.getByTestId('project-agent-run-status');
+    const run = page.getByRole('button', { name: 'Stop generation', exact: true });
     await expect(run).toBeVisible();
 
     if (interruption === 'stop') {
-      await expect(run.getByRole('button')).toHaveCount(0);
-      await page.getByRole('button', { name: 'Stop generation', exact: true }).click();
+      await expect(page.getByTestId('project-agent-run-status')).toHaveCount(0);
+      await run.click();
       await expect.poll(async () => (await state()).consumedPrompt?.reason).toBe('cancelled');
     } else {
       await page.evaluate(() => window.dispatchEvent(new Event('fixture-length')));
