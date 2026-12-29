@@ -21669,7 +21669,8 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
    * real McpInstall records, which also surface in the MCP settings tab.
    */
   const installs: any[] = Array.isArray(data.mcpInstalls) ? data.mcpInstalls : [];
-  const catalog: any[] = Array.isArray(data.mcpCatalog) ? data.mcpCatalog : [];
+  const catalogAvailable = Array.isArray(data.mcpCatalog);
+  const catalog: any[] = catalogAvailable ? data.mcpCatalog : [];
 
   /*
    * Legacy VIBECORE_EXTENSIONS env entries (pre-MCP) shown read-only so older
@@ -21773,13 +21774,18 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
                       {install.enabled ? t('chat.copy.disable_9a7d4e06') : t('chat.copy.enable_20063ad9')}
                     </PanelButton>
                   </form>
-                  <form onSubmit={onSubmit}>
+                  <ConfirmSubmitForm
+                    onSubmit={onSubmit}
+                    title={t('chat.extensions.removeTitle', { name: install.catalogEntry?.name ?? install.alias })}
+                    description={t('chat.extensions.removeDescription')}
+                    confirmLabel={t('chat.copy.remove_e963907d')}
+                  >
                     <input name="installId" value={install.id} type="hidden" />
                     <input name="extensionAction" value="remove" type="hidden" />
                     <PanelButton disabled={busy} variant="outline">
                       {t('chat.copy.remove_e963907d')}
                     </PanelButton>
-                  </form>
+                  </ConfirmSubmitForm>
                 </div>
               </article>
             ))}
@@ -21801,9 +21807,11 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
       <section aria-label={t('chat.copy.marketplaceExtensions_c006e268')}>
         <div className="bolt-project-section-heading">
           <strong>{t('chat.copy.marketplace_983095c0')}</strong>
-          <span>{t('baseChatAst.counts.extensionsShown', { count: visibleCatalog.length })}</span>
+          {catalogAvailable && <span>{t('baseChatAst.counts.extensionsShown', { count: visibleCatalog.length })}</span>}
         </div>
-        {visibleCatalog.length ? (
+        {!catalogAvailable ? (
+          <PanelEmptyState icon="i-ph:warning-circle" title={t('chat.extensions.catalogUnavailable')} />
+        ) : visibleCatalog.length ? (
           <div className="bolt-project-extension-catalog">
             {visibleCatalog.map((entry) => {
               const isInstalled = installedSlugs.has(entry.slug);
@@ -21822,11 +21830,9 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
                   </div>
                   <p>{entry.description}</p>
                   <div className="bolt-project-extension-card-footer">
-                    <em>
-                      {isInstalled
-                        ? t('chat.copy.installed_7bb4405c')
-                        : t('chat.copy.value0Installs_caea0dc2', { value0: entry.installCount ?? 0 })}
-                    </em>
+                    {!isInstalled && (
+                      <em>{t('chat.copy.value0Installs_caea0dc2', { value0: entry.installCount ?? 0 })}</em>
+                    )}
                     <form onSubmit={onSubmit}>
                       <input name="extension" value={entry.slug} type="hidden" />
                       <input name="extensionAction" value="install" type="hidden" />
