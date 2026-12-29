@@ -136,6 +136,9 @@ export const userAreaEn = {
   'projects.loadFailedBody':
     'We could not reach your organizations. Your projects are unchanged; try loading them again.',
   'projects.search': 'Search projects',
+  'projects.sortBy': 'Sort by',
+  'projects.sortRecent': 'Last updated',
+  'projects.sortName': 'Name (A–Z)',
   'projects.gridView': 'Grid view',
   'projects.listView': 'List view',
   'projects.filterByStatus': 'Filter projects by status',
@@ -489,6 +492,9 @@ export const userAreaFr = {
   'projects.loadFailedBody':
     'Impossible de joindre vos organisations. Vos projets n’ont pas été modifiés ; essayez de les recharger.',
   'projects.search': 'Rechercher des projets',
+  'projects.sortBy': 'Trier par',
+  'projects.sortRecent': 'Dernière modification',
+  'projects.sortName': 'Nom (A–Z)',
   'projects.gridView': 'Vue en grille',
   'projects.listView': 'Vue en liste',
   'projects.filterByStatus': 'Filtrer les projets par statut',
