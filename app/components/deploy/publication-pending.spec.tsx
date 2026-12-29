@@ -32,8 +32,34 @@ describe('publication mutations', () => {
   it('keeps the first-publish wizard accessible after navigating back', () => {
     const onRepublier = vi.fn();
     render(<PublicationReplit deployments={[]} onRepublier={onRepublier} language="en" ilYA={() => ''} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Set up publishing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Set up publishing' }));
     expect(onRepublier).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('publication controls by role', () => {
+  it.each([
+    ['en', 'Set up publishing', 'Republish'],
+    ['fr', 'Configurer la publication', 'Republier'],
+  ])('keeps both owner actions and disables both without a callback (%s)', (language, publish, republish) => {
+    for (const history of [[], deployments]) {
+      const name = history.length ? republish : publish;
+      const props = { deployments: history, language, ilYA: () => '' };
+      const onRepublier = vi.fn();
+      const view = render(<PublicationReplit {...props} onRepublier={onRepublier} />);
+      const button = () => screen.getByRole<HTMLButtonElement>('button', { name });
+
+      expect(button().disabled).toBe(false);
+      fireEvent.click(button());
+      expect(onRepublier).toHaveBeenCalledTimes(1);
+      view.unmount();
+
+      // Mount independently so an outstanding owner action cannot disable the viewer button.
+      const viewer = render(<PublicationReplit {...props} onRepublier={undefined} />);
+
+      expect(button().disabled).toBe(true);
+      viewer.unmount();
+    }
   });
 });

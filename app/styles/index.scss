@@ -33754,3 +33754,10 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   > summary::before {
   transform: rotate(45deg);
 }
+
+// The compact dock lives in the frozen mobile shell. Keep its run control
+// out of both the layout and the accessibility tree for project viewers.
+.bolt-project-ide-shell[data-project-viewer] [data-testid='mobile-more-menu-deployments'],
+.bolt-project-ide-shell[data-project-viewer] .bolt-mobile-replit-run {
+  display: none;
+}

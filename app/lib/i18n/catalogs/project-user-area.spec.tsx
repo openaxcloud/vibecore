@@ -98,7 +98,7 @@ describe('project creation and deployment catalogs', () => {
     const english = flattenStrings(projectUserAreaEn);
     const french = flattenStrings(projectUserAreaFr);
 
-    expect(english.size).toBe(250);
+    expect(english.size).toBe(252);
     expect([...french.keys()].sort()).toEqual([...english.keys()].sort());
 
     for (const [key, englishValue] of english) {

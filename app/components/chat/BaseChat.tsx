@@ -21,6 +21,11 @@
  * silencieusement.
  */
 import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
+import {
+  ProjectRunOrPublish,
+  useProjectViewerLabel,
+  isRunOrPublish,
+} from '~/components/project-ide/ProjectViewerShell';
 import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
@@ -2432,6 +2437,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
   ) => {
     const { t, i18n } = useTranslation();
     const language = resolvedBaseChatLanguage(i18n);
+    const viewer = useProjectViewerLabel();
 
     const ECODE_MOBILE_TAB_META = useMemo(
       () =>
@@ -3484,8 +3490,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
     }, [clientHydrated, mobileOverlayStorageKey, useMobileIde]);
 
-    const [mobileOpenTabs, setMobileOpenTabs] = useState(() =>
+    const [allMobileTabs, setMobileOpenTabs] = useState(() =>
       ECODE_MOBILE_DEFAULT_TABS.map((tab) => ECODE_MOBILE_TAB_META[tab]),
+    );
+
+    const mobileOpenTabs = useMemo(
+      () => (viewer ? allMobileTabs.filter((tab) => !isRunOrPublish(tab.id)) : allMobileTabs),
+      [allMobileTabs, viewer],
     );
 
     useEffect(() => {
@@ -4456,10 +4467,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
     const filteredMobileToolsSheetItems = useMemo(
       () =>
-        groupedTools
+        (groupedTools
           ? groupToolRows(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, mobileGroup, t)
-          : mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery),
-      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, groupedTools, mobileGroup, t],
+          : mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery)
+        ).filter((item) => !viewer || !isRunOrPublish(item.id)),
+      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, groupedTools, mobileGroup, t, viewer],
     );
 
     const recentProjectFiles = useMemo(() => projectFilePaths.slice(0, 5), [projectFilePaths]);
@@ -4985,8 +4997,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           workspaceLogs,
           activePanel: activeWorkspacePanel,
           chatStarted,
-        }),
+        }).filter(({ id }) => !viewer || !isRunOrPublish(id)),
       [
+        viewer,
         activeWorkspacePanel,
         chatStarted,
         messages,
@@ -10536,6 +10549,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           })),
         ]
           .filter((entry) => {
+            if (
+              viewer &&
+              ((entry.kind === 'command' && isRunOrPublish(entry.command)) ||
+                (entry.kind === 'tool' && isRunOrPublish(entry.panel)))
+            ) {
+              return false;
+            }
+
             if (commandPaletteMode === 'files' && entry.kind !== 'file') {
               return false;
             }
@@ -10561,7 +10582,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             return `${entry.title} ${entry.description} ${entry.section}`.toLocaleLowerCase(language).includes(query);
           })
           .slice(0, 60),
-      [commandPaletteMode, commandPaletteQuery, language, paneTree, projectFilePaths, t],
+      [commandPaletteMode, commandPaletteQuery, language, paneTree, projectFilePaths, t, viewer],
     );
 
     const runCommandPaletteEntry = (entry = commandPaletteEntries[commandPaletteIndex]) => {
@@ -15072,6 +15093,7 @@ function IdeTabBar({
    * variant drops aliased tools; `openWorkspacePanel` routes them to their
    * owner's tab instead.
    */
+  const viewer = useProjectViewerLabel();
   const normalizedToolQuery = toolQuery.trim().toLowerCase();
 
   /*
@@ -15098,12 +15120,14 @@ function IdeTabBar({
   const filteredRecentFiles = recentFiles
     .filter((filePath) => !normalizedToolQuery || filePath.toLowerCase().includes(normalizedToolQuery))
     .slice(0, 5);
-  const filteredTools = tools.filter(
-    ([id, title, description, , , category]) =>
-      !normalizedToolQuery ||
-      matchesToolAlias(id, normalizedToolQuery) ||
-      [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
-  );
+  const filteredTools = tools
+    .filter(([id]) => !viewer || !isRunOrPublish(id))
+    .filter(
+      ([id, title, description, , , category]) =>
+        !normalizedToolQuery ||
+        matchesToolAlias(id, normalizedToolQuery) ||
+        [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
+    );
   const toolGroups = Array.from(
     filteredTools
       .reduce((groups, tool) => {
@@ -15148,7 +15172,7 @@ function IdeTabBar({
           toolQuery,
           group,
           t,
-        )
+        ).filter((item) => !viewer || !isRunOrPublish(item.id))
       : [];
   const toolMenu = open ? (
     <div className="bolt-project-tool-modal" data-testid="ide-add-tab-command-palette">
@@ -25149,6 +25173,7 @@ function ProjectDeploymentsPanel({
   const language = resolvedBaseChatLanguage(i18n);
   const deployments = data.deployments ?? [];
 
+  const viewer = useProjectViewerLabel();
   const currentDeployment = data.currentDeployment;
   const latestDeployment = currentDeployment === undefined ? deployments[0] : currentDeployment;
   const workspaceId = data.selectedWorkspaceId ?? data.workspaceId ?? data.workspace?.id ?? '';
@@ -25206,7 +25231,7 @@ function ProjectDeploymentsPanel({
    * n'en lançait aucune. Il rejoue maintenant l'intention `redeploy` sur le
    * dernier déploiement — le MÊME chemin que l'onglet Gérer, donc rien qui
    * puisse diverger. Sans historique il n'y a rien à rejouer : on ouvre
-   * l'assistant, et le libellé du bouton dit déjà « Publier » dans ce cas.
+   * l'assistant « Configurer la publication » sans soumettre de formulaire.
    */
   const republier = useCallback(() => {
     const intention = intentionDeRepublication(latestDeployment ? [latestDeployment] : []);
@@ -25280,22 +25305,26 @@ function ProjectDeploymentsPanel({
             deployments={deployments}
             language={language}
             ilYA={(date) => ilYADepuis(date, language)}
-            onRepublier={republier}
+            onRepublier={viewer ? undefined : republier}
             onAjouterUnDomaine={() => setTab('domains')}
-            onAnnuler={(deploymentId) => {
-              /*
-               * BUG-PUBLISH-BOUTONS-001 — `onAnnuler` était déclaré et jamais
-               * passé : la garde `enCours && dernier.id && onAnnuler` du
-               * composant empêchait le bouton d'entrer dans le DOM. Ce n'était
-               * donc pas un bouton inerte, c'était un bouton ABSENT —
-               * l'annulation n'était atteignable qu'en passant par « Ajuster
-               * les réglages ».
-               */
-              const donnees = new FormData();
-              donnees.set('intent', 'cancel');
-              donnees.set('deploymentId', deploymentId);
-              submitDeployment(donnees);
-            }}
+            onAnnuler={
+              viewer
+                ? undefined
+                : (deploymentId) => {
+                    /*
+                     * BUG-PUBLISH-BOUTONS-001 — `onAnnuler` était déclaré et jamais
+                     * passé : la garde `enCours && dernier.id && onAnnuler` du
+                     * composant empêchait le bouton d'entrer dans le DOM. Ce n'était
+                     * donc pas un bouton inerte, c'était un bouton ABSENT —
+                     * l'annulation n'était atteignable qu'en passant par « Ajuster
+                     * les réglages ».
+                     */
+                    const donnees = new FormData();
+                    donnees.set('intent', 'cancel');
+                    donnees.set('deploymentId', deploymentId);
+                    submitDeployment(donnees);
+                  }
+            }
             onReparerAvecAgent={demanderReparationParLAgent}
             carteTarifaire={(data as any).rateCard ?? null}
             onOuvrirLesSecrets={() =>
@@ -25310,17 +25339,21 @@ function ProjectDeploymentsPanel({
                 }),
               )
             }
-            onAction={(intent, deploymentId) => {
-              /*
-               * RP-PUBLISH-12 — les gestes de « Gérer votre application »
-               * passent par les MÊMES intentions que l'onglet Gérer : rien de
-               * neuf côté serveur, donc rien qui puisse diverger.
-               */
-              const donnees = new FormData();
-              donnees.set('intent', intent);
-              donnees.set('deploymentId', deploymentId);
-              submitDeployment(donnees);
-            }}
+            onAction={
+              viewer
+                ? undefined
+                : (intent, deploymentId) => {
+                    /*
+                     * RP-PUBLISH-12 — les gestes de « Gérer votre application »
+                     * passent par les MÊMES intentions que l'onglet Gérer : rien de
+                     * neuf côté serveur, donc rien qui puisse diverger.
+                     */
+                    const donnees = new FormData();
+                    donnees.set('intent', intent);
+                    donnees.set('deploymentId', deploymentId);
+                    submitDeployment(donnees);
+                  }
+            }
           />
 
           {/* Real commit history (hash + author + date) from the git graph. */}
@@ -25400,7 +25433,8 @@ function ProjectDeploymentsPanel({
        */}
       {tab === 'domains' ? <ProjectDomainsPanel projectId={projectId} /> : null}
 
-      {tab === 'manage' ? (
+      {tab === 'manage' && viewer ? <p>{viewer}</p> : null}
+      {tab === 'manage' && !viewer ? (
         <>
           {deployments.length ? (
             <section className="bolt-project-deploy-history">
@@ -25711,10 +25745,12 @@ function MobileAgentStartState({
             <span className="i-ph:monitor" aria-hidden />
             <span>{t('baseChatAst.common.webview')}</span>
           </button>
-          <button type="button" onClick={() => onOpenPanel('deployments')}>
-            <span className="i-ph:rocket-launch" aria-hidden />
-            <span>{t('baseChatAst.common.publish')}</span>
-          </button>
+          <ProjectRunOrPublish showLabel>
+            <button type="button" onClick={() => onOpenPanel('deployments')}>
+              <span className="i-ph:rocket-launch" aria-hidden />
+              <span>{t('baseChatAst.common.publish')}</span>
+            </button>
+          </ProjectRunOrPublish>
         </div>
       </div>
 

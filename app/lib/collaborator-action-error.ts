@@ -28,3 +28,14 @@ export async function handleCollaboratorActionError(error: unknown, language?: s
 
   throw error;
 }
+
+export function handleLinkCreationError(error: unknown, language?: string | null) {
+  if (!(error instanceof Response) || (error.status >= 300 && error.status < 400)) {
+    throw error;
+  }
+
+  return json(
+    { linkError: getProjectCollaboratorsCopy(language)['projectCollaborators.error.createLink'] },
+    { status: error.status },
+  );
+}

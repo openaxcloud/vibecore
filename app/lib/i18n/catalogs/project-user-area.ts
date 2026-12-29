@@ -315,9 +315,13 @@ export const projectUserAreaEn = {
         modeServer: 'Server — managed HTTP service',
         modeStatic: 'Static — built output, no server',
         publishing: 'Publishing…',
-        submit: 'Publish',
+        submit: {
+          preview: 'Publish to Preview',
+          staging: 'Publish to Staging',
+          production: 'Publish to Production',
+        },
         submitHint:
-          'Publish starts deployment to the selected environment. Once the app is online, you can share its link. Who can open it depends on the access settings.',
+          'Selected destination: {environment}. Once the app is online, you can share its link. Who can open it depends on the access settings.',
       },
       environments: {
         preview: 'Preview',
@@ -701,9 +705,13 @@ export const projectUserAreaFr = {
         modeServer: 'Serveur — service HTTP géré',
         modeStatic: 'Statique — résultat compilé, sans serveur',
         publishing: 'Publication…',
-        submit: 'Publier',
+        submit: {
+          preview: 'Publier en aperçu',
+          staging: 'Publier en préproduction',
+          production: 'Publier en production',
+        },
         submitHint:
-          'Publier lance le déploiement dans l’environnement choisi. Une fois l’application en ligne, vous pouvez partager son lien. Qui peut l’ouvrir dépend des réglages d’accès.',
+          'Destination sélectionnée : {environment}. Une fois l’application en ligne, vous pouvez partager son lien. Qui peut l’ouvrir dépend des réglages d’accès.',
       },
       environments: {
         preview: 'Aperçu',

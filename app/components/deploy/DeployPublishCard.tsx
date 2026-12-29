@@ -85,6 +85,10 @@ export function DeployPublishCard({
   const scopeKey = JSON.stringify([projectId, workspaceId]);
   const [draftState, setDraftState] = useState(() => ({ scopeKey, values: deploymentDrafts.get(scopeKey) ?? {} }));
   const draft = draftState.scopeKey === scopeKey ? draftState.values : (deploymentDrafts.get(scopeKey) ?? {});
+
+  const environment =
+    draft.environment === 'production' || draft.environment === 'staging' ? draft.environment : 'preview';
+
   const override = (draft.deployModeOverride ?? 'auto') as 'auto' | 'server' | 'static';
 
   const updateDraft = (name: string, value: string) => {
@@ -303,7 +307,7 @@ export function DeployPublishCard({
         </details>
 
         <p id={publishHintId} className="text-sm text-bolt-elements-textSecondary">
-          {copy.publish.submitHint}
+          {interpolateProjectCopy(copy.publish.submitHint, { environment: copy.environments[environment] })}
         </p>
         <Button
           type={showDetectionHelp ? 'button' : 'submit'}
@@ -313,7 +317,7 @@ export function DeployPublishCard({
           aria-describedby={showDetectionHelp ? `${detectionHelpId} ${publishHintId}` : publishHintId}
         >
           <Rocket className="h-4 w-4" aria-hidden />
-          {busy || building ? copy.publish.publishing : copy.publish.submit}
+          {busy || building ? copy.publish.publishing : copy.publish.submit[environment]}
         </Button>
       </form>
     </div>

@@ -6,7 +6,7 @@ import { Form, useActionData, useLoaderData, useNavigation } from 'react-router'
 import { ProjectShell } from '~/components/dashboard/SaaSLayout';
 import { Button } from '~/components/ui/Button';
 import { RelativeTime } from '~/components/ui/RelativeTime';
-import { handleCollaboratorActionError } from '~/lib/collaborator-action-error';
+import { handleCollaboratorActionError, handleLinkCreationError } from '~/lib/collaborator-action-error';
 import {
   apiRequest,
   json,
@@ -34,7 +34,11 @@ type InviteLink = {
 };
 
 type CollaboratorsData = { collaborators: ProjectCollaborator[]; shareLinks?: InviteLink[] };
-type ActionResult = { error?: string; invite?: { url: string; roleKey: string; expiresAt?: string } };
+type ActionResult = {
+  error?: string;
+  linkError?: string;
+  invite?: { url: string; roleKey: string; expiresAt?: string };
+};
 
 const ROLE_OPTIONS: Array<{ value: string; labelKey: ProjectCollaboratorsKey }> = [
   { value: 'viewer', labelKey: 'projectCollaborators.role.viewer' },
@@ -119,7 +123,7 @@ export const action = (args: EnterpriseActionArgs) => {
           invite: { url, roleKey: result.shareLink.roleKey, expiresAt: result.shareLink.expiresAt },
         });
       } catch (error) {
-        return handleCollaboratorActionError(error, language);
+        return handleLinkCreationError(error, language);
       }
     },
 
@@ -171,24 +175,24 @@ export default function ProjectCollaboratorsPage() {
       title={copy['projectCollaborators.title']}
       description={copy['projectCollaborators.description']}
     >
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-        <div className="grid gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[1fr_380px]">
+        <div className="grid min-w-0 grid-cols-1 gap-6">
           <CollaboratorList collaborators={data.collaborators ?? []} removing={removingUserId} />
           <InviteLinkList links={shareLinks} />
         </div>
-        <div className="grid gap-6">
+        <div className="grid min-w-0 grid-cols-1 gap-6">
           <Form
             method="post"
-            className="grid gap-4 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-6"
+            className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-6"
           >
             <h2 className="text-sm font-semibold text-bolt-elements-textPrimary">
               {copy['projectCollaborators.add.title']}
             </h2>
             <Field label={copy['projectCollaborators.email']} name="email" type="email" required />
-            <label className="grid gap-2 text-sm font-medium">
+            <label className="grid min-w-0 grid-cols-1 gap-2 text-sm font-medium">
               {copy['projectCollaborators.role']}
               <select
-                className="h-10 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
+                className="h-10 w-full min-w-0 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
                 name="roleKey"
                 defaultValue="editor"
               >
@@ -214,7 +218,7 @@ export default function ProjectCollaboratorsPage() {
 
           <Form
             method="post"
-            className="grid gap-4 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-6"
+            className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-6"
           >
             <input type="hidden" name="intent" value="create-invite" />
             <div>
@@ -225,24 +229,20 @@ export default function ProjectCollaboratorsPage() {
                 {copy['projectCollaborators.invite.createDescription']}
               </p>
             </div>
-            <label className="grid gap-2 text-sm font-medium">
+            <label className="grid min-w-0 grid-cols-1 gap-2 text-sm font-medium">
               {copy['projectCollaborators.role']}
               <select
-                className="h-10 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
+                className="h-10 w-full min-w-0 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
                 name="roleKey"
                 defaultValue="viewer"
               >
-                {ROLE_OPTIONS.map((role) => (
-                  <option key={role.value} value={role.value}>
-                    {copy[role.labelKey]}
-                  </option>
-                ))}
+                <option value="viewer">{copy['projectCollaborators.role.viewer']}</option>
               </select>
             </label>
-            <label className="grid gap-2 text-sm font-medium">
+            <label className="grid min-w-0 grid-cols-1 gap-2 text-sm font-medium">
               {copy['projectCollaborators.invite.expiresAfter']}
               <select
-                className="h-10 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
+                className="h-10 w-full min-w-0 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
                 name="expiresInMinutes"
                 defaultValue={String(60 * 24)}
               >
@@ -258,6 +258,11 @@ export default function ProjectCollaboratorsPage() {
                 ? copy['projectCollaborators.invite.creating']
                 : copy['projectCollaborators.invite.create']}
             </Button>
+            {actionData?.linkError ? (
+              <p role="alert" className="text-sm text-bolt-elements-icon-error">
+                {actionData.linkError}
+              </p>
+            ) : null}
             {actionData?.invite ? <InviteResult invite={actionData.invite} /> : null}
           </Form>
         </div>
@@ -522,10 +527,10 @@ function CollaboratorList({
 
 function Field(props: { label: string; name: string; type?: string; required?: boolean }) {
   return (
-    <label className="grid gap-2 text-sm font-medium">
+    <label className="grid min-w-0 grid-cols-1 gap-2 text-sm font-medium">
       {props.label}
       <input
-        className="h-10 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
+        className="h-10 w-full min-w-0 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
         name={props.name}
         type={props.type ?? 'text'}
         required={props.required}

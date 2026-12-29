@@ -65,7 +65,8 @@ describe('titre du panneau Publication', () => {
     for (const deployments of [[], UN_DEPLOIEMENT]) {
       render(<PublicationReplit deployments={deployments} language="fr" ilYA={() => ''} />);
 
-      const bouton = screen.getByRole('button', { name: /^(Re)?publier$/i }).textContent?.trim() ?? '';
+      const bouton =
+        screen.getByRole('button', { name: /^(Configurer la publication|Republier)$/i }).textContent?.trim() ?? '';
       expect(titre()?.startsWith('Republier')).toBe(bouton.startsWith('Republier'));
       cleanup();
     }

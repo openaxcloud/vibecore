@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { DiffView } from './DiffView';
 import { saveWorkbenchEditor } from './editor-save-feedback';
+import { ProjectRunOrPublish } from '~/components/project-ide/ProjectViewerShell';
 import { workbenchStore, type WorkbenchViewType } from '~/lib/stores/workbench';
 import { cubicEasingFn } from '~/utils/easings';
 import { renderLogger } from '~/utils/logger';
@@ -738,25 +739,27 @@ export const Workbench = memo(
                     )}
                     {useMobileWorkbench && mobilePanel === 'editor' && (
                       <div className="ml-auto flex items-center gap-2">
-                        <button
-                          className={classNames('bolt-workbench-mobile-action bolt-workbench-mobile-run-action', {
-                            'is-running': isMobilePreviewRunActive,
-                            'is-error': mobilePreviewRunState === 'error',
-                          })}
-                          type="button"
-                          aria-busy={isMobilePreviewTransitioning || undefined}
-                          aria-label={compactPreviewRunAriaLabel(mobilePreviewRunState, language)}
-                          aria-pressed={isMobilePreviewRunActive}
-                          data-preview-state={previewServerState.status}
-                          data-run-state={mobilePreviewRunState}
-                          data-testid="mobile-editor-run-toggle"
-                          onClick={runMobilePreview}
-                          disabled={isMobilePreviewStopping}
-                          title={compactPreviewRunAriaLabel(mobilePreviewRunState, language)}
-                        >
-                          <span className={compactPreviewRunIcon(mobilePreviewRunState)} aria-hidden />
-                          <span>{compactPreviewRunText(mobilePreviewRunState, language)}</span>
-                        </button>
+                        <ProjectRunOrPublish showLabel>
+                          <button
+                            className={classNames('bolt-workbench-mobile-action bolt-workbench-mobile-run-action', {
+                              'is-running': isMobilePreviewRunActive,
+                              'is-error': mobilePreviewRunState === 'error',
+                            })}
+                            type="button"
+                            aria-busy={isMobilePreviewTransitioning || undefined}
+                            aria-label={compactPreviewRunAriaLabel(mobilePreviewRunState, language)}
+                            aria-pressed={isMobilePreviewRunActive}
+                            data-preview-state={previewServerState.status}
+                            data-run-state={mobilePreviewRunState}
+                            data-testid="mobile-editor-run-toggle"
+                            onClick={runMobilePreview}
+                            disabled={isMobilePreviewStopping}
+                            title={compactPreviewRunAriaLabel(mobilePreviewRunState, language)}
+                          >
+                            <span className={compactPreviewRunIcon(mobilePreviewRunState)} aria-hidden />
+                            <span>{compactPreviewRunText(mobilePreviewRunState, language)}</span>
+                          </button>
+                        </ProjectRunOrPublish>
                         <button
                           className="bolt-workbench-mobile-action"
                           type="button"

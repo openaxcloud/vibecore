@@ -96,6 +96,8 @@ describe('les gestes de publication sont CÂBLÉS jusqu’au réseau', () => {
      * défaut d'origine appelait `preventDefault` sur un objet qui n'en a pas,
      * et l'exception mourait dans une promesse rejetée que personne n'attend.
      */
+    expect(corps.slice(prop.length + 1)).toMatch(/^\{\s*viewer\s*\?\s*undefined\s*:\s*\(/u);
+    expect(corps).toContain('submitDeployment(donnees)');
     expect(corps, `${prop} ne construit plus de FormData`).toContain('new FormData()');
   });
 });

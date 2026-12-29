@@ -208,11 +208,13 @@ it('keeps Publish focusable but inert until the user retries detection successfu
   try {
     const view = render(<RouterProvider router={router} />);
     const retry = await view.findByRole('button', { name: 'Re-detect' });
-    const publish = view.getByRole('button', { name: 'Publish' }) as HTMLButtonElement;
+    const publish = view.getByRole('button', { name: 'Publish to Preview' }) as HTMLButtonElement;
     publish.focus();
     expect(document.activeElement === publish).toBe(true);
     expect(publish.getAttribute('aria-disabled')).toBe('true');
-    expect(view.getByRole('button', { name: 'Publish', description: /Could not detect.*Re-detect/ })).toBe(publish);
+    expect(view.getByRole('button', { name: 'Publish to Preview', description: /Could not detect.*Re-detect/ })).toBe(
+      publish,
+    );
     fireEvent.click(publish);
     publish.form!.requestSubmit();
     expect(submit).not.toHaveBeenCalled();
