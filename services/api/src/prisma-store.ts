@@ -1610,6 +1610,25 @@ export class PrismaApiStore implements ApiStore {
     // Omitted scope defaults to production so pre-scope callers keep the same row.
     const scope = input.scope ?? DEFAULT_ENV_VAR_SCOPE;
 
+    if (input.key === 'VIBECORE_PORTS_STATE') {
+      if (input.expectedValue === undefined) {
+        throw Object.assign(new Error(), { statusCode: 409, code: 'PORTS_STATE_PRECONDITION_REQUIRED' });
+      }
+      const where = { projectId: input.projectId, key: input.key, scope };
+      const expected = input.expectedValue;
+      return this.prisma.$transaction(async (tx) => {
+        // The unique scoped key arbitrates first creation. Existing rows compare
+        // and replace in one statement, never via a check followed by an upsert.
+        const result = expected === null
+          ? await tx.projectEnvVar.createMany({ data: [{ ...where, value: input.value }], skipDuplicates: true })
+          : await tx.projectEnvVar.updateMany({ where: { ...where, value: expected }, data: { value: input.value } });
+        if (result.count !== 1) {
+          throw Object.assign(new Error(), { statusCode: 409, code: 'PORTS_STATE_CONFLICT' });
+        }
+        return mapEnvVar(await tx.projectEnvVar.findUniqueOrThrow({ where: { projectId_key_scope: where } }));
+      });
+    }
+
     if (input.key === 'VIBECORE_DEBUGGER_STATE' && input.expectedValue !== undefined) {
       return this.prisma.$transaction(async (tx) => {
         const where = { projectId: input.projectId, key: input.key, scope };

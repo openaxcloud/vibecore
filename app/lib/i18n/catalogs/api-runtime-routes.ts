@@ -92,6 +92,7 @@ export const apiRuntimeRoutesEn = {
   'apiRuntime.panel.deploymentRequired': 'Select a deployment before requesting {action}.',
   'apiRuntime.panel.debugConfirmedStateConflict':
     'The process status is confirmed, but a concurrent change prevented saving it. Reconcile the recorded status; the process operation has already taken effect.',
+  'apiRuntime.panel.portsStateConflict': 'Port settings changed. Reload before trying again.',
   'apiRuntime.panel.debugStateConflict':
     'Another operation changed the debugger state. Reload before trying again; your change was not saved.',
   'apiRuntime.panel.debugAgentIncompatible':
@@ -290,6 +291,7 @@ export const apiRuntimeRoutesFr: ApiRuntimeRoutesCopy = {
   'apiRuntime.panel.deploymentRequired': 'Sélectionnez un déploiement avant de demander l’action {action}.',
   'apiRuntime.panel.debugConfirmedStateConflict':
     'L’état du processus est confirmé, mais une modification concurrente a empêché son enregistrement. Réconciliez le statut enregistré ; l’opération sur le processus a déjà pris effet.',
+  'apiRuntime.panel.portsStateConflict': 'Les paramètres des ports ont changé. Rechargez avant de réessayer.',
   'apiRuntime.panel.debugStateConflict':
     'Une autre opération a modifié l’état du débogueur. Rechargez avant de réessayer ; votre modification n’a pas été enregistrée.',
   'apiRuntime.panel.debugAgentIncompatible':

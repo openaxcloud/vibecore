@@ -723,7 +723,7 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
       return json(
         panelEnvelope(panel, project.project, {
           ports,
-          portsState: readPortsState(envVars, language),
+          portsState: readPortsSnapshot(envVars, language).state,
           workspaces: workspaceCtx.workspaceList,
           selectedWorkspaceId: workspaceCtx.selectedWorkspaceId,
           workspaceId,
@@ -2618,20 +2618,61 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       throw json({ error: copy['apiRuntime.panel.unsupportedAction'], code: 'INVALID_PORT_ACTION' }, { status: 400 });
     }
 
-    // An unavailable read must never replace another port's private setting with a default.
-    const envVars = await apiRequest(request, `/projects/${projectId}/env-vars`);
-    const state = readPortsState(envVars, language);
+    const path = `/projects/${projectId}/env-vars`;
+    const read = async () => {
+      const { state, expectedValue } = readPortsSnapshot(await apiRequest(request, path), language);
+      const field = intent === 'set-primary' ? state.primaryPort : state.visibility[String(port)];
 
-    if (intent === 'set-primary') {
-      state.primaryPort = port;
-    } else {
-      state.visibility[String(port)] = body.visibility;
+      return { state, field, expectedValue };
+    };
+
+    const conflictError = () =>
+      json(
+        { ok: false, error: copy['apiRuntime.panel.portsStateConflict'], code: 'PORTS_STATE_CONFLICT' },
+        { status: 409 },
+      );
+
+    let snapshot = await read();
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { state, expectedValue, field } = snapshot;
+
+      if (intent === 'set-primary') {
+        state.primaryPort = port;
+      } else {
+        state.visibility[String(port)] = body.visibility;
+      }
+
+      try {
+        await apiRequest(request, path, {
+          method: 'PUT',
+          body: JSON.stringify({ key: PORTS_STATE_ENV_KEY, value: JSON.stringify(state), expectedValue }),
+        });
+        break;
+      } catch (error) {
+        if (!(error instanceof Response) || error.status !== 409) {
+          throw error;
+        }
+
+        const conflict = await error.clone().json().catch(() => null);
+
+        if (conflict?.code !== 'PORTS_STATE_CONFLICT') {
+          throw error;
+        }
+
+        snapshot = await read();
+
+        if (attempt || snapshot.field !== field) {
+          throw conflictError();
+        }
+      }
     }
 
-    await apiRequest(request, `/projects/${projectId}/env-vars`, {
-      method: 'PUT',
-      body: JSON.stringify({ key: PORTS_STATE_ENV_KEY, value: JSON.stringify(state) }),
-    });
+    const confirmed = await read();
+
+    if (confirmed.field !== (intent === 'set-primary' ? port : body.visibility)) {
+      throw conflictError();
+    }
   } else if (panel === 'object-storage') {
     if (intent === 'status') {
       /*
@@ -4402,6 +4443,27 @@ export function normalizeRuntimePorts(payload: unknown): unknown[] {
   const ports = (payload as { ports?: unknown })?.ports;
 
   return Array.isArray(ports) ? ports : [];
+}
+
+// The Ports panel writes the default scope only. Reject ambiguous snapshots
+// before rendering or editing. Keep the raw value for an exact comparison.
+function readPortsSnapshot(payload: unknown, language: string) {
+  const state = readPortsState(payload, language);
+  const { envVars } = payload as { envVars: { key: string; value: string; scope?: string }[] };
+  const rows = envVars.filter((row) => row.key === PORTS_STATE_ENV_KEY);
+  const row = rows[0];
+
+  if (
+    rows.length > 1 ||
+    (row && (typeof row.value !== 'string' || (row.scope !== undefined && row.scope !== 'production')))
+  ) {
+    throw json(
+      { error: getApiRuntimeRoutesCopy(language)['apiRuntime.panel.loadFailed'], code: 'INVALID_PORT_STATE' },
+      { status: 502 },
+    );
+  }
+
+  return { state, expectedValue: row?.value ?? null };
 }
 
 /** Persisted Ports config: primary port + per-port public/private visibility. */

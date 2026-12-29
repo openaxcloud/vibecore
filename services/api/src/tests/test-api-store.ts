@@ -1099,6 +1099,15 @@ export class TestApiStore implements ApiStore {
     const key = `${input.projectId}:${input.key}:${scope}`;
     const existing = this.projectEnvVars.get(key);
 
+    if (input.key === 'VIBECORE_PORTS_STATE') {
+      if (input.expectedValue === undefined) {
+        throw Object.assign(new Error(), { statusCode: 409, code: 'PORTS_STATE_PRECONDITION_REQUIRED' });
+      }
+      if ((existing?.value ?? null) !== input.expectedValue) {
+        throw Object.assign(new Error(), { statusCode: 409, code: 'PORTS_STATE_CONFLICT' });
+      }
+    }
+
     if (input.key === 'VIBECORE_DEBUGGER_STATE' && input.expectedValue !== undefined) {
       if (existing?.value === input.value) return existing;
       if ((existing?.value ?? null) !== input.expectedValue) {
