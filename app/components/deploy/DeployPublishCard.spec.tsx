@@ -58,32 +58,35 @@ afterEach(cleanup);
 const props = { projectId: 'isolated-project', workspaceId: 'isolated-workspace', busy: false, building: false };
 describe('managed publication form in the canonical panel', () => {
   it.each([
-    [
-      'fr',
-      'Publier',
-      'Publier lance le déploiement dans l’environnement choisi. Une fois l’application en ligne, vous pouvez partager son lien. Qui peut l’ouvrir dépend des réglages d’accès.',
-    ],
-    [
-      'en',
-      'Publish',
-      'Publish starts deployment to the selected environment. Once the app is online, you can share its link. Who can open it depends on the access settings.',
-    ],
-  ])('explains the effect of publishing before submission (%s)', (language, name, description) => {
-    locale.language = language;
+    ['fr', 'Aperçu', 'Préproduction', 'Production', 'Publier en ', 'Destination sélectionnée : '],
+    ['en', 'Preview', 'Staging', 'Production', 'Publish to ', 'Selected destination: '],
+  ])(
+    'names the selected destination before submission (%s)',
+    (language, preview, staging, production, action, hint) => {
+      locale.language = language;
 
-    const onSubmit = vi.fn();
-    render(<DeployPublishCard {...props} onSubmit={onSubmit} />);
+      const onSubmit = vi.fn();
+      const card = <DeployPublishCard {...props} onSubmit={onSubmit} />;
+      const view = render(card);
+      const environment = screen.getByRole('combobox', { name: language === 'fr' ? 'Environnement' : 'Environment' });
 
-    const button = screen.getByRole('button', { name, description });
-    const environment = screen.getByRole('combobox', { name: language === 'fr' ? 'Environnement' : 'Environment' });
+      const check = (destination: string) =>
+        screen.getByRole('button', {
+          name: action + (language === 'fr' ? destination.toLowerCase() : destination),
+          description: (text) => text.startsWith(hint + destination + '.'),
+        });
 
-    for (const value of ['preview', 'staging', 'production']) {
-      fireEvent.change(environment, { target: { value } });
-      expect(button.getAttribute('aria-describedby')).toBe(screen.getByText(description).id);
-    }
-
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
+      check(preview);
+      fireEvent.change(environment, { target: { value: 'staging' } });
+      check(staging);
+      fireEvent.change(environment, { target: { value: 'production' } });
+      check(production);
+      view.unmount();
+      render(card);
+      check(production);
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
 
   it('restores a memory-only draft after shell remount and isolates another workspace', () => {
     const onSubmit = vi.fn();
@@ -188,8 +191,8 @@ describe('managed publication form in the canonical panel', () => {
 });
 
 it.each([
-  ['fr', 'Publier', 'Impossible de déterminer comment déployer cette application.', 'Relancer la détection'],
-  ['en', 'Publish', 'Could not detect how this app should deploy.', 'Re-detect'],
+  ['fr', 'Publier en aperçu', 'Impossible de déterminer comment déployer cette application.', 'Relancer la détection'],
+  ['en', 'Publish to Preview', 'Could not detect how this app should deploy.', 'Re-detect'],
 ])(
   'keeps the unavailable publish action discoverable after inconclusive detection (%s)',
   (lang, name, reason, retry) => {
@@ -237,7 +240,7 @@ it('shows failure only after a settled inconclusive result and submits once when
   view.rerender(<DeployPublishCard {...props} onSubmit={onSubmit} />);
   expect(screen.queryByText(reason)).toBeNull();
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to Preview' }));
   });
   expect(onSubmit).toHaveBeenCalledTimes(1);
 });

@@ -32,8 +32,8 @@ describe('publication mutations', () => {
   it('keeps the first-publish wizard accessible after navigating back', () => {
     const onRepublier = vi.fn();
     render(<PublicationReplit deployments={[]} onRepublier={onRepublier} language="en" ilYA={() => ''} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Set up publishing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Set up publishing' }));
     expect(onRepublier).toHaveBeenCalledTimes(2);
   });
 });
