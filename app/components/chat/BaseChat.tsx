@@ -21,6 +21,11 @@
  * silencieusement.
  */
 import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
+import {
+  ProjectRunOrPublish,
+  useProjectViewerLabel,
+  isRunOrPublish,
+} from '~/components/project-ide/ProjectViewerShell';
 import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
@@ -2432,6 +2437,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
   ) => {
     const { t, i18n } = useTranslation();
     const language = resolvedBaseChatLanguage(i18n);
+    const viewer = useProjectViewerLabel();
 
     const ECODE_MOBILE_TAB_META = useMemo(
       () =>
@@ -3484,8 +3490,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
     }, [clientHydrated, mobileOverlayStorageKey, useMobileIde]);
 
-    const [mobileOpenTabs, setMobileOpenTabs] = useState(() =>
+    const [allMobileTabs, setMobileOpenTabs] = useState(() =>
       ECODE_MOBILE_DEFAULT_TABS.map((tab) => ECODE_MOBILE_TAB_META[tab]),
+    );
+
+    const mobileOpenTabs = useMemo(
+      () => (viewer ? allMobileTabs.filter((tab) => !isRunOrPublish(tab.id)) : allMobileTabs),
+      [allMobileTabs, viewer],
     );
 
     useEffect(() => {
@@ -4456,10 +4467,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
     const filteredMobileToolsSheetItems = useMemo(
       () =>
-        groupedTools
+        (groupedTools
           ? groupToolRows(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, mobileGroup, t)
-          : mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery),
-      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, groupedTools, mobileGroup, t],
+          : mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery)
+        ).filter((item) => !viewer || !isRunOrPublish(item.id)),
+      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, groupedTools, mobileGroup, t, viewer],
     );
 
     const recentProjectFiles = useMemo(() => projectFilePaths.slice(0, 5), [projectFilePaths]);
@@ -4985,8 +4997,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           workspaceLogs,
           activePanel: activeWorkspacePanel,
           chatStarted,
-        }),
+        }).filter(({ id }) => !viewer || !isRunOrPublish(id)),
       [
+        viewer,
         activeWorkspacePanel,
         chatStarted,
         messages,
@@ -10536,6 +10549,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           })),
         ]
           .filter((entry) => {
+            if (
+              viewer &&
+              ((entry.kind === 'command' && isRunOrPublish(entry.command)) ||
+                (entry.kind === 'tool' && isRunOrPublish(entry.panel)))
+            ) {
+              return false;
+            }
+
             if (commandPaletteMode === 'files' && entry.kind !== 'file') {
               return false;
             }
@@ -10561,7 +10582,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             return `${entry.title} ${entry.description} ${entry.section}`.toLocaleLowerCase(language).includes(query);
           })
           .slice(0, 60),
-      [commandPaletteMode, commandPaletteQuery, language, paneTree, projectFilePaths, t],
+      [commandPaletteMode, commandPaletteQuery, language, paneTree, projectFilePaths, t, viewer],
     );
 
     const runCommandPaletteEntry = (entry = commandPaletteEntries[commandPaletteIndex]) => {
@@ -15072,6 +15093,7 @@ function IdeTabBar({
    * variant drops aliased tools; `openWorkspacePanel` routes them to their
    * owner's tab instead.
    */
+  const viewer = useProjectViewerLabel();
   const normalizedToolQuery = toolQuery.trim().toLowerCase();
 
   /*
@@ -15098,12 +15120,14 @@ function IdeTabBar({
   const filteredRecentFiles = recentFiles
     .filter((filePath) => !normalizedToolQuery || filePath.toLowerCase().includes(normalizedToolQuery))
     .slice(0, 5);
-  const filteredTools = tools.filter(
-    ([id, title, description, , , category]) =>
-      !normalizedToolQuery ||
-      matchesToolAlias(id, normalizedToolQuery) ||
-      [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
-  );
+  const filteredTools = tools
+    .filter(([id]) => !viewer || !isRunOrPublish(id))
+    .filter(
+      ([id, title, description, , , category]) =>
+        !normalizedToolQuery ||
+        matchesToolAlias(id, normalizedToolQuery) ||
+        [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
+    );
   const toolGroups = Array.from(
     filteredTools
       .reduce((groups, tool) => {
@@ -15148,7 +15172,7 @@ function IdeTabBar({
           toolQuery,
           group,
           t,
-        )
+        ).filter((item) => !viewer || !isRunOrPublish(item.id))
       : [];
   const toolMenu = open ? (
     <div className="bolt-project-tool-modal" data-testid="ide-add-tab-command-palette">
@@ -18366,17 +18390,14 @@ function ProjectSettingsPanel({
                   </select>
                 </label>
                 {/*
-                 * Langue : réglage de COMPTE, pas de projet — d'où le POST vers
+                 * Langue : réglage de COMPTE, pas de projet — d'où le PATCH vers
                  * `/api/user/preferences` du composant plutôt que le formulaire
                  * `intent=preferences` de cette carte, qui écrit dans les
                  * variables d'environnement du projet. Il a remplacé la bascule
                  * FR/EN de la barre de l'IDE : la langue est détectée depuis le
                  * navigateur, ce réglage ne sert qu'à surcharger la détection.
                  */}
-                <label>
-                  {t('settingsPreferences.language')}
-                  <LanguageSetting />
-                </label>
+                <LanguageSetting label={t('settingsPreferences.language')} />
                 <label>
                   {t('chat.copy.keyboardMode_648b32a7')}
                   <select
@@ -23603,8 +23624,13 @@ function ProjectSecurityPanel({
 
   const latestScan = scans[0];
   const previousScan = scans[1];
-  const latestCounts = latestScan?.counts ?? securityCountsFromVulnerabilities(activeVulnerabilities);
-  const previousCounts = previousScan?.counts ?? {};
+
+  const hasCompletedResults = (scan: any) =>
+    scan?.status === 'completed' &&
+    !scan.coverage?.some((entry: { completeness: string }) => entry.completeness !== 'complete');
+
+  const latestCounts = latestScan?.counts;
+  const previousCounts = previousScan?.counts;
   const schedule = settings.schedule ?? {};
   const githubSecurityUrl = githubSecurityHref(project);
 
@@ -23619,6 +23645,18 @@ function ProjectSecurityPanel({
   const exportJsonReport = () => downloadSecurityReport('json', project, state, t);
 
   const scanRunning = scanState.status === 'running';
+  const pending = scanRunning || ['queued', 'running'].includes(latestScan?.status);
+  const failed = ['failed', 'timeout', 'cancelled'].includes(scanState.status) || latestScan?.status === 'failed';
+  const reportReady = !pending && !failed && hasCompletedResults(latestScan);
+
+  const unavailable = pending
+    ? t('baseChatAst.security.pending')
+    : failed || latestScan || scanState.status === 'completed'
+      ? t('baseChatAst.security.resultsUnavailable')
+      : t('baseChatAst.security.noScan');
+
+  const showStoredFindings = (activeTab === 'active' || activeTab === 'hidden') && visibleVulnerabilities.length > 0;
+  const canCompare = latestCounts && previousCounts && hasCompletedResults(previousScan);
   const scanElapsedMs = scanRunning && scanState.startedAt ? Date.now() - scanState.startedAt : 0;
   const scanStage = scanProgressStage(t, scanState.progress, scanElapsedMs);
 
@@ -23638,16 +23676,25 @@ function ProjectSecurityPanel({
 
   const printReport = () => {
     const report = buildSecurityReport(project, state, t);
-    const printable = window.open('', '_blank', 'noopener,noreferrer');
 
-    if (!printable) {
-      return;
-    }
+    // Printing an isolated document avoids relying on a noopener window handle.
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    frame.srcdoc = renderSecurityReportHtml(report, t, language);
 
-    printable.document.write(renderSecurityReportHtml(report, t, language));
-    printable.document.close();
-    printable.focus();
-    printable.print();
+    frame.onload = () => {
+      const printable = frame.contentWindow;
+
+      if (!printable) {
+        frame.remove();
+
+        return;
+      }
+
+      printable.addEventListener('afterprint', () => frame.remove(), { once: true });
+      printable.print();
+    };
+    document.body.appendChild(frame);
   };
 
   return (
@@ -23660,7 +23707,7 @@ function ProjectSecurityPanel({
         <form onSubmit={runScan} className="bolt-project-security-scan-form">
           <input name="intent" value="scan" type="hidden" />
           <PanelButton disabled={busy || scanRunning}>
-            {scanRunning ? t('chat.copy.scanning_bd5e8d69') : t('chat.copy.runFullScan_aedc848e')}
+            {scanRunning ? t('baseChatAst.security.pending') : t('chat.copy.runFullScan_aedc848e')}
           </PanelButton>
           {/* UNIF-14 — « Cancel scan » sur le PanelButton commun (variant danger). */}
           {scanRunning ? (
@@ -23784,6 +23831,7 @@ function ProjectSecurityPanel({
             onSelect={setActiveTab}
           />
 
+          {activeTab !== 'settings' && !reportReady && <PanelRows rows={[]} empty={unavailable} />}
           {activeTab === 'settings' ? (
             <form onSubmit={onSubmit} className="bolt-project-security-settings">
               <input name="intent" value="settings" type="hidden" />
@@ -23848,11 +23896,13 @@ function ProjectSecurityPanel({
               </label>
               <PanelButton disabled={busy}>{t('chat.copy.saveScannerSettings_82310df7')}</PanelButton>
             </form>
+          ) : !reportReady && !showStoredFindings ? null : activeTab === 'compare' && !canCompare ? (
+            <PanelRows rows={[]} empty={t('baseChatAst.security.needHistory')} />
           ) : activeTab === 'reports' ? (
             <section className="bolt-project-security-reports">
               <article>
                 <strong>{t('chat.copy.exportAuditPackage_913ca7d5')}</strong>
-                <p>{t('chat.copy.generateAReportFromTheCurrent_99a3cc7e')}</p>
+                <p>{t('baseChatAst.security.reportScope')}</p>
                 {/* UNIF-14 — les 3 exports (SARIF / JSON / Print) sur le PanelButton commun. */}
                 <div>
                   <PanelButton type="button" variant="outline" size="sm" onClick={exportSarifReport}>
@@ -24166,8 +24216,10 @@ function renderSecurityReportHtml(report: any, t: TFunction, language: string) {
     .map(
       (finding: any) => `
         <tr>
-          <td>${escape(finding.severity)}</td>
-          <td>${escape(finding.title)}</td>
+          <td>${escape(platformStateLabel(t, finding.severity))}</td>
+          <td>${escape(finding.title)} (${escape(
+            t(finding.hidden ? 'baseChatAst.common.hidden' : 'baseChatAst.common.active'),
+          )})</td>
           <td>${escape(finding.source)}</td>
           <td>${escape(finding.recommendation || finding.details)}</td>
         </tr>
@@ -25149,6 +25201,7 @@ function ProjectDeploymentsPanel({
   const language = resolvedBaseChatLanguage(i18n);
   const deployments = data.deployments ?? [];
 
+  const viewer = useProjectViewerLabel();
   const currentDeployment = data.currentDeployment;
   const latestDeployment = currentDeployment === undefined ? deployments[0] : currentDeployment;
   const workspaceId = data.selectedWorkspaceId ?? data.workspaceId ?? data.workspace?.id ?? '';
@@ -25280,7 +25333,7 @@ function ProjectDeploymentsPanel({
             deployments={deployments}
             language={language}
             ilYA={(date) => ilYADepuis(date, language)}
-            onRepublier={republier}
+            onRepublier={viewer ? undefined : republier}
             onAjouterUnDomaine={() => setTab('domains')}
             onAnnuler={(deploymentId) => {
               /*
@@ -25400,7 +25453,8 @@ function ProjectDeploymentsPanel({
        */}
       {tab === 'domains' ? <ProjectDomainsPanel projectId={projectId} /> : null}
 
-      {tab === 'manage' ? (
+      {tab === 'manage' && viewer ? <p>{viewer}</p> : null}
+      {tab === 'manage' && !viewer ? (
         <>
           {deployments.length ? (
             <section className="bolt-project-deploy-history">
@@ -25711,10 +25765,12 @@ function MobileAgentStartState({
             <span className="i-ph:monitor" aria-hidden />
             <span>{t('baseChatAst.common.webview')}</span>
           </button>
-          <button type="button" onClick={() => onOpenPanel('deployments')}>
-            <span className="i-ph:rocket-launch" aria-hidden />
-            <span>{t('baseChatAst.common.publish')}</span>
-          </button>
+          <ProjectRunOrPublish showLabel>
+            <button type="button" onClick={() => onOpenPanel('deployments')}>
+              <span className="i-ph:rocket-launch" aria-hidden />
+              <span>{t('baseChatAst.common.publish')}</span>
+            </button>
+          </ProjectRunOrPublish>
         </div>
       </div>
 

@@ -48,7 +48,8 @@ const bindings = {
   PanelButton,
 
   // Read-only summaries are outside the profile form under test.
-  PanelRows: () => null,
+  PanelRows: ({ empty }: { empty?: string }) => empty ?? null,
+  formatBaseChatAstNumber: (_language: string, value: number) => String(value),
   PanelToolTabs,
 };
 
@@ -137,5 +138,69 @@ describe('Security scanner profile draft', () => {
     view.rerender(tree('mobile', 'sca'));
     expect(settings(view).value).toBe('sast');
     expect(runScan).not.toHaveBeenCalled();
+  });
+});
+
+describe('Security panel result availability', () => {
+  const completed = { status: 'completed', counts: { high: 1 } };
+
+  function renderResults(scans: unknown[], vulnerabilities: unknown[] = []) {
+    const view = render(
+      <IdePaletteProvider projectId="synthetic" windowId="main">
+        <Panel
+          paneId="pane-a"
+          projectId="synthetic"
+          project={{ id: 'synthetic' }}
+          data={{ securityState: { scans, vulnerabilities } }}
+          busy={false}
+          onSubmit={submit}
+        />
+      </IdePaletteProvider>,
+    );
+
+    return {
+      ...view,
+      tab: (name: string) => fireEvent.click(view.getByRole('button', { name: 'baseChatAst.common.' + name })),
+    };
+  }
+
+  it.each([
+    [[], 'noScan'],
+    [[{ status: 'queued' }], 'pending'],
+    [[{ status: 'running' }, completed], 'pending'],
+    [[{ status: 'failed' }, completed], 'resultsUnavailable'],
+    [[{ ...completed, coverage: [{ completeness: 'failed' }] }], 'resultsUnavailable'],
+  ] as const)('does not infer zero findings or export from %j', (scans, message) => {
+    const view = renderResults([...scans]);
+    expect(view.getByText('baseChatAst.security.' + message)).toBeTruthy();
+    expect(view.queryByText('baseChatAst.security.noActiveVulnerabilities')).toBeNull();
+    view.tab('reports');
+    expect(view.container.querySelector('.bolt-project-security-reports')).toBeNull();
+    expect(runScan).not.toHaveBeenCalled();
+  });
+
+  it('allows a completed empty report without inventing a previous scan', () => {
+    const view = renderResults([{ ...completed, counts: { high: 0 } }]);
+    expect(view.getByText('baseChatAst.security.noActiveVulnerabilities')).toBeTruthy();
+    view.tab('compare');
+    expect(view.getByText('baseChatAst.security.needHistory')).toBeTruthy();
+    view.tab('reports');
+    expect(view.getByText('baseChatAst.security.reportScope')).toBeTruthy();
+  });
+
+  it('keeps stored findings visible after failure and separates hidden rows', () => {
+    const view = renderResults(
+      [{ status: 'failed' }],
+      [
+        { id: 'a', title: 'Alpha', severity: 'high' },
+        { id: 'b', title: 'Beta', severity: 'low', hidden: true },
+      ],
+    );
+    expect(view.getByText('Alpha')).toBeTruthy();
+    expect(view.queryByText('Beta')).toBeNull();
+    view.tab('hidden');
+    expect(view.getByText('Beta')).toBeTruthy();
+    expect(view.queryByText('Alpha')).toBeNull();
+    expect(view.getByText('baseChatAst.security.resultsUnavailable')).toBeTruthy();
   });
 });

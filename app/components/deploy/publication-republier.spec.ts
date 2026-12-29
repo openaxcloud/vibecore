@@ -35,9 +35,16 @@ describe('le panneau Déploiements applique la règle', () => {
   const source = readFileSync(join(process.cwd(), 'app/components/chat/BaseChat.tsx'), 'utf8');
 
   it('câble onRepublier sur le rappel qui déploie, pas sur un changement d’onglet', () => {
-    const prop = /onRepublier=\{([^}]*)\}/u.exec(source);
+    const panel = source.slice(
+      source.indexOf('function ProjectDeploymentsPanel('),
+      source.indexOf('function ProjectDeploymentAction('),
+    );
+
+    expect(panel).toContain('const viewer = useProjectViewerLabel();');
+
+    const prop = /<PublicationReplit\s+[\s\S]*?onRepublier=\{([^}]*)\}/u.exec(panel);
     expect(prop, 'la prop onRepublier a disparu du panneau').not.toBeNull();
-    expect(prop![1].trim()).toBe('republier');
+    expect(prop![1].trim()).toBe('viewer ? undefined : republier');
   });
 
   it("le rappel envoie l'intention redeploy avec l'identifiant décidé par la règle", () => {

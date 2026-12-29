@@ -211,7 +211,7 @@ export function resolveInitialTheme(opts: {
   return DEFAULT_THEME;
 }
 
-function prefersDark(): boolean {
+export function prefersDark(): boolean {
   return (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&

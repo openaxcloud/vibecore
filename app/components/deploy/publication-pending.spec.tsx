@@ -37,3 +37,29 @@ describe('publication mutations', () => {
     expect(onRepublier).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('publication controls by role', () => {
+  it.each([
+    ['en', 'Publish', 'Republish'],
+    ['fr', 'Publier', 'Republier'],
+  ])('keeps both owner actions and disables both without a callback (%s)', (language, publish, republish) => {
+    for (const history of [[], deployments]) {
+      const name = history.length ? republish : publish;
+      const props = { deployments: history, language, ilYA: () => '' };
+      const onRepublier = vi.fn();
+      const view = render(<PublicationReplit {...props} onRepublier={onRepublier} />);
+      const button = () => screen.getByRole<HTMLButtonElement>('button', { name });
+
+      expect(button().disabled).toBe(false);
+      fireEvent.click(button());
+      expect(onRepublier).toHaveBeenCalledTimes(1);
+      view.unmount();
+
+      // Mount independently so an outstanding owner action cannot disable the viewer button.
+      const viewer = render(<PublicationReplit {...props} onRepublier={undefined} />);
+
+      expect(button().disabled).toBe(true);
+      viewer.unmount();
+    }
+  });
+});

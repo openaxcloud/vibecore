@@ -51,6 +51,7 @@ import { MobileOverlayFocusProvider } from '~/components/chat/MobileOverlayFocus
 import { PendingComposerShell } from '~/components/chat/PendingComposerShell';
 import { ProjectBreadcrumbSeparator } from '~/components/project-ide/ProjectBreadcrumbSeparator';
 import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
+import { ProjectViewerShell, ProjectRunOrPublish } from '~/components/project-ide/ProjectViewerShell';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { InputDialog } from '~/components/ui/InputDialog';
 import { ZoneErrorBoundary } from '~/components/ui/PanelBoundary';
@@ -190,7 +191,7 @@ export default function ProjectIdeRoute() {
       workspaces={workspaces}
     >
       <ProjectWorkspaceProvider projectId={projectId} workspaceId={currentWorkspaceId} initialError={projectApiError}>
-        <div className="bolt-project-ide-shell h-dvh w-screen overflow-hidden">
+        <ProjectViewerShell viewerId={viewerId} collaborators={collaborators} label={copy['projectIde.readOnly']}>
           <IdeProjectTopBar
             projectId={projectId}
             project={project}
@@ -261,7 +262,7 @@ export default function ProjectIdeRoute() {
               </ComposerToolsProvider>
             </AgentMenuProvider>
           </MobileOverlayFocusProvider>
-        </div>
+        </ProjectViewerShell>
       </ProjectWorkspaceProvider>
     </CurrentWorkspaceProvider>
   );
@@ -867,77 +868,81 @@ function IdeProjectTopBar({
             <span>{copy['projectIde.invite.label']}</span>
           </Link>
         </div>
-        <div
-          className="bolt-project-action-group bolt-project-action-group--primary"
-          data-priority="high"
-          aria-label={copy['projectIde.runPublish']}
-        >
-          {state === 'crashed' ? (
-            <button
-              type="button"
-              data-testid="button-restart-workspace"
-              className="bolt-project-run-button is-crashed"
-              title={copy['projectIde.restart.title']}
-              data-vc-tooltip={copy['projectIde.restart.tooltip']}
-              onClick={() => restartWorkspace()}
-            >
-              <Play className="h-3 w-3 fill-current" aria-hidden />
-              <span>{copy['projectIde.restart.label']}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid="button-run-stop"
-              aria-label={previewRunning ? copy['projectIde.stopPreview'] : undefined}
-              title={previewRunning ? copy['projectIde.stopPreview'] : undefined}
-              disabled={previewRunState === 'stopping'}
-              data-preview-state={previewRunState}
-              className={previewRunning ? 'bolt-project-run-button is-running' : 'bolt-project-run-button'}
-              onClick={() => {
-                if (previewRunning) {
-                  void workbenchStore.stopPreviewServer({ raison: 'utilisateur' }).catch(() => undefined);
-
-                  return;
-                }
-
-                window.dispatchEvent(
-                  new CustomEvent('vibecore:open-project-ide-panel', { detail: { panel: 'preview' } }),
-                );
-                void workbenchStore.startPreviewServer({ intent: 'user' }).catch(() => undefined);
-              }}
-            >
-              {previewRunning ? (
-                <>
-                  <Square className="h-3 w-3 fill-current" aria-hidden />
-                  <span>{copy['projectIde.stop']}</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3 w-3 fill-current" aria-hidden />
-                  <span>{copy['projectIde.run']}</span>
-                </>
-              )}
-            </button>
-          )}
-          {/* The primary publish entry shares the IDE deployment workflow. */}
-          <Link
-            to={withProjectSearch(projectUrl, {
-              panel: 'deployments',
-              searchParams: new URLSearchParams(
-                navigationSearchParams.has('workspace') ? { workspace: navigationSearchParams.get('workspace')! } : {},
-              ),
-            })}
-            className="bolt-project-publish-button"
-            title={
-              project.hasPublishedDeployment === true
-                ? copy['projectIde.republish.title']
-                : copy['projectIde.publish.title']
-            }
+        <ProjectRunOrPublish showLabel>
+          <div
+            className="bolt-project-action-group bolt-project-action-group--primary"
+            data-priority="high"
+            aria-label={copy['projectIde.runPublish']}
           >
-            <Rocket className="h-3 w-3" aria-hidden />
-            {project.hasPublishedDeployment === true ? copy['projectIde.republish'] : copy['projectIde.publish']}
-          </Link>
-        </div>
+            {state === 'crashed' ? (
+              <button
+                type="button"
+                data-testid="button-restart-workspace"
+                className="bolt-project-run-button is-crashed"
+                title={copy['projectIde.restart.title']}
+                data-vc-tooltip={copy['projectIde.restart.tooltip']}
+                onClick={() => restartWorkspace()}
+              >
+                <Play className="h-3 w-3 fill-current" aria-hidden />
+                <span>{copy['projectIde.restart.label']}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="button-run-stop"
+                aria-label={previewRunning ? copy['projectIde.stopPreview'] : undefined}
+                title={previewRunning ? copy['projectIde.stopPreview'] : undefined}
+                disabled={previewRunState === 'stopping'}
+                data-preview-state={previewRunState}
+                className={previewRunning ? 'bolt-project-run-button is-running' : 'bolt-project-run-button'}
+                onClick={() => {
+                  if (previewRunning) {
+                    void workbenchStore.stopPreviewServer({ raison: 'utilisateur' }).catch(() => undefined);
+
+                    return;
+                  }
+
+                  window.dispatchEvent(
+                    new CustomEvent('vibecore:open-project-ide-panel', { detail: { panel: 'preview' } }),
+                  );
+                  void workbenchStore.startPreviewServer({ intent: 'user' }).catch(() => undefined);
+                }}
+              >
+                {previewRunning ? (
+                  <>
+                    <Square className="h-3 w-3 fill-current" aria-hidden />
+                    <span>{copy['projectIde.stop']}</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3 fill-current" aria-hidden />
+                    <span>{copy['projectIde.run']}</span>
+                  </>
+                )}
+              </button>
+            )}
+            {/* The primary publish entry shares the IDE deployment workflow. */}
+            <Link
+              to={withProjectSearch(projectUrl, {
+                panel: 'deployments',
+                searchParams: new URLSearchParams(
+                  navigationSearchParams.has('workspace')
+                    ? { workspace: navigationSearchParams.get('workspace')! }
+                    : {},
+                ),
+              })}
+              className="bolt-project-publish-button"
+              title={
+                project.hasPublishedDeployment === true
+                  ? copy['projectIde.republish.title']
+                  : copy['projectIde.publish.title']
+              }
+            >
+              <Rocket className="h-3 w-3" aria-hidden />
+              {project.hasPublishedDeployment === true ? copy['projectIde.republish'] : copy['projectIde.publish']}
+            </Link>
+          </div>
+        </ProjectRunOrPublish>
       </div>
     </header>
   );

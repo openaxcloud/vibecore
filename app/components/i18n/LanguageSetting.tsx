@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -71,14 +72,110 @@ export function readExplicitLanguageChoice(): SupportedLanguage | undefined {
   return undefined;
 }
 
-export function LanguageSetting({ className = '', id }: { className?: string; id?: string }) {
-  const { t } = useTranslation();
-  const choixCourant: Choix = readExplicitLanguageChoice() ?? VALEUR_AUTO;
+type SyncState = 'checking' | 'saving' | 'saved' | 'unconfirmed' | 'local';
+
+const messages = {
+  fr: {
+    checking: 'Vérification de la langue du compte…',
+    saving: 'Enregistrement de la langue du compte…',
+    saved: 'Langue enregistrée sur le compte.',
+    unconfirmed: 'Langue appliquée sur cet appareil. Enregistrement sur le compte non confirmé.',
+    local: 'Langue appliquée sur cet appareil uniquement.',
+    retry: 'Réessayer',
+  },
+  en: {
+    checking: 'Checking account language…',
+    saving: 'Saving account language…',
+    saved: 'Language saved to your account.',
+    unconfirmed: 'Language applied on this device. We couldn’t confirm the change on your account.',
+    local: 'Language applied on this device only.',
+    retry: 'Retry',
+  },
+};
+
+function saveLanguage(language: SupportedLanguage, signal?: AbortSignal) {
+  return fetch('/api/user/preferences', {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    keepalive: true,
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({ language }),
+    signal,
+  });
+}
+
+export function LanguageSetting({ className = '', id, label }: { className?: string; id?: string; label?: string }) {
+  const { t, i18n } = useTranslation();
+  const copy = normalizeSupportedLanguage(i18n.resolvedLanguage ?? i18n.language) === 'fr' ? messages.fr : messages.en;
+  const [choixCourant] = useState<Choix>(() => readExplicitLanguageChoice() ?? VALEUR_AUTO);
+  const [state, setState] = useState<SyncState>('checking');
+  const [changing, setChanging] = useState(false);
+
+  /*
+   * Le cookie local ne prouve pas la sauvegarde. Relire le compte à chaque
+   * ouverture et après une reprise, sans rejouer une écriture au rechargement.
+   */
+  useEffect(() => {
+    if (changing || choixCourant === VALEUR_AUTO || (state !== 'checking' && state !== 'saving')) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setState('unconfirmed');
+    }, 8000);
+
+    async function verify(language: SupportedLanguage): Promise<SyncState> {
+      if (state === 'saving') {
+        const write = await saveLanguage(language, signal);
+
+        if (!write.ok) {
+          return write.status === 401 ? 'local' : 'unconfirmed';
+        }
+      }
+
+      const response = await fetch('/api/user/preferences', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+        signal,
+      });
+
+      if (!response.ok) {
+        return response.status === 401 ? 'local' : 'unconfirmed';
+      }
+
+      const account = (await response.json()) as { language?: unknown } | null;
+
+      return account?.language === language ? 'saved' : 'unconfirmed';
+    }
+
+    void verify(choixCourant)
+      .catch(() => 'unconfirmed' as const)
+      .then((result) => {
+        window.clearTimeout(timeout);
+
+        if (!signal.aborted) {
+          setState(result);
+        }
+      });
+
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [changing, choixCourant, state]);
 
   const appliquer = (choix: Choix) => {
     if (choix === choixCourant) {
       return;
     }
+
+    setChanging(true);
 
     if (choix === VALEUR_AUTO) {
       clearUserLanguagePreference();
@@ -92,18 +189,7 @@ export function LanguageSetting({ className = '', id }: { className?: string; id
      * état LOCAL (« pas de choix »), pas une langue que le serveur pourrait
      * appliquer à un envoi différé.
      */
-    const persistance =
-      choix === VALEUR_AUTO
-        ? Promise.resolve()
-        : fetch('/api/user/preferences', {
-            method: 'PATCH',
-            credentials: 'same-origin',
-            keepalive: true,
-            headers: { accept: 'application/json', 'content-type': 'application/json' },
-            body: JSON.stringify({ language: choix }),
-          })
-            .then(() => undefined)
-            .catch(() => undefined);
+    const persistance = choix === VALEUR_AUTO ? Promise.resolve() : saveLanguage(choix).catch(() => undefined);
 
     /*
      * Rechargement, pour la même raison que l'ancienne bascule : les métadonnées
@@ -137,17 +223,33 @@ export function LanguageSetting({ className = '', id }: { className?: string; id
   };
 
   return (
-    <select
-      id={id}
-      className={className}
-      data-testid="ide-language-setting"
-      aria-label={t('locale.switchLabel')}
-      value={choixCourant}
-      onChange={(event) => appliquer(event.target.value as Choix)}
-    >
-      <option value={VALEUR_AUTO}>{t('locale.automatic')}</option>
-      <option value="fr">{t('locale.french')}</option>
-      <option value="en">{t('locale.english')}</option>
-    </select>
+    <>
+      <label>
+        {label}
+        <select
+          id={id}
+          className={className}
+          data-testid="ide-language-setting"
+          aria-label={t('locale.switchLabel')}
+          value={choixCourant}
+          disabled={changing || state === 'saving'}
+          onChange={(event) => appliquer(event.target.value as Choix)}
+        >
+          <option value={VALEUR_AUTO}>{t('locale.automatic')}</option>
+          <option value="fr">{t('locale.french')}</option>
+          <option value="en">{t('locale.english')}</option>
+        </select>
+      </label>
+      {!changing && choixCourant !== VALEUR_AUTO && (
+        <div>
+          <p role={state === 'unconfirmed' ? 'alert' : 'status'}>{copy[state]}</p>
+          {state === 'unconfirmed' && (
+            <button type="button" className="mt-1 min-h-[44px]" onClick={() => setState('saving')}>
+              {copy.retry}
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 }

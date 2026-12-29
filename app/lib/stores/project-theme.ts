@@ -1,12 +1,10 @@
-import { DEFAULT_THEME, kTheme, type Theme } from './theme';
+import { DEFAULT_THEME, isThemePreference, kTheme, prefersDark, resolveAppliedTheme, type Theme } from './theme';
 import { readThemeCookie } from './theme-cookie';
 
 /**
- * Thème effectif de l'IDE, et si ce thème vient d'un choix RÉEL de l'utilisateur.
- *
- * `explicite: false` signale une valeur de repli : personne n'a rien choisi, on
- * affiche le défaut. La distinction commande la persistance — voir
- * `applyProjectThemePreference` dans BaseChat.
+ * Thème effectif de l’IDE. Seule une couleur fixe est marquée explicite
+ * pour que `applyProjectThemePreference` ne persiste ni la couleur
+ * dérivée du système ni le défaut de l’IDE.
  */
 export type ResolutionThemeProjet = { theme: Theme; explicite: boolean };
 
@@ -29,22 +27,24 @@ export function resolveProjectThemePreference(preference: unknown): ResolutionTh
    * avec ce clair, si bien qu'un simple passage dans l'IDE finissait par épingler
    * TOUTE l'application en clair.
    *
-   * On ne suit toujours PAS `prefers-color-scheme` : c'est ce qui rendait l'IDE
-   * sombre sur une machine en thème sombre et propageait ce sombre partout. Un
-   * cookie à `system` n'est donc pas un choix et retombe sur le défaut.
+   * Le choix global « Système » suit l’appareil, même si cette origine
+   * conserve une ancienne couleur. Ne jamais persister la couleur dérivée.
+   * Sans préférence enregistrée, conserver le défaut de l’IDE.
    */
   const partage = readThemeCookie();
 
-  if (partage === 'dark' || partage === 'light') {
-    return { theme: partage, explicite: true };
+  const choix = isThemePreference(partage)
+    ? partage
+    : typeof localStorage !== 'undefined'
+      ? localStorage.getItem(kTheme)
+      : null;
+
+  if (choix === 'system') {
+    return { theme: resolveAppliedTheme(choix, prefersDark()), explicite: false };
   }
 
-  if (typeof localStorage !== 'undefined') {
-    const persisted = localStorage.getItem(kTheme);
-
-    if (persisted === 'dark' || persisted === 'light') {
-      return { theme: persisted, explicite: true };
-    }
+  if (choix === 'dark' || choix === 'light') {
+    return { theme: choix, explicite: true };
   }
 
   return { theme: DEFAULT_THEME, explicite: false };

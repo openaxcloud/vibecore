@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveProjectThemePreference } from './project-theme';
 
@@ -23,6 +23,7 @@ function poserCookie(valeur: string | null) {
 afterEach(() => {
   poserCookie(null);
   localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 describe('thème de l’IDE — résolution', () => {
@@ -48,12 +49,34 @@ describe('thème de l’IDE — résolution', () => {
     expect(resolveProjectThemePreference('system')).toEqual({ theme: 'dark', explicite: true });
   });
 
-  it('un cookie à `system` n’est pas un choix : on ne suit pas l’OS', () => {
+  it('conserve le repli clair si le navigateur ne fournit pas matchMedia', () => {
     poserCookie('system');
+    vi.stubGlobal('matchMedia', undefined);
     expect(resolveProjectThemePreference('system')).toEqual({ theme: 'light', explicite: false });
   });
 
+  it.each(['cookie', 'localStorage'])(
+    'respecte le choix Système enregistré dans %s sans figer sa couleur',
+    (source) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-color-scheme: dark)' }));
+
+      if (source === 'cookie') {
+        poserCookie('system');
+        localStorage.setItem('bolt_theme', 'light');
+      } else {
+        localStorage.setItem('bolt_theme', 'system');
+      }
+
+      expect(resolveProjectThemePreference('system')).toEqual({ theme: 'dark', explicite: false });
+      expect(resolveProjectThemePreference('light')).toEqual({ theme: 'light', explicite: true });
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
+      expect(resolveProjectThemePreference(undefined)).toEqual({ theme: 'light', explicite: false });
+    },
+  );
+
   it('sans aucun signal, le défaut s’applique mais n’est PAS marqué explicite', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+
     /*
      * `explicite: false` est ce qui empêche d'écrire `bolt_theme` : persister ce
      * défaut fabriquait une préférence jamais exprimée, que le démarrage recopiait

@@ -18,7 +18,7 @@ describe('managed publication save boundary wiring', () => {
     expect(submit).toContain('publicationSaveTarget(panel, formData, payload?.data?.deployments)');
     expect(submit).toContain('withSavedFilesForPublication(projectId, sendRequest, saveTarget)');
     expect(submit).toContain(': await sendRequest()');
-    expect(source).toContain('onRepublier={republier}');
+    expect(source.match(/onRepublier=\{[^}]*\}/gu)).toEqual(['onRepublier={viewer ? undefined : republier}']);
     expect(source).toContain("donnees.set('intent', 'redeploy')");
   });
 

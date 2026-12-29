@@ -21,7 +21,7 @@ export const projectCollaboratorsEn = {
   'projectCollaborators.add.submit': 'Add collaborator',
   'projectCollaborators.invite.createTitle': 'Create an invite link',
   'projectCollaborators.invite.createDescription':
-    'Anyone with the link can join with the role you choose until it expires or is revoked.',
+    'Anyone signed in can use this link for read-only access. Revoking it leaves existing access unchanged.',
   'projectCollaborators.invite.expiresAfter': 'Expires after',
   'projectCollaborators.invite.creating': 'Creating…',
   'projectCollaborators.invite.create': 'Create invite link',
@@ -48,6 +48,7 @@ export const projectCollaboratorsEn = {
   'projectCollaborators.member.unknown': 'Unknown member',
   'projectCollaborators.member.defaultRole': 'member',
   'projectCollaborators.member.role': 'Role: {role}',
+  'projectCollaborators.error.createLink': 'Could not create the read-only link. Please try again.',
   'projectCollaborators.error.add': 'Unable to add collaborator. Check the email and try again.',
   'projectCollaborators.error.removeRequired': 'Select a collaborator to remove.',
   'projectCollaborators.error.linkRequired': 'Select an invite link to revoke.',
@@ -77,7 +78,7 @@ export const projectCollaboratorsFr: ProjectCollaboratorsCopy = {
   'projectCollaborators.add.submit': 'Ajouter le collaborateur',
   'projectCollaborators.invite.createTitle': 'Créer un lien d’invitation',
   'projectCollaborators.invite.createDescription':
-    'Toute personne disposant du lien peut rejoindre le projet avec le rôle choisi, jusqu’à son expiration ou sa révocation.',
+    'Toute personne connectée peut utiliser ce lien pour lire le projet. Révoquer le lien conserve les accès déjà accordés.',
   'projectCollaborators.invite.expiresAfter': 'Expire après',
   'projectCollaborators.invite.creating': 'Création…',
   'projectCollaborators.invite.create': 'Créer le lien d’invitation',
@@ -104,6 +105,7 @@ export const projectCollaboratorsFr: ProjectCollaboratorsCopy = {
   'projectCollaborators.member.unknown': 'Membre inconnu',
   'projectCollaborators.member.defaultRole': 'membre',
   'projectCollaborators.member.role': 'Rôle : {role}',
+  'projectCollaborators.error.createLink': 'Impossible de créer le lien en lecture seule. Réessayez.',
   'projectCollaborators.error.add': 'Impossible d’ajouter le collaborateur. Vérifiez l’adresse e-mail, puis réessayez.',
   'projectCollaborators.error.removeRequired': 'Sélectionnez un collaborateur à retirer.',
   'projectCollaborators.error.linkRequired': 'Sélectionnez un lien d’invitation à révoquer.',

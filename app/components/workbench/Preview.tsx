@@ -48,6 +48,7 @@ import {
 import { previewStartStatus } from './preview-start-status';
 import { useAutomaticThumbnail } from './useAutomaticThumbnail';
 import { usePreviewStartNotice } from './usePreviewStartNotice';
+import { ProjectRunOrPublish } from '~/components/project-ide/ProjectViewerShell';
 import { EmptyState } from '~/components/ui/EmptyState';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
@@ -4173,12 +4174,14 @@ export function PreviewNotRunningState({
           <h3>{t('idePanels.preview.notRunningTitle')}</h3>
           <p>{detail ?? t('idePanels.preview.notRunningBody')}</p>
         </div>
-        <button type="button" onClick={onRun} disabled={isRunning} className="bolt-preview-not-running-run">
-          {isRunning ? <span className="i-ph:circle-notch animate-spin" aria-hidden /> : <Zap aria-hidden />}
-          <span>
-            {runLabel ?? (isRunning ? t('idePanels.preview.startingPreview') : t('idePanels.preview.runPreview'))}
-          </span>
-        </button>
+        <ProjectRunOrPublish showLabel>
+          <button type="button" onClick={onRun} disabled={isRunning} className="bolt-preview-not-running-run">
+            {isRunning ? <span className="i-ph:circle-notch animate-spin" aria-hidden /> : <Zap aria-hidden />}
+            <span>
+              {runLabel ?? (isRunning ? t('idePanels.preview.startingPreview') : t('idePanels.preview.runPreview'))}
+            </span>
+          </button>
+        </ProjectRunOrPublish>
         {onViewLogs && (
           <button type="button" className="bolt-preview-not-running-secondary" onClick={onViewLogs}>
             {t('idePanels.preview.viewLogs')}
