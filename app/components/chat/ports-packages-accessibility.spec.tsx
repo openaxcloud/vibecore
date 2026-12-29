@@ -109,6 +109,7 @@ describe.each(['fr', 'en'] as const)('Ports and Packages accessibility (%s)', (l
   it.each(['true', 1])('shows unknown and never ready for non-boolean readiness %j', (ready) => {
     const { ProjectPortsPanel } = panels(language);
     const copy = language === 'fr' ? chatFr : chatEn;
+
     const { getByText, queryByText } = render(
       <ProjectPortsPanel
         data={{ ports: [{ port: 4104, ready }] }}
