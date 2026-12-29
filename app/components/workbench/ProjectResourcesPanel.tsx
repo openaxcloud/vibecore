@@ -92,6 +92,21 @@ export function ProjectResourcesPanel({
     };
   }, [open]);
 
+  const readId = useRef(0);
+
+  // Clear both the dialog and the collapsed summary before painting another workspace.
+  useLayoutEffect(() => {
+    setSnapshot(null);
+    setState(workspaceId ? 'idle' : 'unavailable');
+  }, [projectId, workspaceId]);
+
+  useLayoutEffect(() => {
+    return () => {
+      // Manual refreshes may still resolve after close, unmount or a context switch.
+      readId.current++;
+    };
+  }, [open, projectId, workspaceId]);
+
   const load = useCallback(
     async (signal?: AbortSignal) => {
       if (!workspaceId) {
@@ -99,7 +114,8 @@ export function ProjectResourcesPanel({
         return;
       }
 
-      setState((current) => (current === 'ready' ? current : 'loading'));
+      const request = ++readId.current;
+      setState('loading');
 
       try {
         const response = await fetch(
@@ -112,6 +128,10 @@ export function ProjectResourcesPanel({
           resources?: WorkspaceResourceSnapshot | null;
         } | null;
 
+        if (request !== readId.current) {
+          return;
+        }
+
         if (!response.ok || !payload?.ok || !payload.resources) {
           setSnapshot(null);
           setState('unavailable');
@@ -122,7 +142,7 @@ export function ProjectResourcesPanel({
         setSnapshot(payload.resources);
         setState('ready');
       } catch (error) {
-        if ((error as { name?: string } | undefined)?.name === 'AbortError') {
+        if (request !== readId.current || (error as { name?: string } | undefined)?.name === 'AbortError') {
           return;
         }
 
@@ -250,8 +270,8 @@ export function ProjectResourcesPanel({
                 </button>
               </div>
 
-              {state === 'loading' && !snapshot ? (
-                <p className="vc-resources-state" data-testid="project-resources-loading">
+              {state === 'loading' ? (
+                <p className="vc-resources-state" role="status" data-testid="project-resources-loading">
                   {t('workspaceResources.loading')}
                 </p>
               ) : null}
@@ -303,7 +323,10 @@ export function ProjectResourcesPanel({
               {snapshot?.capturedAt ? (
                 <p className="vc-resources-captured">
                   {t('workspaceResources.capturedAt', {
-                    time: new Date(snapshot.capturedAt).toLocaleTimeString(locale),
+                    time: new Date(snapshot.capturedAt).toLocaleString(locale, {
+                      dateStyle: 'short',
+                      timeStyle: 'medium',
+                    }),
                   })}
                 </p>
               ) : null}
