@@ -9,7 +9,13 @@ import ProjectsPage from './projects._index';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 vi.mock('~/components/dashboard/SaaSLayout', () => ({
   AppShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
-  ProjectGrid: () => null,
+  ProjectGrid: ({ projects }: { projects: Array<{ name: string }> }) => (
+    <ol>
+      {projects.map(({ name }) => (
+        <li key={name}>{name}</li>
+      ))}
+    </ol>
+  ),
   ProjectPreviewMedia: () => null,
   ProjectStatusPill: () => null,
   LinkButton: () => null,
@@ -63,7 +69,12 @@ async function renderProjects(
           }
 
           return {
-            projects: [{ name: 'Alpha', lifecycle: 'draft' }],
+            projects: [
+              { name: 'Alpha', lifecycle: 'draft' },
+              { name: 'Zulu', lifecycle: 'draft', updatedAtIso: '2026-05-01' },
+              { name: 'Éclair', lifecycle: 'draft', updatedAtIso: '2026-05-01' },
+              { name: 'Bravo', lifecycle: 'deployed', updatedAtIso: '2026-04-01' },
+            ],
             failedOrganizationCount: 0,
             organizationCount: 1,
           };
@@ -115,8 +126,8 @@ it('clears only the project search and status when no projects match', async () 
   const { router, input } = await renderProjects('/projects?lang=fr&q=missing&status=draft');
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
   await waitFor(() => expect(router.state.location.search).toBe('?lang=fr'));
-  expect(input.value).toBe('');
-  expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true');
+  await waitFor(() => expect(input.value).toBe(''));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true'));
   router.dispose();
 });
 
@@ -273,4 +284,21 @@ it.each([false, true])('preserves input before initial passive effects (StrictMo
     load.release();
     router.dispose();
   }
+});
+
+it('sorts by last update with alphabetical ties and keeps name order across filter changes', async () => {
+  const { router, input } = await renderProjects('/projects?lang=en');
+  const names = () => screen.getAllByRole('listitem').map((item) => item.textContent);
+  const sort = screen.getByRole('combobox', { name: 'Sort by' });
+
+  expect(names()).toEqual(['Éclair', 'Zulu', 'Bravo', 'Alpha']);
+  fireEvent.change(sort, { target: { value: 'name' } });
+  expect(names()).toEqual(['Alpha', 'Bravo', 'Éclair', 'Zulu']);
+  fireEvent.click(screen.getByRole('button', { name: 'Draft' }));
+  await waitFor(() => expect(names()).toEqual(['Alpha', 'Éclair', 'Zulu']));
+  fireEvent.change(input, { target: { value: 'missing' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  await waitFor(() => expect(names()).toEqual(['Alpha', 'Bravo', 'Éclair', 'Zulu']));
+  expect(new URLSearchParams(router.state.location.search).get('lang')).toBe('en');
+  router.dispose();
 });

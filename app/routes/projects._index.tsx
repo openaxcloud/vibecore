@@ -129,7 +129,7 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
 }
 
 export default function ProjectsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { projects, failedOrganizationCount, organizationCount } = useLoaderData<typeof loader>();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
@@ -139,6 +139,7 @@ export default function ProjectsPage() {
   const pendingLocalQuery = useRef<string | null>(null);
   const [query, setQuery] = useState(urlQuery);
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [sort, setSort] = useState<'recent' | 'name'>('recent');
   const revalidator = useRevalidator();
   const navigation = useNavigation();
   const retrying = revalidator.state !== 'idle';
@@ -226,7 +227,8 @@ export default function ProjectsPage() {
   };
 
   const clearFilters = () => {
-    setQuery('');
+    // Clear through navigation so a debounced write cannot restore the old status.
+    pendingLocalQuery.current = null;
 
     const next = new URLSearchParams(searchParams);
 
@@ -238,7 +240,7 @@ export default function ProjectsPage() {
   const filteredProjects = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
 
-    return projects.filter((project) => {
+    const matches = projects.filter((project) => {
       // The default view hides archived projects, exactly like the old listing.
       if (statusFilter === 'all' ? project.lifecycle === 'archived' : project.lifecycle !== statusFilter) {
         return false;
@@ -252,7 +254,22 @@ export default function ProjectsPage() {
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(normalizedQuery));
     });
-  }, [projects, query, statusFilter]);
+
+    const names = new Intl.Collator(i18n.language, { numeric: true, sensitivity: 'base' });
+
+    const updated = (project: ProjectCard) => {
+      const time = Date.parse(project.updatedAtIso ?? '');
+
+      return Number.isNaN(time) ? -Infinity : time;
+    };
+
+    // Sort only the filtered copy. Equal dates use name, then stable source order.
+    return matches.sort((a, b) => {
+      const byDate = sort === 'recent' ? updated(b) - updated(a) : 0;
+
+      return byDate || names.compare(a.name, b.name);
+    });
+  }, [i18n.language, projects, query, sort, statusFilter]);
 
   const isFiltering = Boolean(query.trim()) || statusFilter !== 'all';
   const noMatches = filteredProjects.length === 0 && projects.length > 0 && isFiltering;
@@ -303,6 +320,17 @@ export default function ProjectsPage() {
                 containerClassName="min-w-0 flex-1"
                 className="min-h-[44px]"
               />
+              <label className="flex flex-wrap items-center gap-2 text-sm">
+                {t('projects.sortBy')}
+                <select
+                  className="min-h-[44px] min-w-0 max-w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 text-bolt-elements-textPrimary focus-visible:ring-2 focus-visible:ring-[var(--vc-ide-accent-action)]"
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value === 'name' ? 'name' : 'recent')}
+                >
+                  <option value="recent">{t('projects.sortRecent')}</option>
+                  <option value="name">{t('projects.sortName')}</option>
+                </select>
+              </label>
               <div className="flex gap-2">
                 {/*
                  * La bascule grille/liste doit montrer visuellement le mode
