@@ -2,7 +2,17 @@ import { useStore } from '@nanostores/react';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { RuntimeError, type WorkspaceStatus } from '@vibecore/runtime-contract';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { resolveCopyContent } from './file-tree-copy';
@@ -129,6 +139,26 @@ interface InlineInputProps {
   onCancel: () => void;
 }
 
+/*
+ * A row can disappear while its read is pending, including when a successful
+ * rename removes its own source. Track the committed project on the tree instead.
+ */
+function useTreeProject() {
+  const id = getCurrentChatId();
+  const current = useRef<symbol | null>(null);
+  const token = useMemo(() => Symbol(id), [id]);
+
+  useLayoutEffect(() => {
+    current.current = token;
+
+    return () => {
+      current.current = null;
+    };
+  }, [token]);
+
+  return useMemo(() => ({ isCurrent: () => current.current === token && id === getCurrentChatId() }), [id, token]);
+}
+
 export const FileTree = memo(
   ({
     files = {},
@@ -155,6 +185,8 @@ export const FileTree = memo(
     onReconnectWorkspace,
   }: Props) => {
     renderLogger.trace('FileTree');
+
+    const project = useTreeProject();
 
     const { i18n } = useTranslation();
     const language = i18n.resolvedLanguage ?? i18n.language ?? 'en';
@@ -613,6 +645,7 @@ export const FileTree = memo(
                   return (
                     <File
                       key={fileOrFolder.id}
+                      project={project}
                       onPathRenamed={
                         onPathRenamed ??
                         (selectedFile === fileOrFolder.fullPath
@@ -646,6 +679,7 @@ export const FileTree = memo(
                   return (
                     <Folder
                       key={fileOrFolder.id}
+                      project={project}
                       onPathRenamed={onPathRenamed}
                       folder={fileOrFolder}
                       selected={allowFolderSelection && selectedFile === fileOrFolder.fullPath}
@@ -691,6 +725,7 @@ export const FileTree = memo(
 export default FileTree;
 
 interface FolderProps {
+  project: ReturnType<typeof useTreeProject>;
   onPathRenamed?: (from: string, to: string) => void;
   folder: FolderNode;
   collapsed: boolean;
@@ -702,6 +737,7 @@ interface FolderProps {
 }
 
 interface FolderContextMenuProps {
+  project: ReturnType<typeof useTreeProject>;
   onPathRenamed?: (from: string, to: string) => void;
   onCopyPath?: () => void;
   onCopyRelativePath?: () => void;
@@ -786,6 +822,7 @@ function InlineInput({ depth, placeholder, initialValue = '', onSubmit, onCancel
 }
 
 function FileContextMenu({
+  project,
   onPathRenamed,
   onCopyPath,
   onCopyRelativePath,
@@ -798,17 +835,7 @@ function FileContextMenu({
   const copy = getFileTreeCopy(i18n.resolvedLanguage ?? i18n.language);
   const [isCreatingFile, setIsCreatingFile] = useState(false);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
-  const projectId = getCurrentChatId();
-
-  // A rendered A → B → A transition must not revive A's previous pending action.
-  const project = useMemo(() => ({ id: projectId }), [projectId]);
-  const currentProject = useRef(project);
   const [renameProject, setRenameProject] = useState<typeof project>();
-
-  useEffect(() => {
-    currentProject.current = project;
-  }, [project]);
-
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const contextTriggerRef = useRef<HTMLDivElement>(null);
@@ -1061,7 +1088,7 @@ function FileContextMenu({
    * Each store call binds to the project active at invocation. Recheck after every
    * asynchronous read/write, before starting the next step or reporting success.
    */
-  const inProject = () => currentProject.current === project && project.id === getCurrentChatId();
+  const inProject = project.isCurrent;
 
   const copyEntry = async (files: FileMap, destination: string) => {
     const write = async (source: string, target: string, entry: FileMap[string]) => {
@@ -1556,6 +1583,7 @@ function FileContextMenu({
 }
 
 function Folder({
+  project,
   onPathRenamed,
   folder,
   collapsed,
@@ -1582,6 +1610,7 @@ function Folder({
 
   return (
     <FileContextMenu
+      project={project}
       onPathRenamed={onPathRenamed}
       onCopyPath={onCopyPath}
       onCopyRelativePath={onCopyRelativePath}
@@ -1618,6 +1647,7 @@ function Folder({
 }
 
 interface FileProps {
+  project: ReturnType<typeof useTreeProject>;
   onPathRenamed?: (from: string, to: string) => void;
   file: FileNode;
   selected: boolean;
@@ -1633,6 +1663,7 @@ interface FileProps {
 }
 
 function File({
+  project,
   onPathRenamed,
   file,
   onClick,
@@ -1669,6 +1700,7 @@ function File({
 
   return (
     <FileContextMenu
+      project={project}
       onPathRenamed={onPathRenamed}
       onCopyPath={onCopyPath}
       onCopyRelativePath={onCopyRelativePath}
