@@ -1899,7 +1899,8 @@ function fileSearchPanel(view: EditorView): Panel {
   button.type = 'button';
   button.textContent = view.state.phrase('Find in file');
   button.onclick = () => openSearchPanel(view);
-  dom.append(button, status);
+  dom.appendChild(button);
+  dom.appendChild(status);
 
   // Cache positions for navigation and bound work for very frequent matches.
   const limit = 1000;
