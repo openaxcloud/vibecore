@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 import type { MetaFunction } from 'react-router';
 import { useLoaderData, useRevalidator } from 'react-router';
 import { AsyncPanelError, AsyncPanelSkeleton } from '~/components/dashboard/AsyncPanelState';
-import { AppShell, LinkButton } from '~/components/dashboard/SaaSLayout';
+import { AppShell, LinkButton, NOTIFICATION_FEED_CHANGED } from '~/components/dashboard/SaaSLayout';
 import { Button } from '~/components/ui/Button';
 import { EmptyState } from '~/components/ui/EmptyState';
 import { Switch } from '~/components/ui/Switch';
@@ -250,6 +250,10 @@ function useRecoverableNotificationPost({
       }
 
       await onSuccessRef.current?.(payload);
+
+      if (!controller.signal.aborted) {
+        window.dispatchEvent(new Event(NOTIFICATION_FEED_CHANGED));
+      }
     } catch (requestError) {
       if (requestError instanceof DOMException && requestError.name === 'AbortError') {
         return;

@@ -80,7 +80,7 @@ describe('recent-projects loader', () => {
   it('marks a project with deployments as deployed', async () => {
     firstOrganizationOrNull.mockResolvedValueOnce({ id: 'org-1', name: 'Acme' });
     apiRequest.mockResolvedValueOnce({
-      projects: [{ id: 'live', name: 'Live project', deploymentCount: 1 }],
+      projects: [{ id: 'live', name: 'Live project', deploymentCount: 1, hasPublishedDeployment: true }],
     });
 
     const { loader } = await import('./recent-projects');

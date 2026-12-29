@@ -929,11 +929,13 @@ function IdeProjectTopBar({
             })}
             className="bolt-project-publish-button"
             title={
-              (project.deploymentCount ?? 0) > 0 ? copy['projectIde.republish.title'] : copy['projectIde.publish.title']
+              project.hasPublishedDeployment === true
+                ? copy['projectIde.republish.title']
+                : copy['projectIde.publish.title']
             }
           >
             <Rocket className="h-3 w-3" aria-hidden />
-            {(project.deploymentCount ?? 0) > 0 ? copy['projectIde.republish'] : copy['projectIde.publish']}
+            {project.hasPublishedDeployment === true ? copy['projectIde.republish'] : copy['projectIde.publish']}
           </Link>
         </div>
       </div>

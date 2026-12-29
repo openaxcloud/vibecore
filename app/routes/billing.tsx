@@ -137,12 +137,17 @@ function SpendUsageIndicator({
   thresholds,
   language,
 }: {
-  spentCents: number;
+  spentCents?: number;
   capCents: number | null;
   thresholds: number[];
   language: SupportedLanguage;
 }) {
   const { t } = useTranslation();
+
+  if (spentCents == null || !Number.isFinite(spentCents)) {
+    return <p className="mb-3 text-xs text-bolt-elements-textSecondary">{t('billing.spend.unavailable')}</p>;
+  }
+
   const { tone, pct } = spendUsageState(spentCents, capCents);
 
   if (tone === 'none') {
@@ -444,6 +449,12 @@ export default function BillingPage() {
     monthlyGrantCents > 0 ? Math.max(0, Math.min(monthlyGrantCents, monthlyGrantCents - credits.balanceCents)) : 0;
   const cycleLabel =
     credits.periodStart && credits.periodEnd ? `${date(credits.periodStart)} – ${date(credits.periodEnd)} (UTC)` : null;
+  const usageStat = {
+    label: t('billing.stats.usageEvents'),
+    value: formatBillingNumber(billing.usage.length, language),
+    detail: t('billing.stats.usageEventsDetail'),
+    icon: TrendingUp,
+  };
   const overviewStats = [
     {
       label: t('billing.stats.currentPlan'),
@@ -459,12 +470,7 @@ export default function BillingPage() {
         : t('billing.stats.subscriptionStatus'),
       icon: TrendingUp,
     },
-    {
-      label: t('billing.stats.usageEvents'),
-      value: formatBillingNumber(billing.usage.length, language),
-      detail: t('billing.stats.usageEventsDetail'),
-      icon: TrendingUp,
-    },
+    usageStat,
     {
       label: t('billing.stats.upgradeOptions'),
       value: formatBillingNumber(billing.upgradePrompts.length, language),
@@ -502,16 +508,20 @@ export default function BillingPage() {
     },
   ];
   const mobileFinancialSummary = [
-    {
-      label: t('billing.stats.currentPlan'),
-      value: planName,
-      detail: subscriptionStatus,
-    },
-    {
-      label: t('billing.mobile.monthlyPrice'),
-      value: money(billing.plan.monthlyCents),
-      detail: t('billing.common.perMonth'),
-    },
+    ...(billingAccessLimited
+      ? []
+      : [
+          {
+            label: t('billing.stats.currentPlan'),
+            value: planName,
+            detail: subscriptionStatus,
+          },
+          {
+            label: t('billing.mobile.monthlyPrice'),
+            value: money(billing.plan.monthlyCents),
+            detail: t('billing.common.perMonth'),
+          },
+        ]),
     {
       label: t('billing.mobile.availableBalance'),
       value: creditsUnavailable ? t('billing.common.unavailable') : money(credits.totalAvailableCents),
@@ -537,11 +547,7 @@ export default function BillingPage() {
       value: creditsUnavailable ? t('billing.common.unavailable') : money(credits.packBalanceCents),
       detail: t('billing.stats.packsDetail'),
     },
-    {
-      label: t('billing.stats.usageEvents'),
-      value: formatBillingNumber(billing.usage.length, language),
-      detail: t('billing.stats.usageEventsDetail'),
-    },
+    ...(billingAccessLimited ? [] : [usageStat]),
   ];
 
   return (
@@ -624,9 +630,11 @@ export default function BillingPage() {
             </div>
           ))}
         </dl>
-        <div className="hidden sm:block">
-          <StatGrid stats={overviewStats} />
-        </div>
+        {!billingAccessLimited ? (
+          <div className="hidden sm:block">
+            <StatGrid stats={overviewStats} />
+          </div>
+        ) : null}
         <section className="rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5 shadow-sm sm:p-6">
           <div className="mb-4 flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -671,7 +679,9 @@ export default function BillingPage() {
                   </p>
                 ) : null}
                 <SpendUsageIndicator
-                  spentCents={credits.paygSpentCents ?? 0}
+                  spentCents={
+                    credits.periodStart && Date.parse(credits.periodStart) > 0 ? credits.paygSpentCents : undefined
+                  }
                   capCents={credits.budgetCapCents}
                   thresholds={credits.spendAlertThresholds ?? [50, 80, 100]}
                   language={language}
@@ -830,6 +840,7 @@ export default function BillingPage() {
                   <h3 className="mb-2 text-sm font-medium text-bolt-elements-textPrimary">
                     {t('billing.history.title')}
                   </h3>
+                  <p className="mb-2 text-xs text-bolt-elements-textSecondary">{t('billing.history.recorded')}</p>
                   <ActivityList
                     items={credits.ledger.slice(0, 8).map((entry) => ({
                       title: `${entry.deltaCents >= 0 ? '+' : '-'}${money(Math.abs(entry.deltaCents))} — ${billingDisplayLabel(entry.kind, language)}`,
@@ -900,7 +911,7 @@ export default function BillingPage() {
             </Form>
           </div>
         ) : null}
-        {billing.usage.length ? (
+        {billingAccessLimited ? null : billing.usage.length ? (
           <ActivityList
             items={billing.usage.slice(0, 8).map((event) => ({
               title: billingDisplayLabel(event.type, language),
