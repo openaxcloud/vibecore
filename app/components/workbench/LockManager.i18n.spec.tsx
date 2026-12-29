@@ -269,3 +269,13 @@ it('refreshes the displayed source of a lock without changing the item path', ()
     vi.useRealTimers();
   }
 });
+
+it('preserves repeated spaces in the displayed path and its source folder', () => {
+  const { container } = render(
+    <LockDetails language="en" item={{ path: 'a  b.ts', type: 'file', lockedByFolder: 'src  test' }} />,
+  );
+
+  expect(container.firstElementChild?.textContent).toContain('a  b.ts');
+  expect(container.firstElementChild?.textContent).toContain('Locked by folder src  test');
+  expect(getComputedStyle(container.firstElementChild!).whiteSpace).toBe('pre-wrap');
+});

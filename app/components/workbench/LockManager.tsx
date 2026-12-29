@@ -52,7 +52,10 @@ export function LockDetails({ item, language }: { item: LockedItem; language: st
   const copy = getLockManagerCopy(language);
 
   return (
-    <div className="min-w-0 flex-1 text-xs text-bolt-elements-textSecondary" style={{ overflowWrap: 'anywhere' }}>
+    <div
+      className="min-w-0 flex-1 text-xs text-bolt-elements-textSecondary"
+      style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}
+    >
       <div className="font-medium text-bolt-elements-textPrimary" title={item.path}>
         {displayLockedPath(item.path)}
       </div>
