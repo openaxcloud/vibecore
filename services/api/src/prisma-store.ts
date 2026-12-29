@@ -360,6 +360,13 @@ export class PrismaApiStore implements ApiStore {
 
   #lockClient?: DatabaseClient;
 
+  /** Called by the server after HTTP drain. Never create a lock pool during shutdown. */
+  async disconnect(): Promise<void> {
+    const clients = this.#lockClient ? [this.prisma, this.#lockClient] : [this.prisma];
+    const results = await Promise.allSettled(clients.map(async (client) => client.$disconnect()));
+    if (results.some((result) => result.status === 'rejected')) throw new Error('API_DATABASE_DISCONNECT_FAILED');
+  }
+
   async createUser(input: {
     email: string;
     name?: string;

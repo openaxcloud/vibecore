@@ -804,7 +804,7 @@ export interface ApiAppOptions {
   metricsRegistry?: ReturnType<typeof createPrometheusRegistry>;
 }
 
-function createDefaultStore() {
+export function createDefaultStore() {
   if (process.env.DATABASE_URL) {
     return new PrismaApiStore();
   }
