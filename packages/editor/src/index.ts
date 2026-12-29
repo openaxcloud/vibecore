@@ -746,7 +746,7 @@ function installWorkspaceSemanticProviders(
   const ensureModel = (filePath: string, contents: string) => {
     const model = sources.acquireModel(filePath, contents);
 
-    if (model.getValue() !== contents) {
+    if (desktopFileContent(model) !== contents) {
       setExternalModelValue(model, contents);
     }
 
@@ -1006,6 +1006,14 @@ function installWorkspaceSemanticProviders(
 // Monaco models are global by URI; editor widgets do not own them exclusively.
 const desktopModelUsers = new WeakMap<MonacoTypes.editor.ITextModel, { count: number; owned: boolean }>();
 const externallyUpdatingModels = new WeakSet<MonacoTypes.editor.ITextModel>();
+
+/*
+ * Monaco stores the BOM separately. Include it for file I/O and echo comparisons
+ * so controlled updates do not reset the model and undo stack after each edit.
+ */
+function desktopFileContent(model: MonacoTypes.editor.ITextModel) {
+  return model.getValue(undefined, true);
+}
 
 function setExternalModelValue(model: MonacoTypes.editor.ITextModel, value: string) {
   /*
@@ -1368,11 +1376,13 @@ export function DesktopCodeEditor({
         setEditorVersion((version) => version + 1);
 
         const disposable = editor.onDidChangeModelContent(() => {
-          if (externallyUpdatingModels.has(editor.getModel()!)) {
+          const model = editor.getModel();
+
+          if (!model || externallyUpdatingModels.has(model)) {
             return;
           }
 
-          onChangeRef.current?.({ value: editor.getValue(), source: 'monaco' });
+          onChangeRef.current?.({ value: desktopFileContent(model), source: 'monaco' });
         });
 
         /*
@@ -1526,7 +1536,7 @@ export function DesktopCodeEditor({
 
     const model = editor.getModel();
 
-    if (model && model.getValue() !== value) {
+    if (model && desktopFileContent(model) !== value) {
       setExternalModelValue(model, value);
     }
 
@@ -1577,7 +1587,7 @@ export function DesktopCodeEditor({
         const uri = modelUriForPath(monaco, workspaceFilePath);
         const workspaceModel = acquireModel(workspaceFilePath, contents);
 
-        if (workspaceModel.getValue() !== contents) {
+        if (desktopFileContent(workspaceModel) !== contents) {
           setExternalModelValue(workspaceModel, contents);
         }
 
