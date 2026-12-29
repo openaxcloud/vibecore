@@ -597,3 +597,77 @@ describe('Object Storage isolated toolbar contracts', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Object Storage read-back evidence', () => {
+  const ready = response({ enabled: true, provisioned: true });
+  const file = response({ enabled: true, objects: [{ key: 'before.txt', size: 1 }], folders: [] });
+
+  function simulate(...results: unknown[]) {
+    const fetch = vi.fn().mockResolvedValueOnce(ready).mockResolvedValueOnce(file);
+
+    for (const result of results) {
+      fetch.mockResolvedValueOnce(result);
+    }
+
+    vi.stubGlobal('fetch', fetch);
+
+    return fetch;
+  }
+
+  it.each(['fr', 'en'] as const)('rejects a negative list without inventing an empty state in %s', async (language) => {
+    simulate(response({ enabled: true, ok: false, folders: [], objects: [] }));
+    mount(language);
+    await screen.findByText('before.txt');
+    fireEvent.click(screen.getByText((language === 'fr' ? chatFr : chatEn)['chat.copy.refresh_56e3badc']));
+    await screen.findByRole('alert');
+    expect(screen.getByText('before.txt')).toBeTruthy();
+  });
+
+  it.each([
+    response({ enabled: true, url: 'https://synthetic.invalid/object' }, false),
+    response({ enabled: true, ok: false, url: 'https://synthetic.invalid/object' }),
+    response({ enabled: true, url: ' ' }),
+    response({ enabled: true, url: 'bogus' }),
+  ])('does not open an unconfirmed link %#', async (reply) => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    simulate(reply);
+    mount();
+    fireEvent.click(await screen.findByText('Download'));
+    await screen.findByText(baseChatAstEn['baseChatAst.storage.downloadLinkFailed']);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each([file, response({ enabled: true, folders: [], objects: [], nextPageToken: 'another' })])(
+    'holds success until a complete read proves absence %#',
+    async (page) => {
+      let release!: (value: unknown) => void;
+
+      const pending = new Promise((resolve) => {
+        release = resolve;
+      });
+
+      const fetch = simulate(response({ enabled: true, ok: true, deleted: true }), pending);
+      mount();
+      fireEvent.click(await screen.findByText('Delete'));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByText('Delete'));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+      expect(screen.queryByText(baseChatAstEn['baseChatAst.storage.objectDeleted'])).toBeNull();
+      release(page);
+      await screen.findByText(baseChatAstEn['baseChatAst.storage.unconfirmed']);
+      expect(screen.queryByText(baseChatAstEn['baseChatAst.storage.objectDeleted'])).toBeNull();
+    },
+  );
+
+  it('keeps a single activation read', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(response({ enabled: true, provisioned: false }))
+      .mockResolvedValueOnce(response({ enabled: true, ok: true }))
+      .mockResolvedValue(file);
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    fireEvent.click(await screen.findByText(chatEn['chat.copy.enableObjectStorage_3c4cc0c4']));
+    await screen.findByText('before.txt');
+    expect(fetch.mock.calls.map(([, init]) => init.body.get('intent'))).toEqual(['status', 'ensure-bucket', 'list']);
+  });
+});

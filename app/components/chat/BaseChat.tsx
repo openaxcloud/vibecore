@@ -18566,6 +18566,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [enabling, setEnabling] = useState(false);
   const listRequest = useRef(0);
+  const [listingComplete, setListingComplete] = useState(false);
   const [listedPrefix, setListedPrefix] = useState<string | null>(null);
   const [objects, setObjects] = useState<ObjectStorageObject[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
@@ -18589,6 +18590,26 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
+  // React may batch consecutive clicks before the disabled state is painted.
+  const actionPending = useRef(false);
+
+  const beginAction = useCallback(() => {
+    if (busy || actionPending.current) {
+      return false;
+    }
+
+    actionPending.current = true;
+    setWorking(true);
+    setStatus(null);
+
+    return true;
+  }, [busy]);
+
+  const endAction = useCallback(() => {
+    actionPending.current = false;
+    setWorking(false);
+  }, []);
+
   const postIntent = useCallback(
     async (fields: Record<string, string>): Promise<any> => {
       if (!projectId) {
@@ -18609,26 +18630,45 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       const result = (await response.json().catch(() => ({}))) as any;
 
       if (fields.intent === 'status' && !response.ok) {
-        console.warn('Object storage status request failed', { status: response.status, serverError: result.error });
-        throw new Error(t('baseChatAst.storage.unreachable'));
+        console.warn('Object storage status request failed', { status: response.status, serverError: result?.error });
+        throw response;
       }
 
-      if (!response.ok && fields.intent !== 'download-url') {
+      if (!response.ok) {
         console.warn('Object storage request failed', { intent: fields.intent, status: response.status });
         throw response;
       }
 
-      if (
-        fields.intent === 'upload-url' &&
-        result?.enabled !== false &&
-        (result?.enabled !== true ||
+      if (result?.ok !== undefined && result.ok !== true) {
+        throw new Error(t('baseChatAst.storage.operationFailed'));
+      }
+
+      if (fields.intent === 'upload-url' || fields.intent === 'download-url') {
+        const upload = fields.intent === 'upload-url';
+
+        if (upload && result?.enabled === false) {
+          return result;
+        }
+
+        const url = result?.url;
+
+        // Uploads also support a same-origin root path. Downloads require an absolute HTTPS link.
+        if (
+          result?.enabled !== true ||
           result.error ||
-          result.ok === false ||
-          typeof result.url !== 'string' ||
-          !result.url.trim() ||
-          (result.method != null && result.method !== 'PUT'))
-      ) {
-        throw new Error(t('baseChatAst.storage.uploadFailed'));
+          typeof url !== 'string' ||
+          (!/^https:\/\/[^/]/.test(url) && !(upload && /^\/[^/]/.test(url))) ||
+          /[\s\\]/.test(url) ||
+          (result.method != null && result.method !== (upload ? 'PUT' : 'GET'))
+        ) {
+          throw new Error(t(upload ? 'baseChatAst.storage.uploadFailed' : 'baseChatAst.storage.downloadLinkFailed'));
+        }
+
+        const target = new URL(url, window.location.href);
+
+        if (target.username || target.password) {
+          throw new Error(t('baseChatAst.storage.operationFailed'));
+        }
       }
 
       return result;
@@ -18639,7 +18679,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   const refresh = useCallback(
     async (nextPrefix: string, keepStatus = false) => {
       if (!projectId) {
-        return;
+        return null;
       }
 
       const requestId = ++listRequest.current;
@@ -18654,12 +18694,12 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         const result = await postIntent({ intent: 'list', prefix: nextPrefix });
 
         if (requestId !== listRequest.current) {
-          return;
+          return null;
         }
 
         if (result?.enabled === false && !result.error) {
           setEnabled(false);
-          return;
+          return null;
         }
 
         if (
@@ -18681,9 +18721,18 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
           throw new Error(t('baseChatAst.storage.invalidListResponse'));
         }
 
+        const complete = result.nextPageToken == null || result.nextPageToken === '';
+        setListingComplete(complete);
         setListedPrefix(nextPrefix);
         setObjects(result.objects);
         setFolders(result.folders);
+
+        // Only the current response can prove an outcome. Absence on a partial page proves nothing.
+        return {
+          complete,
+          objects: result.objects as ObjectStorageObject[],
+          folders: result.folders as string[],
+        };
       } catch (error) {
         console.error('Object storage list request failed', error);
 
@@ -18699,6 +18748,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
           const message = t('baseChatAst.storage.unreachable');
           setStatus((previous) => (keepStatus && previous ? `${previous} ${message}` : message));
         }
+
+        return null;
       } finally {
         if (requestId === listRequest.current) {
           setLoading(false);
@@ -18792,8 +18843,11 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
   // Replit-style first-run: create the project's GCS bucket, then reveal the panel.
   const enableStorage = useCallback(async () => {
+    if (!beginAction()) {
+      return;
+    }
+
     setEnabling(true);
-    setStatus(null);
 
     try {
       const result = await postIntent({ intent: 'ensure-bucket' });
@@ -18815,42 +18869,113 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         return;
       }
 
+      // The provisioned effect performs the single verification read.
       setProvisioned(true);
-      setStatus(t('baseChatAst.storage.enabled'));
-      await refresh(prefix);
     } catch (error) {
       console.error('Object storage enable request failed', error);
       setStatus(t('baseChatAst.storage.enableFailed'));
     } finally {
       setEnabling(false);
+      endAction();
     }
-  }, [postIntent, prefix, refresh, t]);
+  }, [beginAction, endAction, postIntent, t]);
 
   const runOperation = useCallback(
     async (fields: Record<string, string>, successMessage: string) => {
-      setWorking(true);
-      setStatus(null);
+      if (!beginAction()) {
+        return;
+      }
 
       try {
         const result = await postIntent(fields);
 
-        if (result?.error || result?.enabled !== true || result?.ok !== true) {
+        if (
+          result?.error ||
+          result?.enabled !== true ||
+          result?.ok !== true ||
+          result.deleted === false ||
+          result.moved === false
+        ) {
           console.warn('Object storage operation failed', { fields, serverError: result?.error });
           setStatus(t('baseChatAst.storage.operationFailed'));
 
           return;
         }
 
-        setStatus(successMessage);
-        await refresh(prefix, true);
+        const unconfirmed = t('baseChatAst.storage.unconfirmed');
+
+        if (fields.intent === 'delete-bucket') {
+          // Do not list a deleted bucket or infer its absence from a failed list.
+          ++listRequest.current;
+          setLoading(false);
+
+          let probe: { enabled?: boolean; error?: unknown; provisioned?: boolean } | null;
+
+          try {
+            probe = await postIntent({ intent: 'status' });
+          } catch (error) {
+            if (error instanceof Response && (error.status === 401 || error.status === 403)) {
+              setListedPrefix(null);
+              setObjects([]);
+              setFolders([]);
+            }
+
+            setStatus(unconfirmed);
+
+            return;
+          }
+
+          if (probe?.enabled !== true || probe.error || probe.provisioned !== false) {
+            setStatus(unconfirmed);
+            return;
+          }
+
+          setObjects([]);
+          setFolders([]);
+          setListedPrefix(null);
+          setProvisioned(false);
+          setView('objects');
+          setStatus(successMessage);
+
+          return;
+        }
+
+        const page = await refresh(prefix, true);
+
+        if (!page) {
+          return;
+        }
+
+        const hasKey = (key: string) => page.objects.some((item) => item.key === key);
+
+        let confirmed = fields.intent === 'ensure-bucket';
+
+        if (fields.intent === 'move') {
+          confirmed =
+            listingComplete &&
+            listedPrefix === prefix &&
+            page.complete &&
+            !hasKey(fields.from) &&
+            hasKey(fields.to) &&
+            !objects.some((item) => item.key === fields.to);
+        } else if (fields.intent === 'delete-object') {
+          confirmed =
+            page.complete &&
+            (fields.prefix
+              ? !page.folders.some((folder) => folder.startsWith(fields.prefix)) &&
+                !page.objects.some((item) => item.key.startsWith(fields.prefix))
+              : !hasKey(fields.key));
+        }
+
+        setStatus(confirmed ? successMessage : unconfirmed);
       } catch (error) {
         console.error('Object storage operation failed', { fields, error });
         setStatus(t('baseChatAst.storage.operationFailed'));
       } finally {
-        setWorking(false);
+        endAction();
       }
     },
-    [postIntent, prefix, refresh, t],
+    [beginAction, endAction, listedPrefix, listingComplete, objects, postIntent, prefix, refresh, t],
   );
 
   const handleUpload = useCallback(
@@ -18859,10 +18984,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         return;
       }
 
-      setWorking(true);
-      setStatus(null);
+      if (!beginAction()) {
+        return;
+      }
 
-      let uploaded = false;
+      const uploaded: { key: string; size: number }[] = [];
+
+      let complete = false;
       let currentFile = '';
 
       try {
@@ -18899,10 +19027,10 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             return;
           }
 
-          uploaded = true;
+          uploaded.push({ key, size: file.size });
         }
 
-        setStatus(t('baseChatAst.storage.uploadComplete'));
+        complete = true;
       } catch (error) {
         console.error('Object storage upload failed', error);
         setStatus(
@@ -18912,11 +19040,30 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         );
       } finally {
         // A later rejection does not roll back earlier PUTs. Show those files without clearing the error.
-        if (uploaded) {
-          await refresh(prefix, true);
+        if (uploaded.length) {
+          const page = await refresh(prefix, true);
+
+          if (page && complete) {
+            // An existing name alone does not prove that an overwrite succeeded.
+            const verified =
+              listingComplete &&
+              listedPrefix === prefix &&
+              uploaded.every(({ key, size }) => {
+                const before = objects.find((item) => item.key === key);
+                const after = page.objects.find((item) => item.key === key);
+
+                return (
+                  after?.size === size &&
+                  (!before ||
+                    before.size !== size ||
+                    (after.updated && before.updated && after.updated !== before.updated))
+                );
+              });
+            setStatus(t(verified ? 'baseChatAst.storage.uploadComplete' : 'baseChatAst.storage.unconfirmed'));
+          }
         }
 
-        setWorking(false);
+        endAction();
 
         if (uploadInputRef.current) {
           uploadInputRef.current.value = '';
@@ -18927,21 +19074,25 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         }
       }
     },
-    [postIntent, prefix, refresh, t],
+    [beginAction, endAction, listedPrefix, listingComplete, objects, postIntent, prefix, refresh, t],
   );
 
   const handleDownload = useCallback(
     async (key: string) => {
-      const result = await postIntent({ intent: 'download-url', key });
+      if (!beginAction()) {
+        return;
+      }
 
-      if (result && result.url) {
+      try {
+        const result = await postIntent({ intent: 'download-url', key });
         window.open(result.url, '_blank', 'noopener,noreferrer');
-      } else {
-        console.warn('Object storage download URL request failed', { key, serverError: result?.error });
+      } catch {
         setStatus(t('baseChatAst.storage.downloadLinkFailed'));
+      } finally {
+        endAction();
       }
     },
-    [postIntent, t],
+    [beginAction, endAction, postIntent, t],
   );
 
   const handleRename = useCallback(
@@ -18968,8 +19119,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
       const key = `${prefix}${name.trim().replace(/^\/+|\/+$/g, '')}/`;
 
-      setWorking(true);
-      setStatus(null);
+      if (!beginAction()) {
+        return;
+      }
 
       try {
         const signed = await postIntent({ intent: 'upload-url', key, contentType: 'application/x-directory' });
@@ -18994,16 +19146,21 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
           return;
         }
 
-        setStatus(t('baseChatAst.storage.folderCreated'));
-        await refresh(prefix, true);
+        const page = await refresh(prefix, true);
+
+        if (page) {
+          const created =
+            listingComplete && listedPrefix === prefix && !folders.includes(key) && page.folders.includes(key);
+          setStatus(t(created ? 'baseChatAst.storage.folderCreated' : 'baseChatAst.storage.unconfirmed'));
+        }
       } catch (error) {
         console.error('Object storage folder creation failed', error);
         setStatus(t('baseChatAst.storage.folderCreateFailed'));
       } finally {
-        setWorking(false);
+        endAction();
       }
     },
-    [postIntent, prefix, refresh, t],
+    [beginAction, endAction, folders, listedPrefix, listingComplete, postIntent, prefix, refresh, t],
   );
 
   function navigateTo(nextPrefix: string) {
@@ -19192,6 +19349,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       />
       <ConfirmationDialog
         isOpen={deleteTarget !== null}
+        isLoading={working || busy}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
           if (!deleteTarget || working || busy) {
@@ -19224,8 +19382,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       />
       <ConfirmationDialog
         isOpen={confirmDeleteBucket}
+        isLoading={working || busy}
         onClose={() => setConfirmDeleteBucket(false)}
         onConfirm={() => {
+          if (working || busy) {
+            return;
+          }
+
           setConfirmDeleteBucket(false);
           void runOperation({ intent: 'delete-bucket' }, t('baseChatAst.storage.bucketDeleted'));
         }}
@@ -19293,9 +19456,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {t('chat.copy.deleteBucket_0d2c8e99')}
               </PanelButton>
             </section>
-            {status ? (
-              <p className="text-xs text-bolt-elements-textSecondary" role="status">
-                {status}
+            {status || working ? (
+              <p className="text-xs text-bolt-elements-textSecondary" role={listFailed ? 'alert' : 'status'}>
+                {status ?? t('baseChatAst.storage.working')}
               </p>
             ) : null}
           </div>
