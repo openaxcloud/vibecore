@@ -18580,6 +18580,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   // G5: token-styled dialogs replacing window.prompt/window.confirm.
   const [renameKey, setRenameKey] = useState<string | null>(null);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ key: string } | { prefix: string } | null>(null);
+  const [listFailed, setListFailed] = useState(false);
   const [confirmDeleteBucket, setConfirmDeleteBucket] = useState(false);
 
   // F8: highlight the Objects view while files are dragged over it for drop-to-upload.
@@ -18629,6 +18631,11 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
       const requestId = ++listRequest.current;
       setLoading(true);
+      setListFailed(false);
+
+      if (!keepStatus) {
+        setStatus(null);
+      }
 
       try {
         const result = await postIntent({ intent: 'list', prefix: nextPrefix });
@@ -18654,10 +18661,6 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         setListedPrefix(nextPrefix);
         setObjects(result.objects);
         setFolders(result.folders);
-
-        if (!keepStatus) {
-          setStatus(null);
-        }
       } catch (error) {
         console.error('Object storage list request failed', error);
 
@@ -18667,6 +18670,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             setObjects([]);
             setFolders([]);
           }
+
+          setListFailed(true);
 
           const message = t('baseChatAst.storage.unreachable');
           setStatus((previous) => (keepStatus && previous ? `${previous} ${message}` : message));
@@ -18801,15 +18806,19 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       try {
         const result = await postIntent(fields);
 
-        if (result && result.error) {
-          console.warn('Object storage operation failed', { fields, serverError: result.error });
+        if (
+          result?.error ||
+          result?.enabled === false ||
+          (['move', 'delete-object'].includes(fields.intent) && result?.ok !== true)
+        ) {
+          console.warn('Object storage operation failed', { fields, serverError: result?.error });
           setStatus(t('baseChatAst.storage.operationFailed'));
 
           return;
         }
 
         setStatus(successMessage);
-        await refresh(prefix);
+        await refresh(prefix, true);
       } catch (error) {
         console.error('Object storage operation failed', { fields, error });
         setStatus(t('baseChatAst.storage.operationFailed'));
@@ -18962,7 +18971,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         }
 
         setStatus(t('baseChatAst.storage.folderCreated'));
-        await refresh(prefix);
+        await refresh(prefix, true);
       } catch (error) {
         console.error('Object storage folder creation failed', error);
         setStatus(t('baseChatAst.storage.folderCreateFailed'));
@@ -18972,6 +18981,11 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
     },
     [postIntent, prefix, refresh, t],
   );
+
+  function navigateTo(nextPrefix: string) {
+    setFilter('');
+    setPrefix(nextPrefix);
+  }
 
   const parentPrefix = (() => {
     const trimmed = prefix.replace(/\/$/, '');
@@ -19081,7 +19095,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
     <div
       className="bolt-project-managed-panel bolt-project-object-storage-panel relative"
       onDragOver={(event) => {
-        if (view !== 'objects' || working) {
+        if (view !== 'objects' || working || busy) {
           return;
         }
 
@@ -19100,7 +19114,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         }
       }}
       onDrop={(event) => {
-        if (view !== 'objects' || working) {
+        if (view !== 'objects' || working || busy) {
           return;
         }
 
@@ -19153,6 +19167,38 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         validate={(value) => (value.trim() ? undefined : t('baseChatAst.storage.enterFolderName'))}
       />
       <ConfirmationDialog
+        isOpen={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget || working || busy) {
+            return;
+          }
+
+          setDeleteTarget(null);
+          void runOperation(
+            { intent: 'delete-object', ...deleteTarget },
+            'prefix' in deleteTarget ? t('baseChatAst.storage.folderDeleted') : t('baseChatAst.storage.objectDeleted'),
+          );
+        }}
+        title={
+          deleteTarget && 'prefix' in deleteTarget
+            ? t('baseChatAst.storage.deleteFolderTitle')
+            : t('baseChatAst.storage.deleteObjectTitle')
+        }
+        description={
+          <>
+            <bdi className="block font-mono [overflow-wrap:anywhere]">
+              {deleteTarget && ('prefix' in deleteTarget ? deleteTarget.prefix : deleteTarget.key)}
+            </bdi>
+            {deleteTarget && 'prefix' in deleteTarget
+              ? t('baseChatAst.storage.deleteContents')
+              : t('baseChatAst.storage.deletePermanent')}
+          </>
+        }
+        confirmLabel={t('chat.copy.delete_f6fdbe48')}
+        variant="destructive"
+      />
+      <ConfirmationDialog
         isOpen={confirmDeleteBucket}
         onClose={() => setConfirmDeleteBucket(false)}
         onConfirm={() => {
@@ -19164,7 +19210,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         confirmLabel={t('baseChatAst.storage.deleteBucket')}
         variant="destructive"
       />
-      <section className="grid gap-3">
+      <section className="grid min-w-0 grid-cols-1 gap-3">
         {/* Bucket header + Objects | Settings switch (Replit App Storage parity). */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm text-bolt-elements-textPrimary">
@@ -19237,9 +19283,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {t('chat.copy.prefixFolder_db73cfed')}
                 <PanelInput
                   size="sm"
-                  disabled={working}
+                  disabled={working || busy}
                   value={prefix}
-                  onChange={(event) => setPrefix(event.target.value)}
+                  onChange={(event) => navigateTo(event.target.value)}
                   placeholder={t('chat.copy.assets_79f5d556')}
                   autoCapitalize="none"
                   spellCheck={false}
@@ -19280,15 +19326,6 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               >
                 {t('chat.copy.createFolder_e59f63fa')}
               </PanelButton>
-              <PanelButton
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void runOperation({ intent: 'ensure-bucket' }, t('baseChatAst.storage.bucketReady'))}
-                disabled={busy || working}
-              >
-                {t('chat.copy.ensureBucket_59b7cad5')}
-              </PanelButton>
               <input
                 ref={uploadInputRef}
                 type="file"
@@ -19318,8 +19355,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={working}
-                  onClick={() => setPrefix(parentPrefix)}
+                  disabled={working || busy}
+                  onClick={() => navigateTo(parentPrefix)}
                 >
                   <span className="i-ph:arrow-elbow-left-up mr-1" aria-hidden />
                   {t('chat.copy.up_12493f7d')}
@@ -19339,34 +19376,34 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               className="w-full text-bolt-elements-textPrimary"
             />
 
+            {status || working ? (
+              <p className="text-xs text-bolt-elements-textSecondary" role={listFailed ? 'alert' : 'status'}>
+                {status ?? t('baseChatAst.storage.working')}
+              </p>
+            ) : null}
             {listedPrefix === prefix && visibleFolders.length ? (
               <div className="flex flex-wrap gap-2">
                 {visibleFolders.map((folder) => (
-                  <span key={folder} className="inline-flex items-center gap-1">
+                  <span key={folder} className="inline-flex min-w-0 max-w-full items-center gap-1">
                     {/* UNIF lot 4 — plus d'emoji brut : icône Phosphor, même gabarit que les badges. */}
                     <button
                       type="button"
-                      disabled={working}
-                      onClick={() => setPrefix(folder)}
-                      className="inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
+                      disabled={working || busy}
+                      onClick={() => navigateTo(folder)}
+                      className="inline-flex min-h-11 min-w-0 items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
                     >
                       <span className="i-ph:folder" aria-hidden />
-                      {folder.replace(prefix, '').replace(/\/$/, '')}
+                      <span className="[overflow-wrap:anywhere]">{folder.replace(prefix, '').replace(/\/$/, '')}</span>
                     </button>
                     {/* UNIF lot 7 — croix typographique remplacée par l'icône Phosphor standard. */}
                     <button
                       type="button"
-                      onClick={() =>
-                        void runOperation(
-                          { intent: 'delete-object', prefix: folder },
-                          t('baseChatAst.storage.folderDeleted'),
-                        )
-                      }
+                      onClick={() => setDeleteTarget({ prefix: folder })}
                       aria-label={t('chat.copy.deleteFolderValue0_f97d9e9f', { value0: folder })}
-                      className="inline-flex items-center rounded p-0.5 text-bolt-elements-textTertiary transition-colors hover:text-bolt-elements-item-contentDanger disabled:cursor-not-allowed disabled:opacity-60"
-                      disabled={working}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-bolt-elements-textTertiary transition-colors hover:text-bolt-elements-item-contentDanger disabled:cursor-not-allowed disabled:opacity-60"
+                      disabled={working || busy}
                     >
-                      <span className="i-ph:x" aria-hidden />
+                      <span className="i-ph:trash" aria-hidden />
                     </button>
                   </span>
                 ))}
@@ -19393,6 +19430,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                           <Badge variant="subtle" size="sm">
                             {formatObjectStorageSize(t, language, object.size)}
                           </Badge>
+                          {object.contentType ? (
+                            <span className="[overflow-wrap:anywhere]">{object.contentType}</span>
+                          ) : null}
                           {object.updated ? (formatBaseChatAstDateTime(language, object.updated) ?? '') : ''}
                         </span>
                       </div>
@@ -19403,7 +19443,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                         variant="outline"
                         size="sm"
                         onClick={() => void handleDownload(object.key)}
-                        disabled={working}
+                        disabled={working || busy}
                       >
                         {t('chat.copy.download_a479c9c3')}
                       </PanelButton>
@@ -19412,21 +19452,16 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                         variant="outline"
                         size="sm"
                         onClick={() => setRenameKey(object.key)}
-                        disabled={working}
+                        disabled={working || busy}
                       >
-                        {t('chat.copy.move_76cdb950')}
+                        {t('baseChatAst.storage.renameMove')}
                       </PanelButton>
                       <PanelButton
                         type="button"
                         variant="danger"
                         size="sm"
-                        onClick={() =>
-                          void runOperation(
-                            { intent: 'delete-object', key: object.key },
-                            t('baseChatAst.storage.objectDeleted'),
-                          )
-                        }
-                        disabled={working}
+                        onClick={() => setDeleteTarget({ key: object.key })}
+                        disabled={working || busy}
                       >
                         {t('chat.copy.delete_f6fdbe48')}
                       </PanelButton>
@@ -19435,8 +19470,10 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 ))}
               </div>
             ) : loading || (listedPrefix !== prefix && !status) ? (
-              <div className="bolt-project-empty-panel">{t('chat.copy.loadingObjects_9bcff057')}</div>
-            ) : listedPrefix !== prefix ? null : (
+              <div role="status" className="bolt-project-empty-panel">
+                {t('chat.copy.loadingObjects_9bcff057')}
+              </div>
+            ) : listedPrefix !== prefix || visibleFolders.length || listFailed ? null : (
               <PanelEmptyState
                 icon="i-ph:hard-drives"
                 title={
@@ -19448,12 +19485,6 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 }
               />
             )}
-
-            {status ? (
-              <p className="text-xs text-bolt-elements-textSecondary" role="status">
-                {status}
-              </p>
-            ) : null}
           </>
         )}
       </section>

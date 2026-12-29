@@ -1,12 +1,14 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PanelButton, PanelEmptyState, PanelInput, PanelToolTabs } from '~/components/project-ide/PanelPrimitives';
 import { Badge } from '~/components/ui/Badge';
+import { ConfirmationDialog } from '~/components/ui/Dialog';
+import { InputDialog } from '~/components/ui/InputDialog';
 import { baseChatAstEn, baseChatAstFr } from '~/lib/i18n/catalogs/base-chat-ast';
 import { chatEn, chatFr } from '~/lib/i18n/catalogs/chat';
 
@@ -43,8 +45,8 @@ function mount(language: 'en' | 'fr' = 'en') {
     PanelInput,
     PanelToolTabs,
     Badge,
-    InputDialog: () => null,
-    ConfirmationDialog: () => null,
+    InputDialog,
+    ConfirmationDialog,
     formatObjectStorageSize: () => '1 B',
     PanelEmptyState,
     useTranslation: () => ({ t, i18n: { language } }),
@@ -216,5 +218,146 @@ describe('Object Storage list and upload recovery', () => {
     await screen.findByText('first.txt');
     expect(screen.getByRole('status').textContent).toBe(baseChatAstEn['baseChatAst.storage.uploadFailedHttp']);
     expect(fetch).toHaveBeenCalledTimes(7);
+  });
+});
+
+describe('Object Storage browsing with synthetic responses', () => {
+  const ready = response({ enabled: true, provisioned: true });
+  const folders = response({ enabled: true, objects: [], folders: ['docs/'] });
+
+  const files = response({
+    enabled: true,
+    objects: [{ key: 'docs/note.txt', contentType: 'text/plain' }],
+    folders: [],
+  });
+
+  const empty = response({ enabled: true, objects: [], folders: [] });
+
+  it.each(['fr', 'en'] as const)('filters folders and clears search on navigation in %s', async (language) => {
+    const copy = language === 'fr' ? chatFr : chatEn;
+
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(folders)
+      .mockResolvedValueOnce(files)
+      .mockResolvedValueOnce(empty);
+    vi.stubGlobal('fetch', fetch);
+    mount(language);
+    await screen.findByRole('button', { name: 'docs' });
+    expect(screen.queryByText(copy['chat.copy.theBucketIsEmpty_18809c5d'])).toBeNull();
+
+    const search = screen.getByLabelText(copy['chat.copy.searchObjects_e9aa6bcc']);
+    fireEvent.change(search, { target: { value: 'xyz' } });
+    expect(screen.getByText(copy['chat.copy.noObjectsMatchYourSearch_15d8d7b9'])).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'DOC' } });
+    expect(screen.queryByText(copy['chat.copy.noObjectsMatchYourSearch_15d8d7b9'])).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'docs' }));
+    await screen.findByText('note.txt');
+    expect(screen.getByText('text/plain')).toBeTruthy();
+    expect(fetch.mock.calls[2][1].body.get('prefix')).toBe('docs/');
+    fireEvent.click(screen.getByText(copy['chat.copy.up_12493f7d']));
+    await screen.findByText(copy['chat.copy.theBucketIsEmpty_18809c5d']);
+  });
+
+  it.each(['key', 'prefix'])('confirms the exact %s before deletion', async (field) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(field === 'key' ? files : folders)
+      .mockResolvedValueOnce(response({ enabled: true, ok: true, deleted: 1 }))
+      .mockResolvedValueOnce(empty);
+    vi.stubGlobal('fetch', fetch);
+    mount();
+
+    const trigger = await screen.findByRole('button', { name: /^Delete/ });
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain(field === 'key' ? 'docs/note.txt' : 'docs/');
+    fireEvent.click(within(dialog).getByText('Cancel'));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(trigger);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText('Delete'));
+    await screen.findByText(chatEn['chat.copy.theBucketIsEmpty_18809c5d']);
+    expect(Object.fromEntries(fetch.mock.calls[2][1].body)).toEqual({
+      intent: 'delete-object',
+      [field]: field === 'key' ? 'docs/note.txt' : 'docs/',
+    });
+  });
+
+  it.each([true, false])('waits for rename and only reports a confirmed change (ok=%s)', async (ok) => {
+    let finish!: (value: unknown) => void;
+
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(files)
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(response({ enabled: true, folders: [], objects: [{ key: 'after.txt' }] }));
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    fireEvent.click(await screen.findByText('Rename / move'));
+
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'after.txt' } });
+    fireEvent.click(dialog.getByText('Move'));
+    expect(screen.getByRole('status').textContent).toBe(baseChatAstEn['baseChatAst.storage.working']);
+    expect(Object.fromEntries(fetch.mock.calls[2][1].body)).toEqual({
+      intent: 'move',
+      from: 'docs/note.txt',
+      to: 'after.txt',
+    });
+    finish(response(ok ? { enabled: true, ok: true } : {}, ok));
+    await screen.findByText(
+      ok ? baseChatAstEn['baseChatAst.storage.objectMoved'] : baseChatAstEn['baseChatAst.storage.operationFailed'],
+    );
+    expect(screen.getByText(ok ? 'after.txt' : 'docs/note.txt')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(ok ? 4 : 3);
+  });
+
+  it('does not claim an empty list after a failed refresh', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(response({}, false));
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    await screen.findByText(chatEn['chat.copy.theBucketIsEmpty_18809c5d']);
+    fireEvent.click(screen.getByText('Refresh'));
+    await screen.findByRole('alert');
+    expect(screen.queryByText(chatEn['chat.copy.theBucketIsEmpty_18809c5d'])).toBeNull();
+  });
+
+  it('adds a synthetic folder only after submitting its name', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(response({ enabled: true, url: '/fixture' }))
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(folders);
+
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    await screen.findByText(chatEn['chat.copy.theBucketIsEmpty_18809c5d']);
+    fireEvent.click(screen.getByText('Create folder'));
+
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'docs' } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(dialog.getByText('Create folder'));
+    await screen.findByRole('button', { name: 'docs' });
+    expect(Object.fromEntries(fetch.mock.calls[2][1].body)).toEqual({
+      intent: 'upload-url',
+      key: 'docs/',
+      contentType: 'application/x-directory',
+    });
+    expect(fetch.mock.calls[3]).toEqual(['/fixture', expect.objectContaining({ method: 'PUT', body: '' })]);
+    expect(screen.getByRole('status').textContent).toBe(baseChatAstEn['baseChatAst.storage.folderCreated']);
   });
 });
