@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { readFileSync } from 'node:fs';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectOverviewPanel } from './ProjectOverviewPanel';
 import {
@@ -115,6 +115,53 @@ describe('<ProjectOverviewPanel /> i18n', () => {
         project: 'Customer Project',
       }),
     ).toBe('Aperçu du projet Customer Project');
+  });
+
+  it('distinguishes unavailable file and branch information from an empty repository', () => {
+    language = 'en';
+
+    const { rerender } = render(<ProjectOverviewPanel project={{}} data={{}} />);
+
+    expect(screen.getByRole('group', { name: /Files.*Unknown/ })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /Branch.*Unknown/ })).toBeTruthy();
+    rerender(<ProjectOverviewPanel project={{}} data={{ files: [], git: { branch: 'main' } }} />);
+    expect(screen.getByRole('group', { name: /Files.*0/ })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /Branch.*main/ })).toBeTruthy();
+  });
+
+  it('lets readers inspect all received scripts and members independently', () => {
+    language = 'en';
+
+    const scripts = Array.from({ length: 12 }, (_, index) => ({
+      ...enrichedOverview.scripts[0],
+      name: `task-${index + 1}`,
+    }));
+    const members = Array.from({ length: 8 }, (_, index) => ({
+      ...enrichedOverview.members[0],
+      userId: `person-${index + 1}`,
+      filePath: `file-${index + 1}.ts`,
+    }));
+    const overview = {
+      ...enrichedOverview,
+      summary: { ...enrichedOverview.summary, scriptCount: 12 },
+      scripts,
+      members,
+    };
+
+    render(<ProjectOverviewPanel project={{}} data={{ overview }} />);
+    expect(screen.queryByText('task-12')).toBeNull();
+
+    const scriptsButton = screen.getByRole('button', { name: 'Show all scripts' });
+
+    fireEvent.click(scriptsButton);
+    expect(screen.getByText('task-12')).toBeTruthy();
+    expect(screen.queryByText(/file-8.ts/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all listed members' }));
+    expect(screen.getByText(/file-8.ts/)).toBeTruthy();
+    fireEvent.click(scriptsButton);
+    expect(screen.queryByText('task-12')).toBeNull();
+    expect(scriptsButton.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText(/file-8.ts/)).toBeTruthy();
   });
 
   it('renders the enriched overview in French while preserving user and technical values', () => {

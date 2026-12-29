@@ -157,7 +157,7 @@ export const chatEn = {
   'chat.copy.ciCd_25ef1b43': 'CI/CD',
   'chat.copy.clearConversation_751e4570': 'Clear conversation',
   'chat.copy.clearConversationHistory_95f3d926': 'Clear conversation history?',
-  'chat.copy.clearFilters_41222671': 'Clear filters',
+  'chat.copy.clearFilters_41222671': 'Reset type and user',
   'chat.copy.clearHistory_53b5158b': 'Clear history',
   'chat.copy.clearHistorySearch_9758bed5': 'Clear history search',
   'chat.copy.clearLogs_532ffc7a': 'Clear logs',
@@ -570,7 +570,8 @@ export const chatEn = {
   'chat.copy.no_816c52fd': 'No',
   'chat.copy.noActivePresenceYet_5bb4c6e2': 'No active presence yet.',
   'chat.copy.noActiveSessionsReturnedByApi_93156dfd': 'No active sessions.',
-  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf': 'No activity matches the current filters.',
+  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf':
+    'No events to display. Check the filters or refresh the activity list.',
   'chat.copy.noAgentMemoriesRecordedForThis_538bbffe': 'No agent memories recorded for this project yet.',
   'chat.copy.noAiChangesAreWaitingFor_625a8e45':
     'No AI changes are waiting for review. Accepted and rejected changes are applied automatically.',
@@ -1766,7 +1767,7 @@ export const chatFr = {
   'chat.copy.ciCd_25ef1b43': 'CI/CD',
   'chat.copy.clearConversation_751e4570': 'Conversation claire',
   'chat.copy.clearConversationHistory_95f3d926': "Effacer l'historique des conversations ?",
-  'chat.copy.clearFilters_41222671': 'Effacer les filtres',
+  'chat.copy.clearFilters_41222671': 'Réinitialiser le type et l’utilisateur',
   'chat.copy.clearHistory_53b5158b': "Effacer l'historique",
   'chat.copy.clearHistorySearch_9758bed5': "Effacer la recherche de l'historique",
   'chat.copy.clearLogs_532ffc7a': 'Effacer les journaux',
@@ -2182,7 +2183,8 @@ export const chatFr = {
   'chat.copy.no_816c52fd': 'Non',
   'chat.copy.noActivePresenceYet_5bb4c6e2': "Pas de présence active pour l'instant.",
   'chat.copy.noActiveSessionsReturnedByApi_93156dfd': 'Aucune session active.',
-  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf': 'Aucune activité ne correspond aux filtres actuels.',
+  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf':
+    'Aucun événement à afficher. Vérifiez les filtres ou actualisez la liste.',
   'chat.copy.noAgentMemoriesRecordedForThis_538bbffe':
     "Aucun souvenir d'agent enregistré pour ce projet pour l'instant.",
   'chat.copy.noAiChangesAreWaitingFor_625a8e45':
