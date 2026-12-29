@@ -44,6 +44,6 @@ Use a disposable project and two synthetic accounts in separate browser contexts
 Repeat in French and English at mobile and desktop widths.
 
 1. On Collaborators, check that the link form offers only Viewer and an expiry. Create a link and open it as the signed-in reader.
-2. Reload the IDE, inspect the file list and check how the reader role is presented. Do not run, publish, invite or edit.
+2. Reload the IDE and open README.md. Check for “Read only” or “Lecture seule” in the desktop header, mobile start screen and mobile editor. Run and Publish should be absent there and in the mobile dock. Confirm the owner still sees both actions. The IDE uses the existing viewer ID and matching project collaborator role for this display. Do not run, publish, invite or edit.
 3. Revoke the link as the owner and reload. Confirm the revoked status and the unavailable-link page on reopening. Revocation stops reuse of the link and preserves access already granted.
 4. Return HTTP 503 locally for link creation. Confirm a localized error appears in the link form, with no success message or URL. Keep tokens out of logs and screenshots.
