@@ -985,8 +985,7 @@ export const chatEn = {
   'chat.copy.thisProjectHasNoWorkspaceYet_c3f6040c':
     'This project has no workspace yet. Open the project once, then install workspace-scoped skills.',
   'chat.copy.time_6c82e6dd': 'Time',
-  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac':
-    'Tip: drag & drop files anywhere in this panel to upload them to the current folder.',
+  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac': 'Drop files here to add them to the current folder.',
   'chat.copy.toggleLiveTail_e5a60fa5': 'Toggle live tail',
   'chat.copy.toggleRegexSearch_4ed228f4': 'Toggle regex search',
   'chat.copy.togglesAreStoredPerProjectOver_7e9883ea':
@@ -1003,7 +1002,7 @@ export const chatEn = {
   'chat.copy.typeDeleteMyAccountToConfirm_1eff2ac0': 'Type DELETE MY ACCOUNT to confirm',
   'chat.copy.unableToReachIdePanelApi_d66f72aa': 'Unable to reach IDE panel API',
   'chat.copy.uninstall_a735da1d': 'Uninstall',
-  'chat.copy.up_12493f7d': '⬆ Up',
+  'chat.copy.up_12493f7d': 'Up',
   'chat.copy.updatePassword_350c355e': 'Update password',
   'chat.copy.uploadFiles_41aca16f': 'Upload files',
   'chat.copy.uploadFolder_e77a1496': 'Upload folder',
@@ -2502,7 +2501,7 @@ export const chatFr = {
   'chat.copy.searchSkillsByNameRepoOr_32760210': 'Rechercher des compétences par nom, dépôt ou catégorie',
   'chat.copy.searchTabs_04552c6d': 'Rechercher dans les onglets…',
   'chat.copy.searchTheMcpMarketplace_48179a04': 'Rechercher dans la place de marché MCP',
-  'chat.copy.searchThisFolder_3bbb9af2': 'Recherchez ce dossier…',
+  'chat.copy.searchThisFolder_3bbb9af2': 'Rechercher dans ce dossier…',
   'chat.copy.searchToolsFilesAndCommands_c085ba2a': 'Rechercher des outils, des fichiers et des commandes…',
   'chat.copy.secret_e5e9fa1b': 'donnée secrète',
   'chat.copy.secretName_a3321681': 'Nom secret',
@@ -2617,8 +2616,7 @@ export const chatFr = {
   'chat.copy.thisProjectHasNoWorkspaceYet_c3f6040c':
     "Ce projet n'a pas encore d'espace de travail. Ouvrez le projet une fois, puis installez les compétences adaptées à l'espace de travail.",
   'chat.copy.time_6c82e6dd': 'Temps',
-  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac':
-    "Astuce : faites glisser et déposez les fichiers n'importe où dans ce panneau pour les télécharger dans le dossier actuel.",
+  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac': 'Déposez des fichiers ici pour les ajouter au dossier actuel.',
   'chat.copy.toggleLiveTail_e5a60fa5': 'Activer la queue en direct',
   'chat.copy.toggleRegexSearch_4ed228f4': "Activer la recherche d'expressions régulières",
   'chat.copy.togglesAreStoredPerProjectOver_7e9883ea':
@@ -2635,10 +2633,10 @@ export const chatFr = {
   'chat.copy.typeDeleteMyAccountToConfirm_1eff2ac0': 'Tapez SUPPRIMER MON COMPTE pour confirmer',
   'chat.copy.unableToReachIdePanelApi_d66f72aa': "Impossible d'accéder à l'API du panneau IDE",
   'chat.copy.uninstall_a735da1d': 'Désinstaller',
-  'chat.copy.up_12493f7d': '⬆ Haut',
+  'chat.copy.up_12493f7d': 'Dossier parent',
   'chat.copy.updatePassword_350c355e': 'Mettre à jour le mot de passe',
   'chat.copy.uploadFiles_41aca16f': 'Téléverser des fichiers',
-  'chat.copy.uploadFolder_e77a1496': 'Télécharger le dossier',
+  'chat.copy.uploadFolder_e77a1496': 'Téléverser un dossier',
   'chat.copy.usage_0bb18642': 'Utilisation',
   'chat.copy.usageMonitoring_6e358d3b': 'Utilisation et surveillance',
   'chat.copy.useAFullyQualifiedDomainWildcards_7dda886c':
