@@ -3397,7 +3397,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         const [moved] = tasks.splice(index, 1);
         tasks.splice(nextIndex, 0, moved);
 
-        return { ...workflow, updatedAt: now, tasks: normalizeWorkflowTasks(tasks) };
+        return { ...workflow, updatedAt: now, tasks: renumberWorkflowTasks(tasks) };
       });
     } else if (intent === 'reorder-task') {
       /*
@@ -3421,7 +3421,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         const [moved] = tasks.splice(index, 1);
         tasks.splice(toIndex, 0, moved);
 
-        return { ...workflow, updatedAt: now, tasks: normalizeWorkflowTasks(tasks) };
+        return { ...workflow, updatedAt: now, tasks: renumberWorkflowTasks(tasks) };
       });
     } else if (intent === 'run-workflow') {
       const dashboard = await apiRequest<any>(request, `/projects/${projectId}/dashboard`).catch(() => null);
@@ -6094,6 +6094,11 @@ function normalizeWorkflowsState(input: any, language?: string | null) {
     })),
     runs: Array.isArray(input?.runs) ? input.runs.slice(0, 25) : [],
   };
+}
+
+// After a move the array is authoritative. Sorting by the old indexes would undo the splice.
+function renumberWorkflowTasks<T extends { orderIndex: number }>(tasks: T[]) {
+  return tasks.map((task, orderIndex) => ({ ...task, orderIndex }));
 }
 
 function normalizeWorkflowTasks(tasks: any[]) {
