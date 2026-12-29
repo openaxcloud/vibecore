@@ -1,25 +1,29 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { mobileToolResults, type ToolRow } from './ide-tool-search';
 
-export const toolGroups: Record<string, string[]> = {
-  agent: ['studio', 'skills'],
-  code: ['editor', 'search', 'locks', 'problems', 'packages', 'git', 'snapshots'],
+/*
+ * Shared by both grouped menus. Keep the daily shortcuts at the root and
+ * every other destination one level down, including mobile-only actions.
+ */
+export const toolGroups = {
+  code: ['editor', 'search', 'problems', 'packages', 'locks', 'studio', 'skills', 'extensions'],
   runtime: ['terminal', 'logs', 'ports', 'debugger', 'workflows', 'monitoring'],
+  versions: ['git', 'snapshots', 'deployments', 'domains'],
   data: ['database', 'object-storage', 'env', 'secrets'],
-  connections: ['integrations', 'extensions'],
-  publish: ['deployments', 'domains'],
-  project: ['overview', 'security', 'activity', 'collaborators', 'settings', 'share', 'commands'],
+  project: ['overview', 'integrations', 'collaborators', 'activity', 'security', 'settings', 'share', 'commands'],
 };
 
-const icons: Record<string, string> = {
-  agent: 'i-ph:sparkle',
+type Group = keyof typeof toolGroups;
+
+const icons: Record<Group, string> = {
   code: 'i-ph:code',
   runtime: 'i-ph:terminal-window',
+  versions: 'i-ph:git-branch',
   data: 'i-ph:database',
-  connections: 'i-ph:plugs',
-  publish: 'i-ph:rocket-launch',
   project: 'i-ph:gear',
 };
+
+const groups = Object.keys(toolGroups) as Group[];
 
 const shortcuts = ['agent', 'preview', 'files', 'run'];
 
@@ -29,6 +33,10 @@ const searchOwner: Record<string, string> = {
   sortie: 'logs',
   shell: 'terminal',
   publish: 'deployments',
+  publier: 'deployments',
+  deployments: 'deployments',
+  déploiements: 'deployments',
+  deploiements: 'deployments',
   domains: 'domains',
   domaines: 'domains',
 };
@@ -62,14 +70,12 @@ export function groupToolRows(
       return item ? [{ ...item, section: 'tools' as const }] : [];
     });
 
-  const labels: Record<string, string> = {
-    agent: t('chat.groups.agent'),
+  const labels: Record<Group, string> = {
     code: t('chat.groups.code'),
     runtime: t('chat.groups.runtime'),
-    data: t('chat.groups.data'),
-    connections: t('chat.groups.connections'),
-    publish: t('chat.groups.publish'),
-    project: t('chat.groups.project'),
+    versions: t('chat.groups.versions'),
+    data: t('chat.groups.dataConfig'),
+    project: t('chat.groups.projectConnections'),
   };
 
   if (needle) {
@@ -80,28 +86,37 @@ export function groupToolRows(
       return [...results.filter((item) => item.id.startsWith('file:')), ...pick([owner])];
     }
 
-    const matched = Object.keys(toolGroups).filter(
-      (key) => labels[key].toLowerCase() === needle || (key === 'code' && needle === 'code'),
-    );
+    // Previous category names remain searchable after consolidation.
+    const categories = new Map([
+      ...groups.map((key) => [labels[key].toLowerCase(), toolGroups[key]] as const),
+      ['versions', ['git', 'snapshots']],
+      ['code', [...toolGroups.code, 'git', 'snapshots']],
+      [labels.code.toLowerCase(), [...toolGroups.code, 'git', 'snapshots']],
+      [t('chat.groups.agent').toLowerCase(), ['studio', 'skills']],
+      [t('chat.groups.publish').toLowerCase(), ['deployments', 'domains']],
+      [t('chat.groups.connections').toLowerCase(), ['integrations', 'extensions']],
+      [t('chat.groups.data').toLowerCase(), toolGroups.data],
+      [t('chat.groups.project').toLowerCase(), toolGroups.project],
+    ]);
 
-    const extra = pick(matched.flatMap((key) => toolGroups[key])).filter(
-      (item) => !results.some((result) => result.id === item.id),
-    );
+    const extra = pick(categories.get(needle) ?? []).filter((item) => !results.some((result) => result.id === item.id));
 
     return [...results, ...extra];
   }
 
-  if (group && Object.hasOwn(toolGroups, group)) {
-    const back = row('back', t('chat.copy.back_b52b36b7') + ' · ' + labels[group], 'i-ph:arrow-left');
-    return [back, ...pick(toolGroups[group])];
+  const active = groups.find((key) => key === group);
+
+  if (active) {
+    const back = row('back', t('chat.copy.back_b52b36b7') + ' · ' + labels[active], 'i-ph:arrow-left');
+    return [back, ...pick(toolGroups[active])];
   }
 
-  const sections = Object.entries(toolGroups).map(([key, ids]) =>
+  const sections = groups.map((key) =>
     row(
       'group-' + key,
       labels[key],
       icons[key],
-      pick(ids)
+      pick(key === 'versions' ? ['git', 'deployments'] : toolGroups[key])
         .slice(0, 2)
         .map((item) => item.title)
         .join(' · '),

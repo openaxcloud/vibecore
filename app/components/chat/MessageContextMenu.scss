@@ -1,0 +1,5 @@
+/* L’infobulle de l’IDE augmente la spécificité du style de repos du bouton. */
+.bolt-chat-message-row .bolt-message-menu-trigger[data-vc-tooltip]:focus-visible {
+  opacity: 1;
+  transition: none;
+}
