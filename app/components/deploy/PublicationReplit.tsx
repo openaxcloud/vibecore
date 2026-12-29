@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DomainValue } from './DeploymentOverview';
 
@@ -12,6 +12,7 @@ import {
   etapesDePublication,
   etatDePastille,
   invitePourReparerLaPublication,
+  intentionDeRepublication,
   lignesDeJournal,
   publicationEnCours,
   previousRollbackTarget,
@@ -218,8 +219,11 @@ export const PublicationReplit = memo(
           : [],
     );
 
-    // Même règle que le bouton principal (`intentionDeRepublication`) : « Re- » seulement s'il y a un déploiement à rejouer.
     const dejaPublie = deployments.length > 0;
+    const target = intentionDeRepublication(dernier ? [dernier] : []);
+    const descriptionId = useId();
+    const selectedIndex = deployments.findIndex((item) => item.id === dernier?.id);
+    const newerBuild = deployments.find((row, index) => index < selectedIndex && publicationEnCours(row));
 
     const etapes = useMemo(() => etapesDePublication(dernier), [dernier]);
     const journal = useMemo(() => lignesDeJournal(dernier), [dernier]);
@@ -254,6 +258,15 @@ export const PublicationReplit = memo(
     });
 
     const enCours = publicationEnCours(dernier);
+
+    /*
+     * BaseChat sends both callbacks through submitDeployment. Keep the settings
+     * path whenever the sticky action cannot submit exactly the same request.
+     */
+    const sameAction = Boolean(
+      onRepublier && onAction && !enCours && target.geste === 'redeploy' && target.deploymentId === dernier?.id,
+    );
+
     const pastille = etatDePastille(dernier);
 
     const cible = dernier?.environment;
@@ -339,7 +352,7 @@ export const PublicationReplit = memo(
     return (
       <div className="bolt-publication" data-testid="publication">
         <header className="bolt-publication-entete">
-          <h2>{dejaPublie ? copy['publication.title'] : copy['publication.titleFirst']}</h2>
+          <h2>{target.geste === 'redeploy' ? copy['publication.title'] : copy['publication.titleFirst']}</h2>
           <p>{copy['publication.subtitle']}</p>
           <button
             type="button"
@@ -451,7 +464,11 @@ export const PublicationReplit = memo(
                     <p>{copy['publication.settings.cancelDeployDetail']}</p>
                   </li>
                 ) : null}
-                {dernier?.id ? (
+                {sameAction ? (
+                  <li>
+                    <p>{copy['publication.settings.redeployDetail']}</p>
+                  </li>
+                ) : dernier?.id ? (
                   <li>
                     <button
                       type="button"
@@ -665,7 +682,11 @@ export const PublicationReplit = memo(
             <a href="/usage">{t('idePanels.deployment.seeUsage')}</a>
 
             <Carte
-              titre={copy['publication.currentStatus']}
+              titre={
+                currentDeployment && deployments.length > 1
+                  ? copy['publication.selectedVersion']
+                  : copy['publication.currentStatus']
+              }
               action={
                 <span className="bolt-publication-pastille" data-etat={pastille} data-testid="publication-pastille">
                   {currentDeployment === null
@@ -770,7 +791,23 @@ export const PublicationReplit = memo(
         )}
 
         <div className="bolt-publication-pied">
+          <p id={descriptionId} className="bolt-publication-quand" style={{ overflowWrap: 'anywhere' }}>
+            {target.geste === 'assistant' ? (
+              copy['publication.wizardHint']
+            ) : (
+              <>
+                {copy['publication.selectedVersion']} · <bdi>{target.deploymentId}</bdi>
+                {newerBuild?.id ? (
+                  <>
+                    <br />
+                    {copy['publication.publishingNow']} · <bdi>{newerBuild.id}</bdi>
+                  </>
+                ) : null}
+              </>
+            )}
+          </p>
           <button
+            aria-describedby={descriptionId}
             type="button"
             className="bolt-publication-republier"
             ref={retryButton}
@@ -785,7 +822,11 @@ export const PublicationReplit = memo(
             }}
           >
             <span className="i-ph:rocket-launch" aria-hidden />
-            {dejaPublie ? copy['publication.republish'] : copy['publication.publish']}
+            {target.geste === 'redeploy'
+              ? copy['publication.republish']
+              : dejaPublie
+                ? copy['publication.openWizard']
+                : copy['publication.publish']}
           </button>
         </div>
       </div>
