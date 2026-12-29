@@ -3074,6 +3074,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       state.webhooks.unshift({
         id,
         name: body.name || copy['apiRuntime.panel.projectWebhook'],
+        hasSigningSecret: Boolean(body.secret),
         url: body.url,
         events: events.length ? events : ['all'],
         active: true,
@@ -3083,7 +3084,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       if (body.secret) {
         await apiRequest(request, `/projects/${projectId}/secrets`, {
           method: 'PUT',
-          body: JSON.stringify({ key: `INTEGRATION_WEBHOOK_SECRET_${id}`, value: body.secret }),
+          body: JSON.stringify({ key: webhookSigningKey(id), value: body.secret }),
         });
       }
     } else if (intent === 'toggle-webhook') {
@@ -3091,15 +3092,23 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         webhook.id === body.webhookId ? { ...webhook, active: String(body.active) === 'true' } : webhook,
       );
     } else if (intent === 'delete-webhook') {
-      state.webhooks = state.webhooks.filter((webhook: any) => webhook.id !== body.webhookId);
+      const webhook = state.webhooks.find((item: any) => item.id === body.webhookId);
+
+      if (!body.webhookId || !webhook) {
+        throw json({ error: copy['apiRuntime.panel.unsupportedAction'], code: 'WEBHOOK_NOT_FOUND' }, { status: 404 });
+      }
 
       /*
-       * Delete the webhook's signing secret too — leaving it orphaned in project
-       * secrets keeps a live signing key for a webhook that no longer exists.
+       * Legacy UUIDs contained dashes, so their signing keys could never pass API validation.
+       * Never infer ownership of a normalized key for an unsigned or legacy UUID.
        */
-      if (body.webhookId) {
-        await deleteOptionalIntegrationSecret(request, projectId, `INTEGRATION_WEBHOOK_SECRET_${body.webhookId}`);
+      if (webhook.hasSigningSecret === true) {
+        await deleteOptionalIntegrationSecret(request, projectId, webhookSigningKey(webhook.id));
+      } else if (webhook.hasSigningSecret === undefined && !webhook.id.includes('-')) {
+        await deleteOptionalIntegrationSecret(request, projectId, `INTEGRATION_WEBHOOK_SECRET_${webhook.id}`);
       }
+
+      state.webhooks = state.webhooks.filter((item: any) => item.id !== webhook.id);
     } else if (intent === 'create-api-key') {
       const id = randomUUID();
       const prefix = body.environment === 'production' ? 'ek_live_' : body.environment === 'ci' ? 'ek_ci_' : 'ek_test_';
@@ -3397,7 +3406,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         const [moved] = tasks.splice(index, 1);
         tasks.splice(nextIndex, 0, moved);
 
-        return { ...workflow, updatedAt: now, tasks: normalizeWorkflowTasks(tasks) };
+        return { ...workflow, updatedAt: now, tasks: reindexWorkflowTasks(tasks) };
       });
     } else if (intent === 'reorder-task') {
       /*
@@ -3421,7 +3430,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         const [moved] = tasks.splice(index, 1);
         tasks.splice(toIndex, 0, moved);
 
-        return { ...workflow, updatedAt: now, tasks: normalizeWorkflowTasks(tasks) };
+        return { ...workflow, updatedAt: now, tasks: reindexWorkflowTasks(tasks) };
       });
     } else if (intent === 'run-workflow') {
       const dashboard = await apiRequest<any>(request, `/projects/${projectId}/dashboard`).catch(() => null);
@@ -4374,6 +4383,10 @@ async function deleteOptionalIntegrationSecret(request: Request, projectId: stri
 
     throw error;
   }
+}
+
+function webhookSigningKey(id: string) {
+  return `INTEGRATION_WEBHOOK_SECRET_${id.replaceAll('-', '_').toUpperCase()}`;
 }
 
 function integrationSecretKey(integrationId: string) {
@@ -6094,6 +6107,11 @@ function normalizeWorkflowsState(input: any, language?: string | null) {
     })),
     runs: Array.isArray(input?.runs) ? input.runs.slice(0, 25) : [],
   };
+}
+
+// After a splice, array position is authoritative. Sorting by the old indices would undo the move.
+export function reindexWorkflowTasks<T extends { orderIndex: number }>(tasks: T[]) {
+  return tasks.map((task, orderIndex) => ({ ...task, orderIndex }));
 }
 
 function normalizeWorkflowTasks(tasks: any[]) {
