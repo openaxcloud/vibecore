@@ -133,7 +133,12 @@ export default function ProjectSettingsPage() {
             {actionData.error}
           </p>
         ) : null}
-        <Field label={copy['projectSettings.fields.name']} name="name" defaultValue={project.name} required />
+        <Field
+          label={copy['projectSettings.fields.name']}
+          name="name"
+          defaultValue={project.name}
+          requiredMessage={copy['projectSettings.errors.nameRequired']}
+        />
         <Field
           label={copy['projectSettings.fields.description']}
           name="description"
@@ -363,12 +368,12 @@ function Field({
   label,
   name,
   defaultValue,
-  required = false,
+  requiredMessage,
 }: {
   label: string;
   name: string;
   defaultValue: string;
-  required?: boolean;
+  requiredMessage?: string;
 }) {
   return (
     <label className="grid gap-2 text-sm font-medium">
@@ -377,7 +382,13 @@ function Field({
         className="h-10 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-sm outline-none focus:border-bolt-elements-focus"
         name={name}
         defaultValue={defaultValue}
-        required={required}
+        required={Boolean(requiredMessage)}
+        onInvalid={(event) => {
+          if (requiredMessage && event.currentTarget.validity.valueMissing) {
+            event.currentTarget.setCustomValidity(requiredMessage);
+          }
+        }}
+        onInput={(event) => event.currentTarget.setCustomValidity('')}
       />
     </label>
   );

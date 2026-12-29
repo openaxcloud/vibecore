@@ -95,6 +95,21 @@ afterEach(() => {
 });
 
 describe('project settings i18n', () => {
+  it.each([
+    ['fr', 'Nom du projet', 'Saisissez le nom du projet.'],
+    ['en', 'Project name', 'Enter the project name.'],
+  ] as const)('localizes required name validation in %s and clears it on input', (language, label, message) => {
+    renderPage(language);
+
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    fireEvent.input(input, { target: { value: '' } });
+    expect(input.checkValidity()).toBe(false);
+    expect(input.validationMessage).toBe(message);
+    fireEvent.input(input, { target: { value: 'Demo' } });
+    expect(input.checkValidity()).toBe(true);
+    expect(input.validationMessage).toBe('');
+  });
+
   it('renders every project setting and destructive control in French', () => {
     renderPage('fr');
 

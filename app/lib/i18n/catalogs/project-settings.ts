@@ -31,6 +31,7 @@ export const projectSettingsEn = {
   'projectSettings.danger.cancel': 'Cancel',
   'projectSettings.danger.deleting': 'Deleting…',
   'projectSettings.danger.delete': 'Delete project',
+  'projectSettings.errors.nameRequired': 'Enter the project name.',
   'projectSettings.errors.save': 'Unable to save settings. Check the values and try again.',
   'projectSettings.errors.rename': 'Unable to rename the project URL. Try a different slug.',
   'projectSettings.errors.slugTaken': 'This project URL is already in use. Choose a different slug.',
@@ -71,6 +72,7 @@ export const projectSettingsFr: ProjectSettingsCopy = {
   'projectSettings.danger.cancel': 'Annuler',
   'projectSettings.danger.deleting': 'Suppression…',
   'projectSettings.danger.delete': 'Supprimer le projet',
+  'projectSettings.errors.nameRequired': 'Saisissez le nom du projet.',
   'projectSettings.errors.save': 'Impossible d’enregistrer les paramètres. Vérifiez les valeurs, puis réessayez.',
   'projectSettings.errors.rename':
     'Impossible de renommer l’URL du projet. Choisissez un autre identifiant, puis réessayez.',

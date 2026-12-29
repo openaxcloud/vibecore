@@ -18366,17 +18366,14 @@ function ProjectSettingsPanel({
                   </select>
                 </label>
                 {/*
-                 * Langue : réglage de COMPTE, pas de projet — d'où le POST vers
+                 * Langue : réglage de COMPTE, pas de projet — d'où le PATCH vers
                  * `/api/user/preferences` du composant plutôt que le formulaire
                  * `intent=preferences` de cette carte, qui écrit dans les
                  * variables d'environnement du projet. Il a remplacé la bascule
                  * FR/EN de la barre de l'IDE : la langue est détectée depuis le
                  * navigateur, ce réglage ne sert qu'à surcharger la détection.
                  */}
-                <label>
-                  {t('settingsPreferences.language')}
-                  <LanguageSetting />
-                </label>
+                <LanguageSetting label={t('settingsPreferences.language')} />
                 <label>
                   {t('chat.copy.keyboardMode_648b32a7')}
                   <select
