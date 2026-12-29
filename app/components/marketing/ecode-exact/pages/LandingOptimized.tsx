@@ -86,6 +86,13 @@ export default function LandingOptimized() {
   const [buildModeDialogOpen, setBuildModeDialogOpen] = useState(false);
   const [pendingBuildPrompt, setPendingBuildPrompt] = useState('');
   const [isBuilding, setIsBuilding] = useState(false);
+  useEffect(() => {
+    // Safari can restore the landing page from its back/forward cache mid-navigation.
+    const reset = () => setIsBuilding(false);
+    window.addEventListener('pageshow', reset);
+
+    return () => window.removeEventListener('pageshow', reset);
+  }, []);
 
   const { data: templates = [], isLoading: templatesLoading } = useStaticTemplatesQuery<any[]>();
 
@@ -132,24 +139,6 @@ export default function LandingOptimized() {
 
     setIsBuilding(true);
 
-    /*
-     * Route into the canonical project-creation flow at /projects/new instead of
-     * the legacy POST /api/workspace/bootstrap, which never existed (404) and
-     * navigated to the /ide/:id marketing shim rather than the real IDE. The
-     * /projects/new loader seeds its composer from ?prompt= and runs the real
-     * /orgs/:id/projects/from-ai generation + workspace provisioning, then
-     * redirects to the authenticated project IDE — the same path the dashboard
-     * "Create project" button uses. This gives the homepage and dashboard a
-     * single, working create flow.
-     */
-    /*
-     * Fold the chosen mode INTO the prompt. /projects/new only reads ?prompt=
-     * (it ignores ?buildMode= and sessionStorage), so a design-first selection
-     * would otherwise be dropped and generate the same full app as full-app.
-     * buildPromptForMode prepends an explicit design-first directive so the
-     * choice has a real, observable effect through the only channel the create
-     * flow consumes.
-     */
     const prompt = buildPromptForMode(mode, pendingBuildPrompt);
 
     /*
@@ -160,9 +149,14 @@ export default function LandingOptimized() {
      * across the login redirect). `composerBuildIntent` tells /projects/new to
      * auto-submit the create form on arrival instead of waiting for a click.
      */
-    let handoffStored = true;
+    const origineApplication = origineDeLApplication(window.location.host, window.location.protocol);
+
+    let destination = '/projects/new';
 
     try {
+      oublierLeRelais(sessionStorage);
+      destination += '?build=' + crypto.randomUUID().replaceAll('-', '');
+      sessionStorage.setItem('buildDestination', destination);
       sessionStorage.setItem('pendingAppDescription', prompt);
       sessionStorage.setItem('pendingBuildMode', mode);
       sessionStorage.setItem('composerBuildIntent', '1');
@@ -184,24 +178,13 @@ export default function LandingOptimized() {
         stashModelHandoff(chosenModelId, readPersistedProvider());
       }
     } catch {
-      handoffStored = false;
+      if (!origineApplication) {
+        setIsBuilding(false);
+        toast({ title: copy.toast.storageWarningTitle, description: copy.toast.storageWarningDescription });
 
-      /*
-       * sessionStorage blocked (private mode) — /projects/new still renders; the
-       * visitor just retypes the idea once. Better than throwing here.
-       */
+        return;
+      }
     }
-
-    editDraft('');
-    setPendingBuildPrompt('');
-
-    const setupDescription =
-      mode === 'design-first' ? copy.toast.setupDesignDescription : copy.toast.setupFullDescription;
-
-    toast({
-      title: handoffStored ? copy.toast.setupTitle : copy.toast.storageWarningTitle,
-      description: handoffStored ? setupDescription : copy.toast.storageWarningDescription,
-    });
 
     /*
      * BUG-QA0928-IDEE-PERDUE-INSCRIPTION, seconde moitié — sur la vitrine
@@ -212,17 +195,23 @@ export default function LandingOptimized() {
      * puis le visiteur va directement sur l'application. Jamais l'idée dans une
      * adresse. Sur l'application elle-même, rien ne change.
      */
-    const origineApplication = origineDeLApplication(window.location.host, window.location.protocol);
-
     if (origineApplication) {
       try {
-        await fetch('/api/relais-idee', {
+        const response = await fetch('/api/relais-idee', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ idea: prompt, mode }),
+          signal: AbortSignal.timeout(15000),
         });
+
+        if (!response.ok) {
+          throw new Error(copy.toast.storageWarningTitle);
+        }
       } catch {
-        // Le visiteur continue quand même : l'inscription ne doit jamais dépendre du relais.
+        setIsBuilding(false);
+        toast({ title: copy.toast.storageWarningTitle, description: copy.toast.storageWarningDescription });
+
+        return;
       }
 
       try {
@@ -231,12 +220,19 @@ export default function LandingOptimized() {
         // sessionStorage indisponible : rien à nettoyer.
       }
 
+      editDraft('');
       window.location.assign(`${origineApplication}/projects/new`);
 
       return;
     }
 
-    navigate('/projects/new');
+    editDraft('');
+
+    try {
+      await navigate(destination);
+    } finally {
+      setIsBuilding(false);
+    }
   };
 
   /*

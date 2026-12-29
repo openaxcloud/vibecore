@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  abandonnerCreation,
+  destinationCreation,
+  destinationMfa,
+  lierCreation,
+  prendreCreation,
   CLE_DATE,
   CLE_IDEE,
   CLE_INTENTION,
@@ -80,5 +85,46 @@ describe('idée relayée de l’accueil', () => {
     daterLeRelais(r, MAINTENANT);
 
     expect(lireIdeeRelayee(r, MAINTENANT)).toBeNull();
+  });
+});
+
+describe('retour de connexion depuis l’accueil', () => {
+  const destination = '/projects/new?build=0123456789abcdef0123456789abcdef';
+
+  function depot() {
+    const r = rangement({ [CLE_IDEE]: 'Mon idée', [CLE_INTENTION]: '1', buildDestination: destination });
+    daterLeRelais(r);
+
+    return r;
+  }
+
+  it('ne reprend que la destination exacte et une seule fois', () => {
+    const r = depot();
+    expect(destinationCreation('//example.org')).toBeUndefined();
+    expect(destinationCreation(destination + '&prompt=test')).toBeUndefined();
+    expect(prendreCreation(r, '/projects/new', 'a')).toBeNull();
+    expect(prendreCreation(r, destination, 'a')).toBe('Mon idée');
+    expect(prendreCreation(r, destination, 'a')).toBeNull();
+  });
+
+  it('conserve la demande pendant la connexion et la MFA, puis la détruit en quittant le parcours', () => {
+    const r = depot();
+    const search = '?returnTo=' + encodeURIComponent(destination);
+    expect(destinationMfa(destination)).toBe('/mfa-setup' + search);
+    expect(destinationMfa('//example.org')).toBe('/mfa-setup');
+    abandonnerCreation(r, '/login', search);
+    abandonnerCreation(r, '/mfa-setup', search);
+    expect(r.getItem(CLE_IDEE)).toBe('Mon idée');
+    abandonnerCreation(r, '/', '');
+    expect(prendreCreation(r, destination, 'a')).toBeNull();
+    expect(r.donnees.size).toBe(0);
+  });
+
+  it('refuse un autre compte après confirmation ou actualisation', () => {
+    const r = depot();
+    lierCreation(r, destination, 'a');
+    lierCreation(r, destination, 'b');
+    expect(prendreCreation(r, destination, 'b')).toBeNull();
+    expect(r.donnees.size).toBe(0);
   });
 });

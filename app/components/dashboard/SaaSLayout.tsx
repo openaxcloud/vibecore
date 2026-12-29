@@ -1230,6 +1230,7 @@ export function AppShell({
         </section>
       </div>
       {!hideTopBar &&
+        !/^\/(mfa-setup|recovery-codes|verify-email|session-security)\/?$/.test(location.pathname) &&
         (/^\/projects\/new\/?$/.test(location.pathname) ? (
           <ProductTour key="create" manualOnly restartToken={tourRestartToken} serverSync={serverSync} />
         ) : (

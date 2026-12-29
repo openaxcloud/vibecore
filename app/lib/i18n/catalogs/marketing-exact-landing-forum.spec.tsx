@@ -164,7 +164,8 @@ describe('exact landing and forum marketing catalogs', () => {
       expect(frenchCatalog).toContain(term);
     }
 
-    expect(landingSource).toContain("navigate('/projects/new')");
+    expect(landingSource).toContain('navigate(destination)');
+    expect(landingSource).not.toContain('copy.toast.setupTitle');
     expect(landingSource).toContain("navigate('/pricing')");
     expect(landingSource).toContain("sessionStorage.setItem('pendingAppDescription', prompt)");
   });

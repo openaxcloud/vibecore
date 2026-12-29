@@ -7,6 +7,7 @@ import {
   RATTRAPAGE_INTERVALLE_MS,
   type PlanDeRattrapage,
 } from '~/lib/chat/rattrapage-reprise';
+import { observeStreamLifecycle } from '~/lib/chat/stream-lifecycle';
 import { rejouerLeMessage } from '~/lib/hooks/useMessageParser';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { createScopedLogger } from '~/utils/logger';
@@ -84,6 +85,7 @@ export function useRattrapageALaReprise({
 }: Options) {
   const enCours = useRef<{ debut: number } | null>(null);
   const lectureEnCours = useRef(false);
+  const lifecycle = useRef<ReturnType<typeof observeStreamLifecycle>>();
 
   const annuler = useCallback(() => {
     enCours.current = null;
@@ -106,7 +108,7 @@ export function useRattrapageALaReprise({
       return;
     }
 
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    if (lifecycle.current?.paused() || document.visibilityState === 'hidden' || !navigator.onLine) {
       return;
     }
 
@@ -192,25 +194,32 @@ export function useRattrapageALaReprise({
     }
   }, [isLoading]);
 
+  /*
+   * The chat passes fresh callbacks on every render. Keep the interval stable
+   * so frequent renders cannot postpone a pending transcript read indefinitely.
+   */
+  const latestAttempt = useRef(tenter);
+  useEffect(() => {
+    latestAttempt.current = tenter;
+  }, [tenter]);
+
   useEffect(() => {
     if (!enabled) {
       return undefined;
     }
 
-    const minuterie = window.setInterval(() => void tenter(), RATTRAPAGE_INTERVALLE_MS);
-    const surReprise = () => void tenter();
+    const retry = () => void latestAttempt.current();
+    const observer = observeStreamLifecycle(retry);
+    lifecycle.current = observer;
 
-    document.addEventListener('visibilitychange', surReprise);
-    window.addEventListener('online', surReprise);
-    window.addEventListener('pageshow', surReprise);
+    const minuterie = window.setInterval(retry, RATTRAPAGE_INTERVALLE_MS);
 
     return () => {
       window.clearInterval(minuterie);
-      document.removeEventListener('visibilitychange', surReprise);
-      window.removeEventListener('online', surReprise);
-      window.removeEventListener('pageshow', surReprise);
+      observer.dispose();
+      lifecycle.current = undefined;
     };
-  }, [enabled, tenter]);
+  }, [enabled, projectId]);
 
   return { armer, annuler };
 }

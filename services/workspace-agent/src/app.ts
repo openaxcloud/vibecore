@@ -512,7 +512,7 @@ function analyzeViteDevCommand(
  * Return `args` with the Vite 5173 pin appended when — and only when — this is a
  * Vite dev launch in the preview env. Idempotent (a command already carrying an
  * explicit `--port` is returned unchanged) and a no-op for every non-Vite runtime.
- * For a package-manager `run` the flags are passed through to the script via `--`
+ * For npm the flags are passed through to the script via `--`
  * (reusing an existing `--` rather than adding a second one).
  */
 export function injectViteDevArgs(
@@ -538,7 +538,13 @@ export function injectViteDevArgs(
   }
 
   if (analysis.kind === 'script') {
-    // `--` forwards flags to the underlying script; if one is already present, append after it.
+    // pnpm forwards trailing arguments verbatim. Adding npm's separator
+    // makes Vite stop parsing before the port pin and use its configured port.
+    if (commandBaseName(command) === 'pnpm') {
+      return [...original, ...VITE_DEV_PIN_ARGS];
+    }
+
+    // Reuse an existing separator when forwarding npm script arguments.
     return original.includes('--') ? [...original, ...VITE_DEV_PIN_ARGS] : [...original, '--', ...VITE_DEV_PIN_ARGS];
   }
 

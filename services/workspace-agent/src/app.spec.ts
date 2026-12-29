@@ -290,19 +290,15 @@ describe('injectViteDevArgs', () => {
     ]);
   });
 
+  it('forwards the pin directly through pnpm so Vite parses the port flags', () => {
+    for (const args of [['dev'], ['run', 'dev']]) {
+      expect(injectViteDevArgs('pnpm', args, viteDev)).toEqual([...args, '--port', '5173', '--strictPort', '--host']);
+    }
+  });
+
   it('pins 5173 for `npm run dev` when the dev script is a vite dev server (flags passed via `--`)', () => {
     expect(injectViteDevArgs('npm', ['run', 'dev'], viteDev)).toEqual([
       'run',
-      'dev',
-      '--',
-      '--port',
-      '5173',
-      '--strictPort',
-      '--host',
-    ]);
-
-    // `pnpm dev` shorthand resolves the same script.
-    expect(injectViteDevArgs('pnpm', ['dev'], viteDev)).toEqual([
       'dev',
       '--',
       '--port',

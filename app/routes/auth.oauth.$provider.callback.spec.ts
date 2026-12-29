@@ -62,8 +62,13 @@ describe('oauth callback loader', () => {
 
   it.each([
     ['vc_oauth_return=%2Fprojects%2Fnew%3Fdraft%3Dregistration', '&returnTo=%2Fprojects%2Fnew%3Fdraft%3Dregistration'],
+    [
+      'vc_oauth_return=%2Fprojects%2Fnew%3Fbuild%3D0123456789abcdef0123456789abcdef',
+      '&returnTo=%2Fprojects%2Fnew%3Fbuild%3D0123456789abcdef0123456789abcdef',
+    ],
+    ['vc_oauth_return=%2Fprojects%2Fnew%3Fprompt%3Dprivate', ''],
     [undefined, ''],
-  ])('preserves only the registration review destination on a declined sign-in', async (cookie, suffix) => {
+  ])('preserves only an allowed draft or build destination on a declined sign-in', async (cookie, suffix) => {
     const response = await runLoader('/auth/oauth/google/callback?error=access_denied', { provider: 'google' }, cookie);
 
     expect(response.status).toBe(302);
@@ -109,7 +114,7 @@ describe('oauth callback success-path response parsing', () => {
   const validCookie = 'vc_oauth_state=google%3Atok';
 
   beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
   afterEach(() => {

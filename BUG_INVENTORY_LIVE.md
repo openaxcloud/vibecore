@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-632 entrées.
+633 entrées.
 
 ## Sans section
 
@@ -905,6 +905,10 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 - [BUG-AGENT-IPHONE-WALL](docs/bugs/BUG-AGENT-IPHONE-WALL.md) — 📤 Dispatché : Recette iPhone de 09 h 36 à 09 h 37. Rapport dupliqué, brouillon sur le texte, arrêts ambigus, cartes et espac · 💻 Codé : Base 661b522f0. Le fil distingue les modifications dans l’éditeur des relectures pour une réponse. Le brouillo · ✅ Testé live : non renseigné
 - [BUG-COLLABORATORS-READ-PRESENCE](docs/bugs/BUG-COLLABORATORS-READ-PRESENCE.md) — Une lecture en erreur affiche une liste vide. Une réponse HTTP tardive peut effacer l’état de connexion du panneau Collaborateurs. — 📤 Dispatché : ☑ Reproduction locale sur 2806bd4f avec réponses synthétiques et client simulé. · 💻 Codé : ☐ Correctif local uniquement. Le panneau attend une lecture réussie et lit l’état de connexion directement sur · ✅ Testé live : ☐ Aucune connexion réelle. La cause de la capture reste inconnue.
 
+## Runtime et preview
+
+- [BUG-PREVIEW-PNPM-VITE-PORT](docs/bugs/BUG-PREVIEW-PNPM-VITE-PORT.md) — pnpm transmet le séparateur npm à Vite. — 📤 Dispatché : ☑ Audit du lancement local après génération. · 💻 Codé : ☐ Correctif local, sans publication. · ✅ Testé live : ☐ Production non vérifiée. Test local avec pnpm 11.25.0 et Vite 5.4.21.
+
 ## Résidus non tabulaires — reportés mot pour mot
 
 1 bloc(s) commençaient comme une entrée sans être une ligne de tableau.
@@ -983,3 +987,9 @@ Une réponse false du store affiche un succès et masque le verrou. La sélectio
 
 ### IDE 1142 — Ports, lecture indisponible et écriture destructive
 Le changement de port principal après échec GET env-vars reprend un état vide et peut effacer les visibilités privées. Recette locale dans le test ports-preserve, aucune action réelle sur un workspace.
+
+- 29 décembre 08:43–44 | Avi, Safari iPhone | Accueil → connexion, bandeau de préparation prématuré puis confirmation avec visite guidée et reprise manquante | 📤 oui | 💻 non | ✅ non
+
+### Safari iPhone — 29 décembre, 08 h 47 — génération interrompue au retour
+📤 Dispatché oui · 💻 Codé sur main non · ✅ Testé live non
+Avi signale « Agent · Interrompu » et une alerte de blocage après changement d’application ou d’onglet. Vérifier le délai côté client et les capacités de reprise serveur.

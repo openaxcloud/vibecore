@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action } from './projects.new';
+import { creationBinding } from '~/lib/enterprise-api.server';
 import { toResponse } from '~/lib/test/rr7-data';
 
 const ORIGINAL_ENV = {
@@ -71,6 +72,23 @@ describe('projects/new action', () => {
 
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('rejects a changed session between loading the handoff and posting it', async () => {
+    const destination = '/projects/new?build=0123456789abcdef0123456789abcdef';
+    const url = 'https://app.e-code.ai' + destination;
+    const original = new Request(url, { headers: { cookie: 'vc_session=previous' } });
+    const buildOwner = creationBinding(original, destination);
+    expect(buildOwner).toBeTruthy();
+
+    const args = buildActionArgs({ buildOwner: buildOwner!, prompt: 'private idea' });
+    args.request = new Request(url, args.request);
+
+    const fetchSpy = vi.fn(async () => jsonResponse({ organizations: [{ id: 'org_1' }] }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await expect(action(args)).rejects.toMatchObject({ status: 403 });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(fetchSpy.mock.calls)).not.toContain('private idea');
   });
 
   it('queues the initial project prompt in IDE state and redirects with a short URL', async () => {

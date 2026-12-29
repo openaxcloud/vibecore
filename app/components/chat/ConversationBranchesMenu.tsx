@@ -19,6 +19,7 @@ import { forwardRef, memo, useCallback, useEffect, useRef, useState } from 'reac
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 
+import { useBranchesMenuOpen } from './AgentHeaderMenu';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { InputDialog } from '~/components/ui/InputDialog';
 import type { BranchedConversation, BranchNode } from '~/lib/chat/chat-branches';
@@ -112,7 +113,8 @@ const ProjectBranches = memo(
     const { conversations, tree, activeId, loading, failed, retry, switchTo, rename, remove } =
       useProjectChatBranches(projectId);
 
-    const [isOpen, setIsOpen] = useState(false);
+    // The loading shell and live chat mount distinct popovers in the same IDE scope.
+    const [isOpen, setIsOpen] = useBranchesMenuOpen();
     const [renameTarget, setRenameTarget] = useState<{ id: string; title?: string } | null>(null);
     const [removeTarget, setRemoveTarget] = useState<string | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -135,7 +137,7 @@ const ProjectBranches = memo(
       window.addEventListener('keydown', closeOnEscape, true);
 
       return () => window.removeEventListener('keydown', closeOnEscape, true);
-    }, [isOpen]);
+    }, [isOpen, setIsOpen]);
 
     const handleSwitch = useCallback(
       async (conversationId: string) => {

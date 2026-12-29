@@ -7,6 +7,7 @@ import type { ReactElement } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AgentMenuProvider } from './AgentHeaderMenu';
 import { ConversationBranchesMenu } from './ConversationBranchesMenu';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 
@@ -60,6 +61,41 @@ function renderMenu(element: ReactElement, language: 'en' | 'fr' = 'en') {
 }
 
 describe('<ConversationBranchesMenu />', () => {
+  it('keeps branches open across shell replacement and returns focus to the new trigger on Escape', async () => {
+    setBranches([{ id: 'notes', title: 'Synthetic notes' }]);
+
+    const i18n = createI18nInstance('en');
+
+    const tree = (instance: string, windowId = 'main') => (
+      <I18nextProvider i18n={i18n}>
+        <AgentMenuProvider projectId="p-1" windowId={windowId}>
+          <ConversationBranchesMenu key={instance} projectId="p-1" />
+        </AgentMenuProvider>
+      </I18nextProvider>
+    );
+
+    const view = render(tree('shell'));
+    const trigger = () => screen.getByRole('button', { name: /Conversation branches/ });
+
+    fireEvent.click(trigger());
+
+    const original = screen.getByRole('menu');
+    view.rerender(tree('chat'));
+    expect(original.isConnected).toBe(false);
+
+    const action = screen.getByRole('button', { name: 'Synthetic notes 0' });
+    await waitFor(() => expect(document.activeElement).toBe(action));
+    fireEvent.keyDown(action, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    view.rerender(tree('closed'));
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(trigger());
+    expect(screen.getByRole('menu')).toBeTruthy();
+    view.rerender(tree('other', 'second'));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
   beforeEach(() => {
     switchTo.mockClear();
     rename.mockClear();

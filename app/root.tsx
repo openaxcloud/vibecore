@@ -1,4 +1,5 @@
 /* eslint-disable import/order */
+import { abandonnerCreation } from './utils/idee-relayee';
 import { discardInitialProjectArchiveExcept, initialArchiveProject } from './lib/ide/initial-project-archive';
 import { useStore } from '@nanostores/react';
 import EcodeBootMark from './components/brand/EcodeBootMark';
@@ -1081,6 +1082,14 @@ export default function App() {
   const theme = useStore(themeStore);
   const location = useLocation();
   const language = resolveDocumentLanguage(useMatches());
+
+  useEffect(() => {
+    try {
+      abandonnerCreation(sessionStorage, location.pathname, location.search);
+    } catch {
+      // Private browsing may block tab storage.
+    }
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-ecode-hydrated', 'true');

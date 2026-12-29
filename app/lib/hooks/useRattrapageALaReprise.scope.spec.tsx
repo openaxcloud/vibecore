@@ -86,3 +86,45 @@ describe('bounded transcript recovery scope', () => {
     },
   );
 });
+
+it('keeps the four-second read schedule across renders, pauses offline and reads immediately on return', async () => {
+  vi.useFakeTimers();
+
+  try {
+    const read = vi.fn(async () => new Response('{"messages":[]}'));
+    vi.stubGlobal('fetch', read);
+
+    const hook = renderHook(() =>
+      useRattrapageALaReprise({
+        enabled: true,
+        projectId: 'A',
+        isLoading: false,
+        conversationId: () => 'conversation-A',
+        messages: () => [],
+        appliquer: vi.fn(),
+      }),
+    );
+
+    await act(async () => hook.result.current.armer());
+    expect(read).toHaveBeenCalledOnce();
+
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      hook.rerender();
+    }
+
+    expect(read).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(8000);
+    window.dispatchEvent(new Event('online'));
+    expect(read).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event('pageshow'));
+    expect(read).toHaveBeenCalledTimes(3);
+    hook.result.current.annuler();
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -1,6 +1,6 @@
 import { redirect, type LoaderFunctionArgs } from 'react-router';
 import { apiBaseUrl, cookieSecure, safeReturnTo, sessionCookie } from '~/lib/enterprise-api.server';
-import { REGISTRATION_DRAFT_DESTINATION } from '~/utils/idee-relayee';
+import { destinationCreation, REGISTRATION_DRAFT_DESTINATION } from '~/utils/idee-relayee';
 
 const oauthStateCookie = 'vc_oauth_state';
 const oauthLinkCookie = 'vc_oauth_link';
@@ -35,6 +35,8 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
   ) {
     console.error('[oauth-callback]', provider, reason);
 
+    const creation = !isLink && destinationCreation(readCookie(request, oauthReturnCookie));
+
     const retryDraft =
       !isLink &&
       reason === 'access_denied' &&
@@ -42,7 +44,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     const target = isLink
       ? `/account-settings/connected?linkError=${provider}&detail=${reason}`
       : `/login?oauth=${provider}&error=${reason}` +
-        (retryDraft ? `&returnTo=${encodeURIComponent(REGISTRATION_DRAFT_DESTINATION)}` : '');
+        (creation || retryDraft ? `&returnTo=${encodeURIComponent(creation || REGISTRATION_DRAFT_DESTINATION)}` : '');
 
     return redirect(target, { headers: clearAuthCookies() });
   }
