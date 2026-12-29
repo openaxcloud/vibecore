@@ -84,7 +84,7 @@ async function ouvrirLePanneauGit(page: Page, token: string, projectId: string) 
   await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('button-add-tab')).toBeVisible({ timeout: 60_000 });
   await page.getByTestId('button-add-tab').click();
-  await page.getByTestId('tool-item-group-code').click({ timeout: 20_000 });
+  await page.getByTestId('tool-item-group-versions').click({ timeout: 20_000 });
   await page.getByTestId('tool-item-git').click({ timeout: 20_000 });
   await expect(page.getByTestId('git-tab-pr-source')).toBeVisible({ timeout: 60_000 });
 }
@@ -120,6 +120,7 @@ test.describe('panneau Git — le commit committe pour de vrai', () => {
     const statut = await request.get(`${apiBaseUrl}/projects/${projectId}/git/status`, {
       headers: { authorization: `Bearer ${token}` },
     });
+
     const changements = ((await statut.json()) as any).status?.changedFiles ?? [];
     expect(changements, 'rien à committer : le test ne mesurerait rien').toContain(`${marqueur}.txt`);
 
