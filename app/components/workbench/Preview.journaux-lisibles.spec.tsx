@@ -25,43 +25,27 @@ const texte = (html: string) =>
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>');
 
-const cartes: Array<[string, () => string]> = [
-  [
-    'préparation',
-    () =>
-      renderToStaticMarkup(
-        <PreviewSplashSequence
-          activeStep="dependencies"
-          currentTask="…"
-          isBusy
-          logs={logs}
-          progress={40}
-          steps={etapes}
-        />,
-      ),
-  ],
-  [
-    'démarrage',
-    () =>
-      renderToStaticMarkup(
-        <PreviewLoadingOverlay activeStep="dependencies" currentTask="…" logs={logs} progress={40} steps={etapes} />,
-      ),
-  ],
-  [
-    'application non démarrée',
-    () => renderToStaticMarkup(<PreviewNotRunningState isRunning={false} logs={logs} onRun={() => {}} />),
-  ],
-];
+describe('cartes de l’Aperçu — journaux à la demande', () => {
+  it.each([
+    [
+      'préparation',
+      <PreviewSplashSequence activeStep="dependencies" currentTask="…" isBusy progress={40} steps={etapes} />,
+    ],
+    ['démarrage', <PreviewLoadingOverlay activeStep="dependencies" currentTask="…" steps={etapes} />],
+  ] as const)('carte « %s » : statut sans journal intégré', (_, carte) => {
+    const html = renderToStaticMarkup(carte);
 
-describe('cartes de l’Aperçu — le journal est lisible', () => {
-  for (const [nom, rendre] of cartes) {
-    it(`carte « ${nom} » : pas de JSON brut, la ligne ordinaire intacte`, () => {
-      const html = texte(rendre());
+    expect(html).not.toContain('<pre');
+    expect(html).toContain('…');
+  });
 
-      // Contrôle positif : le journal est bien rendu, sinon « absent » ne prouverait rien.
-      expect(html, 'la ligne ordinaire doit être rendue telle quelle, indentation comprise').toContain(ORDINAIRE);
-      expect(html).not.toContain('{"level"');
-      expect(html).toContain('preview.proxy.unreachable');
-    });
-  }
+  it('conserve les traces lisibles dans le dépannage avancé', () => {
+    const html = texte(
+      renderToStaticMarkup(<PreviewNotRunningState isRunning={false} logs={logs} onRun={() => undefined} />),
+    );
+
+    expect(html).toContain(ORDINAIRE);
+    expect(html).not.toContain('{"level"');
+    expect(html).toContain('preview.proxy.unreachable');
+  });
 });

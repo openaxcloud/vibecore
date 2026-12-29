@@ -47,7 +47,6 @@ import {
 } from './preview-frame-recovery';
 import { previewStartStatus } from './preview-start-status';
 import { useAutomaticThumbnail } from './useAutomaticThumbnail';
-import { usePreviewStartNotice } from './usePreviewStartNotice';
 import { EmptyState } from '~/components/ui/EmptyState';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
@@ -885,7 +884,7 @@ export const Preview = memo(
     const [isRefreshingPorts, setIsRefreshingPorts] = useState(false);
     const [isStartingPreview, setIsStartingPreview] = useState(false);
     const [previewStatus, setPreviewStatus] = useState<string | undefined>();
-    const [hasAppliedChanges, setHasAppliedChanges] = useState(false);
+    const [needsVersionCheck, setNeedsVersionCheck] = useState(false);
     const lastContentAt = useRef<Date>();
     const previewDocumentErrorRef = useRef<string | undefined>();
 
@@ -1025,14 +1024,6 @@ export const Preview = memo(
         workspaceReady,
       ],
     );
-    const recentPreviewLogs = useMemo(
-      () =>
-        workspaceLogs
-          .map((line) => line.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim())
-          .filter(Boolean)
-          .slice(-4),
-      [workspaceLogs],
-    );
 
     /*
      * BUG-UX-PREVIEW-OVERLAY-LAG: `serving` (HTTP answers + live process, the
@@ -1162,7 +1153,6 @@ export const Preview = memo(
       setIsStartingPreview(true);
       setPreviewRunFailed(false);
       setPreviewStatus(t('idePanels.preview.restartStatus'));
-      toast.info(t('idePanels.preview.restartStarted'), { toastId: 'preview-build-restart' });
       void workbenchStore
         .restartPreviewServer({ intent: 'user' })
         .catch(() => {
@@ -1174,15 +1164,11 @@ export const Preview = memo(
         });
     }, [t]);
 
-    const openPreviewLogs = useCallback<MouseEventHandler<HTMLButtonElement>>(
-      (event) => {
-        logsOpenerRef.current = event.currentTarget;
-        setActiveLogTab('server');
-        setLogsOpen(true);
-        onOpenLogsRight?.();
-      },
-      [onOpenLogsRight],
-    );
+    const openPreviewLogs = useCallback<MouseEventHandler<HTMLButtonElement>>((event) => {
+      logsOpenerRef.current = event.currentTarget;
+      setActiveLogTab('server');
+      setLogsOpen(true);
+    }, []);
 
     const copyPreviewUrl = useCallback(async () => {
       if (!visiblePreviewUrl) {
@@ -1508,6 +1494,11 @@ export const Preview = memo(
          * genuinely-loaded page and forces a real navigation everywhere else
          * (cross-origin frame, blank frame, missing contentWindow).
          */
+        // A reload clears the document error, but cannot verify the revision.
+        if (previewDocumentErrorRef.current) {
+          setNeedsVersionCheck(true);
+        }
+
         previewDocumentErrorRef.current = undefined;
         setReportedPreviewError(undefined);
 
@@ -1537,7 +1528,7 @@ export const Preview = memo(
     useEffect(() => {
       const unsubscribe = workspaceEvents.on('file:applied', ({ filePath }) => {
         // A reload or visible DOM cannot attest which revision the serving process has picked up.
-        setHasAppliedChanges(true);
+        setNeedsVersionCheck(true);
 
         if (workbenchStore.previewStoppedByUser.get()) {
           return;
@@ -1610,14 +1601,10 @@ export const Preview = memo(
       onUnconfirmed: () => toast.info(t('idePanels.preview.thumbnailUnconfirmed')),
     });
 
-    const prepareStartNotice = usePreviewStartNotice(projectId);
-
     const startPreviewServer = useCallback(async () => {
       if (workbenchStore.previewStoppedByUser.get()) {
         return;
       }
-
-      const claimStartNotice = prepareStartNotice();
 
       setIsStartingPreview(true);
       setPreviewStatus(undefined);
@@ -1638,10 +1625,6 @@ export const Preview = memo(
             t('idePanels.preview.startingCommand', { label: command }),
           ),
         );
-
-        if (claimStartNotice()) {
-          toast.info(t('idePanels.preview.buildStarted', { label }), { toastId: 'preview-build-started' });
-        }
 
         window.setTimeout(() => setIsStartingPreview(false), 2500);
       } catch (error) {
@@ -1672,7 +1655,7 @@ export const Preview = memo(
           window.setTimeout(() => setIsStartingPreview(false), 2500);
         }
       }
-    }, [t, prepareStartNotice]);
+    }, [t]);
 
     useEffect(() => {
       if (lastPreviewableFilesSignature.current === previewableFilesSignature) {
@@ -3211,49 +3194,48 @@ export const Preview = memo(
           </div>
         </div>
 
-        {(projectId || hasAppliedChanges) && activePreview && !showPreviewWarning ? (
+        {(projectId || needsVersionCheck) && activePreview && !showPreviewWarning ? (
           <p data-testid="preview-version-note" className="shrink-0 px-3 py-1 text-xs text-bolt-elements-textSecondary">
             {t('idePanels.preview.checkVersion')}
           </p>
         ) : null}
         {showPreviewWarning ? (
-          <div
-            role="alert"
-            className="shrink-0 border-t border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-3 text-sm"
-          >
-            <p className="font-medium">{t('idePanels.preview.reportedErrorTitle')}</p>
-            <p className="mt-1 text-bolt-elements-textSecondary">
+          <div role="alert" className={styles.warning}>
+            <p>
+              <strong>{t('idePanels.preview.reportedErrorTitle')}</strong>{' '}
               {lastContentAt.current ? (
                 <>
                   {t('idePanels.preview.previousContent')}{' '}
-                  <time dateTime={lastContentAt.current.toISOString()}>
-                    {lastContentAt.current.toLocaleString(activeLanguage)}
+                  <time
+                    dateTime={lastContentAt.current.toISOString()}
+                    title={lastContentAt.current.toLocaleString(activeLanguage)}
+                  >
+                    {lastContentAt.current.toLocaleTimeString(activeLanguage)}
                   </time>
                 </>
               ) : (
                 t('idePanels.preview.unconfirmedContent')
               )}
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div>
               <button
                 type="button"
-                className="min-h-[44px] rounded border border-bolt-elements-borderColor px-3"
                 disabled={failedRunWithFrame && isStartingPreview}
                 onClick={failedRunWithFrame ? relancerLeDemarrage : () => reloadPreview()}
               >
-                {t(failedRunWithFrame ? 'idePanels.preview.runPreview' : 'idePanels.preview.refresh')}
+                {t(failedRunWithFrame ? 'idePanels.preview.runPreview' : 'idePanels.preview.refreshShort')}
               </button>
               <button
                 type="button"
-                className="min-h-[44px] rounded border border-bolt-elements-borderColor px-3"
+                aria-label={t('idePanels.preview.viewLogs')}
+                title={t('idePanels.preview.viewLogs')}
                 onClick={openPreviewLogs}
               >
-                {t('idePanels.preview.viewLogs')}
+                <span aria-hidden className="i-ph:terminal-window" />
               </button>
               {reportedPreviewError?.source ? (
                 <button
                   type="button"
-                  className="min-h-11 rounded border border-bolt-elements-borderColor px-3"
                   onClick={() => {
                     const source = reportedPreviewError.source;
 
@@ -3427,8 +3409,6 @@ export const Preview = memo(
                         ? t('idePanels.preview.waitingPort')
                         : t('idePanels.preview.loadingWebview'))
                     }
-                    logs={recentPreviewLogs}
-                    progress={Math.min(previewBootProgress.progress, activePreview?.ready === false ? 84 : 92)}
                     steps={previewBootSteps}
                     onViewLogs={openPreviewLogs}
                   />
@@ -3509,7 +3489,6 @@ export const Preview = memo(
                         }
                         isBusy={isStartingPreview || isRefreshingPorts || autoStart || !workspaceReady}
                         progress={previewBootProgress.progress}
-                        logs={recentPreviewLogs}
                         steps={previewBootSteps}
                         onViewLogs={openPreviewLogs}
                         bloque={demarrageEstBloque}
@@ -3525,8 +3504,6 @@ export const Preview = memo(
                             ? t('idePanels.preview.startingServer')
                             : t('idePanels.preview.startingWorkspace'))
                         }
-                        logs={recentPreviewLogs}
-                        progress={Math.min(previewBootProgress.progress, 84)}
                         steps={previewBootSteps}
                         onViewLogs={openPreviewLogs}
                         bloque={demarrageEstBloque}
@@ -3636,7 +3613,7 @@ export const Preview = memo(
                   ]
                 : workspaceLogs.length
                   ? // L'agent journalise en JSON : on montre ce qu'un humain lit (capture iPhone 06/09 10:35).
-                    workspaceLogs.slice(-120).map((ligne) => texteRuntimeLisible(String(ligne)))
+                    groupServerLogs(workspaceLogs.slice(-120))
                   : [t('idePanels.preview.noServerLogs')]
               ).join('\n')}
             </pre>
@@ -3890,7 +3867,6 @@ export function PreviewSplashSequence({
   bloque,
   currentTask,
   isBusy,
-  logs,
   onRelancer,
   onViewLogs,
   progress,
@@ -3901,7 +3877,6 @@ export function PreviewSplashSequence({
   bloque?: boolean;
   currentTask: string;
   isBusy: boolean;
-  logs?: string[];
   onRelancer?: () => void;
   onViewLogs?: MouseEventHandler<HTMLButtonElement>;
   progress: number;
@@ -4016,7 +3991,6 @@ export function PreviewSplashSequence({
           </div>
           {appName ? <p>{t('idePanels.preview.preparingApp', { app: appName })}</p> : null}
         </div>
-        {logs?.length ? <pre className="bolt-preview-splash-log">{journalLisible(logs)}</pre> : null}
       </div>
     </div>
   );
@@ -4050,23 +4024,36 @@ function PreviewResumeSkeleton({ currentTask }: { currentTask: string }) {
   );
 }
 
+// Only fold adjacent, identical raw entries. Different events can have the same human-readable text.
+function groupServerLogs(lines: readonly string[]) {
+  const groups: { line: string; count: number }[] = [];
+
+  for (const line of lines) {
+    const previous = groups.at(-1);
+
+    if (previous && previous.line === line) {
+      previous.count++;
+    } else {
+      groups.push({ line, count: 1 });
+    }
+  }
+
+  return groups.map(({ line, count }) => texteRuntimeLisible(line) + (count > 1 ? ` ×${count}` : ''));
+}
+
 export function PreviewLoadingOverlay({
   activeStep,
   bloque,
   currentTask,
-  logs,
   onRelancer,
   onViewLogs,
-  progress,
   steps,
 }: {
   activeStep: PreviewBootStepId;
   bloque?: boolean;
   currentTask: string;
-  logs: string[];
   onRelancer?: () => void;
   onViewLogs?: MouseEventHandler<HTMLButtonElement>;
-  progress: number;
   steps: Array<{ id: PreviewBootStepId; label: string; description: string }>;
 }) {
   const { t } = useTranslation();
@@ -4079,7 +4066,7 @@ export function PreviewLoadingOverlay({
       role="status"
       aria-live="polite"
     >
-      <div className="bolt-preview-loading-card" data-vc-demarrage={bloque ? 'bloque' : undefined}>
+      <div className={`bolt-preview-loading-card ${styles.startup}`} data-vc-demarrage={bloque ? 'bloque' : undefined}>
         {/*
           BUG-IDE-006 — le rouet DISPARAÎT quand plus rien n'avance. Le laisser
           tourner sous un message « ça ne progresse plus » remettrait les deux
@@ -4091,40 +4078,15 @@ export function PreviewLoadingOverlay({
           <span className="bolt-preview-loading-spinner i-ph:circle-notch animate-spin" aria-hidden />
         )}
         <div className="bolt-preview-loading-copy">
-          <span>{t('idePanels.preview.webviewStartup')}</span>
-          <h3 data-testid="preview-loading-current-step">{activeLabel}</h3>
-          <p>{currentTask}</p>
+          <h3 data-testid="preview-loading-current-step">
+            {bloque ? t('idePanels.preview.stalledTitle') : currentTask || activeLabel}
+          </h3>
         </div>
-        <div
-          className="bolt-preview-loading-progress"
-          role="progressbar"
-          aria-label={t('idePanels.preview.webviewProgress')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progress)}
-        >
-          <span style={{ width: `${Math.max(8, Math.min(progress, 100))}%` }} />
-        </div>
-        <ol className="bolt-preview-loading-steps" aria-label={t('idePanels.preview.webviewSteps')}>
-          {steps.map((step) => {
-            const stepIndex = steps.findIndex((item) => item.id === step.id);
-            const activeIndex = steps.findIndex((item) => item.id === activeStep);
-            const state = stepIndex === activeIndex ? 'active' : 'pending';
-
-            return (
-              <li key={step.id} data-state={state}>
-                <span aria-hidden>{stepIndex + 1}</span>
-                <strong>{step.label}</strong>
-              </li>
-            );
-          })}
-        </ol>
         {bloque ? (
           <p className="bolt-preview-demarrage-bloque" data-testid="preview-demarrage-bloque" role="alert">
             {t('idePanels.preview.stalledBody')}
           </p>
         ) : null}
-        {logs.length ? <pre data-testid="preview-loading-log">{journalLisible(logs)}</pre> : null}
         {onViewLogs ? (
           <button type="button" onClick={onViewLogs}>
             {t('idePanels.preview.viewLogs')}

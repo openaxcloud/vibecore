@@ -47,7 +47,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-it('keeps automatic retries and inline status but announces start only once per visit', async () => {
+it('keeps automatic retries with one inline step and no automatic toast', async () => {
   const view = render(<Preview setSelectedElement={() => undefined} />);
   await act(async () => {
     await Promise.resolve();
@@ -57,10 +57,14 @@ it('keeps automatic retries and inline status but announces start only once per 
     await vi.advanceTimersByTimeAsync(2500);
   });
   expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
-  expect(toast.info).toHaveBeenCalledTimes(1);
-  expect(view.container.textContent).toContain('idePanels.preview.startingCommand');
+  expect(toast.info).not.toHaveBeenCalled();
+
+  const overlay = view.getByTestId('preview-loading-overlay');
+  expect(overlay.querySelector('ol, pre')).toBeNull();
+  expect(view.getByTestId('preview-loading-current-step').textContent).toBeTruthy();
+  expect(overlay.textContent).not.toContain('idePanels.preview.webviewStartup');
 });
-it('preserves a transient failure and allows the first subsequent successful start notice', async () => {
+it('preserves a transient failure and keeps the next retry inline', async () => {
   vi.mocked(workbenchStore.startPreviewServer).mockRejectedValueOnce(new Error('Remote runtime request failed: 502'));
 
   const view = render(<Preview setSelectedElement={() => undefined} />);
@@ -73,7 +77,7 @@ it('preserves a transient failure and allows the first subsequent successful sta
     await vi.advanceTimersByTimeAsync(2500);
   });
   expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
-  expect(toast.info).toHaveBeenCalledTimes(1);
+  expect(toast.info).not.toHaveBeenCalled();
 });
 
 it('keeps an intentional stop idle across automatic recovery timers and requires an explicit Run', async () => {
@@ -210,4 +214,22 @@ it('shows a toolbar Run failure and clears the error when the runtime retries', 
     workbenchStore.previewServerState.set({ status: 'starting' });
   });
   expect(view.container.textContent).not.toContain('Workspace startup failed');
+});
+
+it('only opens the local server log on request and groups exact repeats without mutating the journal', async () => {
+  const lines = ['Procfile: web', 'Procfile: web', 'next', 'Procfile: web'];
+  workbenchStore.workspaceLogs.set(lines);
+
+  const dock = vi.fn();
+  const view = render(<Preview onOpenLogsRight={dock} setSelectedElement={() => undefined} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(view.container.textContent).not.toContain('Procfile');
+  fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.viewLogs' }));
+  expect(dock).not.toHaveBeenCalled();
+  expect(view.getByRole('region').querySelector('pre')?.textContent).toBe('Procfile: web ×2\nnext\nProcfile: web');
+  expect(workbenchStore.workspaceLogs.get()).toEqual(['Procfile: web', 'Procfile: web', 'next', 'Procfile: web']);
+  fireEvent.click(view.getByTitle('idePanels.preview.hideLogs'));
+  expect(view.container.textContent).not.toContain('Procfile');
 });
