@@ -93,7 +93,7 @@ describe.each(['fr', 'en'] as const)('Ports and Packages accessibility (%s)', (l
     expect(getByText(copy['chat.copy.unknown_50d8b4a9']).parentElement?.textContent).toContain(':4103');
     expect(getByText(copy['chat.copy.starting_9493af05']).parentElement?.textContent).toContain(':4101');
     expect(getByText(copy['chat.copy.ready_75c05337']).parentElement?.textContent).toContain(':4102');
-    expect(getByText(url).classList.contains('truncate')).toBe(false);
+    expect(Array.from(getByText(url).classList)).toEqual(expect.arrayContaining(['truncate', 'font-mono']));
 
     const links = getAllByRole('link');
     expect(links).toHaveLength(1);

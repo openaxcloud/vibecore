@@ -20576,7 +20576,7 @@ function ProjectPortsPanel({
               return (
                 <div
                   key={String(portNumber)}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-3 py-2 text-xs"
+                  className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-3 py-2 text-xs"
                 >
                   <div className="min-w-0">
                     <strong className="text-bolt-elements-textPrimary">
@@ -20596,9 +20596,7 @@ function ProjectPortsPanel({
                       {visibility[String(portNumber)] ?? t('chat.copy.public_61c9b2b1')}
                     </span>
                     {entry.url ? (
-                      <div className="mt-0.5 [overflow-wrap:anywhere] font-mono text-bolt-elements-textSecondary">
-                        {entry.url}
-                      </div>
+                      <div className="mt-0.5 truncate font-mono text-bolt-elements-textSecondary">{entry.url}</div>
                     ) : null}
                   </div>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
