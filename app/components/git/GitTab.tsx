@@ -281,7 +281,7 @@ function GitBranchDropdown({
               ? t('idePanels.git.branchTriggerDetached', { branch })
               : t('idePanels.git.branchTriggerCurrent', { branch })
           }
-          className="inline-flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 focus:border-bolt-elements-focus focus:outline-none disabled:opacity-60"
+          className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 focus:border-bolt-elements-focus focus:outline-none disabled:opacity-60"
           style={detached ? { color: 'var(--status-warning-text)' } : undefined}
         >
           <span
@@ -579,6 +579,7 @@ export function GitTab({ projectId }: GitTabProps) {
    */
   const [degradedNotice, setDegradedNotice] = useState<string | undefined>();
   const [staged, setStaged] = useState<Set<string>>(new Set());
+  const inspectionRef = useRef<HTMLDivElement>(null);
   const [inspectFile, setInspectFile] = useState('');
 
   // When the panel last successfully loaded git state (Replit "last fetched Xago").
@@ -645,7 +646,25 @@ export function GitTab({ projectId }: GitTabProps) {
 
   const conflicts: GitFileStatus[] = status?.conflicts ?? [];
   const branches = data.branches ?? [];
+  const [historyQuery, setHistoryQuery] = useState('');
   const commits = data.commits ?? [];
+  const query = historyQuery.trim().toLowerCase();
+
+  const visibleCommits = query
+    ? commits.filter((commit) =>
+        [commit.message, commit.sha, commit.refs, commitAuthorLabel(commit.author, t('idePanels.git.authorYou'))].some(
+          (field) => field?.toLowerCase().includes(query),
+        ),
+      )
+    : commits;
+
+  const statusUnavailable = Boolean(data.gitLoadError || envelope?.status === 'error' || !status.branch);
+
+  const changesUnknown =
+    statusUnavailable ||
+    Boolean(degradedNotice) ||
+    (!Array.isArray(status.fileStatuses) && !Array.isArray(status.changedFiles));
+
   const stashes = data.stashes ?? [];
   const hasRemote = Boolean(project?.gitRepositoryUrl?.trim());
 
@@ -858,6 +877,7 @@ export function GitTab({ projectId }: GitTabProps) {
     commitRequestRef.current += 1;
     mergeRequestRef.current += 1;
     setStaged(new Set());
+    setHistoryQuery('');
     setInspectFile('');
     setInspection({ loading: false, blame: [], diff: '' });
     setCommitDetail(null);
@@ -1233,7 +1253,7 @@ export function GitTab({ projectId }: GitTabProps) {
           return;
         }
 
-        setCommitDetail({ sha, files: [], diff: '', loading: false, error: t('idePanels.git.inspectionFailed') });
+        setCommitDetail({ sha, files: [], diff: '', loading: false, error: t('idePanels.git.commitReadFailed') });
       }
     },
     [astCopy, projectId, resolvedWorkspaceId, t],
@@ -1335,7 +1355,7 @@ export function GitTab({ projectId }: GitTabProps) {
 
   if (loading && !envelope) {
     return (
-      <div className="flex h-full items-center justify-center text-sm text-bolt-elements-textSecondary">
+      <div role="status" className="flex h-full items-center justify-center text-sm text-bolt-elements-textSecondary">
         {t('idePanels.git.loadingStatus')}
       </div>
     );
@@ -1354,9 +1374,17 @@ export function GitTab({ projectId }: GitTabProps) {
 
   return (
     <div className="bolt-git-tab h-full overflow-auto" tabIndex={-1} onClickCapture={captureActionFocus}>
-      <div className="grid gap-4 p-4">
+      <div className="grid grid-cols-1 gap-4 p-3 sm:p-4" style={{ overflowWrap: 'anywhere' }}>
+        {loading && (
+          <p role="status" className="text-sm text-bolt-elements-textSecondary">
+            {t('idePanels.git.loadingStatus')}
+          </p>
+        )}
         {error && (
-          <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500">
+          <div
+            role="alert"
+            className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500"
+          >
             {error}
           </div>
         )}
@@ -1461,13 +1489,22 @@ export function GitTab({ projectId }: GitTabProps) {
                 style={detached ? { color: 'var(--status-warning-text)' } : undefined}
                 aria-hidden
               />
-              <strong
-                className={classNames('truncate', detached ? undefined : 'text-bolt-elements-textPrimary')}
-                style={detached ? { color: 'var(--status-warning-text)' } : undefined}
+              {!statusUnavailable && (
+                <strong
+                  className={classNames('min-w-0', detached ? undefined : 'text-bolt-elements-textPrimary')}
+                  style={detached ? { color: 'var(--status-warning-text)' } : undefined}
+                >
+                  {detached ? t('idePanels.git.detachedBranch', { branch }) : branch}
+                </strong>
+              )}
+              <span
+                role="status"
+                className="rounded-md bg-bolt-elements-background-depth-1 px-2 py-1 text-xs font-medium"
               >
-                {detached ? t('idePanels.git.detachedBranch', { branch }) : branch}
-              </strong>
-              <span>{t('idePanels.git.changed', { count: changedFiles.length })}</span>
+                {changesUnknown
+                  ? t('idePanels.git.statusUnknown')
+                  : t('idePanels.git.changedFiles', { count: changedFiles.length })}
+              </span>
               {conflicts.length ? (
                 <span className="text-red-500">{t('idePanels.git.conflicts', { count: conflicts.length })}</span>
               ) : null}
@@ -1483,15 +1520,17 @@ export function GitTab({ projectId }: GitTabProps) {
               />
             </div>
           </div>
-          <div className="flex min-w-[min(240px,100%)] items-center gap-2">
-            <GitBranchDropdown
-              branch={branch}
-              branches={branches}
-              detached={detached}
-              busy={busy}
-              onCheckout={(nextBranch) => void runIntent('checkout-branch', { branch: nextBranch })}
-              onCreate={(newBranch) => void runIntent('create-branch', { branch: newBranch })}
-            />
+          <div className="flex max-w-full min-w-[min(240px,100%)] items-center gap-2">
+            {!statusUnavailable && (
+              <GitBranchDropdown
+                branch={branch}
+                branches={branches}
+                detached={detached}
+                busy={busy}
+                onCheckout={(nextBranch) => void runIntent('checkout-branch', { branch: nextBranch })}
+                onCreate={(newBranch) => void runIntent('create-branch', { branch: newBranch })}
+              />
+            )}
             {/*
               44×44 minimum, comme le bouton de rafraîchissement jumeau de
               GitBranchSyncControls : à `h-8 w-8` la cible tombait à 28×42 sur
@@ -1601,14 +1640,14 @@ export function GitTab({ projectId }: GitTabProps) {
                   data-testid="git-fetch"
                   disabled={loading}
                   onClick={() => void loadPanel()}
-                  title={pullDisabledReason ? t('idePanels.git.refreshStatus') : t('idePanels.git.refreshFetch')}
+                  title={t('idePanels.git.refreshStatus')}
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 text-xs font-medium text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary disabled:opacity-50"
                 >
                   <span
                     className={classNames('i-ph:arrows-clockwise text-sm', loading && 'animate-spin')}
                     aria-hidden
                   />
-                  {pullDisabledReason ? t('idePanels.git.refreshStatus') : t('idePanels.git.fetch')}
+                  {loading ? t('idePanels.git.loading') : t('idePanels.git.refreshStatus')}
                 </button>
                 <button
                   type="button"
@@ -1705,7 +1744,7 @@ export function GitTab({ projectId }: GitTabProps) {
           isLoading={busy}
         />
 
-        <div className="mx-auto grid w-full max-w-3xl gap-4">
+        <div className="mx-auto grid w-full min-w-0 max-w-3xl grid-cols-1 gap-4">
           {hasRemote ? (
             <GitBranchSyncControls
               branch={branch}
@@ -1729,11 +1768,11 @@ export function GitTab({ projectId }: GitTabProps) {
                 <p className="mt-1 text-xs text-bolt-elements-textSecondary">{t('idePanels.git.workingTreeBody')}</p>
               </div>
               {changedFiles.length ? (
-                <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2">
+                <div className="flex max-w-full flex-wrap items-center gap-2">
                   <button
                     type="button"
                     data-testid="git-stage-all"
-                    className="rounded-md border border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
+                    className="min-h-11 rounded-md border border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
                     onClick={() => setStaged(new Set(changedFiles.map((file) => String(file.path ?? file))))}
                   >
                     {t('idePanels.git.stageAll')}
@@ -1742,7 +1781,7 @@ export function GitTab({ projectId }: GitTabProps) {
                     <button
                       type="button"
                       data-testid="git-unstage-all"
-                      className="rounded-md border border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-3"
+                      className="min-h-11 rounded-md border border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-3"
                       onClick={() => setStaged(new Set())}
                     >
                       {t('idePanels.git.unstageAll')}
@@ -1752,7 +1791,7 @@ export function GitTab({ projectId }: GitTabProps) {
                     type="button"
                     data-testid="git-discard-all"
                     disabled={busy}
-                    className="rounded-md border border-red-500/40 px-2.5 py-1 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-60"
+                    className="min-h-11 rounded-md border border-red-500/40 px-2.5 py-1 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-60"
                     onClick={() => setDiscardConfirm({ all: true })}
                   >
                     {t('idePanels.git.discardAll')}
@@ -1766,7 +1805,15 @@ export function GitTab({ projectId }: GitTabProps) {
                 data-testid="git-degraded-notice"
                 className="mb-3 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2 text-xs text-bolt-elements-textSecondary"
               >
-                {degradedNotice}
+                {statusUnavailable ? t('idePanels.git.statusUnknown') : degradedNotice}
+                <button
+                  type="button"
+                  disabled={loading}
+                  className="ml-2 min-h-11 underline"
+                  onClick={() => void loadPanel()}
+                >
+                  {t('idePanels.common.retry')}
+                </button>
               </div>
             ) : null}
             {changedFiles.length ? (
@@ -1776,7 +1823,7 @@ export function GitTab({ projectId }: GitTabProps) {
                 return (
                   <label
                     key={path}
-                    className="mb-2 flex items-center gap-3 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2 text-sm last:mb-0"
+                    className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2 text-sm last:mb-0"
                   >
                     <input
                       type="checkbox"
@@ -1786,9 +1833,12 @@ export function GitTab({ projectId }: GitTabProps) {
                     />
                     <button
                       type="button"
-                      className="min-w-0 flex-1 truncate text-left text-bolt-elements-textPrimary hover:text-bolt-elements-item-contentAccent"
+                      title={t('idePanels.git.viewFile', { path })}
+                      aria-label={t('idePanels.git.viewFile', { path })}
+                      className="min-h-11 min-w-0 flex-1 basis-28 text-left text-bolt-elements-textPrimary hover:text-bolt-elements-item-contentAccent"
                       onClick={() => {
                         setInspectFile(path);
+                        inspectionRef.current?.focus();
                         void loadInspection(path);
                       }}
                     >
@@ -1804,18 +1854,20 @@ export function GitTab({ projectId }: GitTabProps) {
                       title={t('idePanels.git.discardChanges')}
                       data-testid="git-discard-file"
                       disabled={busy}
-                      className="i-ph:arrow-counter-clockwise flex-shrink-0 text-base text-bolt-elements-textSecondary hover:text-red-500 disabled:opacity-60"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center text-base text-bolt-elements-textSecondary hover:text-red-500 disabled:opacity-60"
                       onClick={(event) => {
                         event.preventDefault();
                         setDiscardConfirm({ all: false, path });
                       }}
-                    />
+                    >
+                      <span aria-hidden className="i-ph:arrow-counter-clockwise" />
+                    </button>
                   </label>
                 );
               })
-            ) : (
+            ) : degradedNotice ? null : (
               <div className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-4 text-sm text-bolt-elements-textSecondary">
-                {t('idePanels.git.noChanges')}
+                {changesUnknown ? t('idePanels.git.statusUnknown') : t('idePanels.git.noChanges')}
               </div>
             )}
             {changedFiles.length ? <GitStatusLegend className="mt-3 bg-bolt-elements-background-depth-1" /> : null}
@@ -2035,17 +2087,36 @@ export function GitTab({ projectId }: GitTabProps) {
                 </button>
               </div>
             )}
-            {commits.length ? (
-              <div className="grid gap-2">
-                {commits.map((commit, index) => {
+            {commits.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-end gap-2">
+                <label className="grid min-w-0 flex-1 basis-48 gap-1 text-xs font-medium text-bolt-elements-textSecondary">
+                  {t('idePanels.git.filterHistory')}
+                  <PanelInput
+                    type="search"
+                    className="min-h-11 w-full"
+                    value={historyQuery}
+                    placeholder={t('idePanels.git.historyHint')}
+                    onChange={(event) => setHistoryQuery(event.target.value)}
+                  />
+                </label>
+                <span role="status" className="py-3 text-xs text-bolt-elements-textSecondary">
+                  {visibleCommits.length} / {commits.length}
+                </span>
+              </div>
+            )}
+            {visibleCommits.length ? (
+              <div className="grid grid-cols-1 gap-2">
+                {visibleCommits.map((commit, index) => {
                   return (
                     <Fragment key={commit.sha}>
                       <button
                         type="button"
                         data-testid="git-commit-row"
+                        aria-label={t('idePanels.git.viewCommit', { sha: commit.shortSha, message: commit.message })}
+                        aria-expanded={commitDetail?.sha === commit.sha}
                         onClick={() => void loadCommit(commit.sha)}
                         className={classNames(
-                          'grid w-full grid-cols-[20px_76px_minmax(0,1fr)] gap-3 rounded-md border bg-bolt-elements-background-depth-1 px-3 py-2 text-left text-sm hover:border-bolt-elements-item-contentAccent',
+                          'grid w-full grid-cols-[12px_minmax(0,1fr)] gap-2 rounded-md border bg-bolt-elements-background-depth-1 px-3 py-2 text-left text-sm hover:border-bolt-elements-item-contentAccent',
                           commitDetail?.sha && commit.sha.startsWith(commitDetail.sha)
                             ? 'border-bolt-elements-item-contentAccent'
                             : 'border-bolt-elements-borderColor',
@@ -2053,16 +2124,16 @@ export function GitTab({ projectId }: GitTabProps) {
                       >
                         <div className="relative flex justify-center">
                           <span className="mt-1 h-2.5 w-2.5 rounded-full bg-bolt-elements-item-contentAccent" />
-                          {index < commits.length - 1 && (
+                          {!query && index < visibleCommits.length - 1 && (
                             <span className="absolute top-4 h-8 w-px bg-bolt-elements-borderColor" />
                           )}
                         </div>
-                        <code className="text-xs text-bolt-elements-textSecondary">{commit.shortSha}</code>
                         <div className="min-w-0">
-                          <div data-user-content className="truncate font-medium text-bolt-elements-textPrimary">
+                          <div data-user-content className="font-medium text-bolt-elements-textPrimary">
                             {commit.message}
                           </div>
-                          <div className="truncate text-xs text-bolt-elements-textSecondary">
+                          <div className="text-xs text-bolt-elements-textSecondary">
+                            <code className="mr-2 font-semibold">{commit.shortSha}</code>
                             {timeAgo(commit.date, activeLanguage, t)} {commit.refs ? `- ${commit.refs}` : ''}
                             {commit.author ? (
                               <span data-user-content={isPlatformCommitAuthor(commit.author) ? undefined : true}>
@@ -2076,26 +2147,35 @@ export function GitTab({ projectId }: GitTabProps) {
                   );
                 })}
               </div>
-            ) : !data.graphUnavailable ? (
+            ) : commits.length ? (
+              <p role="status" className="py-3 text-sm text-bolt-elements-textSecondary">
+                {t('idePanels.git.noMatches')}
+              </p>
+            ) : !data.graphUnavailable && !statusUnavailable ? (
               <div className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-4 text-sm text-bolt-elements-textSecondary">
                 {t('idePanels.git.noCommits')}
               </div>
             ) : null}
 
-            {commitDetail ? (
+            {commitDetail && visibleCommits.some((commit) => commit.sha.startsWith(commitDetail.sha)) ? (
               <div
                 className="mt-3 rounded-md border border-bolt-elements-item-contentAccent/40 bg-bolt-elements-background-depth-1 p-3"
                 data-testid="git-commit-detail"
               >
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[13px] font-semibold text-bolt-elements-textPrimary">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="status"
+                    className="flex items-center gap-2 text-[13px] font-semibold text-bolt-elements-textPrimary"
+                  >
                     <code className="text-xs text-bolt-elements-item-contentAccent">
                       {commitDetail.sha.slice(0, 8)}
                     </code>
                     <span>
-                      {commitDetail.loading
-                        ? t('idePanels.git.loading')
-                        : t('idePanels.git.changedFiles', { count: commitDetail.files.length })}
+                      {commitDetail.error
+                        ? null
+                        : commitDetail.loading
+                          ? t('idePanels.git.loading')
+                          : t('idePanels.git.changedFiles', { count: commitDetail.files.length })}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2103,7 +2183,7 @@ export function GitTab({ projectId }: GitTabProps) {
                       type="button"
                       data-testid="git-restore-commit"
                       disabled={busy || commitDetail.loading || Boolean(commitDetail.error)}
-                      className="rounded-md border border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 disabled:opacity-60"
+                      className="min-h-11 rounded-md border border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 disabled:opacity-60"
                       onClick={() => setRestoreConfirm(commitDetail.sha)}
                     >
                       {t('idePanels.git.restoreAll')}
@@ -2111,19 +2191,21 @@ export function GitTab({ projectId }: GitTabProps) {
                     <button
                       type="button"
                       aria-label={t('idePanels.git.closeCommitDetail')}
-                      className="i-ph:x text-base text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center text-base text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
                       onClick={() => {
                         commitRequestRef.current += 1;
                         setCommitDetail(null);
                       }}
-                    />
+                    >
+                      <span aria-hidden className="i-ph:x" />
+                    </button>
                   </div>
                 </div>
                 {commitDetail.error ? (
                   <div role="alert" className="mb-2 text-sm text-bolt-elements-textSecondary">
                     <p>{commitDetail.error}</p>
                     <PanelButton type="button" variant="outline" onClick={() => void loadCommit(commitDetail.sha)}>
-                      {t('idePanels.git.refreshStatus')}
+                      {t('idePanels.common.retry')}
                     </PanelButton>
                   </div>
                 ) : null}
@@ -2142,7 +2224,13 @@ export function GitTab({ projectId }: GitTabProps) {
             ) : null}
           </div>
 
-          <div className="rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4">
+          <div
+            ref={inspectionRef}
+            role="region"
+            tabIndex={-1}
+            aria-label={t('idePanels.git.inspectFile')}
+            className="rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4"
+          >
             <div className="mb-3 grid gap-2 md:grid-cols-[minmax(0,1fr)_auto]">
               <label className="grid gap-1 text-xs font-medium text-bolt-elements-textSecondary">
                 {t('idePanels.git.inspectFile')}
@@ -2155,20 +2243,27 @@ export function GitTab({ projectId }: GitTabProps) {
               <div className="flex items-end">
                 <button
                   type="button"
-                  className="inline-flex h-9 items-center justify-center rounded-md border border-bolt-elements-borderColor px-3 text-sm font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 disabled:opacity-60"
+                  className="inline-flex min-h-11 items-center justify-center rounded-md border border-bolt-elements-borderColor px-3 text-sm font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 disabled:opacity-60"
                   onClick={() => void loadInspection()}
                   disabled={!inspectFile || inspection.loading}
                 >
-                  {inspection.loading ? t('idePanels.git.inspecting') : t('idePanels.git.inspect')}
+                  {inspection.error ? t('idePanels.common.retry') : t('idePanels.git.inspect')}
                 </button>
               </div>
             </div>
             {inspection.error && (
-              <div className="mb-3 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
+              <div
+                role="alert"
+                className="mb-3 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500"
+              >
                 {inspection.error}
               </div>
             )}
-            {inspection.diff || inspection.blame.length ? (
+            {inspection.loading ? (
+              <p role="status" className="text-sm text-bolt-elements-textSecondary">
+                {t('idePanels.git.inspecting')}
+              </p>
+            ) : inspection.error ? null : inspection.diff || inspection.blame.length ? (
               <GitDiffView diff={inspection.diff} blame={inspection.blame} />
             ) : (
               <div className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-4 text-sm text-bolt-elements-textSecondary">
