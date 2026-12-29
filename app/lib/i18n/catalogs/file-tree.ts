@@ -36,6 +36,10 @@ export interface FileTreeCopy {
     folderLower: string;
     folderTitle: string;
   };
+  errors: {
+    copyRefused: string;
+    renameRefused: string;
+  };
   toast: {
     bookmarkRemoved: string;
     bookmarkAdded: string;
@@ -179,6 +183,10 @@ export const fileTreeEn: FileTreeCopy = {
     fileTitle: 'File',
     folderLower: 'folder',
     folderTitle: 'Folder',
+  },
+  errors: {
+    copyRefused: 'Copy refused',
+    renameRefused: 'Rename refused',
   },
   toast: {
     bookmarkRemoved: 'Bookmark removed',
@@ -325,6 +333,10 @@ export const fileTreeFr: FileTreeCopy = {
     fileTitle: 'Fichier',
     folderLower: 'dossier',
     folderTitle: 'Dossier',
+  },
+  errors: {
+    copyRefused: 'Copie refusée',
+    renameRefused: 'Renommage refusé',
   },
   toast: {
     bookmarkRemoved: 'Fichier retiré des favoris',

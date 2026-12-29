@@ -1117,7 +1117,7 @@ function FileContextMenu({
           : await workbenchStore.createFile(target, content);
 
       if (accepted === false) {
-        throw new Error('Copy refused');
+        throw new Error(copy.errors.copyRefused);
       }
 
       return inProject();
@@ -1224,7 +1224,7 @@ function FileContextMenu({
       }
 
       if (removed === false) {
-        throw new Error('Rename refused');
+        throw new Error(copy.errors.renameRefused);
       }
 
       onPathRenamed?.(fullPath, nextPath);

@@ -23,6 +23,12 @@ export interface LockedItem {
 
 type LockFilter = 'all' | 'files' | 'folders';
 
+const LoadState = {
+  Loading: 'loading',
+  Ready: 'ready',
+  Error: 'error',
+} as const;
+
 function displayLockedPath(path: string): string {
   return path.replace(/^\/home\/project\//u, '');
 }
@@ -87,7 +93,8 @@ export function LockManager() {
   const [searchTerm, setSearchTerm] = useState('');
 
   const [descending, setDescending] = useState(false);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [status, setStatus] = useState<(typeof LoadState)[keyof typeof LoadState]>(LoadState.Loading);
+  const statusLabel = copy[`lockManager.${status}`];
 
   const loadLockedItems = useCallback(() => {
     try {
@@ -100,9 +107,9 @@ export function LockManager() {
       }
 
       setLockedItems((prev) => (JSON.stringify(prev) === JSON.stringify(items) ? prev : items));
-      setStatus('ready');
+      setStatus(LoadState.Ready);
     } catch {
-      setStatus('error');
+      setStatus(LoadState.Error);
     }
   }, []);
 
@@ -221,13 +228,13 @@ export function LockManager() {
       {/* UNIF-06 (audit H1) : Locks n'avait AUCUNE tête de panneau — il adopte
           l'en-tête commun (même icône que l'onglet/rail, mêmes paddings). */}
       <IdePanelHeader icon="i-ph:lock" title={copy['lockManager.panel.title']} />
-      {status !== 'ready' ? (
+      {status !== LoadState.Ready ? (
         <div className="p-3 text-sm text-bolt-elements-textPrimary">
-          {status === 'loading' ? (
-            <p role="status">{copy['lockManager.loading']}</p>
+          {status === LoadState.Loading ? (
+            <p role="status">{statusLabel}</p>
           ) : (
             <>
-              <p role="alert">{copy['lockManager.error']}</p>
+              <p role="alert">{statusLabel}</p>
               <PanelButton type="button" variant="outline" onClick={loadLockedItems}>
                 {copy['lockManager.retry']}
               </PanelButton>
@@ -282,7 +289,7 @@ export function LockManager() {
               aria-pressed={descending}
               onClick={() => setDescending(!descending)}
             >
-              {descending ? 'Z → A' : 'A → Z'}
+              {descending ? copy['lockManager.descending'] : copy['lockManager.ascending']}
             </PanelButton>
             {(searchTerm || filter !== 'all') && (
               <PanelButton
@@ -338,7 +345,7 @@ export function LockManager() {
                 />
               </div>
             ) : (
-              <ul className="space-y-1">
+              <ul aria-label={statusLabel} className="space-y-1">
                 {filteredAndSortedItems.map((item) => (
                   <li
                     key={item.path}

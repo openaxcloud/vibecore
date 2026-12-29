@@ -6,6 +6,8 @@ import type { FileMap } from '~/lib/stores/files';
 
 const fixture = vi.hoisted(() => ({
   scope: 'A',
+  language: 'en',
+  logError: vi.fn(),
   files: {} as FileMap,
   read: vi.fn<() => Promise<{ content: string }>>(),
   createFile: vi.fn(async () => true),
@@ -41,7 +43,15 @@ vi.mock('~/lib/stores/workbench', async () => {
   };
 });
 vi.mock('react-toastify', () => ({ toast: { success: fixture.success, error: fixture.error } }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'en' } }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: fixture.language } }) }));
+vi.mock('~/utils/logger', async (importOriginal) => {
+  const original = await importOriginal<typeof import('~/utils/logger')>();
+
+  return {
+    ...original,
+    createScopedLogger: (scope: string) => ({ ...original.createScopedLogger(scope), error: fixture.logError }),
+  };
+});
 vi.mock('~/components/ui/Dialog', () => ({ ConfirmationDialog: () => null }));
 vi.mock('~/components/git/GitStatusBadge', () => ({ GitStatusBadge: () => null }));
 
@@ -55,7 +65,7 @@ function selectAction(action: string, row = 'item.txt') {
   fireEvent.contextMenu(screen.getByText(row));
   fireEvent.click(screen.getByRole('menuitem', { name: action }));
 
-  if (action === 'Rename') {
+  if (action === 'Rename' || action === 'Renommer') {
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: 'next' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -65,6 +75,7 @@ function selectAction(action: string, row = 'item.txt') {
 }
 
 beforeEach(() => {
+  fixture.language = 'en';
   fixture.scope = 'A';
   fixture.files = { [source]: file };
   fixture.read.mockResolvedValue({ content: 'A' });
@@ -74,6 +85,25 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it.each([
+  ['en', 'Duplicate', 'Copy refused', 'Failed to duplicate file'],
+  ['fr', 'Dupliquer', 'Copie refusée', 'Impossible de dupliquer le fichier'],
+  ['en', 'Rename', 'Rename refused', 'Failed to rename file'],
+  ['fr', 'Renommer', 'Renommage refusé', 'Impossible de renommer le fichier'],
+])('localizes a refused %s %s operation', async (language, action, reason, message) => {
+  fixture.language = language;
+
+  const rename = action === 'Rename' || action === 'Renommer';
+
+  (rename ? fixture.deleteFile : fixture.createFile).mockResolvedValueOnce(false);
+  selectAction(action);
+  await waitFor(() => expect(fixture.error).toHaveBeenCalledWith(message));
+  expect(fixture.logError).toHaveBeenCalledWith(new Error(reason));
+  expect(fixture.deleteFile).toHaveBeenCalledTimes(rename ? 1 : 0);
+  expect(fixture.renamed).not.toHaveBeenCalled();
+  expect(fixture.success).not.toHaveBeenCalled();
 });
 
 describe.each(['Rename', 'Duplicate'])('%s', (action) => {

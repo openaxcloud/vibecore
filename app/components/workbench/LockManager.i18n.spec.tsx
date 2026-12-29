@@ -232,18 +232,41 @@ it('cancels both scopes without any mutation or success', () => {
   expect(screen.getByText('2 items • 2 selected')).toBeTruthy();
 });
 
-it('recovers from read errors and shows inherited locks', () => {
-  mocks.filesGet
-    .mockImplementationOnce(() => {
-      throw new Error('fixture');
-    })
-    .mockReturnValue({ '/home/project/lib/a': { type: 'file', isLocked: true, lockedByFolder: '/home/project/lib' } });
-  render(withLocale('en', <LockManager />));
-  expect(screen.getByRole('alert').textContent).toBe('Could not load locks.');
-  expect(screen.queryByRole('checkbox')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(screen.getByText('Locked by folder lib')).toBeTruthy();
-});
+it.each([
+  ['en', 'Could not load locks.', 'Retry', 'Locked by folder lib', 'Locked items', 'Sort by path', 'A to Z', 'Z to A'],
+  [
+    'fr',
+    'Impossible de charger les verrous.',
+    'Réessayer',
+    'Verrouillé par le dossier lib',
+    'Éléments verrouillés',
+    'Trier par chemin',
+    'A à Z',
+    'Z à A',
+  ],
+] as const)(
+  'recovers from read errors and shows inherited locks in %s',
+  (language, error, retry, inherited, list, sort, asc, desc) => {
+    mocks.filesGet
+      .mockImplementationOnce(() => {
+        throw new Error('fixture');
+      })
+      .mockReturnValue({
+        '/home/project/lib/a': { type: 'file', isLocked: true, lockedByFolder: '/home/project/lib' },
+      });
+    render(withLocale(language, <LockManager />));
+    expect(screen.getByRole('alert').textContent).toBe(error);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: retry }));
+    expect(screen.getByText(inherited)).toBeTruthy();
+    expect(screen.getByRole('list', { name: list })).toBeTruthy();
+
+    const button = screen.getByRole('button', { name: sort });
+    expect(button.textContent).toBe(asc);
+    fireEvent.click(button);
+    expect(button.textContent).toBe(desc);
+  },
+);
 
 it('renders a loading state before the first read', () => {
   expect(renderToString(withLocale('fr', <LockManager />))).toContain('Chargement des verrous…');
