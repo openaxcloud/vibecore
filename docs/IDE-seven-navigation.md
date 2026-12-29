@@ -1,12 +1,14 @@
 # Navigation dans le menu + de l’IDE
 
-Au premier accès, le menu + propose quatre raccourcis et sept catégories. Le bouton **Tous les outils** affiche la liste complète. **Par catégories** restaure la vue initiale. Le choix s’applique aux volets de l’IDE dans le navigateur courant. Changer de vue vide la recherche et ramène au premier niveau.
+Au premier accès, le menu + propose quatre raccourcis suivis de cinq catégories (Code source, Exécution, Versions / Publication, Données / Configuration, Projet / Connexions). Le bouton **Tous les outils** affiche la liste complète. **Par catégories** restaure la vue initiale. Le choix s’applique aux volets de l’IDE dans le navigateur courant. Changer de vue vide la recherche et ramène au premier niveau.
 
 | Depuis + | Parcours |
 | --- | --- |
 | Agent, Aperçu, Fichiers, Exécuter | Choisir directement l’action. Seul Exécuter envoie une demande explicite de démarrage. |
 | Autres outils | Choisir une catégorie, puis un outil. La recherche traverse toutes les catégories. |
-| Domaines | Publication puis Domaines ouvre la section correspondante du panneau de publication. |
+| Git et instantanés | Choisir Versions / Publication, puis Git ou Instantanés. |
+| Publier | Le bouton Publier ou Republier ouvre le panneau en un clic. La recherche « Publier » mène au même panneau. |
+| Domaines | Versions / Publication puis Domaines ouvre la section correspondante du panneau de publication. |
 | Journaux | Exécution puis Journaux. Les recherches Console, Output et Sortie convergent vers Journaux dans la vue groupée. Le lien historique `?panel=console` reste associé au terminal. |
 | Terminal | Exécution puis Shell (Terminal). |
 | Clavier | Tab et Maj+Tab circulent dans la boîte de dialogue. Entrée active un bouton. Retour restitue le focus à la catégorie. Échap ferme le menu. |
