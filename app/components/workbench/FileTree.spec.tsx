@@ -14,6 +14,7 @@ import { FileTree } from './FileTree';
 import { resolveEmptyExplorerState } from './file-tree-empty-state';
 import { useKeybindings } from '~/lib/hooks/useKeybindings';
 import { createI18nInstance } from '~/lib/i18n/runtime';
+import { createProjectEditorWindow, findPane, openTabInPane } from '~/lib/project-editor-layout';
 import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -433,7 +434,17 @@ describe('Confirmed rename of an open file', () => {
         remove.mockRejectedValueOnce(new Error('unconfirmed'));
       }
 
-      renderInEnglish(<FileTree files={files} rootFolder="/home/project" hideRoot onPathRenamed={renamed} />);
+      const preview = vi.fn();
+      renderInEnglish(
+        <FileTree
+          files={files}
+          rootFolder="/home/project"
+          hideRoot
+          selectedFile="/home/project/package.json"
+          onFilePreview={preview}
+          onPathRenamed={renamed}
+        />,
+      );
       fireEvent.contextMenu(screen.getByText('package.json'));
       fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
 
@@ -450,7 +461,64 @@ describe('Confirmed rename of an open file', () => {
         expect(renamed).not.toHaveBeenCalled();
       }
 
+      expect(preview).not.toHaveBeenCalled();
+      expect(workbenchStore.createFile).toHaveBeenCalledExactlyOnceWith('/home/project/saved.json', '{}');
       expect(remove).toHaveBeenCalledTimes(result === 'refused' ? 0 : 1);
     },
   );
+
+  async function submit(name: string, preview = vi.fn()) {
+    renderInEnglish(
+      <FileTree
+        files={files}
+        rootFolder="/home/project"
+        hideRoot
+        selectedFile="/home/project/package.json"
+        onFilePreview={preview}
+      />,
+    );
+    fireEvent.contextMenu(screen.getByText('package.json'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+
+    const input = await screen.findByRole('textbox');
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    return preview;
+  }
+
+  it.each(['  ', '.', '..', 'src/test.json', 'src\\test.json'])('rejects %j before writing', async (name) => {
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('notice');
+    const preview = await submit(name);
+
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('Enter a name'));
+    expect(workbenchStore.createFile).not.toHaveBeenCalled();
+    expect(workbenchStore.deleteFile).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it('opens the renamed file in the active editor', async () => {
+    vi.mocked(workbenchStore.createFile).mockResolvedValueOnce(true);
+    vi.mocked(workbenchStore.deleteFile).mockResolvedValueOnce(true);
+
+    let layout = createProjectEditorWindow();
+
+    const open = (filePath: string) => {
+      layout = openTabInPane(layout, {
+        paneId: layout.activePaneId,
+        tab: { id: filePath, panel: 'editor', filePath, preview: true },
+      });
+    };
+    const activePath = () => {
+      const pane = findPane(layout, layout.activePaneId);
+      return pane?.tabs.find((tab) => tab.id === pane.activeTabId)?.filePath;
+    };
+
+    open('/home/project/package.json');
+    expect(activePath()).toBe('/home/project/package.json');
+    await submit('next.json', vi.fn(open));
+
+    await waitFor(() => expect(activePath()).toBe('/home/project/next.json'));
+    expect(workbenchStore.createFile).toHaveBeenCalledWith('/home/project/next.json', '{}');
+  });
 });

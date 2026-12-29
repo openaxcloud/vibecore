@@ -11,6 +11,7 @@ import { MemoryRouter, StaticRouter, useSearchParams } from 'react-router';
 import ts from 'typescript';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import {
   __resetProjectPanelCacheForTests,
   PROJECT_PANEL_CACHE_MAX,
@@ -131,6 +132,7 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
   const bindings = {
     React,
     DatabaseHeading,
+    usePanelActionFocus,
     useSearchParams,
     useState: React.useState,
     useRef: React.useRef,
@@ -586,6 +588,27 @@ describe('panel cache arriving between render and effect', () => {
       headers: { 'content-type': 'application/json' },
     });
 
+  it('does not expose transient settings controls to Tab before the first response', async () => {
+    const response = deferredResponse();
+    const { Panel } = wrapper(() => response.promise);
+
+    let firstContent: Element | null | undefined;
+
+    function ObserveFirstCommit() {
+      React.useLayoutEffect(() => {
+        firstContent = document.querySelector('[data-panel-content]');
+      }, []);
+
+      return <Panel projectId="fixture" panel="settings" />;
+    }
+
+    await mount(<ObserveFirstCommit />);
+    expect(firstContent).toBeNull();
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    await act(async () => response.resolve(loaded('fresh')));
+    expect(document.querySelector('[data-attempt="fresh"]')).not.toBeNull();
+  });
+
   it('keeps a cold instance loading until its response despite another consumer warming the cache', async () => {
     const response = deferredResponse();
     const transport = vi.fn<typeof fetch>(() => response.promise);
@@ -996,4 +1019,29 @@ describe('collaborators lifecycle', () => {
       expect(current()).toBe(status);
     },
   );
+});
+
+describe('Extensions panel availability', () => {
+  it.each([503, 200])('keeps failed data out of the marketplace until Retry succeeds (HTTP %i)', async (status) => {
+    let recovered = false;
+
+    const { Panel } = wrapper(async () =>
+      Response.json(
+        recovered
+          ? { status: 'ok', data: { attempt: 'recovered' } }
+          : { status: 'error', error: { code: 'PANEL_REQUEST_FAILED' }, data: null },
+        { status: recovered ? 200 : status },
+      ),
+    );
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="extensions" />));
+    await until(() => Boolean(document.querySelector('[role="alert"]')), 4500);
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+
+    recovered = true;
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
 });

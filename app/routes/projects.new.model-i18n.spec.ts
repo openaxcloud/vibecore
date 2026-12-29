@@ -60,7 +60,7 @@ const { fetchAdminEnabledProvidersMock, firstOrganizationMock, llmManagerMock } 
 vi.mock('~/lib/enterprise-api.server', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/enterprise-api.server')>();
 
-  return { ...actual, firstOrganization: firstOrganizationMock };
+  return { ...actual, firstOrganization: firstOrganizationMock, apiRequest: async () => null };
 });
 
 vi.mock('~/lib/modules/llm/manager', () => ({
@@ -91,6 +91,32 @@ describe('projects/new model catalog localization', () => {
     firstOrganizationMock.mockResolvedValue({ id: 'org-1' });
     fetchAdminEnabledProvidersMock.mockReset();
     fetchAdminEnabledProvidersMock.mockResolvedValue(null);
+  });
+
+  it.each([
+    ['fr', 'template=react-saas', 'SaaS React — Modèle SaaS de production'],
+    ['en', 'template=expo-app', 'Expo App — Expo starter template'],
+    ['fr', 'template=unknown', ''],
+    ['fr', 'template=expo-app&prompt=Mon+texte', 'Mon texte'],
+    ['fr', 'template=expo-app&draft=registration', ''],
+  ])('seeds the editable composer for %s %s', async (language, query, expected) => {
+    const { loader } = await import('./projects.new');
+
+    const result = await loader({
+      request: new Request(`http://localhost/projects/new?${query}`, {
+        headers: { Cookie: `vibecore-lang=${language}` },
+      }),
+      context: {},
+      params: {},
+    } as never);
+
+    const { initialPrompt } = (result as unknown as { data: { initialPrompt: string } }).data;
+
+    if (expected.includes(' — ')) {
+      expect(initialPrompt.startsWith(expected)).toBe(true);
+    } else {
+      expect(initialPrompt).toBe(expected);
+    }
   });
 
   it('localizes E-Code descriptors in the French SSR payload while preserving technical identities', async () => {

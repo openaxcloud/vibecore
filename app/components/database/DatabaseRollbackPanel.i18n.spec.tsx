@@ -65,6 +65,7 @@ function enabledPanelData() {
     enabled: true,
     entitlement: { allowed: true, retentionDays: 14 },
     restoreCapability: { available: true },
+    continuousArchiveVerified: true,
     instance: {
       id: 'database-1',
       status: 'RUNNING',
@@ -133,6 +134,22 @@ describe('DatabaseRollbackPanel i18n', () => {
     );
     expect(screen.getByText('Fin non vérifiée')).toBeTruthy();
     expect(screen.queryByText('Terminée')).toBeNull();
+  });
+
+  it('withholds time restore without archive evidence and shows a failed backup request', () => {
+    fetcherState.load.data = {
+      ...enabledPanelData(),
+      continuousArchiveVerified: undefined,
+      snapshots: [{ ...enabledPanelData().snapshots[0], backupPhase: 'failed' }],
+    };
+    render(
+      <I18nextProvider i18n={createI18nInstance('fr')}>
+        <DatabaseRollbackPanel projectId="project-1" />
+      </I18nextProvider>,
+    );
+    expect(screen.queryByLabelText('Restaurer à un instant précis')).toBeNull();
+    expect(screen.getByText(/Échec · Restauration non vérifiée/u)).toBeTruthy();
+    expect(screen.getByText(/Événements de reprise indisponibles/u)).toBeTruthy();
   });
 
   for (const capability of [undefined, { available: false }]) {

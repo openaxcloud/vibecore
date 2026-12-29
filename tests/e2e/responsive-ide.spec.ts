@@ -1,6 +1,6 @@
-import { ownRegistration, test } from './helpers/private-runtime-lease';
 import { expect, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
+import { ownRegistration, test } from './helpers/private-runtime-lease';
 import { showAllTools } from './helpers/show-all-tools';
 import { observeWorkspaceStartup } from './helpers/workspace-startup-evidence';
 
@@ -1737,7 +1737,14 @@ createServer((request, response) => {
         'true',
       );
       await page.goBack();
+      await expect(page).not.toHaveURL(/panel=/);
       await expect(page.getByTestId('ide-agent-panel')).toBeVisible();
+      await expect(mobileBottomNavigation(page).getByTestId('tab-agent')).toHaveAttribute('aria-pressed', 'true');
+
+      await page.goForward();
+      await expect(page).toHaveURL(/panel=files/);
+      await expect(page.getByTestId('mobile-files-panel')).toBeVisible();
+      await expect(mobileBottomNavigation(page).getByTestId('tab-files')).toHaveAttribute('aria-pressed', 'true');
     } finally {
       releaseMemory();
     }

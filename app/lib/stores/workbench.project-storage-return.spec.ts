@@ -10,6 +10,7 @@ import { FilesStore } from './files';
 import { WorkbenchStore } from './workbench';
 import { publicationSaveTarget } from '~/components/deploy/publication-save-target';
 import { prefetchInitialProjectArchive } from '~/lib/ide/initial-project-archive';
+import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
 import { PublicationSaveError } from '~/lib/publication-save-error';
 import { workspaceEvents } from '~/lib/runtime/workspace-events';
 
@@ -157,6 +158,15 @@ function stubArchive(load: () => Promise<Response>) {
   return downloads;
 }
 
+function deploymentReadback(projectId: string) {
+  return vi.fn(async () => ({
+    status: 'ok',
+    project: { id: projectId },
+    panel: 'deployments',
+    data: { selectedWorkspaceId: 'selected-workspace', deployments: [{ id: 'fixture-deployment' }] },
+  }));
+}
+
 /*
  * Execute the real merged submission function, bound to the real shared
  * Workbench. Its BFF and workspace file transport are test boundaries; never
@@ -167,6 +177,7 @@ function bindCombinedSubmit(
   projectId: string,
   panel: 'snapshots' | 'deployments',
   fetchPanel: (path: string, init: { body: FormData }) => Promise<Response>,
+  loadPanel = deploymentReadback(projectId),
 ) {
   const source = readFileSync(resolve('app/components/chat/BaseChat.tsx'), 'utf8');
   const tree = ts.createSourceFile('BaseChat.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -198,7 +209,8 @@ function bindCombinedSubmit(
     setBusy: vi.fn(),
     setActionNotice: vi.fn(),
     setError: vi.fn(),
-    loadPanel: vi.fn(),
+    loadPanel: panel === 'deployments' ? loadPanel : vi.fn(),
+    confirmsPanelWrite,
     t: (key: string) => key,
     workbenchStore: store,
     publicationSaveTarget,
@@ -269,7 +281,7 @@ describe('combined exact restore and publishing submit paths', () => {
 
     const publishPost = vi.fn(async (_url: string, _init: { body: FormData }) => {
       expect(runtimeFiles.get('audit.txt')).toBe('EDITED_B');
-      return Response.json({ ok: true }, { status: 202 });
+      return Response.json({ ok: true, deploymentId: 'fixture-deployment' }, { status: 202 });
     });
 
     const runRestore = bindCombinedSubmit(f.store, f.projectId, 'snapshots', restorePost);
@@ -325,7 +337,7 @@ describe('combined exact restore and publishing submit paths', () => {
 
     const publishPost = vi.fn(async () => {
       versionsAtPublicationPost.push(runtimeFiles.get('audit.txt'));
-      return Response.json({ ok: true }, { status: 202 });
+      return Response.json({ ok: true, deploymentId: 'fixture-deployment' }, { status: 202 });
     });
 
     const runRestore = bindCombinedSubmit(f.store, f.projectId, 'snapshots', restorePost);
@@ -347,6 +359,17 @@ describe('combined exact restore and publishing submit paths', () => {
     expect(f.store.currentDocument.get()?.value).toBe('RESTORED_A');
     await expect(runPublish(f.publish)).resolves.toBe(true);
     expect(versionsAtPublicationPost).toEqual(['RESTORED_A']);
+  });
+
+  it('rejects a publication receipt when the panel reads back a different deployment', async () => {
+    const f = await combinedDraft();
+    const publishPost = vi.fn(async () => Response.json({ ok: true, deploymentId: 'another-id' }, { status: 202 }));
+    const loadPanel = deploymentReadback(f.projectId);
+    const runPublish = bindCombinedSubmit(f.store, f.projectId, 'deployments', publishPost, loadPanel);
+
+    await expect(runPublish(f.publish)).resolves.toBe(false);
+    expect(publishPost).toHaveBeenCalledOnce();
+    expect(loadPanel).toHaveBeenCalledExactlyOnceWith({ silent: true, afterWrite: true });
   });
 
   it('refuses restore while a clean publish request is pending and releases the fence after a rejected POST', async () => {

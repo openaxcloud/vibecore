@@ -108,6 +108,8 @@ test('isolated signer relays authenticated Git messages for two repository grant
 
   const issue = authorityClient('https://127.0.0.1:' + acl.port, { ca, key, cert });
 
+  let loseReceipt = false;
+
   const remote = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const owner = /^\/(one|two)\.git\//.exec(url.pathname)?.[1];
@@ -144,6 +146,13 @@ test('isolated signer relays authenticated Git messages for two repository grant
         CONTENT_LENGTH: String(body.length),
       },
     });
+
+    if (loseReceipt && req.method === 'POST' && url.pathname.endsWith('/git-receive-pack')) {
+      loseReceipt = false;
+      res.destroy();
+
+      return;
+    }
 
     const split = result.indexOf('\r\n\r\n');
     res
@@ -555,16 +564,102 @@ test('isolated signer relays authenticated Git messages for two repository grant
 
     previousToken = auth.token;
 
-    const panel = await panelAction({
-      request: new Request(apiOrigin + '/api/projects/' + projectId + '/ide-panel/git', {
-        method: 'POST',
-        headers: { cookie: 'vc_session=' + encodeURIComponent(auth.token) },
-        body: new URLSearchParams({ intent: 'commit-push', branch: 'topic', message: 'B', stagedFiles: 'proof' }),
-      }),
-      params: { projectId, panel: 'git' },
-    });
+    const submit = (intent) =>
+      panelAction({
+        request: new Request(apiOrigin + '/api/projects/' + projectId + '/ide-panel/git', {
+          method: 'POST',
+          headers: { cookie: 'vc_session=' + encodeURIComponent(auth.token) },
+          body: new URLSearchParams({ intent, branch: 'topic', message: 'B', stagedFiles: 'proof' }),
+        }),
+        params: { projectId, panel: 'git' },
+      });
+
+    if (i === 1) {
+      loseReceipt = true;
+      await assert.rejects(submit('commit-push'), (error) => error?.data?.code === 'GIT_OPERATION_UNCONFIRMED');
+      assert.equal(loseReceipt, false);
+
+      const tip = exec('git', ['rev-parse', 'HEAD'], checkout).toString().trim();
+      assert.notEqual(tip, a);
+      assert.equal(
+        exec('git', ['rev-parse', 'HEAD'], join(gitRoot, owner + '.git'))
+          .toString()
+          .trim(),
+        tip,
+      );
+      await restart();
+    }
+
+    const panel = await submit(i === 1 ? 'push' : 'commit-push');
     assert.equal(panel.init?.status ?? 200, 200);
     assert.equal(panel.data.ok, true);
+
+    const check = join(gitRoot, owner + '-verify');
+    exec('git', ['clone', '--no-local', '-q', owner + '.git', check]);
+    assert.equal(
+      exec('git', ['rev-parse', 'HEAD'], check).toString(),
+      exec('git', ['rev-parse', 'HEAD'], checkout).toString(),
+    );
+    assert.equal(exec('git', ['rev-parse', 'HEAD^'], check).toString().trim(), a);
+    assert.deepEqual(read(join(check, 'proof')), Buffer.from(owner + ' été B\r\n'));
+    assert.doesNotMatch(read(join(checkout, '.git/config'), 'utf8'), /fixture-lease|PRIVATE KEY/);
+
+    if (i === 0) {
+      const offline = await buildApiApp({ store, loggerStream: { write() {} }, emailProvider: { async send() {} } });
+
+      try {
+        const denied = await offline.inject({
+          method: 'POST',
+          url: project + '/git/push',
+          headers,
+          payload: { branch: 'topic' },
+        });
+        assert.equal(denied.statusCode, 503);
+        assert.equal(denied.json().code, 'PRIVATE_GIT_UNAVAILABLE');
+      } finally {
+        await offline.close();
+      }
+
+      const noop = await api('POST', project + '/git/commit', { files: ['proof'], message: 'duplicate' });
+      assert.equal(noop.statusCode, 400);
+      assert.equal(noop.json().code, 'GIT_NOTHING_TO_COMMIT');
+
+      write(join(check, 'proof'), owner + ' C');
+      exec('git', ['add', 'proof'], check);
+      commit(check, 'C');
+      exec('git', ['push', 'origin', 'topic'], check);
+
+      const current = exec('git', ['rev-parse', 'HEAD'], check).toString();
+      const local = exec('git', ['rev-parse', 'HEAD'], checkout).toString();
+      assert.notEqual(local, current);
+
+      for (const [language, recovery] of [
+        ['en', /Fetch the remote branch/],
+        ['fr', /Récupérez la branche distante/],
+      ]) {
+        const stale = await app.inject({
+          method: 'POST',
+          url: project + '/git/push',
+          headers: { ...headers, 'accept-language': language },
+          payload: { branch: 'topic' },
+        });
+        assert.equal(stale.statusCode, 409);
+        assert.equal(stale.json().code, 'GIT_PUSH_NON_FAST_FORWARD');
+        assert.match(stale.json().error, recovery);
+        assert.notEqual(stale.json().pushed, true);
+      }
+
+      await assert.rejects(submit('push'), (error) => {
+        assert.equal(error.init.status, 409);
+        assert.equal(error.data.ok, false);
+        assert.equal(error.data.code, 'GIT_PUSH_NON_FAST_FORWARD');
+        assert.match(error.data.error, /Fetch the remote branch/);
+
+        return true;
+      });
+      assert.equal(exec('git', ['rev-parse', 'HEAD'], checkout).toString(), local);
+      assert.equal(exec('git', ['rev-parse', 'HEAD'], join(gitRoot, owner + '.git')).toString(), current);
+    }
 
     const outstanding = await signed(empty, 'push', 'discovery');
     await acl.revoke(binding);
@@ -586,16 +681,6 @@ test('isolated signer relays authenticated Git messages for two repository grant
       { status: 403 },
     );
     assert.equal((await send(outstanding, empty)).statusCode, 403);
-
-    const check = join(gitRoot, owner + '-verify');
-    exec('git', ['clone', '--no-local', '-q', owner + '.git', check]);
-    assert.equal(
-      exec('git', ['rev-parse', 'HEAD'], check).toString(),
-      exec('git', ['rev-parse', 'HEAD'], checkout).toString(),
-    );
-    assert.equal(exec('git', ['rev-parse', 'HEAD^'], check).toString().trim(), a);
-    assert.deepEqual(read(join(check, 'proof')), Buffer.from(owner + ' été B\r\n'));
-    assert.doesNotMatch(read(join(checkout, '.git/config'), 'utf8'), /fixture-lease|PRIVATE KEY/);
   }
 
   const signerExit = once(child, 'exit');

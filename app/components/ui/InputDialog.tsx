@@ -36,6 +36,9 @@ export interface InputDialogProps {
    */
   description?: ReactNode;
 
+  /** Persistent trigger when the opening action unmounts with its menu. */
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
+
   /**
    * Label for the text input
    */
@@ -78,6 +81,7 @@ export function InputDialog({
   onSubmit,
   title,
   description,
+  returnFocusRef,
   label,
   placeholder,
   initialValue = '',
@@ -115,7 +119,7 @@ export function InputDialog({
 
   return (
     <RadixDialog.Root open={isOpen} onOpenChange={onClose}>
-      <Dialog showCloseButton={false}>
+      <Dialog showCloseButton={false} restoreOpenerFocus={!!returnFocusRef} returnFocusRef={returnFocusRef}>
         <form onSubmit={handleSubmit} className="relative z-10 min-w-0 bg-bolt-elements-background-depth-2 p-4 sm:p-6">
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}

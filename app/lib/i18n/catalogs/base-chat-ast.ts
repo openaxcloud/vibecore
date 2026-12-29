@@ -102,6 +102,7 @@ export const baseChatAstEn = {
     'The checkpoint was restored in the project. The active workspace was unknown, so the editor was not refreshed.',
   'baseChatAst.panel.snapshotRestoreRefreshUnavailable':
     'The editor could not confirm the restored files. Check the checkpoint history and reload the editor.',
+  'baseChatAst.panel.workflowUnconfirmed': 'Workflow action unconfirmed. Check the current state before trying again.',
   'baseChatAst.panel.actionFailedHttp': 'The panel action failed (HTTP {status}).',
   'baseChatAst.panel.actionFailed': 'The panel action failed. Try again.',
   'baseChatAst.panel.publicationLegacyTarget':
@@ -202,6 +203,7 @@ export const baseChatAstEn = {
   'baseChatAst.memory.preferenceUpdateFailedHttp': 'The agent memory preference could not be updated (HTTP {status}).',
   'baseChatAst.memory.updateFailedHttp': 'The memory could not be updated (HTTP {status}).',
   'baseChatAst.storage.unreachable': 'Object Storage could not be reached.',
+  'baseChatAst.storage.invalidListResponse': 'Object Storage returned an invalid list response.',
   'baseChatAst.storage.checkingSlow': 'Still checking — the first probe can take up to a minute.',
   'baseChatAst.storage.checkingElapsed': '({{seconds}} s)',
   'baseChatAst.storage.enableFailed': 'Object Storage could not be enabled.',
@@ -882,6 +884,8 @@ export const baseChatAstFr: BaseChatAstCopy = {
     'Le point de contrôle a été restauré dans le projet. L’espace de travail actif était inconnu, donc l’éditeur n’a pas été actualisé.',
   'baseChatAst.panel.snapshotRestoreRefreshUnavailable':
     'L’éditeur n’a pas pu confirmer les fichiers restaurés. Vérifiez l’historique des points de contrôle et rechargez l’éditeur.',
+  'baseChatAst.panel.workflowUnconfirmed':
+    'Action du flux de travail non confirmée. Vérifiez son état avant de réessayer.',
   'baseChatAst.panel.actionFailedHttp': 'Échec de l’action du panneau (HTTP {status}).',
   'baseChatAst.panel.actionFailed': 'Échec de l’action du panneau. Réessayez.',
   'baseChatAst.panel.publicationLegacyTarget':
@@ -985,6 +989,7 @@ export const baseChatAstFr: BaseChatAstCopy = {
     'Impossible de mettre à jour la préférence de mémoire de l’agent (HTTP {status}).',
   'baseChatAst.memory.updateFailedHttp': 'Impossible de mettre à jour la mémoire (HTTP {status}).',
   'baseChatAst.storage.unreachable': 'Impossible de joindre le stockage d’objets.',
+  'baseChatAst.storage.invalidListResponse': 'La réponse du stockage d’objets à la demande de liste est invalide.',
   'baseChatAst.storage.checkingSlow': 'Vérification en cours — la première sonde peut prendre jusqu’à une minute.',
   'baseChatAst.storage.checkingElapsed': '({{seconds}} s)',
   'baseChatAst.storage.enableFailed': 'Impossible d’activer le stockage d’objets.',

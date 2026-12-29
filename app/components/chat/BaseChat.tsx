@@ -20,6 +20,8 @@
  * La directive reste une ligne `//` et non un bloc : en bloc, tsc l'ignore
  * silencieusement.
  */
+import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import { totalAiUsage } from '~/lib/ai-usage-totals';
@@ -118,7 +120,7 @@ import {
   pngHasAlpha,
   renderImageToCanvas,
 } from './image-attachments';
-import { clearComposerDraft, createComposerDraftWriter, readComposerDraft } from './composer-draft';
+import { clearComposerDraft, composerDraftScope, createComposerDraftWriter, readComposerDraft } from './composer-draft';
 import {
   composerHandoffScope,
   peekPendingComposerInput,
@@ -2358,6 +2360,7 @@ interface BaseChatProps {
   /** Prompt d'origine récupéré depuis `ProjectIdeState.chat` (voir GenerateAppCta). */
   promptDeSecours?: string;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, any>;
 }
@@ -2421,6 +2424,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       projectIdeMode = false,
       promptDeSecours,
       projectId,
+      viewerId,
       projectUrl,
       initialIdePanels,
     },
@@ -2667,12 +2671,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     /*
      * Composer draft persistence — the typed-but-unsent prompt survives a
-     * reload/tab restore via sessionStorage (per project, per tab; helpers in
+     * reload/tab restore via sessionStorage (per member, project and tab; helpers in
      * composer-draft.ts). Restore runs once, as soon as a projectId is known,
      * and ONLY into an empty composer so prefilled prompts (e.g. the homepage
      * Build-Now handoff) are never clobbered. Writes are debounced 300ms; an
      * actual send clears the draft (see handleSendMessage).
      */
+    const draftScope = composerDraftScope(projectId, viewerId);
+
+    const handoffScope = composerHandoffScope(
+      projectId,
+      typeof window === 'undefined' ? undefined : window.location.pathname,
+      viewerId,
+    );
+
     const composerDraftWriter = useMemo(() => createComposerDraftWriter(), []);
     const composerDraftRestoreDoneRef = useRef(false);
 
@@ -2693,9 +2705,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       composerHandoffDoneRef.current = true;
 
-      const handedOver = takePendingComposerInput(
-        composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname),
-      );
+      const handedOver = takePendingComposerInput(handoffScope);
 
       if (handedOver === '') {
         textareaRef?.current?.focus({ preventScroll: true });
@@ -2725,10 +2735,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         field.focus();
         field.setSelectionRange(handedOver.length, handedOver.length);
       }
-    }, [handleInputChange, input, projectId, textareaRef]);
+    }, [handleInputChange, handoffScope, input, textareaRef]);
 
     useEffect(() => {
-      if (composerDraftRestoreDoneRef.current || !projectId) {
+      if (composerDraftRestoreDoneRef.current || !draftScope) {
         return;
       }
 
@@ -2742,11 +2752,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
        * Une frappe transmise par la coquille de chargement est plus récente que
        * le brouillon stocké : la restaurer par-dessus l'effacerait.
        */
-      if (peekPendingComposerInput()) {
+      if (peekPendingComposerInput()?.scope === handoffScope) {
         return;
       }
 
-      const draft = readComposerDraft(projectId);
+      const draft = readComposerDraft(draftScope);
 
       if (!draft) {
         return;
@@ -2757,22 +2767,37 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         currentTarget: { value: draft },
       } as unknown as React.ChangeEvent<HTMLTextAreaElement>;
       handleInputChange(syntheticEvent);
-    }, [projectId, input, handleInputChange]);
+    }, [draftScope, handleInputChange, handoffScope, input]);
 
-    useEffect(() => {
+    useComposerHandoffLayoutEffect(() => {
       /*
        * Don't persist before the restore decision ran — an initial empty
        * `input` would otherwise race to delete the very draft being restored.
        */
-      if (!projectId || !composerDraftRestoreDoneRef.current) {
+      if (!draftScope || !composerDraftRestoreDoneRef.current) {
         return;
       }
 
-      composerDraftWriter.schedule(projectId, input);
-    }, [composerDraftWriter, input, projectId]);
+      composerDraftWriter.schedule(draftScope, input);
+    }, [composerDraftWriter, input, draftScope]);
 
-    // Unmount (IDE navigation away) persists the last keystrokes immediately.
-    useEffect(() => () => composerDraftWriter.flush(), [composerDraftWriter]);
+    // Full-page login redirects can skip React unmount and the debounce timer.
+    useComposerHandoffLayoutEffect(() => {
+      const flushWhenHidden = () => {
+        if (document.visibilityState === 'hidden') {
+          composerDraftWriter.flush();
+        }
+      };
+
+      document.addEventListener('visibilitychange', flushWhenHidden);
+      window.addEventListener('pagehide', composerDraftWriter.flush);
+
+      return () => {
+        document.removeEventListener('visibilitychange', flushWhenHidden);
+        window.removeEventListener('pagehide', composerDraftWriter.flush);
+        composerDraftWriter.flush();
+      };
+    }, [composerDraftWriter]);
 
     /*
      * Agentic Git conflict resolution (Replit parity): the Git panel dispatches a
@@ -3051,7 +3076,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       'chat' | 'files' | 'editor' | 'search' | 'locks' | 'terminal' | 'preview' | 'deploy'
     >(() =>
       projectIdeMode &&
-      (activeProjectPanel === 'search' || activeProjectPanel === 'editor' || activeProjectPanel === 'terminal')
+      (activeProjectPanel === 'files' ||
+        activeProjectPanel === 'search' ||
+        activeProjectPanel === 'editor' ||
+        activeProjectPanel === 'terminal')
         ? activeProjectPanel
         : 'chat',
     );
@@ -3468,7 +3496,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const [activeMobileOpenTabId, setActiveMobileOpenTabId] = useState(() =>
       projectIdeMode &&
-      (activeProjectPanel === 'search' || activeProjectPanel === 'editor' || activeProjectPanel === 'terminal')
+      (activeProjectPanel === 'files' ||
+        activeProjectPanel === 'search' ||
+        activeProjectPanel === 'editor' ||
+        activeProjectPanel === 'terminal')
         ? activeProjectPanel
         : 'agent',
     );
@@ -3946,9 +3977,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       modeHandoffDoneRef.current = true;
 
-      const handedOver = takePendingComposerMode(
-        composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname),
-      );
+      const handedOver = takePendingComposerMode(handoffScope);
 
       const entry = PROJECT_AGENT_EXECUTION_MODES.find((item) => item.id === handedOver);
 
@@ -3959,7 +3988,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setProjectAgentExecutionMode(entry.id);
       setChatMode?.(entry.chatMode);
       onProjectAgentExecutionModeChange?.(entry.id);
-    }, [onProjectAgentExecutionModeChange, projectId, setChatMode]);
+    }, [handoffScope, onProjectAgentExecutionModeChange, setChatMode]);
 
     const isAgentRunning = projectIdeMode && isStreaming;
     const observedModelOutput = latestTurnModelOutput(messages ?? []);
@@ -7683,7 +7712,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         // An actual send consumes the composer draft — drop pending debounced writes too.
         composerDraftWriter.cancel();
-        clearComposerDraft(projectId);
+        clearComposerDraft(draftScope);
 
         if (recognition) {
           recognition.abort(); // Stop current recognition
@@ -12322,7 +12351,10 @@ function ProjectIdeApiServicePanel({
 
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
-  const [busy, setBusy] = useState(false);
+
+  // A cold settings panel must not offer Tab an export button that the first load will unmount.
+  const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
+  const captureActionFocus = usePanelActionFocus(busy);
   const publicationRequest = useRef(0);
   const [selectionParams, setSelectionParams] = useSearchParams();
   const [verifiedPublicationPayload, setVerifiedPublicationPayload] = useState<unknown>();
@@ -12411,9 +12443,9 @@ function ProjectIdeApiServicePanel({
   }, []);
 
   const loadPanel = useCallback(
-    async (options?: { silent?: boolean; retry?: boolean }) => {
+    async (options?: { silent?: boolean; retry?: boolean; afterWrite?: boolean }) => {
       if (!projectId) {
-        return;
+        return undefined;
       }
 
       /*
@@ -12422,15 +12454,21 @@ function ProjectIdeApiServicePanel({
        */
       if (options?.retry) {
         // Discard failed reads before showing the retry loader.
-        if (panel === 'database' || panel === 'collaborators') {
+        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions') {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
         panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
       }
 
-      if (loadingPanelRef.current) {
-        return;
+      if (options?.afterWrite) {
+        /*
+         * Replace any poll that started before the mutation. The existing
+         * consumers and the submitter await the same fresh GET.
+         */
+        panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
+      } else if (loadingPanelRef.current) {
+        return undefined;
       }
 
       loadingPanelRef.current = true;
@@ -12443,7 +12481,7 @@ function ProjectIdeApiServicePanel({
        * A background database retry must not erase the only recovery action
        * while its replacement response is still pending.
        */
-      if (!['database', 'debugger', 'deployments'].includes(panel) || !options?.silent) {
+      if (!['database', 'debugger', 'deployments', 'extensions'].includes(panel) || !options?.silent) {
         setError(undefined);
       }
 
@@ -12474,7 +12512,7 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' ? { cache: 'no-store' as const } : {}),
+              ...(panel === 'deployments' || options?.afterWrite ? { cache: 'no-store' as const } : {}),
               signal,
             },
           );
@@ -12505,7 +12543,7 @@ function ProjectIdeApiServicePanel({
             window.location.assign(panelAuthRedirectTarget(window.location.href));
           }
 
-          return;
+          return undefined;
         }
 
         if (!response.ok) {
@@ -12520,13 +12558,13 @@ function ProjectIdeApiServicePanel({
             setPayload(undefined);
           }
 
-          return;
+          return undefined;
         }
 
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
           console.warn('IDE panel returned an error envelope', { panel, serverError: result.error });
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
-        } else if (panel === 'database' && options?.silent) {
+        } else if ((panel === 'database' || panel === 'extensions') && options?.silent) {
           setError(undefined);
         }
 
@@ -12549,6 +12587,8 @@ function ProjectIdeApiServicePanel({
         if (projectId) {
           writeProjectPanelCache(panelCacheKey!, { payload: result, lastLoadedAt: loadedAt });
         }
+
+        return result;
       } catch (requestError) {
         console.error('IDE panel request failed', { panel, requestError });
         setError(t('baseChatAst.panel.loadFailed'));
@@ -12563,6 +12603,8 @@ function ProjectIdeApiServicePanel({
           setBusy(false);
         }
       }
+
+      return undefined;
     },
     [fetchPanel, panel, projectId, requestedWorkspaceId, panelCacheKey, t],
   );
@@ -12757,12 +12799,16 @@ function ProjectIdeApiServicePanel({
         shareLink?: { url?: string };
       };
 
-      if (!response.ok || result.ok === false) {
+      // Require a receipt even if the HTTP status arrived before a truncated body.
+      const needsReceipt = ['secrets', 'env', 'database', 'deployments'].includes(panel);
+      const workflowUnconfirmed = panel === 'workflows' && response.ok && result?.ok !== true && result?.ok !== false;
+
+      if (workflowUnconfirmed || !response.ok || result?.ok === false) {
         console.warn('IDE panel action failed', {
           panel,
           intent,
           status: response.status,
-          serverError: result.error,
+          serverError: result?.error,
         });
 
         /*
@@ -12772,7 +12818,9 @@ function ProjectIdeApiServicePanel({
          */
         const { message } = panelActionFailureMessage(
           result,
-          t('baseChatAst.panel.actionFailedHttp', { status: response.status }),
+          workflowUnconfirmed
+            ? t('baseChatAst.panel.workflowUnconfirmed')
+            : t('baseChatAst.panel.actionFailedHttp', { status: response.status }),
         );
         setError(message);
         setActionNotice(undefined);
@@ -12780,10 +12828,49 @@ function ProjectIdeApiServicePanel({
           new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
         );
 
-        if (result.run || result.scan || (panel === 'debugger' && result.session?.persistencePending)) {
+        if (
+          workflowUnconfirmed ||
+          result?.run ||
+          result?.scan ||
+          (panel === 'debugger' && result?.session?.persistencePending)
+        ) {
           await loadPanel({ silent: true });
           setError(message);
         }
+
+        return false;
+      }
+
+      const checkWrite =
+        ((panel === 'secrets' || panel === 'env') && intent === 'upsert') ||
+        (panel === 'database' && intent === 'upsert-secret') ||
+        (panel === 'workflows' && intent === 'create-workflow') ||
+        requestNumber !== undefined;
+
+      const invalidReceipt = needsReceipt && result?.ok !== true;
+      const readback = checkWrite && !invalidReceipt ? await loadPanel({ silent: true, afterWrite: true }) : undefined;
+
+      if (
+        invalidReceipt ||
+        (checkWrite &&
+          !confirmsPanelWrite(
+            readback,
+            projectId,
+            panel,
+            panel,
+            formData,
+            payload,
+            result.deploymentId,
+            requestedWorkspaceId,
+          ))
+      ) {
+        const message = t('chatRenderers.artifact.status.unconfirmed');
+
+        setError(message);
+        setActionNotice(undefined);
+        window.dispatchEvent(
+          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
+        );
 
         return false;
       }
@@ -12853,7 +12940,10 @@ function ProjectIdeApiServicePanel({
       }
 
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
-      void loadPanel({ silent: true });
+
+      if (!checkWrite) {
+        void loadPanel({ silent: true });
+      }
 
       return true;
     } catch (requestError) {
@@ -12908,6 +12998,7 @@ function ProjectIdeApiServicePanel({
     <div
       className="bolt-project-service-panel"
       data-testid="ide-service-panel"
+      onClickCapture={captureActionFocus}
       data-panel={panel}
       role="region"
       aria-label={title}
@@ -12996,8 +13087,9 @@ function ProjectIdeApiServicePanel({
             </div>
           </div>
         ) : null}
-        {/* Keep failed reads out of the database and collaborator forms. */}
-        {((panel === 'database' || panel === 'collaborators') && (!payload || payload.status === 'error')) ||
+        {/* Keep failed reads out of forms and the project extensions marketplace. */}
+        {((panel === 'database' || panel === 'collaborators' || (panel === 'extensions' && projectId)) &&
+          (!payload || payload.status === 'error')) ||
         (busy && !payload) ? (
           <div className="flex flex-col gap-3">
             {panel === 'database' ? <DatabaseHeading /> : null}
@@ -13602,7 +13694,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
   const loadPanel = useCallback(async () => {
     if (!projectId || paused || workbenchStore.stoppedWorkspace.get()?.projectId === projectId) {
-      return;
+      return undefined;
     }
 
     setBusy(true);
@@ -13622,7 +13714,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         });
         setError(t('baseChatAst.terminal.loadFailedHttp', { status: response.status }));
 
-        return;
+        return undefined;
       }
 
       if (result.status === 'error' && result.error) {
@@ -13634,6 +13726,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
       if (workbenchStore.stoppedWorkspace.get()?.projectId !== projectId) {
         setPayload(result);
+        return result;
       }
     } catch (requestError) {
       console.error('Terminal panel request failed', requestError);
@@ -13641,6 +13734,8 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
     } finally {
       setBusy(false);
     }
+
+    return undefined;
   }, [projectId, t, paused]);
 
   useEffect(() => {
@@ -13668,12 +13763,20 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
       setMessage('');
 
       try {
+        const formData = donneesDuFormulaire(event);
+
         const response = await fetch(`/api/projects/${projectId}/ide-panel/${panel}`, {
           method: 'POST',
-          body: donneesDuFormulaire(event),
+          body: formData,
         });
 
         const result = (await response.json().catch(() => ({}))) as any;
+
+        if (panel !== 'ports' && response.ok && typeof result?.ok !== 'boolean') {
+          setError(t('chatRenderers.artifact.status.unconfirmed'));
+
+          return false;
+        }
 
         if (!response.ok || result.ok === false) {
           console.warn('Environment action request failed', {
@@ -13683,6 +13786,17 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           });
           setError(t('baseChatAst.terminal.actionFailedHttp', { status: response.status }));
 
+          return false;
+        }
+
+        const readback = await loadPanel();
+
+        if (
+          panel !== 'ports' &&
+          formData.get('intent') === 'upsert' &&
+          !confirmsPanelWrite(readback, projectId, 'terminal', panel, formData)
+        ) {
+          setError(t('chatRenderers.artifact.status.unconfirmed'));
           return false;
         }
 
@@ -13697,7 +13811,6 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent: 'upsert', ok: true } }),
         );
         setMessage(t('baseChatAst.terminal.actionApplied'));
-        await loadPanel();
 
         return true;
       } catch (requestError) {
@@ -15901,7 +16014,7 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'object-storage') {
-    return <ProjectObjectStoragePanel projectId={projectId} busy={busy} />;
+    return <ProjectObjectStoragePanel key={projectId} projectId={projectId} busy={busy} />;
   }
 
   if (panel === 'packages') {
@@ -18452,6 +18565,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   // Per-project bucket provisioning (Replit App Storage first-run). null = unknown.
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [enabling, setEnabling] = useState(false);
+  const listRequest = useRef(0);
+  const [listedPrefix, setListedPrefix] = useState<string | null>(null);
   const [objects, setObjects] = useState<ObjectStorageObject[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -18496,41 +18611,70 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         throw new Error(t('baseChatAst.storage.unreachable'));
       }
 
+      if (!response.ok && (fields.intent === 'list' || fields.intent === 'upload-url')) {
+        console.warn('Object storage request failed', { intent: fields.intent, status: response.status });
+        throw response;
+      }
+
       return result;
     },
     [projectId, t],
   );
 
   const refresh = useCallback(
-    async (nextPrefix: string) => {
+    async (nextPrefix: string, keepStatus = false) => {
       if (!projectId) {
         return;
       }
 
+      const requestId = ++listRequest.current;
       setLoading(true);
 
       try {
         const result = await postIntent({ intent: 'list', prefix: nextPrefix });
 
-        if (!result) {
+        if (requestId !== listRequest.current) {
           return;
         }
 
-        setEnabled(Boolean(result.enabled));
-        setObjects(Array.isArray(result.objects) ? result.objects : []);
-        setFolders(Array.isArray(result.folders) ? result.folders : []);
+        if (result?.enabled === false && !result.error) {
+          setEnabled(false);
+          return;
+        }
 
-        if (result.error) {
-          console.warn('Object storage list request failed', { serverError: result.error });
-          setStatus(t('baseChatAst.storage.operationFailed'));
-        } else {
+        if (
+          result?.error ||
+          result?.enabled !== true ||
+          !Array.isArray(result.objects) ||
+          !Array.isArray(result.folders)
+        ) {
+          throw new Error(t('baseChatAst.storage.invalidListResponse'));
+        }
+
+        setListedPrefix(nextPrefix);
+        setObjects(result.objects);
+        setFolders(result.folders);
+
+        if (!keepStatus) {
           setStatus(null);
         }
       } catch (error) {
         console.error('Object storage list request failed', error);
-        setStatus(t('baseChatAst.storage.unreachable'));
+
+        if (requestId === listRequest.current) {
+          if (error instanceof Response && (error.status === 401 || error.status === 403)) {
+            setListedPrefix(null);
+            setObjects([]);
+            setFolders([]);
+          }
+
+          const message = t('baseChatAst.storage.unreachable');
+          setStatus((previous) => (keepStatus && previous ? `${previous} ${message}` : message));
+        }
       } finally {
-        setLoading(false);
+        if (requestId === listRequest.current) {
+          setLoading(false);
+        }
       }
     },
     [postIntent, projectId, t],
@@ -18685,8 +18829,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       setWorking(true);
       setStatus(null);
 
+      let uploaded = false;
+      let currentFile = '';
+
       try {
         for (const file of Array.from(fileList)) {
+          currentFile = file.name;
+
           /*
            * For a folder upload the browser sets webkitRelativePath (e.g.
            * "src/index.ts"); preserve it so the bucket keeps the folder tree.
@@ -18699,7 +18848,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
           if (!signed || signed.enabled === false || !signed.url) {
             console.warn('Object storage upload URL request failed', { key, serverError: signed?.error });
-            setStatus(t('baseChatAst.storage.notEnabled'));
+            setStatus(
+              t(signed?.enabled === false ? 'baseChatAst.storage.notEnabled' : 'baseChatAst.storage.uploadFailed'),
+            );
 
             return;
           }
@@ -18714,14 +18865,24 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             setStatus(t('baseChatAst.storage.uploadFailedHttp', { file: file.name, status: put.status }));
             return;
           }
+
+          uploaded = true;
         }
 
         setStatus(t('baseChatAst.storage.uploadComplete'));
-        await refresh(prefix);
       } catch (error) {
         console.error('Object storage upload failed', error);
-        setStatus(t('baseChatAst.storage.uploadFailed'));
+        setStatus(
+          error instanceof Response
+            ? t('baseChatAst.storage.uploadFailedHttp', { file: currentFile, status: error.status })
+            : t('baseChatAst.storage.uploadFailed'),
+        );
       } finally {
+        // A later rejection does not roll back earlier PUTs. Show those files without clearing the error.
+        if (uploaded) {
+          await refresh(prefix, true);
+        }
+
         setWorking(false);
 
         if (uploadInputRef.current) {
@@ -18782,7 +18943,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
         if (!signed || signed.enabled === false || !signed.url) {
           console.warn('Object storage folder upload URL request failed', { key, serverError: signed?.error });
-          setStatus(t('baseChatAst.storage.notEnabled'));
+          setStatus(
+            t(signed?.enabled === false ? 'baseChatAst.storage.notEnabled' : 'baseChatAst.storage.folderCreateFailed'),
+          );
 
           return;
         }
@@ -19074,6 +19237,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {t('chat.copy.prefixFolder_db73cfed')}
                 <PanelInput
                   size="sm"
+                  disabled={working}
                   value={prefix}
                   onChange={(event) => setPrefix(event.target.value)}
                   placeholder={t('chat.copy.assets_79f5d556')}
@@ -19150,7 +19314,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             {prefix ? (
               <div className="flex items-center gap-2 text-xs text-bolt-elements-textSecondary">
                 {/* UNIF lot 7 — « Up » n'est plus un lien souligné ad hoc mais un PanelButton outline. */}
-                <PanelButton type="button" variant="outline" size="sm" onClick={() => setPrefix(parentPrefix)}>
+                <PanelButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={working}
+                  onClick={() => setPrefix(parentPrefix)}
+                >
                   <span className="i-ph:arrow-elbow-left-up mr-1" aria-hidden />
                   {t('chat.copy.up_12493f7d')}
                 </PanelButton>
@@ -19169,13 +19339,14 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               className="w-full text-bolt-elements-textPrimary"
             />
 
-            {visibleFolders.length ? (
+            {listedPrefix === prefix && visibleFolders.length ? (
               <div className="flex flex-wrap gap-2">
                 {visibleFolders.map((folder) => (
                   <span key={folder} className="inline-flex items-center gap-1">
                     {/* UNIF lot 4 — plus d'emoji brut : icône Phosphor, même gabarit que les badges. */}
                     <button
                       type="button"
+                      disabled={working}
                       onClick={() => setPrefix(folder)}
                       className="inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
                     >
@@ -19202,18 +19373,20 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               </div>
             ) : null}
 
-            {visibleObjects.length ? (
+            {listedPrefix === prefix && visibleObjects.length ? (
               <div className="grid gap-1">
                 {visibleObjects.map((object) => (
                   <div
                     key={object.key}
-                    className="flex items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs"
+                    role="group"
+                    aria-label={object.key}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs"
                   >
                     {/* UNIF lot 7 — ligne fichier : icône Phosphor + taille en Badge, actions en PanelButton. */}
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 grow basis-56 items-center gap-2">
                       <span className="i-ph:file shrink-0 text-bolt-elements-textSecondary" aria-hidden />
                       <div className="min-w-0">
-                        <strong className="block truncate text-bolt-elements-textPrimary">
+                        <strong className="block [overflow-wrap:anywhere] text-bolt-elements-textPrimary">
                           {object.key.replace(prefix, '')}
                         </strong>
                         <span className="flex flex-wrap items-center gap-1 text-bolt-elements-textSecondary">
@@ -19224,7 +19397,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                         </span>
                       </div>
                     </div>
-                    <div className="bolt-project-object-actions flex shrink-0 items-center gap-2">
+                    <div className="bolt-project-object-actions flex max-w-full flex-wrap items-center gap-2">
                       <PanelButton
                         type="button"
                         variant="outline"
@@ -19261,9 +19434,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                   </div>
                 ))}
               </div>
-            ) : loading ? (
+            ) : loading || (listedPrefix !== prefix && !status) ? (
               <div className="bolt-project-empty-panel">{t('chat.copy.loadingObjects_9bcff057')}</div>
-            ) : (
+            ) : listedPrefix !== prefix ? null : (
               <PanelEmptyState
                 icon="i-ph:hard-drives"
                 title={

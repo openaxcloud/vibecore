@@ -464,3 +464,30 @@ it.each([
   i18n.addResourceBundle(language, 'translation', catalog, true, true);
   expect(i18n.t(key, { port: 4173 })).toContain(expected);
 });
+
+it('isolates console history when the mounted preview changes projects', async () => {
+  workbenchStore.previews.set([{ port: 5173, ready: true, serving: true, baseUrl: 'https://fixture.invalid' }]);
+
+  const preview = (projectId: string) => (
+    <Preview projectId={projectId} setSelectedElement={() => undefined} autoStart={false} />
+  );
+
+  const view = render(preview('fixture-a'));
+  fireEvent.click(view.getByTitle('idePanels.preview.openDevTools'));
+
+  const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  report(frame);
+  expect(view.getByRole('log').textContent).toContain('Unexpected token');
+
+  const previousWindow = frame.contentWindow;
+  const origin = new URL(frame.src).origin;
+  view.rerender(preview('fixture-b'));
+
+  const next = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  expect(next).not.toBe(frame);
+  report(next, 'PREVIEW_ERROR', origin, previousWindow);
+  expect(view.getByRole('log').textContent).not.toContain('Unexpected token');
+  expect(view.getByRole('log').textContent).toContain('idePanels.preview.noConsoleErrors');
+  report(next);
+  expect(view.getByRole('log').textContent).toContain('Unexpected token');
+});

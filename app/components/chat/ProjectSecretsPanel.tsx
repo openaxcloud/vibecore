@@ -93,6 +93,7 @@ export function ProjectSecretsPanel({
   const [application, setApplication] = useState<{ done: number; total: number } | null>(null);
   const [erreursEditeur, setErreursEditeur] = useState<string[]>([]);
 
+  const boutonAjoutRef = useRef<HTMLButtonElement>(null);
   const boutonEnteteRef = useRef<HTMLButtonElement>(null);
   const boutonsLigneRef = useRef<Record<string, HTMLButtonElement | null>>({});
   const formulairesSuppressionRef = useRef<Record<string, HTMLFormElement | null>>({});
@@ -112,7 +113,10 @@ export function ProjectSecretsPanel({
   }
 
   function fermerLeFormulaire() {
+    const origine = cleEnEdition ? boutonsLigneRef.current[cleEnEdition] : null;
+
     formulaire.close();
+    (origine ?? boutonAjoutRef.current)?.focus();
     setValeurVisible(false);
   }
 
@@ -333,6 +337,7 @@ export function ProjectSecretsPanel({
           <button
             type="button"
             className="bolt-secrets-new"
+            ref={boutonAjoutRef}
             data-testid="secrets-new"
             onClick={() => (formulaireOuvert && !cleEnEdition ? fermerLeFormulaire() : ouvrirLeFormulaire(null))}
           >
