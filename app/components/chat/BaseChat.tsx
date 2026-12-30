@@ -20832,7 +20832,7 @@ function ProjectPortsPanel({
                           : t('chat.copy.unknown_50d8b4a9')}
                     </span>
                     <span className="ml-2 rounded bg-bolt-elements-background-depth-3 px-1.5 py-0.5 text-bolt-elements-textSecondary">
-                      {visibility[String(portNumber)] ?? t('chat.copy.public_61c9b2b1')}
+                      {vis === 'private' ? t('chat.ports.private') : t('chat.copy.public_61c9b2b1')}
                     </span>
                     {entry.url ? (
                       <div className="mt-0.5 truncate font-mono text-bolt-elements-textSecondary">{entry.url}</div>
