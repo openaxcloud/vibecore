@@ -636,6 +636,7 @@ export function NotificationFeedSection({ feed, unavailable }: { feed: Notificat
   const { t } = useTranslation();
   const revalidator = useRevalidator();
   const [currentFeed, setCurrentFeed] = useState(feed);
+  const wasUnavailable = useRef(unavailable);
   const { notifications, unreadCount } = currentFeed;
   const retrying = revalidator.state !== 'idle';
 
@@ -657,6 +658,14 @@ export function NotificationFeedSection({ feed, unavailable }: { feed: Notificat
   useEffect(() => {
     setCurrentFeed(feed);
   }, [feed]);
+
+  useEffect(() => {
+    if (wasUnavailable.current && !unavailable) {
+      window.dispatchEvent(new Event(NOTIFICATION_FEED_CHANGED));
+    }
+
+    wasUnavailable.current = unavailable;
+  }, [unavailable]);
 
   const confirmNotificationRead = useCallback((notificationId: string, nextUnreadCount?: number) => {
     setCurrentFeed((current) => ({
