@@ -1069,7 +1069,7 @@ export const chatEn = {
   'chat.copy.workspaceBash_f04a2ba1': '~/workspace: bash',
   'chat.copy.workspacePackageSummary_22202f6b': 'Workspace package summary',
   'chat.copy.workspacePreferencesAreStoredPerProject_bd451dcb':
-    'Workspace preferences are stored per project and default to dark mode.',
+    'Theme and keyboard settings are saved per project. “System” uses your saved E-Code theme or light mode if you haven’t chosen one.',
   'chat.copy.workspaceReadiness_c8a908ef': 'Workspace readiness',
   'chat.copy.workspaceRoot_12c2483d': 'Workspace root',
   'chat.copy.workspaceTools_7b36c62b': 'Workspace tools',
@@ -2706,7 +2706,7 @@ export const chatFr = {
   'chat.copy.workspaceBash_f04a2ba1': '~/workspace: bash',
   'chat.copy.workspacePackageSummary_22202f6b': 'Résumé des paquets de l’espace de travail',
   'chat.copy.workspacePreferencesAreStoredPerProject_bd451dcb':
-    "Les préférences de l'espace de travail sont stockées par projet et sont par défaut en mode sombre.",
+    'Les réglages du thème et du clavier sont enregistrés par projet. « Système » reprend votre thème E-Code ou utilise le mode clair si vous n’avez rien choisi.',
   'chat.copy.workspaceReadiness_c8a908ef': "Préparation de l'espace de travail",
   'chat.copy.workspaceRoot_12c2483d': "Racine de l'espace de travail",
   'chat.copy.workspaceTools_7b36c62b': "Outils d'espace de travail",
