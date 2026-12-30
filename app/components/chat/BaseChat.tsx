@@ -22928,6 +22928,14 @@ function ProjectIntegrationsPanel({
                 <strong>{selected.name}</strong>
                 <small>{selected.description}</small>
               </div>
+              {['github', 'gitlab', 'vercel'].includes(selected.id) && (
+                <div className="grid min-w-0 gap-1">
+                  <a className="w-fit max-w-full font-medium underline" href="/settings/connections">
+                    {t('baseChatAst.integrations.manageConnections')}
+                  </a>
+                  <small>{t('baseChatAst.integrations.accountConnection')}</small>
+                </div>
+              )}
               {selected.id === 'github' ? (
                 <IntegrationGithubVerification projectId={projectId} language={language} />
               ) : (
