@@ -244,6 +244,7 @@ import { LockManager } from '~/components/workbench/LockManager';
 import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
 import { ProjectAgentRunStatus } from '~/components/project-ide/ProjectAgentRunStatus';
 import { FloatingPaneFrame } from '~/components/project-ide/FloatingPaneFrame';
+import { extensionDomainLabel } from '~/components/project-ide/extension-domain-label';
 import { panelIcon } from '~/components/project-ide/panel-meta';
 import {
   IdePanelHeader,
@@ -21901,7 +21902,8 @@ function ProjectMonitoringActivitySparkline({
 }
 
 function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit: any; busy: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const domainLabel = (value: string) => extensionDomainLabel(value, resolvedBaseChatLanguage(i18n), t);
 
   /*
    * Extensions are MCP marketplace servers: install/enable/remove all map to
@@ -21973,7 +21975,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
           {domains.map((item) => (
             <FilterChip
               key={item}
-              label={item === 'All' ? t('chat.copy.all_6a720856') : String(item).replace(/_/g, ' ').toLowerCase()}
+              label={item === 'All' ? t('chat.copy.all_6a720856') : domainLabel(item)}
               active={domain === item}
               onClick={() => setDomain(item)}
             />
@@ -22052,10 +22054,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
                   <div>
                     <strong>{entry.name}</strong>
                     <span>
-                      {entry.author} ·{' '}
-                      {String(entry.domain ?? '')
-                        .replace(/_/g, ' ')
-                        .toLowerCase()}
+                      {entry.author} · {domainLabel(String(entry.domain ?? ''))}
                       {entry.verified ? t('chat.copy.verified_5de33a87') : ''}
                     </span>
                   </div>
