@@ -1,3 +1,5 @@
+import type { WorkspaceResourceSnapshot } from '~/components/workbench/workspace-resources-format';
+
 /*
  * SCR-008 — mise en forme des jauges RAM / CPU / stockage de « Vue d'ensemble ».
  *
@@ -19,6 +21,38 @@ export type ProjectOverviewResources = Readonly<{
   measuredAt?: string;
   unavailable?: boolean;
 }>;
+
+export type OverviewResourceInput = WorkspaceResourceSnapshot | ProjectOverviewResources;
+
+function nonNegative(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function positiveLimit(value: number | null | undefined): number | null {
+  return nonNegative(value) || null;
+}
+
+export function normalizeOverviewResources(
+  resources: OverviewResourceInput | undefined,
+): ProjectOverviewResources | undefined {
+  if (!resources || typeof resources !== 'object' || !('capturedAt' in resources)) {
+    return resources;
+  }
+
+  const { memory, cpu, storage, capturedAt } = resources;
+  const limitCores = positiveLimit(cpu?.limitCores);
+  const usedPercent = nonNegative(cpu?.usedPercent);
+
+  // The agent reports percent of one core. A share of capacity requires a known core limit.
+  const ratio = usedPercent !== null && limitCores !== null ? Math.min(1, usedPercent / 100 / limitCores) : null;
+
+  return {
+    memory: { used: nonNegative(memory?.usedBytes), limit: positiveLimit(memory?.limitBytes) },
+    cpu: { ratio, limitCores },
+    storage: { used: nonNegative(storage?.usedBytes), limit: positiveLimit(storage?.totalBytes) },
+    measuredAt: typeof capturedAt === 'string' && Number.isFinite(Date.parse(capturedAt)) ? capturedAt : undefined,
+  };
+}
 
 export type GaugeDisplay = Readonly<{
   /** Texte principal, déjà localisé. */
