@@ -238,3 +238,26 @@ describe('P0 callback ownership during interrupted render', () => {
     expect(saves).toEqual(['types.ts', 'card.tsx']);
   });
 });
+
+describe('Current file search', () => {
+  it('opens without a shortcut, reports matches and restores the selected match', () => {
+    const { container, getByRole } = render(<MobileCodeEditor value="cat dog cat cat" filePath="fiction.txt" />);
+    const content = editorContent(container);
+    const view = EditorView.findFromDOM(content)!;
+
+    fireEvent.click(getByRole('button', { name: 'Find in file' }));
+
+    const input = getByRole('textbox', { name: 'Find' });
+    input.focus(); // jsdom does not focus inputs on select().
+    fireEvent.change(input, { target: { value: 'zzz' } });
+    expect(getByRole('status').textContent).toBe('No matches');
+    fireEvent.change(input, { target: { value: 'cat' } });
+    fireEvent.click(getByRole('button', { name: 'Next' }));
+    expect(getByRole('status').textContent).toBe('1 / 3');
+    fireEvent.click(getByRole('button', { name: 'Previous' }));
+    expect(getByRole('status').textContent).toBe('3 / 3');
+    fireEvent.click(getByRole('button', { name: 'Close' }));
+    expect(view.state.selection.main).toMatchObject({ from: 12, to: 15 });
+    expect(document.activeElement).toBe(content);
+  });
+});
