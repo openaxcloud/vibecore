@@ -1,5 +1,5 @@
 import type { MetaFunction } from 'react-router';
-import { useNavigate } from 'react-router';
+import { useNavigate, useOutlet } from 'react-router';
 import { ClientOnly } from 'remix-utils/client-only';
 import { ControlPanel } from '~/components/@settings/core/ControlPanel';
 import { buildRemainingRouteMeta, getRemainingRouteShellsCopy } from '~/lib/i18n/catalogs/remaining-route-shells';
@@ -20,6 +20,11 @@ export const meta: MetaFunction = ({ matches }) => {
 
 export default function SettingsRoute() {
   const navigate = useNavigate();
+  const outlet = useOutlet();
+
+  if (outlet) {
+    return outlet;
+  }
 
   return (
     <div className="min-h-screen bg-bolt-elements-background-depth-1">

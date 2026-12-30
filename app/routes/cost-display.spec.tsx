@@ -85,6 +85,37 @@ describe.each(['fr', 'en'] as const)('cost display %s', (language) => {
     ).toMatch(/Aucune dépense mesurée|No metered spend yet/);
   });
 
+  it('shows localized metering units with the original quantities and total', () => {
+    const fr = language === 'fr';
+
+    const content = show(UsagePage, {
+      breakdown: {
+        ...breakdown,
+        categories: [
+          { key: 'compute', quantity: 12.5, unit: fr ? 'unités de calcul' : 'compute units', costCents: 1500 },
+          { key: 'deployments', quantity: 2, unit: fr ? 'déploiements' : 'deploys', costCents: 0 },
+          { key: 'objectStorage', quantity: 4.25, unit: fr ? 'Gio-mois' : 'GiB-months', costCents: 431 },
+        ],
+      },
+    });
+
+    expect(content).toContain(fr ? '12,5 unités de calcul' : '12.5 compute units');
+    expect(content).toContain(fr ? '2 déploiements' : '2 deployments');
+    expect(content).toContain(fr ? '4,25 Gio-mois' : '4.25 GiB-months');
+    expect(content).toMatch(/19[,.]31/);
+  });
+
+  it('labels the current workspace count as active workspaces', () => {
+    const content = show(UsagePage, {
+      plan: billing.plan,
+      quotas: { 'workspaces.active': 5 },
+      quotaUsage: { 'workspaces.active': 2 },
+    });
+
+    expect(screen.getAllByText(language === 'fr' ? 'Espaces de travail actifs' : 'Active workspaces')).toHaveLength(2);
+    expect(content).not.toMatch(/Démarrages|Runtime starts/);
+  });
+
   it('reports incomplete amounts without rendering a zero', () => {
     expect(show(UsagePage, { breakdown: { ...breakdown, totalCents: null } })).not.toContain('€');
     expect(screen.getByRole('alert')).toBeTruthy();

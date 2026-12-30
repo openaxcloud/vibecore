@@ -264,6 +264,7 @@ export function ProjectResourcesPanel({
                   className="vc-resources-refresh"
                   aria-label={t('workspaceResources.refresh')}
                   title={t('workspaceResources.refresh')}
+                  disabled={!workspaceId}
                   onClick={() => void load()}
                 >
                   <span className="i-ph:arrows-clockwise" aria-hidden />

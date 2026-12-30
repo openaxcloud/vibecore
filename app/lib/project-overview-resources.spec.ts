@@ -4,6 +4,7 @@ import {
   describeCpuGauge,
   formatResourceBytes,
   formatResourceRatio,
+  normalizeOverviewResources,
 } from './project-overview-resources';
 
 const BYTE_COPY = {
@@ -90,5 +91,42 @@ describe('describeCpuGauge', () => {
 
     expect(gauge.value).toBe('42%');
     expect(gauge.fill).toBeCloseTo(0.42, 5);
+  });
+});
+
+describe('normalizeOverviewResources', () => {
+  const snapshot = { capturedAt: '2026-12-30T11:23:58.310Z', memory: null, storage: null, cpu: null };
+
+  it.each([
+    [0, 2, 0],
+    [25, 0.5, 0.5],
+    [181.7, 4, 0.45425],
+    [250, 2, 1],
+    [10, null, null],
+    [10, 0, null],
+    [10, Infinity, null],
+    [-1, 2, null],
+    [NaN, 2, null],
+  ] as const)('converts %s percent of one core with a limit of %s cores', (usedPercent, limitCores, expected) => {
+    const resources = normalizeOverviewResources({
+      ...snapshot,
+      cpu: { usedPercent, limitCores, sampleMs: 218, source: 'cgroup-v2' },
+    });
+
+    expect(resources?.cpu?.ratio).toBe(expected);
+  });
+
+  it('preserves missing measurements and genuine zero bytes independently', () => {
+    const resources = normalizeOverviewResources({
+      ...snapshot,
+      capturedAt: 'invalid',
+      memory: { usedBytes: 0, limitBytes: null, source: 'cgroup-v2' },
+      storage: { usedBytes: -1, totalBytes: 0, path: '/project' },
+    });
+
+    expect(resources?.memory).toEqual({ used: 0, limit: null });
+    expect(resources?.storage).toEqual({ used: null, limit: null });
+    expect(resources?.cpu).toEqual({ ratio: null, limitCores: null });
+    expect(resources?.measuredAt).toBeUndefined();
   });
 });

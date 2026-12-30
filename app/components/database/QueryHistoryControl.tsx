@@ -9,6 +9,7 @@ import {
   getDatabaseStudioCopy,
 } from '~/lib/i18n/catalogs/database-studio';
 import { classNames } from '~/utils/classNames';
+import './QueryHistoryControl.scss';
 
 /*
  * G14 — Database Studio query history control. Pure presentation: the MRU
@@ -36,7 +37,7 @@ export function QueryHistoryControl({ entries, onClear, onPick, onRemove }: Quer
       side="bottom"
       align="start"
       testId="db-query-history"
-      contentClassName="w-80 p-1.5"
+      contentClassName="bolt-database-query-history w-80 p-1.5"
       trigger={
         <button
           type="button"
