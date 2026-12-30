@@ -43,6 +43,14 @@ function job() {
 const HELM_TIMEOUT_SECONDES = 600;
 
 describe('hook de migration Prisma', () => {
+  it('runs the read-only schedule check before Prisma under shell error propagation', () => {
+    const script = job().spec.template.spec.containers[0].command.at(-1);
+
+    expect(script).toMatch(/^set -e\n/);
+    expect(script).toMatch(/^node \.\/scripts\/preflight-schedule\.mjs "\$DB_DIR"\ncd "\$DB_DIR"$/m);
+    expect(script.indexOf('preflight-schedule.mjs')).toBeLessThan(script.indexOf('node "$PRISMA_BIN" migrate deploy'));
+  });
+
   it('expire AVANT Helm, pour que l’échec soit le sien et qu’il reste lisible', () => {
     const delai = job().spec.activeDeadlineSeconds;
 

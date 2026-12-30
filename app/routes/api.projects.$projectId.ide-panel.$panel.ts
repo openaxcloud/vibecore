@@ -3163,9 +3163,19 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
   } else if (panel === 'workflows') {
     const envVars = await apiRequest(request, `/projects/${projectId}/env-vars`);
     const state = readWorkflowsState(envVars, language);
+
+    let expectedWorkflowState = workflowStateValue(envVars);
+
     const now = new Date().toISOString();
     const workflowId = body.workflowId ? Number(body.workflowId) : undefined;
     const taskId = body.taskId ? Number(body.taskId) : undefined;
+
+    if (
+      (intent === 'set-schedule' || intent === 'delete-workflow') &&
+      !state.workflows.some((candidate: any) => candidate.id === workflowId)
+    ) {
+      return json({ ok: false, error: copy['apiRuntime.panel.notFound'], code: 'WORKFLOW_NOT_FOUND' }, { status: 404 });
+    }
 
     if (intent === 'create-workflow') {
       /*
@@ -3270,11 +3280,21 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
           }),
         });
       } else {
+        // The generated Run workflow may be scheduled before the first panel save.
+        if (expectedWorkflowState === null) {
+          expectedWorkflowState = JSON.stringify(state);
+          await apiRequest(request, `/projects/${projectId}/env-vars`, {
+            method: 'PUT',
+            body: JSON.stringify({ key: WORKFLOWS_STATE_ENV_KEY, value: expectedWorkflowState, expectedValue: null }),
+          });
+        }
+
         scheduled = await apiRequest(request, `/projects/${projectId}/scheduled-tasks`, {
           method: 'POST',
           body: JSON.stringify({
             kind: 'WORKFLOW',
             workflowId,
+            expectedWorkflowState,
             name: String(workflow?.name ?? copy['apiRuntime.panel.projectWorkflow']),
             cron,
             timezone,
@@ -3480,6 +3500,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
       method: 'PUT',
       body: JSON.stringify({
         key: WORKFLOWS_STATE_ENV_KEY,
+        expectedValue: expectedWorkflowState,
         value: JSON.stringify(normalizeWorkflowsState(state, language)),
       }),
     });
@@ -6055,9 +6076,18 @@ export function withRunButtonInstallStep(workflow: any) {
   };
 }
 
-export function readWorkflowsState(envVarsResponse: unknown, language?: string | null) {
+function workflowStateValue(envVarsResponse: unknown): string | null {
   const envVars = (envVarsResponse as any)?.envVars ?? [];
-  const raw = envVars.find((item: any) => item.key === WORKFLOWS_STATE_ENV_KEY)?.value;
+
+  const raw = envVars.find(
+    (item: any) => item.key === WORKFLOWS_STATE_ENV_KEY && (!item.scope || item.scope === 'production'),
+  )?.value;
+
+  return typeof raw === 'string' ? raw : null;
+}
+
+export function readWorkflowsState(envVarsResponse: unknown, language?: string | null) {
+  const raw = workflowStateValue(envVarsResponse);
 
   if (typeof raw !== 'string' || !raw.trim()) {
     return defaultWorkflowsState(language);

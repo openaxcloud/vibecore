@@ -2444,7 +2444,7 @@ model ScheduledTask {
   /// Shell command for DEPLOYMENT tasks (run as `sh -lc <command>` in the project sandbox).
   command         String             @default("")
   /// For WORKFLOW tasks: the workflow id inside VIBECORE_WORKFLOWS_STATE.
-  workflowId      Int?
+  workflowId      Float?
   /// 5-field cron expression, already normalized.
   cron            String
   /// IANA timezone the cron fields are interpreted in.

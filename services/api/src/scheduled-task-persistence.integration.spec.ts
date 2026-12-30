@@ -1,8 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import Fastify from 'fastify';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { buildApiApp } from './app.js';
 import { PrismaApiStore } from './prisma-store.js';
+import { PostgresScheduledTaskRepository } from './scheduled-tasks-repository.js';
+import { ScheduledTaskService } from './scheduled-tasks.js';
 
 /*
  * Explicit opt-in: an unavailable database fails the run instead of silently skipping.
@@ -50,11 +54,18 @@ describe.skipIf(!enabled)('scheduled task configuration — real HTTP and Postgr
     };
   }
 
+  // An opt-in local test must never dispatch another project's queued jobs.
+  class FixtureRepository extends PostgresScheduledTaskRepository {
+    override async listDueTasks(now: Date, limit: number) {
+      return (await super.listDueTasks(now, limit)).filter((task) => task.projectId === projectId);
+    }
+  }
+
   async function restart() {
     await app.close();
     await store.prisma.$disconnect();
     store = new PrismaApiStore();
-    app = await buildApiApp({ store });
+    app = await buildApiApp({ store, scheduledTaskRepository: new FixtureRepository(store.prisma) });
     origin = await app.listen({ host: '127.0.0.1', port: 0 });
   }
 
@@ -96,7 +107,7 @@ describe.skipIf(!enabled)('scheduled task configuration — real HTTP and Postgr
       description: 'Original description',
     });
     projectId = project.id;
-    app = await buildApiApp({ store });
+    app = await buildApiApp({ store, scheduledTaskRepository: new FixtureRepository(store.prisma) });
     origin = await app.listen({ host: '127.0.0.1', port: 0 });
   });
 
@@ -222,6 +233,205 @@ describe.skipIf(!enabled)('scheduled task configuration — real HTTP and Postgr
     expect(await store.prisma.scheduledTask.count({ where: { projectId } })).toBe(0);
     expect(await store.prisma.scheduledTaskRun.count({ where: { projectId } })).toBe(0);
   });
+
+  it.each([1001, 1798454849644389, Number.MAX_SAFE_INTEGER])(
+    'round trips workflow ID %s across enable, pause, retry, reconnect and delete',
+    async (workflowId) => {
+      const path = `/projects/${projectId}/scheduled-tasks`;
+      const payload = { ...config, kind: 'WORKFLOW', command: '', workflowId, enabled: true };
+      expect((await request('POST', path, payload, 1)).status).toBe(404);
+
+      const created = await request('POST', path, payload);
+      expect(created.status).toBe(201);
+      expect(created.body.task).toMatchObject({ workflowId, enabled: true });
+
+      const item = path + '/' + created.body.task!.id;
+      await restart();
+      expect(await readTask()).toMatchObject({ workflowId, enabled: true });
+      expect((await request('DELETE', item, undefined, 1)).status).toBe(404);
+
+      for (let i = 0; i < 2; i++) {
+        const paused = await request('PATCH', item, { enabled: false });
+        expect(paused.status).toBe(200);
+        expect(paused.body.task).toMatchObject({ workflowId, enabled: false, nextRunAt: null });
+      }
+
+      await restart();
+      expect(await readTask()).toMatchObject({ workflowId, enabled: false, nextRunAt: null });
+      expect((await request('DELETE', item)).status).toBe(204);
+      expect((await request('DELETE', item)).status).toBe(404);
+      expect((await request('GET', path)).body.tasks).toEqual([]);
+    },
+  );
+
+  it('removes only the matching schedule when the panel deletes a workflow, and rejects stale state', async () => {
+    const path = `/projects/${projectId}`;
+    const key = 'VIBECORE_WORKFLOWS_STATE';
+    const workflowId = 1798454910771971;
+    const payload = { ...config, kind: 'WORKFLOW', command: '', workflowId, enabled: true };
+    const value = JSON.stringify({ workflows: [{ id: workflowId }] });
+    const removed = JSON.stringify({ workflows: [] });
+
+    expect((await request('PUT', path + '/env-vars', { key, value })).status).toBe(200);
+
+    const created = await request('POST', path + '/scheduled-tasks', payload);
+    expect(created.status).toBe(201);
+
+    const change = { key, expectedValue: value, value: removed };
+    expect((await request('PUT', path + '/env-vars', change, 1)).status).toBe(404);
+    expect((await request('PUT', path + '/env-vars', { ...change, expectedValue: '{}' })).status).toBe(409);
+    expect(await readTask()).toMatchObject({ workflowId, enabled: true });
+
+    const unrelated = await request('POST', path + '/scheduled-tasks', config);
+    expect(unrelated.status).toBe(201);
+
+    const invalid = await request('PUT', path + '/env-vars', { ...change, value: '{' });
+    expect(invalid.status).toBe(409);
+    expect((await request('GET', path + '/scheduled-tasks')).body.tasks).toHaveLength(2);
+
+    const retries = await Promise.all([
+      request('PUT', path + '/env-vars', change),
+      request('PUT', path + '/env-vars', change),
+    ]);
+    expect(retries.map((response) => response.status)).toEqual([200, 200]);
+    await restart();
+    expect((await readTask()).id).toBe(unrelated.body.task!.id);
+    expect((await request('DELETE', path + '/scheduled-tasks/' + unrelated.body.task!.id)).status).toBe(204);
+    expect(await store.listProjectEnvVars(projectId)).toContainEqual(expect.objectContaining({ key, value: removed }));
+    await store.deleteProjectEnvVar(projectId, key);
+  });
+
+  it('rejects concurrent duplicate and stale panel scheduling without arming an orphan', async () => {
+    const path = `/projects/${projectId}`;
+    const key = 'VIBECORE_WORKFLOWS_STATE';
+    const workflowId = 1798454910771971;
+    const value = JSON.stringify({ workflows: [{ id: workflowId }] });
+
+    const payload = {
+      ...config,
+      kind: 'WORKFLOW',
+      command: '',
+      workflowId,
+      enabled: true,
+      expectedWorkflowState: value,
+    };
+
+    const schedule = () => request('POST', path + '/scheduled-tasks', payload);
+
+    const remove = () =>
+      request('PUT', path + '/env-vars', { key, expectedValue: value, value: JSON.stringify({ workflows: [] }) });
+    expect((await request('PUT', path + '/env-vars', { key, value })).status).toBe(200);
+
+    const duplicate = await Promise.all([schedule(), schedule()]);
+    expect(duplicate.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect((await remove()).status).toBe(200);
+    expect((await schedule()).status).toBe(409);
+    expect((await request('PUT', path + '/env-vars', { key, value })).status).toBe(200);
+
+    const [creation, deletion] = await Promise.all([schedule(), remove()]);
+    expect([201, 409]).toContain(creation.status);
+    expect(deletion.status).toBe(200);
+    expect((await request('GET', path + '/scheduled-tasks')).body.tasks).toEqual([]);
+    await store.deleteProjectEnvVar(projectId, key);
+  });
+
+  it('runs a local workflow manually and claims a due cron exactly once across two ticks', async () => {
+    const key = 'VIBECORE_WORKFLOWS_STATE';
+    const workflowId = 1798454910771972;
+    const command = 'printf "proof-%s" "completed"';
+    const manager = Fastify();
+    const dispatched: string[] = [];
+    manager.get('/projects/:projectId/runtime-workspaces', async () => []);
+    manager.post('/scheduled-jobs/run', async (req) => {
+      const job = z
+        .object({ command: z.literal(command), projectId: z.literal(projectId), runId: z.string() })
+        .parse(req.body);
+      dispatched.push(job.runId);
+
+      // Never evaluate a supplied shell string, even on the disposable database.
+      const output = execFileSync('/usr/bin/printf', ['proof-%s', 'completed'], { encoding: 'utf8', env: {} });
+
+      return { exitCode: 0, output, timedOut: false, phase: 'Succeeded' };
+    });
+    vi.stubEnv('WORKSPACE_MANAGER_URL', await manager.listen({ host: '127.0.0.1', port: 0 }));
+    vi.stubEnv('WORKSPACE_MANAGER_SHARED_SECRET', undefined);
+    vi.stubEnv('SCHEDULED_TASK_RUNTIME', 'pod');
+
+    try {
+      await restart();
+
+      const value = JSON.stringify({ workflows: [{ id: workflowId, name: 'Local', tasks: [{ command }] }] });
+      const envPath = `/projects/${projectId}/env-vars`;
+      const preview = JSON.stringify({ workflows: [{ id: workflowId, tasks: [{ command: 'preview-only' }] }] });
+      expect((await request('PUT', envPath, { key, value: preview, scope: 'preview' })).status).toBe(200);
+      expect((await request('PUT', envPath, { key, value })).status).toBe(200);
+
+      const path = `/projects/${projectId}/scheduled-tasks`;
+
+      const created = await request('POST', path, {
+        ...config,
+        kind: 'WORKFLOW',
+        command: '',
+        workflowId,
+        enabled: true,
+      });
+      expect(created.status).toBe(201);
+
+      const id = created.body.task!.id;
+      const item = path + '/' + id;
+      expect((await request('POST', item + '/run', undefined, 1)).status).toBe(404);
+
+      const runs = () =>
+        store.prisma.scheduledTaskRun.findMany({ where: { taskId: id }, orderBy: { startedAt: 'asc' } });
+
+      const manual = vi.spyOn(ScheduledTaskService.prototype, 'runNow');
+      const result = await request('POST', item + '/run');
+      const service = manual.mock.contexts[0];
+      manual.mockRestore();
+      expect(result.status).toBe(202);
+
+      if (!(service instanceof ScheduledTaskService)) {
+        throw new Error('Expected the HTTP route to invoke the scheduled task service');
+      }
+
+      const finished = async (count: number) => {
+        await vi.waitFor(
+          async () => {
+            const history = await runs();
+            expect(history).toHaveLength(count);
+
+            for (const run of history) {
+              expect(run).toMatchObject({ status: 'SUCCESS', exitCode: 0 });
+              expect(run.logs).toContain('proof-completed');
+            }
+          },
+          { timeout: 10000 },
+        );
+      };
+      await finished(1);
+      expect((await request('PATCH', item, { enabled: false })).status).toBe(200);
+      expect((await service.tick()).claimed).toBe(0);
+      expect((await request('PATCH', item, { enabled: true })).status).toBe(200);
+      await store.prisma.scheduledTask.update({ where: { id }, data: { nextRunAt: new Date(Date.now() - 1000) } });
+
+      const claims = await Promise.all([service.tick(), service.tick()]);
+      expect(claims.map((r) => r.claimed).sort()).toEqual([0, 1]);
+      await finished(2);
+      expect((await runs()).map((run) => run.trigger)).toEqual(['manual', 'schedule']);
+      expect((await service.tick()).claimed).toBe(0);
+      expect((await request('DELETE', item)).status).toBe(204);
+      expect((await request('POST', item + '/run')).status).toBe(404);
+      expect((await service.tick()).claimed).toBe(0);
+      expect(dispatched).toHaveLength(2);
+      expect(new Set(dispatched).size).toBe(2);
+      await store.deleteProjectEnvVar(projectId, key);
+      await store.deleteProjectEnvVar(projectId, key, 'preview');
+    } finally {
+      vi.unstubAllEnvs();
+      await manager.close();
+      await restart();
+    }
+  }, 30000);
 
   async function legacyTask(enabled: boolean, verify: () => Promise<void>) {
     const created = await request('POST', `/projects/${projectId}/scheduled-tasks`, config);

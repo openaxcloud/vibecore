@@ -117,6 +117,7 @@ spec:
               # prisma.config.ts in CWD, then resolves the `schema:` and
               # `migrations.path:` entries inside it relative to CWD too.
               DB_DIR=$(node -e "process.stdout.write(require('path').dirname(require.resolve('@vibecore/database/package.json')))")
+              node ./scripts/preflight-schedule.mjs "$DB_DIR"
               cd "$DB_DIR"
               PRISMA_BIN=$(node -e "process.stdout.write(require.resolve('prisma/build/index.js'))")
               echo "db dir:     $DB_DIR"
