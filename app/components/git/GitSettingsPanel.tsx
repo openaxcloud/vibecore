@@ -694,11 +694,18 @@ export function GitSettingsPanel({
     void loadConnections();
   }, [loadConnections]);
 
-  const activeByProvider = useMemo(() => {
+  const connectionByProvider = useMemo(() => {
     const map = new Map<string, Connection>();
 
     for (const connection of connections) {
-      if (!connection.revokedAt && connection.status !== 'revoked') {
+      if (connection.revokedAt) {
+        continue;
+      }
+
+      if (
+        connection.status === 'active' ||
+        (connection.status === 'needs_reconnect' && !map.has(connection.provider))
+      ) {
         map.set(connection.provider, connection);
       }
     }
@@ -1029,8 +1036,11 @@ export function GitSettingsPanel({
             </div>
           )}
           {PROVIDERS.map((provider) => {
-            const connection = activeByProvider.get(provider.id);
-            const connected = Boolean(connection);
+            const connection =
+              connectionsLoading || connectionsError ? undefined : connectionByProvider.get(provider.id);
+
+            const connected = connection?.status === 'active';
+            const needsReconnect = connection?.status === 'needs_reconnect';
             const launchingThis = isLaunching && pendingProvider === provider.id;
 
             return (
@@ -1063,22 +1073,24 @@ export function GitSettingsPanel({
                       ? '…'
                       : connected
                         ? text(copy['gitSettings.connections.active'], {
-                            account: connection!.externalAccountLabel,
+                            account: connection.externalAccountLabel,
                           })
                         : connectionsError
                           ? '—'
-                          : copy['gitSettings.connections.disconnected']}
+                          : needsReconnect
+                            ? copy['gitSettings.connections.needsReconnect']
+                            : copy['gitSettings.connections.disconnected']}
                   </span>
                 </div>
                 {connected ? (
                   <button
                     type="button"
                     data-testid={`git-disconnect-${provider.id}`}
-                    onClick={() => void disconnect(connection!)}
-                    disabled={connectionsError || connectionsLoading || revoking === connection!.id || busy}
+                    onClick={() => void disconnect(connection)}
+                    disabled={connectionsError || connectionsLoading || revoking === connection.id || busy}
                     className="inline-flex h-8 items-center rounded-md border border-red-500/40 px-3 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-60"
                   >
-                    {revoking === connection!.id
+                    {revoking === connection.id
                       ? copy['gitSettings.connections.disconnecting']
                       : copy['gitSettings.connections.disconnect']}
                   </button>
@@ -1101,6 +1113,8 @@ export function GitSettingsPanel({
                         <span className="i-ph:spinner-gap-bold h-3.5 w-3.5 animate-spin" aria-hidden />
                         {copy['gitSettings.connections.waiting']}
                       </>
+                    ) : needsReconnect ? (
+                      copy['gitSettings.connections.reconnect']
                     ) : (
                       copy['gitSettings.connections.signIn']
                     )}

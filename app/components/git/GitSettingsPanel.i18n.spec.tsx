@@ -69,6 +69,61 @@ describe('Git settings i18n', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ['fr', 'À reconnecter', 'Reconnecter', 'Déconnecter', 'Déconnecté', 'Se connecter'],
+    ['en', 'Needs reconnecting', 'Reconnect', 'Disconnect', 'Disconnected', 'Sign in'],
+  ] as const)(
+    'shows only confirmed active accounts and reuses Git connect in %s',
+    async (lang, status, reconnect, disconnect, disconnected, signIn) => {
+      const fetch = vi.mocked(globalThis.fetch);
+      const normal = fetch.getMockImplementation()!;
+
+      const connections = [
+        { provider: 'github', status: 'needs_reconnect', externalAccountLabel: 'expired' },
+        { provider: 'gitlab', status: 'active', externalAccountLabel: 'current' },
+        { provider: 'gitlab', status: 'needs_reconnect', externalAccountLabel: 'old' },
+        { provider: 'bitbucket', status: 'revoked', externalAccountLabel: 'removed' },
+        { provider: 'bitbucket', status: 'active', revokedAt: '2026-01-01', externalAccountLabel: 'revoked' },
+      ];
+      fetch.mockImplementation((input, init) => {
+        if (String(input) === '/api/git/connections') {
+          return Promise.resolve(jsonResponse({ connections }));
+        }
+
+        if (String(input) === '/api/integrations/oauth/github/connect') {
+          return Promise.resolve(jsonResponse({}, false, 503));
+        }
+
+        return normal(input, init);
+      });
+      render(
+        <I18nextProvider i18n={createI18nInstance(lang)}>
+          <GitSettingsPanel projectId="project-1" onClose={() => undefined} />
+        </I18nextProvider>,
+      );
+
+      expect(await screen.findByText(status)).toBeTruthy();
+      expect(screen.getAllByText(/^Active ·/).map((node) => node.textContent)).toEqual(['Active · current']);
+      expect(screen.getByTestId('git-disconnect-gitlab').textContent).toBe(disconnect);
+      expect(screen.getByText(disconnected)).toBeTruthy();
+      expect(screen.getByTestId('git-connect-bitbucket').textContent).toBe(signIn);
+      expect(screen.queryByTestId('git-disconnect-github')).toBeNull();
+
+      const button = screen.getByRole('button', { name: reconnect });
+      expect(button.dataset.testid).toBe('git-connect-github');
+      fireEvent.click(button);
+      await waitFor(() => expect(toastMocks.error).toHaveBeenCalledOnce());
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/integrations/oauth/github/connect',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ projectId: 'project-1' }),
+        }),
+      );
+      expect(screen.getByText(status)).toBeTruthy();
+    },
+  );
+
   it('retries unavailable connections with a read and no OAuth action', async () => {
     const fetch = vi.mocked(globalThis.fetch);
     const normal = fetch.getMockImplementation()!;
