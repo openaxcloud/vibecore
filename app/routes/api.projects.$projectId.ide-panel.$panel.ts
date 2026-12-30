@@ -2655,6 +2655,10 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         search.set('prefix', body.prefix);
       }
 
+      if (body.pageToken) {
+        search.set('pageToken', body.pageToken);
+      }
+
       try {
         const result = await apiRequest(request, `/projects/${projectId}/object-storage/objects?${search.toString()}`);
         return json({ enabled: true, ...(result as any) });

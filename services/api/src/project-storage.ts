@@ -1299,7 +1299,7 @@ export class GitCliProvider implements GitProvider {
      * `trim()` is right for the single-value commands (rev-parse, symbolic-ref,
      * …) but WRONG for porcelain: `git status --porcelain=v1` marks an unstaged
      * change with a LEADING SPACE (" M path"), and trimming the whole output ate
-     * it on the first line — so `statusPath`'s `slice(3)` cut one character too
+     * it on the first line — so `slice(3)` cut one character too
      * many and the first changed file came back as "pp.tsx" instead of
      * "App.tsx". A corrupt path then broke every per-file git action on it.
      * Callers that parse column-aligned output ask for the raw text.
@@ -1510,34 +1510,35 @@ export class GitCliProvider implements GitProvider {
     }
     const porcelain = await this._gitInPreparedRepository(
       projectId,
-      ['status', '--porcelain=v1', '-uall'],
+      ['status', '--porcelain=v1', '-z', '-uall'],
       workspaceId,
       true,
     );
 
-    const statusLines = porcelain.split('\n').filter(Boolean);
-
     /*
-     * Porcelain v1 emits rename/copy entries as "R  old -> new"; slicing at col 3
-     * would yield the literal "old -> new" as a single corrupt path that breaks
-     * any downstream per-file git op. Report the NEW path for those.
+     * Porcelain v1 -z gives unquoted paths. Renames and copies put the
+     * destination first, followed by a separate NUL-delimited source path.
      */
-    const statusPath = (line: string) => {
-      const raw = line.slice(3);
-      const arrow = raw.indexOf(' -> ');
+    const records = porcelain.split('\0');
+    const fileStatuses: Array<{ path: string; status: string }> = [];
 
-      return arrow >= 0 ? raw.slice(arrow + 4) : raw;
-    };
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i];
 
-    const changedFiles = statusLines.map(statusPath);
-    const fileStatuses = statusLines.map((line) => ({
-      path: statusPath(line),
-      status: line.slice(0, 2).trim() || 'M',
-    }));
+      if (!record) {
+        continue;
+      }
 
-    const conflicts = statusLines
-      .filter((line) => ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(line.slice(0, 2)))
-      .map((line) => ({ path: statusPath(line), status: line.slice(0, 2) }));
+      const xy = record.slice(0, 2);
+      fileStatuses.push({ path: record.slice(3), status: xy.trim() || 'M' });
+
+      if (/[RC]/.test(xy)) {
+        i++;
+      }
+    }
+
+    const changedFiles = fileStatuses.map(({ path }) => path);
+    const conflicts = fileStatuses.filter(({ status }) => ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(status));
 
     // An upstream can be another local branch. Only a remote-tracking ref
     // provides evidence about the last known remote commit.

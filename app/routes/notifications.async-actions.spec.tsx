@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -213,4 +214,45 @@ it('refreshes the bell immediately after individual and bulk inbox reads', async
   await screen.findByRole('button', { name: 'Notifications (1 unread)' });
   fireEvent.click(screen.getByRole('button', { name: 'Mark all as read' }));
   await screen.findByRole('button', { name: 'Notifications' });
+});
+
+it('refreshes the bell once when the inbox recovers after a retry', async () => {
+  const feed = { notifications: [], unreadCount: 0 };
+
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ unavailable: true }))
+    .mockResolvedValueOnce(Response.json(feed));
+  vi.stubGlobal('fetch', fetchMock);
+
+  let setUnavailable: (value: boolean) => void;
+
+  function Inbox() {
+    const [unavailable, update] = useState(true);
+    setUnavailable = update;
+
+    return (
+      <>
+        <TopBarNotifications />
+        <NotificationFeedSection unavailable={unavailable} feed={feed} />
+      </>
+    );
+  }
+
+  renderDataRoute(<Inbox />);
+  await screen.findByRole('button', { name: 'Notifications unavailable' });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  act(() => setUnavailable(false));
+  await screen.findByRole('button', { name: 'Notifications' });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [1, '1 non lue'],
+  [2, '2 non lues'],
+  [1000000, '1000000 non lues'],
+] as const)('inflects the French bell label for %i unread', async (unreadCount, label) => {
+  vi.stubGlobal('fetch', async () => Response.json({ notifications: [], unreadCount }));
+  renderDataRoute(<TopBarNotifications />, 'fr');
+  await screen.findByRole('button', { name: `Notifications (${label})` });
 });

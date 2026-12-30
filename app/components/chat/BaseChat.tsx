@@ -244,6 +244,7 @@ import { LockManager } from '~/components/workbench/LockManager';
 import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
 import { ProjectAgentRunStatus } from '~/components/project-ide/ProjectAgentRunStatus';
 import { FloatingPaneFrame } from '~/components/project-ide/FloatingPaneFrame';
+import { extensionDomainLabel } from '~/components/project-ide/extension-domain-label';
 import { panelIcon } from '~/components/project-ide/panel-meta';
 import {
   IdePanelHeader,
@@ -1192,6 +1193,9 @@ function presenceStateLabel(t: TFunction, value: unknown, fallback: 'online' | '
 
   const key = {
     online: 'baseChatAst.presence.online',
+    offline: 'baseChatAst.presence.offline',
+    'read-only': 'baseChatAst.presence.readOnly',
+    'pair-programming': 'baseChatAst.presence.pairProgramming',
     viewing: 'baseChatAst.presence.viewing',
     editing: 'baseChatAst.presence.editing',
     typing: 'baseChatAst.presence.typing',
@@ -18578,6 +18582,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [enabling, setEnabling] = useState(false);
   const listRequest = useRef(0);
+  const [nextPageToken, setNextPageToken] = useState('');
+  const [pastFirstPage, setPastFirstPage] = useState(false);
   const [listingComplete, setListingComplete] = useState(false);
   const [listedPrefix, setListedPrefix] = useState<string | null>(null);
   const [objects, setObjects] = useState<ObjectStorageObject[]>([]);
@@ -18689,7 +18695,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   );
 
   const refresh = useCallback(
-    async (nextPrefix: string, keepStatus = false) => {
+    async (nextPrefix: string, keepStatus = false, pageToken = '') => {
       if (!projectId) {
         return null;
       }
@@ -18703,7 +18709,11 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       }
 
       try {
-        const result = await postIntent({ intent: 'list', prefix: nextPrefix });
+        const result = await postIntent({
+          intent: 'list',
+          prefix: nextPrefix,
+          ...(pageToken ? { pageToken } : {}),
+        });
 
         if (requestId !== listRequest.current) {
           return null;
@@ -18733,7 +18743,16 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
           throw new Error(t('baseChatAst.storage.invalidListResponse'));
         }
 
-        const complete = result.nextPageToken == null || result.nextPageToken === '';
+        const next = result.nextPageToken ?? '';
+
+        if (typeof next !== 'string' || next.length > 4096 || (next && next === pageToken)) {
+          throw new Error(t('baseChatAst.storage.invalidListResponse'));
+        }
+
+        // Even the last page cannot prove absence across the whole folder.
+        const complete = !pageToken && !next;
+        setNextPageToken(next);
+        setPastFirstPage(Boolean(pageToken));
         setListingComplete(complete);
         setListedPrefix(nextPrefix);
         setObjects(result.objects);
@@ -19177,6 +19196,15 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
   function navigateTo(nextPrefix: string) {
     setFilter('');
+
+    if (nextPrefix !== prefix) {
+      ++listRequest.current;
+      setListedPrefix(null);
+      setNextPageToken('');
+      setPastFirstPage(false);
+      setListingComplete(false);
+    }
+
     setPrefix(nextPrefix);
   }
 
@@ -19188,6 +19216,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   })();
 
   // Client-side search/filter over the current prefix (Replit App Storage parity).
+  const paginated = listedPrefix === prefix && (pastFirstPage || Boolean(nextPageToken));
   const normalizedFilter = filter.trim().toLowerCase();
 
   const visibleFolders = normalizedFilter
@@ -19589,6 +19618,33 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {status ?? t('baseChatAst.storage.working')}
               </p>
             ) : null}
+            {paginated ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span>{t('baseChatAst.storage.pageSearch')}</span>
+                {pastFirstPage ? (
+                  <PanelButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || working || busy}
+                    onClick={() => void refresh(prefix)}
+                  >
+                    {t('baseChatAst.storage.firstPage')}
+                  </PanelButton>
+                ) : null}
+                {nextPageToken ? (
+                  <PanelButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || working || busy}
+                    onClick={() => void refresh(prefix, false, nextPageToken)}
+                  >
+                    {t('baseChatAst.storage.nextPage')}
+                  </PanelButton>
+                ) : null}
+              </div>
+            ) : null}
             {listedPrefix === prefix && visibleFolders.length ? (
               <div className="flex flex-wrap gap-2">
                 {visibleFolders.map((folder) => (
@@ -19685,11 +19741,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               <PanelEmptyState
                 icon="i-ph:hard-drives"
                 title={
-                  normalizedFilter
-                    ? t('chat.copy.noObjectsMatchYourSearch_15d8d7b9')
-                    : prefix
-                      ? t('chat.copy.noObjectsUnderThisPrefix_a8bfd956')
-                      : t('chat.copy.theBucketIsEmpty_18809c5d')
+                  paginated
+                    ? t(normalizedFilter ? 'baseChatAst.storage.noPageMatch' : 'baseChatAst.storage.emptyPage')
+                    : normalizedFilter
+                      ? t('chat.copy.noObjectsMatchYourSearch_15d8d7b9')
+                      : prefix
+                        ? t('chat.copy.noObjectsUnderThisPrefix_a8bfd956')
+                        : t('chat.copy.theBucketIsEmpty_18809c5d')
                 }
               />
             )}
@@ -19907,7 +19965,10 @@ function ProjectSkillsPanel({
           entry.name.toLowerCase().includes(needle) ||
           entry.description.toLowerCase().includes(needle) ||
           entry.ownerRepo.toLowerCase().includes(needle) ||
-          entry.category.toLowerCase().includes(needle),
+          entry.category.toLowerCase().includes(needle) ||
+          t(`baseChatAst.skills.label.${entry.category}`, { defaultValue: entry.category })
+            .toLowerCase()
+            .includes(needle),
       )
     : catalog;
 
@@ -20059,7 +20120,8 @@ function ProjectSkillsPanel({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('chat.copy.searchSkillsByNameRepoOr_32760210')}
+            aria-label={t('chat.copy.searchSkillsByNameRepoOr_32760210')}
+            placeholder={t('baseChatAst.skills.searchHint')}
             className="w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary focus:border-bolt-elements-focus focus:outline-none"
           />
 
@@ -20107,7 +20169,7 @@ function ProjectSkillsPanel({
                         </span>
                         <span className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-bolt-elements-textTertiary">
                           <span className="rounded bg-bolt-elements-background-depth-3 px-1.5 py-0.5 capitalize">
-                            {entry.category}
+                            {t(`baseChatAst.skills.label.${entry.category}`, { defaultValue: entry.category })}
                           </span>
                           <span>{t('baseChatAst.skills.installCount', { count: entry.installCount })}</span>
                         </span>
@@ -20208,10 +20270,12 @@ function SkillAuditLog({ events }: { events: SkillAuditEvent[] }) {
               className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded border border-bolt-elements-borderColor px-2 py-1 text-[11px]"
             >
               <span className={`font-medium ${actionStyle[event.action] ?? 'text-bolt-elements-textPrimary'}`}>
-                {event.action}
+                {t(`baseChatAst.skills.label.${event.action}`, { defaultValue: event.action })}
               </span>
               <span className="text-bolt-elements-textSecondary">{event.ownerRepo}</span>
-              {event.verdict ? <span className="text-bolt-elements-textTertiary">({event.verdict})</span> : null}
+              {event.verdict ? (
+                <span className="text-bolt-elements-textTertiary">({platformStateLabel(t, event.verdict)})</span>
+              ) : null}
               <span className="ml-auto text-bolt-elements-textTertiary">
                 {formatBaseChatAstDateTime(language, event.createdAt)}
               </span>
@@ -20806,10 +20870,16 @@ function ProjectPortsPanel({
               const isPrimary = primaryPort != null && Number(primaryPort) === Number(portNumber);
               const vis = visibility[String(portNumber)] ?? 'public';
 
+              const previewLabel = t('chat.copy.openPreview_7a3aa872');
+              const primaryLabel = isPrimary ? t('chat.copy.primary_a9a96ec0') : t('chat.copy.setPrimary_582333f3');
+
+              const visibilityLabel =
+                vis === 'public' ? t('chat.copy.makePrivate_df1b5c0a') : t('chat.copy.makePublic_012e4893');
+
               return (
                 <div
                   key={String(portNumber)}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-3 py-2 text-xs"
+                  className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-3 py-2 text-xs"
                 >
                   <div className="min-w-0">
                     <strong className="text-bolt-elements-textPrimary">
@@ -20817,36 +20887,50 @@ function ProjectPortsPanel({
                       {isPrimary ? t('chat.copy.primary_f37ab377') : ''}
                     </strong>
                     <span
-                      className={`ml-2 ${entry.ready ? 'text-[var(--status-success-text)]' : 'text-[var(--status-warning-text)]'}`}
+                      className={`ml-2 ${entry.ready === true ? 'text-[var(--status-success-text)]' : 'text-[var(--status-warning-text)]'}`}
                     >
-                      {entry.ready ? t('chat.copy.ready_75c05337') : t('chat.copy.starting_9493af05')}
+                      {entry.ready === true
+                        ? t('chat.copy.ready_75c05337')
+                        : entry.ready === false
+                          ? t('chat.copy.starting_9493af05')
+                          : t('chat.copy.unknown_50d8b4a9')}
                     </span>
                     <span className="ml-2 rounded bg-bolt-elements-background-depth-3 px-1.5 py-0.5 text-bolt-elements-textSecondary">
-                      {visibility[String(portNumber)] ?? t('chat.copy.public_61c9b2b1')}
+                      {vis === 'private' ? t('chat.ports.private') : t('chat.copy.public_61c9b2b1')}
                     </span>
                     {entry.url ? (
                       <div className="mt-0.5 truncate font-mono text-bolt-elements-textSecondary">{entry.url}</div>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     {entry.url ? (
-                      <a href={entry.url} target="_blank" rel="noreferrer" className="underline">
-                        {t('chat.copy.openPreview_7a3aa872')}
+                      <a
+                        aria-label={`${previewLabel} :${portNumber}`}
+                        href={entry.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline"
+                      >
+                        {previewLabel}
                       </a>
                     ) : null}
                     <form onSubmit={onSubmit}>
                       <input type="hidden" name="intent" value="set-primary" />
                       <input type="hidden" name="port" value={String(portNumber)} />
-                      <button type="submit" disabled={busy || isPrimary}>
-                        {isPrimary ? t('chat.copy.primary_a9a96ec0') : t('chat.copy.setPrimary_582333f3')}
+                      <button aria-label={`${primaryLabel} :${portNumber}`} type="submit" disabled={busy || isPrimary}>
+                        {primaryLabel}
                       </button>
                     </form>
                     <form onSubmit={onSubmit}>
                       <input type="hidden" name="intent" value="set-visibility" />
                       <input type="hidden" name="port" value={String(portNumber)} />
                       <input type="hidden" name="visibility" value={vis === 'public' ? 'private' : 'public'} />
-                      <button type="submit" disabled={busy || !projectId}>
-                        {vis === 'public' ? t('chat.copy.makePrivate_df1b5c0a') : t('chat.copy.makePublic_012e4893')}
+                      <button
+                        aria-label={`${visibilityLabel} :${portNumber}`}
+                        type="submit"
+                        disabled={busy || !projectId}
+                      >
+                        {visibilityLabel}
                       </button>
                     </form>
                   </div>
@@ -21901,7 +21985,8 @@ function ProjectMonitoringActivitySparkline({
 }
 
 function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit: any; busy: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const domainLabel = (value: string) => extensionDomainLabel(value, resolvedBaseChatLanguage(i18n), t);
 
   /*
    * Extensions are MCP marketplace servers: install/enable/remove all map to
@@ -21973,7 +22058,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
           {domains.map((item) => (
             <FilterChip
               key={item}
-              label={item === 'All' ? t('chat.copy.all_6a720856') : String(item).replace(/_/g, ' ').toLowerCase()}
+              label={item === 'All' ? t('chat.copy.all_6a720856') : domainLabel(item)}
               active={domain === item}
               onClick={() => setDomain(item)}
             />
@@ -22052,10 +22137,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
                   <div>
                     <strong>{entry.name}</strong>
                     <span>
-                      {entry.author} ·{' '}
-                      {String(entry.domain ?? '')
-                        .replace(/_/g, ' ')
-                        .toLowerCase()}
+                      {entry.author} · {domainLabel(String(entry.domain ?? ''))}
                       {entry.verified ? t('chat.copy.verified_5de33a87') : ''}
                     </span>
                   </div>
@@ -22928,6 +23010,14 @@ function ProjectIntegrationsPanel({
                 <strong>{selected.name}</strong>
                 <small>{selected.description}</small>
               </div>
+              {['github', 'gitlab', 'vercel'].includes(selected.id) && (
+                <div className="grid min-w-0 gap-1">
+                  <a className="w-fit max-w-full font-medium underline" href="/settings/connections">
+                    {t('baseChatAst.integrations.manageConnections')}
+                  </a>
+                  <small>{t('baseChatAst.integrations.accountConnection')}</small>
+                </div>
+              )}
               {selected.id === 'github' ? (
                 <IntegrationGithubVerification projectId={projectId} language={language} />
               ) : (
