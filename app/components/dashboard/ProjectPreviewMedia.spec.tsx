@@ -25,6 +25,24 @@ function renderWithI18n(element: ReactElement) {
 }
 
 describe('project card media', () => {
+  it.each([
+    ['fr', 'Aucun aperçu', 'Un aperçu capturé de l’application apparaîtra ici.'],
+    ['en', 'No preview', 'A captured app preview will appear here.'],
+  ] as const)('keeps the list fallback short and the grid explanation intact in %s', (language, label, detail) => {
+    const media = (compact: boolean) => (
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <ProjectPreviewMedia project={project} compact={compact} />
+      </I18nextProvider>
+    );
+
+    const { rerender } = render(media(true));
+    fireEvent.error(screen.getByRole('img'));
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.queryByText(detail)).toBeNull();
+    rerender(media(false));
+    expect(screen.getByText(detail)).toBeTruthy();
+  });
+
   it('renders the real project preview with a useful accessible name', () => {
     renderWithI18n(<ProjectPreviewMedia project={project} />);
 

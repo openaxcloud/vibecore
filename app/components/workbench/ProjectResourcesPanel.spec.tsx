@@ -39,6 +39,20 @@ function setup() {
 }
 
 describe('ProjectResourcesPanel', () => {
+  it('disables refresh without a workspace', () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(<ProjectResourcesPanel projectId="fixture" />);
+    fireEvent.click(screen.getByRole('button', { name: 'workspaceResources.title' }));
+
+    const refresh = screen.getByRole('button', { name: 'workspaceResources.refresh' });
+    expect(refresh).toHaveProperty('disabled', true);
+    fireEvent.click(refresh);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.getByTestId('project-resources-unavailable')).toBeTruthy();
+    expect(screen.queryByRole('meter')).toBeNull();
+  });
+
   it.each([null, 'b'])('clears readings when the workspace becomes %s', async (workspaceId) => {
     const { rerender, reply, refresh } = setup();
     await reply(0, 70);

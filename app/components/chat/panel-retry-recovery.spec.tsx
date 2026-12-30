@@ -12,6 +12,7 @@ import ts from 'typescript';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
 import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
+import { baseChatAstEn, baseChatAstFr, type BaseChatAstKey } from '~/lib/i18n/catalogs/base-chat-ast';
 import {
   __resetProjectPanelCacheForTests,
   PROJECT_PANEL_CACHE_MAX,
@@ -966,6 +967,19 @@ describe('panel cache arriving between render and effect', () => {
 });
 
 describe('collaborators lifecycle', () => {
+  const source = declarations('components/chat/BaseChat.tsx', ['presenceStateLabel']);
+  const label = new Function(ts.transpileModule(source, {}).outputText + '\nreturn presenceStateLabel;')();
+
+  it.each([
+    ['read-only', 'lecture seule', 'read-only'],
+    ['pair-programming', 'programmation en binôme', 'pair programming'],
+    ['offline', 'hors ligne', 'offline'],
+    ['custom', 'custom', 'custom'],
+  ])('renders reported presence %s in both languages', (value, fr, en) => {
+    expect(label((key: BaseChatAstKey) => baseChatAstFr[key], value, 'online')).toBe(fr);
+    expect(label((key: BaseChatAstKey) => baseChatAstEn[key], value, 'online')).toBe(en);
+  });
+
   it.each([
     [undefined, 'unknown'],
     ['idle', 'unknown'],

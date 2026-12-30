@@ -70,6 +70,82 @@ describe.each(['fr', 'en'] as const)('Ports and Packages accessibility (%s)', (l
     }
   });
 
+  it('distinguishes starting, ready and unavailable readiness without submitting', () => {
+    const { ProjectPortsPanel } = panels(language);
+    const copy = language === 'fr' ? chatFr : chatEn;
+    const url = 'https://preview.invalid/' + 'a'.repeat(320);
+    const ports = [{ port: 4101, ready: false }, { port: 4102, ready: true, url }, { port: 4103 }];
+
+    let submissions = 0;
+
+    const { getByText, getAllByRole } = render(
+      <ProjectPortsPanel
+        data={{ ports }}
+        projectId="synthetic"
+        busy={false}
+        onSubmit={(event) => {
+          event.preventDefault();
+          submissions++;
+        }}
+      />,
+    );
+
+    expect(getByText(copy['chat.copy.unknown_50d8b4a9']).parentElement?.textContent).toContain(':4103');
+    expect(getByText(copy['chat.copy.starting_9493af05']).parentElement?.textContent).toContain(':4101');
+    expect(getByText(copy['chat.copy.ready_75c05337']).parentElement?.textContent).toContain(':4102');
+    expect(Array.from(getByText(url).classList)).toEqual(expect.arrayContaining(['truncate', 'font-mono']));
+
+    const links = getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute('href')).toBe(url);
+
+    for (const control of [...links, ...getAllByRole('button')]) {
+      control.focus();
+      expect(document.activeElement).toBe(control);
+    }
+    expect(submissions).toBe(0);
+  });
+
+  it.each(['true', 1])('shows unknown and never ready for non-boolean readiness %j', (ready) => {
+    const { ProjectPortsPanel } = panels(language);
+    const copy = language === 'fr' ? chatFr : chatEn;
+
+    const { getByText, queryByText } = render(
+      <ProjectPortsPanel
+        data={{ ports: [{ port: 4104, ready }] }}
+        projectId="synthetic"
+        busy={false}
+        onSubmit={(event) => event.preventDefault()}
+      />,
+    );
+
+    expect(getByText(copy['chat.copy.unknown_50d8b4a9']).parentElement?.textContent).toContain(':4104');
+    expect(queryByText(copy['chat.copy.ready_75c05337'])).toBeNull();
+  });
+
+  it('identifies each preview and modification by port in accessible names', () => {
+    const { ProjectPortsPanel } = panels(language);
+    const copy = language === 'fr' ? chatFr : chatEn;
+    const ports = [4101, 4102].map((port) => ({ port, ready: true, url: `https://preview.invalid/${port}` }));
+
+    const { getByRole } = render(
+      <ProjectPortsPanel
+        data={{ ports }}
+        projectId="synthetic"
+        busy={false}
+        onSubmit={(event) => event.preventDefault()}
+      />,
+    );
+
+    for (const { port } of ports) {
+      expect(getByRole('link', { name: `${copy['chat.copy.openPreview_7a3aa872']} :${port}` }).tabIndex).toBe(0);
+
+      for (const key of ['chat.copy.setPrimary_582333f3', 'chat.copy.makePrivate_df1b5c0a'] as const) {
+        expect(getByRole('button', { name: `${copy[key]} :${port}` }).tabIndex).toBe(0);
+      }
+    }
+  });
+
   it('exposes the selected manager and updates it without submitting', () => {
     const { ProjectPackagesPanel } = panels(language);
 

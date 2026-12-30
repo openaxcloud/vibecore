@@ -1,0 +1,5 @@
+// Radix portals the history to body and copies its z-index to the positioning wrapper.
+// Keep it above the mobile workbench and its fixed bars, below modal sheets.
+body:has(.bolt-responsive-ide-mobile) .bolt-database-query-history {
+  z-index: 11003;
+}

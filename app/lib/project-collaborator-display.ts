@@ -49,13 +49,10 @@ export function collaboratorDetail(collaborator: ProjectCollaborator, language?:
   const roleKey = clean(collaborator.roleKey);
 
   const roleLabel =
-    language?.toLowerCase().startsWith('fr') && roleKey === 'owner'
-      ? copy['projectCollaborators.role.ownerShort']
-      : language?.toLowerCase().startsWith('fr') && roleKey === 'editor'
-        ? copy['projectCollaborators.role.editorShort']
-        : language?.toLowerCase().startsWith('fr') && roleKey === 'viewer'
-          ? copy['projectCollaborators.role.viewerShort']
-          : (roleKey ?? copy['projectCollaborators.member.defaultRole']);
+    language?.toLowerCase().startsWith('fr') &&
+    (roleKey === 'owner' || roleKey === 'editor' || roleKey === 'viewer' || roleKey === 'member')
+      ? copy[`projectCollaborators.role.${roleKey}Short`]
+      : (roleKey ?? copy['projectCollaborators.member.defaultRole']);
 
   const role = formatProjectCollaboratorsCopy(copy['projectCollaborators.member.role'], { role: roleLabel });
   const name = clean(collaborator.displayName);

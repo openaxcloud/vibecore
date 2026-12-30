@@ -135,6 +135,32 @@ for (const language of ['en', 'fr'] as const) {
         expect(onSubmit).not.toHaveBeenCalled();
       });
     }
+    it('links only supported project cards to account connections without submitting a form', async () => {
+      const { container, onSubmit, t } = await mount(language, true);
+      const cards = container.querySelectorAll<HTMLButtonElement>('[data-testid^="button-connect-"]');
+      const linked: string[] = [];
+
+      for (const card of cards) {
+        await act(async () => card.click());
+
+        const config = container.querySelector('[data-testid="dialog-integration-config"]')!;
+        const link = config.querySelector('a[href="/settings/connections"]');
+
+        if (link) {
+          linked.push(card.dataset.testid!.slice('button-connect-'.length));
+          expect(link.textContent).toBe(
+            language === 'fr' ? 'Gérer les connexions E-Code' : 'Manage E-Code connections',
+          );
+          expect(config.textContent).toContain(t('baseChatAst.integrations.accountConnection'));
+          expect(link.closest('form')).toBeNull();
+          expect(link.hasAttribute('target')).toBe(false);
+        }
+      }
+
+      expect(linked.sort()).toEqual(['github', 'gitlab', 'vercel']);
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     it('uses personal GitHub verification instead of the legacy token configuration', async () => {
       const { container, onSubmit } = await mount(language, true);
       const card = container.querySelector('[data-testid="integration-card-github"]')!;

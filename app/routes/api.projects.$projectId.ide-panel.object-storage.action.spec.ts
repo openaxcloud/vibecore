@@ -168,3 +168,13 @@ describe('ide-panel object-storage action (functional browser round-trip)', () =
     expect(body).toEqual({ enabled: false, provisioned: false });
   });
 });
+
+it('forwards the opaque page token only on the selected project folder listing', async () => {
+  apiRequest.mockReset().mockResolvedValueOnce({ folders: [], objects: [] });
+
+  const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+  await action(actionArgs({ intent: 'list', prefix: 'bulk/', pageToken: 'a+b/=' }));
+  expect(apiRequest.mock.calls[0][1]).toBe(
+    '/projects/proj-42/object-storage/objects?delimiter=%2F&prefix=bulk%2F&pageToken=a%2Bb%2F%3D',
+  );
+});
