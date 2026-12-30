@@ -19907,7 +19907,10 @@ function ProjectSkillsPanel({
           entry.name.toLowerCase().includes(needle) ||
           entry.description.toLowerCase().includes(needle) ||
           entry.ownerRepo.toLowerCase().includes(needle) ||
-          entry.category.toLowerCase().includes(needle),
+          entry.category.toLowerCase().includes(needle) ||
+          t(`baseChatAst.skills.label.${entry.category}`, { defaultValue: entry.category })
+            .toLowerCase()
+            .includes(needle),
       )
     : catalog;
 
@@ -20059,7 +20062,8 @@ function ProjectSkillsPanel({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('chat.copy.searchSkillsByNameRepoOr_32760210')}
+            aria-label={t('chat.copy.searchSkillsByNameRepoOr_32760210')}
+            placeholder={t('baseChatAst.skills.searchHint')}
             className="w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary focus:border-bolt-elements-focus focus:outline-none"
           />
 
@@ -20107,7 +20111,7 @@ function ProjectSkillsPanel({
                         </span>
                         <span className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-bolt-elements-textTertiary">
                           <span className="rounded bg-bolt-elements-background-depth-3 px-1.5 py-0.5 capitalize">
-                            {entry.category}
+                            {t(`baseChatAst.skills.label.${entry.category}`, { defaultValue: entry.category })}
                           </span>
                           <span>{t('baseChatAst.skills.installCount', { count: entry.installCount })}</span>
                         </span>
@@ -20208,10 +20212,12 @@ function SkillAuditLog({ events }: { events: SkillAuditEvent[] }) {
               className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded border border-bolt-elements-borderColor px-2 py-1 text-[11px]"
             >
               <span className={`font-medium ${actionStyle[event.action] ?? 'text-bolt-elements-textPrimary'}`}>
-                {event.action}
+                {t(`baseChatAst.skills.label.${event.action}`, { defaultValue: event.action })}
               </span>
               <span className="text-bolt-elements-textSecondary">{event.ownerRepo}</span>
-              {event.verdict ? <span className="text-bolt-elements-textTertiary">({event.verdict})</span> : null}
+              {event.verdict ? (
+                <span className="text-bolt-elements-textTertiary">({platformStateLabel(t, event.verdict)})</span>
+              ) : null}
               <span className="ml-auto text-bolt-elements-textTertiary">
                 {formatBaseChatAstDateTime(language, event.createdAt)}
               </span>
