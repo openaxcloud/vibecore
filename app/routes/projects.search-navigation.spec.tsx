@@ -22,6 +22,9 @@ vi.mock('~/components/dashboard/SaaSLayout', () => ({
 }));
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  localStorage.removeItem('ecode:projects-view');
+  localStorage.removeItem('ecode:projects-sort');
   vi.unstubAllGlobals();
 });
 
@@ -70,10 +73,10 @@ async function renderProjects(
 
           return {
             projects: [
-              { name: 'Alpha', lifecycle: 'draft' },
-              { name: 'Zulu', lifecycle: 'draft', updatedAtIso: '2026-05-01' },
-              { name: 'Éclair', lifecycle: 'draft', updatedAtIso: '2026-05-01' },
-              { name: 'Bravo', lifecycle: 'deployed', updatedAtIso: '2026-04-01' },
+              { id: 'alpha', name: 'Alpha', lifecycle: 'draft' },
+              { id: 'zulu', name: 'Zulu', lifecycle: 'draft', updatedAtIso: '2026-05-01' },
+              { id: 'éclair', name: 'Éclair', lifecycle: 'draft', updatedAtIso: '2026-05-01' },
+              { id: 'bravo', name: 'Bravo', lifecycle: 'deployed', updatedAtIso: '2026-04-01' },
             ],
             failedOrganizationCount: 0,
             organizationCount: 1,
@@ -300,5 +303,42 @@ it('sorts by last update with alphabetical ties and keeps name order across filt
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
   await waitFor(() => expect(names()).toEqual(['Alpha', 'Bravo', 'Éclair', 'Zulu']));
   expect(new URLSearchParams(router.state.location.search).get('lang')).toBe('en');
+  router.dispose();
+});
+
+it('restores explicit view and sort choices across remounts without changing the URL filters', async () => {
+  const url = '/projects?q=Alpha&status=draft';
+  const first = await renderProjects(url);
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'name' } });
+  fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+  first.router.dispose();
+  cleanup();
+
+  const { router, input } = await renderProjects(url);
+  expect(screen.getByRole('combobox')).toHaveProperty('value', 'name');
+  expect(screen.getByRole('button', { name: 'List view' }).getAttribute('aria-pressed')).toBe('true');
+  expect(input.value).toBe('Alpha');
+  expect(router.state.location.search).toBe('?q=Alpha&status=draft');
+  fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'recent' } });
+  expect(localStorage.getItem('ecode:projects-view')).toBe('grid');
+  expect(localStorage.getItem('ecode:projects-sort')).toBe('recent');
+  router.dispose();
+});
+
+it('ignores unknown preferences without rewriting them and stays interactive when storage is blocked', async () => {
+  localStorage.setItem('ecode:projects-view', 'unknown');
+  localStorage.setItem('ecode:projects-sort', 'unknown');
+
+  const { router } = await renderProjects();
+  expect(localStorage.getItem('ecode:projects-view')).toBe('unknown');
+  expect(localStorage.getItem('ecode:projects-sort')).toBe('unknown');
+  expect(screen.getByRole('combobox')).toHaveProperty('value', 'recent');
+  expect(screen.getByRole('button', { name: 'Grid view' }).getAttribute('aria-pressed')).toBe('true');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Blocked', 'SecurityError');
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+  expect(screen.getByRole('button', { name: 'List view' }).getAttribute('aria-pressed')).toBe('true');
   router.dispose();
 });
