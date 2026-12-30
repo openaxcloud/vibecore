@@ -314,6 +314,26 @@ describe('<ProjectOverviewPanel /> i18n', () => {
     expect(screen.queryAllByRole('progressbar')).toHaveLength(0);
   });
 
+  it('maps a workspace-agent snapshot to measured gauges and preserves its capture time', () => {
+    language = 'en';
+
+    const resources = {
+      capturedAt: '2026-12-30T11:23:58.310Z',
+      memory: { usedBytes: 3_035_193_344, limitBytes: 17_179_869_184, source: 'cgroup-v2' },
+      cpu: { usedPercent: 181.7, limitCores: 4, sampleMs: 218, source: 'cgroup-v2' },
+      storage: { usedBytes: 826_851_328, totalBytes: 9_441_316_864, path: '/project' },
+    };
+
+    render(<ProjectOverviewPanel project={{}} data={{ resources }} />);
+
+    expect(screen.queryAllByRole('progressbar').map((bar) => bar.getAttribute('aria-valuenow'))).toEqual([
+      '18',
+      '45',
+      '9',
+    ]);
+    expect(screen.getByText(`Measured ${formatProjectOverviewPanelDate(resources.capturedAt, language)}`)).toBeTruthy();
+  });
+
   it('rend les vraies valeurs cgroup quand l’espace de travail les communique', () => {
     language = 'fr';
 

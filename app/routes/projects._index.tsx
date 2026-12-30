@@ -128,6 +128,33 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
   return { language, projects, failedOrganizationCount, organizationCount: orgs.organizations.length };
 }
 
+function useProjectPreference<T extends string>(key: string, initial: T, alternative: T) {
+  const [value, setValue] = useState(initial);
+
+  // Match SSR on first render. Only an explicit choice may replace a stored value.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(key) === alternative) {
+        setValue(alternative);
+      }
+    } catch {
+      // Private browsing can block access to localStorage.
+    }
+  }, [key, alternative]);
+
+  function choose(next: T) {
+    setValue(next);
+
+    try {
+      window.localStorage.setItem(key, next);
+    } catch {
+      // Keep the choice for this page even if storage is blocked or full.
+    }
+  }
+
+  return [value, choose] as const;
+}
+
 export default function ProjectsPage() {
   const { t, i18n } = useTranslation();
   const { projects, failedOrganizationCount, organizationCount } = useLoaderData<typeof loader>();
@@ -138,8 +165,8 @@ export default function ProjectsPage() {
   const synchronizedLocation = useRef({ key: location.key, navigationType, urlQuery });
   const pendingLocalQuery = useRef<string | null>(null);
   const [query, setQuery] = useState(urlQuery);
-  const [view, setView] = useState<'grid' | 'list'>('grid');
-  const [sort, setSort] = useState<'recent' | 'name'>('recent');
+  const [view, setView] = useProjectPreference('ecode:projects-view', 'grid', 'list');
+  const [sort, setSort] = useProjectPreference('ecode:projects-sort', 'recent', 'name');
   const revalidator = useRevalidator();
   const navigation = useNavigation();
   const retrying = revalidator.state !== 'idle';
@@ -422,7 +449,7 @@ function ProjectListRow({ project }: { project: ProjectCard }) {
     <div className="flex flex-col gap-3 border-b border-bolt-elements-borderColor p-4 last:border-b-0 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center">
         <div className="relative h-16 w-28 shrink-0 overflow-hidden rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3">
-          <ProjectPreviewMedia project={project} className="h-full w-full object-cover" />
+          <ProjectPreviewMedia project={project} compact className="h-full w-full object-cover" />
         </div>
         <div className="min-w-0 w-full flex-1 sm:w-auto">
           <div className="flex flex-wrap items-center gap-2">

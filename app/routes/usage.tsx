@@ -215,12 +215,15 @@ export default function UsagePage() {
         return t('billing.unit.checkpoint', { count: quantity, value });
       case 'compute unit':
       case 'compute units':
+      case 'unités de calcul':
         return t('billing.unit.computeUnit', { count: quantity, value });
       case 'deploy':
       case 'deploys':
+      case 'déploiements':
         return t('billing.unit.deployment', { count: quantity, value });
       case 'gib-month':
       case 'gib-months':
+      case 'gio-mois':
         return t('billing.unit.gibMonth', { count: quantity, value });
       case 'gb':
         return `${value} ${data.language === 'fr' ? 'Go' : 'GB'}`;
@@ -362,7 +365,7 @@ export default function UsagePage() {
                 icon: Database,
               },
               {
-                label: t('usage.stats.runtimeStarts'),
+                label: t('billing.label.activeWorkspaces'),
                 value: formatBillingNumber(used('workspaces.active'), data.language),
                 detail: t('billing.common.plan', {
                   plan: label(data.plan.name, 'billing.label.planAllowance'),
