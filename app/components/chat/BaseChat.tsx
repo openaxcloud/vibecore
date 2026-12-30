@@ -18578,6 +18578,8 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [enabling, setEnabling] = useState(false);
   const listRequest = useRef(0);
+  const [nextPageToken, setNextPageToken] = useState('');
+  const [pastFirstPage, setPastFirstPage] = useState(false);
   const [listingComplete, setListingComplete] = useState(false);
   const [listedPrefix, setListedPrefix] = useState<string | null>(null);
   const [objects, setObjects] = useState<ObjectStorageObject[]>([]);
@@ -18689,7 +18691,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   );
 
   const refresh = useCallback(
-    async (nextPrefix: string, keepStatus = false) => {
+    async (nextPrefix: string, keepStatus = false, pageToken = '') => {
       if (!projectId) {
         return null;
       }
@@ -18703,7 +18705,11 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       }
 
       try {
-        const result = await postIntent({ intent: 'list', prefix: nextPrefix });
+        const result = await postIntent({
+          intent: 'list',
+          prefix: nextPrefix,
+          ...(pageToken ? { pageToken } : {}),
+        });
 
         if (requestId !== listRequest.current) {
           return null;
@@ -18733,7 +18739,16 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
           throw new Error(t('baseChatAst.storage.invalidListResponse'));
         }
 
-        const complete = result.nextPageToken == null || result.nextPageToken === '';
+        const next = result.nextPageToken ?? '';
+
+        if (typeof next !== 'string' || next.length > 4096 || (next && next === pageToken)) {
+          throw new Error(t('baseChatAst.storage.invalidListResponse'));
+        }
+
+        // Even the last page cannot prove absence across the whole folder.
+        const complete = !pageToken && !next;
+        setNextPageToken(next);
+        setPastFirstPage(Boolean(pageToken));
         setListingComplete(complete);
         setListedPrefix(nextPrefix);
         setObjects(result.objects);
@@ -19177,6 +19192,15 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
   function navigateTo(nextPrefix: string) {
     setFilter('');
+
+    if (nextPrefix !== prefix) {
+      ++listRequest.current;
+      setListedPrefix(null);
+      setNextPageToken('');
+      setPastFirstPage(false);
+      setListingComplete(false);
+    }
+
     setPrefix(nextPrefix);
   }
 
@@ -19188,6 +19212,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   })();
 
   // Client-side search/filter over the current prefix (Replit App Storage parity).
+  const paginated = listedPrefix === prefix && (pastFirstPage || Boolean(nextPageToken));
   const normalizedFilter = filter.trim().toLowerCase();
 
   const visibleFolders = normalizedFilter
@@ -19589,6 +19614,33 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {status ?? t('baseChatAst.storage.working')}
               </p>
             ) : null}
+            {paginated ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span>{t('baseChatAst.storage.pageSearch')}</span>
+                {pastFirstPage ? (
+                  <PanelButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || working || busy}
+                    onClick={() => void refresh(prefix)}
+                  >
+                    {t('baseChatAst.storage.firstPage')}
+                  </PanelButton>
+                ) : null}
+                {nextPageToken ? (
+                  <PanelButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || working || busy}
+                    onClick={() => void refresh(prefix, false, nextPageToken)}
+                  >
+                    {t('baseChatAst.storage.nextPage')}
+                  </PanelButton>
+                ) : null}
+              </div>
+            ) : null}
             {listedPrefix === prefix && visibleFolders.length ? (
               <div className="flex flex-wrap gap-2">
                 {visibleFolders.map((folder) => (
@@ -19685,11 +19737,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               <PanelEmptyState
                 icon="i-ph:hard-drives"
                 title={
-                  normalizedFilter
-                    ? t('chat.copy.noObjectsMatchYourSearch_15d8d7b9')
-                    : prefix
-                      ? t('chat.copy.noObjectsUnderThisPrefix_a8bfd956')
-                      : t('chat.copy.theBucketIsEmpty_18809c5d')
+                  paginated
+                    ? t(normalizedFilter ? 'baseChatAst.storage.noPageMatch' : 'baseChatAst.storage.emptyPage')
+                    : normalizedFilter
+                      ? t('chat.copy.noObjectsMatchYourSearch_15d8d7b9')
+                      : prefix
+                        ? t('chat.copy.noObjectsUnderThisPrefix_a8bfd956')
+                        : t('chat.copy.theBucketIsEmpty_18809c5d')
                 }
               />
             )}
