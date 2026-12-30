@@ -18101,6 +18101,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
    */
   const resolveScheduledWorkflow: WorkflowResolver = async ({ projectId, workflowId }) => {
     const envVars = await store.listProjectEnvVars(projectId).catch(() => []);
+
     const raw = envVars.find(
       (entry) => entry.key === 'VIBECORE_WORKFLOWS_STATE' && (!entry.scope || entry.scope === 'production'),
     )?.value;
