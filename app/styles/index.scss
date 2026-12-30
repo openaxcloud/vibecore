@@ -32620,7 +32620,12 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
   color: var(--vc-ide-text-muted);
 }
 
-.vc-resources-refresh:hover,
+.vc-resources-refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.vc-resources-refresh:enabled:hover,
 .vc-resources-refresh:focus-visible {
   background: var(--vc-ide-bg-hover);
   color: var(--vc-ide-text-primary);

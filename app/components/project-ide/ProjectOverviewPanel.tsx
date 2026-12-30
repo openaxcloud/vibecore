@@ -26,15 +26,16 @@ import type {
 import {
   describeByteGauge,
   describeCpuGauge,
+  normalizeOverviewResources,
   type GaugeDisplay,
-  type ProjectOverviewResources,
+  type OverviewResourceInput,
 } from '~/lib/project-overview-resources';
 import { libellePersonne } from '~/utils/person-label';
 
 type ProjectOverviewPanelProps = {
   data: {
     overview?: ProjectOverviewInsights;
-    resources?: ProjectOverviewResources;
+    resources?: OverviewResourceInput;
     recentActivity?: ProjectOverviewActivity[];
     commits?: ProjectOverviewCommit[];
     collaborators?: Array<{ id?: string; userId?: string; roleKey?: string }>;
@@ -143,14 +144,27 @@ function OverviewGauge({
       <div className="mt-2 break-words text-base font-semibold text-bolt-elements-textPrimary">{display.value}</div>
       {percent === undefined ? null : (
         <div
-          className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-bolt-elements-background-depth-3"
+          style={{
+            marginTop: 8,
+            height: 6,
+            borderRadius: 3,
+            overflow: 'hidden',
+            backgroundColor: 'var(--bolt-elements-background-depth-3)',
+          }}
           role="progressbar"
           aria-label={label}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
         >
-          <div className="h-full rounded-full bg-[var(--vc-ide-accent-action)]" style={{ width: `${percent}%` }} />
+          <div
+            style={{
+              width: `${percent}%`,
+              height: '100%',
+              borderRadius: 'inherit',
+              backgroundColor: 'var(--vc-ide-accent-action)',
+            }}
+          />
         </div>
       )}
       {detail ? (
@@ -428,7 +442,7 @@ export function ProjectOverviewPanel({ data, project }: ProjectOverviewPanelProp
    * workspace-agent : `null` veut dire « le noyau ne l'expose pas », et se rend
    * « non communiqué », jamais zéro.
    */
-  const resources = data.resources;
+  const resources = normalizeOverviewResources(data.resources);
 
   const byteCopy = {
     unknown: copy['projectOverview.resources.unknown'],
