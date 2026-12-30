@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -31,10 +31,12 @@ export function ProjectResourcesPanel({
   projectId,
   workspaceId,
   className,
+  inline = false,
 }: {
   projectId: string;
   workspaceId?: string | null;
   className?: string;
+  inline?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -58,16 +60,22 @@ export function ProjectResourcesPanel({
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
 
   useLayoutEffect(() => {
-    if (!open) {
+    if (inline || !open) {
       setAnchor(null);
 
       return undefined;
     }
 
-    const place = () => {
+    const place = (event?: Event) => {
       const rect = triggerRef.current?.getBoundingClientRect();
 
       if (!rect) {
+        return;
+      }
+
+      // The desktop trigger disappears when the mobile menu takes over.
+      if (event?.type === 'resize' && !rect.width) {
+        setOpen(false);
         return;
       }
 
@@ -90,7 +98,7 @@ export function ProjectResourcesPanel({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open]);
+  }, [inline, open]);
 
   const readId = useRef(0);
 
@@ -175,7 +183,7 @@ export function ProjectResourcesPanel({
   }, [load, open]);
 
   useEffect(() => {
-    if (!open) {
+    if (inline || !open) {
       return undefined;
     }
 
@@ -204,7 +212,7 @@ export function ProjectResourcesPanel({
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('pointerdown', handlePointerDown, true);
     };
-  }, [open]);
+  }, [inline, open]);
 
   const memoryRatio = usageRatio(snapshot?.memory?.usedBytes ?? 0, snapshot?.memory?.limitBytes);
   const storageRatio = usageRatio(snapshot?.storage?.usedBytes ?? 0, snapshot?.storage?.totalBytes);
@@ -225,21 +233,29 @@ export function ProjectResourcesPanel({
 
   const label = t('workspaceResources.title');
 
+  // Keep mobile controls inside the sheet's existing focus trap and Escape handler.
+  const renderPanel = (panel: ReactNode) => (inline ? panel : createPortal(panel, document.body));
+
   return (
-    <div className={`vc-resources ${className ?? ''}`.trim()} ref={containerRef} data-testid="project-resources">
+    <div
+      className={`vc-resources ${className ?? ''}`.trim()}
+      ref={containerRef}
+      data-testid="project-resources"
+      data-inline={inline || undefined}
+    >
       <button
         ref={triggerRef}
         type="button"
         className="vc-resources-trigger"
-        aria-haspopup="dialog"
+        aria-haspopup={inline ? undefined : 'dialog'}
         aria-expanded={open}
         aria-label={label}
         title={label}
-        data-testid="project-resources-trigger"
+        data-testid={inline ? 'mobile-more-menu-resources' : 'project-resources-trigger'}
         onClick={() => setOpen((value) => !value)}
       >
         <span className="i-ph:gauge vc-resources-trigger-icon" aria-hidden />
-        <span className="vc-resources-trigger-text">{label}</span>
+        <span className={inline ? undefined : 'vc-resources-trigger-text'}>{label}</span>
         {summary ? (
           <span className="vc-resources-trigger-value" data-testid="project-resources-summary">
             {summary}
@@ -248,14 +264,20 @@ export function ProjectResourcesPanel({
       </button>
 
       {open && typeof document !== 'undefined'
-        ? createPortal(
+        ? renderPanel(
             <div
               ref={popoverRef}
               className="vc-resources-popover"
-              role="dialog"
+              role={inline ? 'region' : 'dialog'}
               aria-label={label}
               data-testid="project-resources-popover"
-              style={anchor ? { top: `${anchor.top}px`, left: `${anchor.left}px` } : { visibility: 'hidden' }}
+              style={
+                inline
+                  ? undefined
+                  : anchor
+                    ? { top: `${anchor.top}px`, left: `${anchor.left}px` }
+                    : { visibility: 'hidden' }
+              }
             >
               <div className="vc-resources-popover-head">
                 <strong>{label}</strong>
@@ -264,6 +286,7 @@ export function ProjectResourcesPanel({
                   className="vc-resources-refresh"
                   aria-label={t('workspaceResources.refresh')}
                   title={t('workspaceResources.refresh')}
+                  disabled={!workspaceId}
                   onClick={() => void load()}
                 >
                   <span className="i-ph:arrows-clockwise" aria-hidden />
@@ -331,7 +354,6 @@ export function ProjectResourcesPanel({
                 </p>
               ) : null}
             </div>,
-            document.body,
           )
         : null}
     </div>

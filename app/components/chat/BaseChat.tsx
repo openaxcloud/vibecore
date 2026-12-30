@@ -45,6 +45,7 @@ import {
   pointsDeRestaurationParMessage,
   type PointDeRestauration,
 } from '~/components/chat/fin-de-tour';
+import { ProjectResourcesPanel } from '~/components/workbench/ProjectResourcesPanel';
 import { PreviewRuntimeBadge } from '~/components/workbench/PreviewRuntimeBadge';
 import { PreviewLanding, PreviewRecoveryProvider } from '~/components/workbench/PreviewRecovery';
 import { commitDemande } from '~/components/workbench/commit-demande';
@@ -11378,6 +11379,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 </button>
               </header>
               <div className="bolt-mobile-more-menu-grid">
+                {projectIdeMode && projectId && (
+                  <ProjectResourcesPanel
+                    inline
+                    projectId={projectId}
+                    workspaceId={runtimeWorkspaceStatus?.id ?? currentWorkspaceId}
+                  />
+                )}
                 {mobileMoreMenuItems.map((item) => {
                   const isActive = activeMobileOpenTabId === item.id;
 

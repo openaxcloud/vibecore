@@ -32620,10 +32620,37 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
   color: var(--vc-ide-text-muted);
 }
 
-.vc-resources-refresh:hover,
+.vc-resources-refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.vc-resources-refresh:enabled:hover,
 .vc-resources-refresh:focus-visible {
   background: var(--vc-ide-bg-hover);
   color: var(--vc-ide-text-primary);
+}
+
+.vc-resources[data-inline] {
+  grid-column: 1 / -1;
+  flex-direction: column;
+  align-items: stretch;
+
+  .vc-resources-trigger {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+
+  .vc-resources-popover {
+    position: static;
+    width: 100%;
+    box-shadow: none;
+  }
+
+  .vc-resources-refresh {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 .vc-resources-state {
