@@ -19,7 +19,7 @@ export default function SettingsTabRoute() {
   return (
     <div className="min-h-screen bg-bolt-elements-background-depth-1">
       <ClientOnly>
-        {() => <ControlPanel open initialTab={initialTab} onClose={() => closeSettingsOverlay(navigate)} />}
+        {() => <ControlPanel open asPage initialTab={initialTab} onClose={() => closeSettingsOverlay(navigate)} />}
       </ClientOnly>
     </div>
   );
