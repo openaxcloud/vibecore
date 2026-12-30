@@ -155,8 +155,12 @@ export default function AccountSettingsIndex() {
   });
 
   useEffect(() => {
+    if (actionData?.errorCode) {
+      return;
+    }
+
     setValues({ name: user.name, email: user.email, timezone: user.timezone });
-  }, [user.name, user.email, user.timezone]);
+  }, [user.name, user.email, user.timezone, actionData]);
 
   const dirty = values.name !== user.name || values.email !== user.email || values.timezone !== user.timezone;
   const blocker = useUnsavedChangesGuard(dirty);

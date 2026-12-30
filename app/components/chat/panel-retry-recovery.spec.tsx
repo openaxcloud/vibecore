@@ -11,6 +11,7 @@ import { MemoryRouter, StaticRouter, useSearchParams } from 'react-router';
 import ts from 'typescript';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import {
   __resetProjectPanelCacheForTests,
   PROJECT_PANEL_CACHE_MAX,
@@ -48,8 +49,13 @@ const wrapperSource = readFileSync(resolve(app, 'components/chat/BaseChat.tsx'),
 const wrapperTree = ts.createSourceFile('BaseChat.tsx', wrapperSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
 let fetchCallback = '';
+let realtimeExpression = '';
 
 function findFetch(node: ts.Node) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(wrapperTree) === 'realtimeLabel' && node.initializer) {
+    realtimeExpression = node.initializer.getText(wrapperTree);
+  }
+
   if (
     ts.isVariableDeclaration(node) &&
     node.name.getText(wrapperTree) === 'fetchPanel' &&
@@ -122,10 +128,11 @@ type Extracted = {
   slowLoadMs: number;
 };
 
-function wrapper(fetcher: typeof fetch): Extracted {
+function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracted {
   const bindings = {
     React,
     DatabaseHeading,
+    usePanelActionFocus,
     useSearchParams,
     useState: React.useState,
     useRef: React.useRef,
@@ -142,15 +149,27 @@ function wrapper(fetcher: typeof fetch): Extracted {
     useTranslation: () => ({ t: translate, i18n: { resolvedLanguage: 'en' } }),
     useStore: () => undefined,
     workbenchStore: { selectedFile: undefined },
-    useProjectCollaboration: () => ({}),
+    useProjectCollaboration: () => ({ snapshot }),
+    dedupeCollaborationPresence: (rows: unknown[]) => rows,
     getErrorSurfacesCopy: () => ({ 'panelBoundary.loading': 'Loading' }),
     IDE_PRIMARY_ACCENT_CLASSES: '',
     panelTitle: () => 'Database',
     panelIcon: () => '',
     isPanelAuthError: () => false,
     PanelErrorBoundary: ({ children }: React.PropsWithChildren) => <>{children}</>,
-    ProjectIdePanelContent: ({ data, busy }: { data: { attempt?: string }; busy: boolean }) => (
-      <div data-panel-content data-attempt={data.attempt} data-busy={String(busy)} />
+    ProjectIdePanelContent: ({
+      data,
+      busy,
+    }: {
+      data: { attempt?: string; realtime?: { status: string } };
+      busy: boolean;
+    }) => (
+      <div
+        data-panel-content
+        data-realtime={data.realtime?.status}
+        data-attempt={data.attempt}
+        data-busy={String(busy)}
+      />
     ),
     PanelEmptyState: () => <div data-empty />,
     fetch: fetcher,
@@ -569,6 +588,27 @@ describe('panel cache arriving between render and effect', () => {
       headers: { 'content-type': 'application/json' },
     });
 
+  it('does not expose transient settings controls to Tab before the first response', async () => {
+    const response = deferredResponse();
+    const { Panel } = wrapper(() => response.promise);
+
+    let firstContent: Element | null | undefined;
+
+    function ObserveFirstCommit() {
+      React.useLayoutEffect(() => {
+        firstContent = document.querySelector('[data-panel-content]');
+      }, []);
+
+      return <Panel projectId="fixture" panel="settings" />;
+    }
+
+    await mount(<ObserveFirstCommit />);
+    expect(firstContent).toBeNull();
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    await act(async () => response.resolve(loaded('fresh')));
+    expect(document.querySelector('[data-attempt="fresh"]')).not.toBeNull();
+  });
+
   it('keeps a cold instance loading until its response despite another consumer warming the cache', async () => {
     const response = deferredResponse();
     const transport = vi.fn<typeof fetch>(() => response.promise);
@@ -922,5 +962,86 @@ describe('panel cache arriving between render and effect', () => {
     expect(readProjectPanelCache('fixture:security')?.payload.data.attempt).toBe('returned-first-scope');
     expect(readProjectPanelCache(otherKey)?.payload.data.attempt).toBe('abandoned-other-scope');
     expect(transport).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('collaborators lifecycle', () => {
+  it.each([
+    [undefined, 'unknown'],
+    ['idle', 'unknown'],
+    ['closed', 'offline'],
+    ['connecting', 'connecting'],
+    ['reconnecting', 'reconnecting'],
+    ['error', 'offline'],
+    ['connected', 'live'],
+  ])('labels presence %s only from the reported client state', (status, expected) => {
+    const label = new Function('realtime', 't', `return ${realtimeExpression}`);
+    expect(label({ status }, translate)).toBe(`baseChatAst.status.${expected}`);
+  });
+
+  const failure = { status: 'error', data: null, error: { code: 'PANEL_NOT_FOUND', retryable: false } };
+  const success = { status: 'ok', data: { attempt: 'loaded', collaborators: [] } };
+
+  it.each([404, 200])('keeps a failed read (%i) out of the roster until explicit recovery', async (status) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(failure, { status }))
+      .mockResolvedValueOnce(Response.json(success));
+
+    const { Panel } = wrapper(fetcher);
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="collaborators" />));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/projects/fixture/ide-panel/collaborators');
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(document.querySelector('[data-attempt="loaded"]')).not.toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each(['error', 'connecting', 'connected'])(
+    'retains an earlier %s snapshot through opening and polling',
+    async (status) => {
+      vi.useFakeTimers();
+
+      const fetcher = vi.fn<typeof fetch>(async () => Response.json(success));
+      const { Panel } = wrapper(fetcher, { status });
+      root = createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () => renderInRouter(<Panel projectId="fixture" panel="collaborators" />));
+
+      const current = () => document.querySelector('[data-panel-content]')?.getAttribute('data-realtime');
+      expect(current()).toBe(status);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(projectPanelRefreshIntervalMs('collaborators'));
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(current()).toBe(status);
+    },
+  );
+});
+
+describe('Extensions panel availability', () => {
+  it.each([503, 200])('keeps failed data out of the marketplace until Retry succeeds (HTTP %i)', async (status) => {
+    let recovered = false;
+
+    const { Panel } = wrapper(async () =>
+      Response.json(
+        recovered
+          ? { status: 'ok', data: { attempt: 'recovered' } }
+          : { status: 'error', error: { code: 'PANEL_REQUEST_FAILED' }, data: null },
+        { status: recovered ? 200 : status },
+      ),
+    );
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="extensions" />));
+    await until(() => Boolean(document.querySelector('[role="alert"]')), 4500);
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+
+    recovered = true;
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 });

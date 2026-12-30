@@ -155,43 +155,32 @@ export function LockManager() {
     }
   };
 
-  // Handle unlocking selected items
+  const unlock = (item: LockedItem) => {
+    try {
+      return item.type === 'file' ? workbenchStore.unlockFile(item.path) : workbenchStore.unlockFolder(item.path);
+    } catch {
+      return false;
+    }
+  };
+
+  const selectedVisible = filteredAndSortedItems.filter((item) => selectedItems.has(item.path));
+
   const handleUnlockSelected = () => {
-    if (selectedItems.size === 0) {
-      toast.error(copy['lockManager.toast.noneSelected']);
-      return;
+    const confirmed = new Set(selectedVisible.filter(unlock).map((item) => item.path));
+
+    if (confirmed.size !== selectedVisible.length) {
+      toast.error(copy['lockManager.toast.failed']);
     }
 
-    let unlockedCount = 0;
-    selectedItems.forEach((path) => {
-      const item = lockedItems.find((i) => i.path === path);
-
-      if (item) {
-        if (item.type === 'file') {
-          workbenchStore.unlockFile(path);
-        } else {
-          workbenchStore.unlockFolder(path);
-        }
-
-        unlockedCount++;
-      }
-    });
-
-    if (unlockedCount > 0) {
+    if (confirmed.size) {
       toast.success(
-        formatLockManagerPlural(language, unlockedCount, {
+        formatLockManagerPlural(language, confirmed.size, {
           one: copy['lockManager.toast.selected_one'],
           other: copy['lockManager.toast.selected_other'],
         }),
       );
-
-      /*
-       * Optimistically drop the unlocked paths from the list immediately. The
-       * list otherwise only refreshes on the 5s poll, leaving just-unlocked items
-       * visibly (and confusingly) still "locked" for up to 5 seconds.
-       */
-      setLockedItems((prev) => removeLockedPaths(prev, selectedItems));
-      setSelectedItems(new Set()); // Clear selection after unlocking
+      setLockedItems((prev) => removeLockedPaths(prev, confirmed));
+      setSelectedItems((prev) => new Set([...prev].filter((path) => !confirmed.has(path))));
     }
   };
 
@@ -199,14 +188,14 @@ export function LockManager() {
     one: copy['lockManager.count.items_one'],
     other: copy['lockManager.count.items_other'],
   });
-  const selectedCount = formatLockManagerPlural(language, selectedItems.size, {
+  const selectedCount = formatLockManagerPlural(language, selectedVisible.length, {
     one: copy['lockManager.count.selected_one'],
     other: copy['lockManager.count.selected_other'],
   });
 
   // Determine the state of the "Select All" checkbox
-  const isAllSelected = filteredAndSortedItems.length > 0 && selectedItems.size === filteredAndSortedItems.length;
-  const isSomeSelected = selectedItems.size > 0 && selectedItems.size < filteredAndSortedItems.length;
+  const isAllSelected = filteredAndSortedItems.length > 0 && selectedVisible.length === filteredAndSortedItems.length;
+  const isSomeSelected = selectedVisible.length > 0 && selectedVisible.length < filteredAndSortedItems.length;
 
   const selectAllCheckedState: boolean | 'indeterminate' = isAllSelected
     ? true
@@ -272,7 +261,7 @@ export function LockManager() {
         </div>
         {/* UNIF lot 5 : « Unlock selected » = PanelButton outline partagé (action
             secondaire) ; min-h-11 conserve la cible tactile 44px (spec a11y). */}
-        {selectedItems.size > 0 && (
+        {selectedVisible.length > 0 && (
           <PanelButton
             type="button"
             variant="outline"
@@ -325,19 +314,11 @@ export function LockManager() {
                   })}
                   className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded bg-transparent px-2 py-2 text-xs hover:bg-bolt-elements-background-depth-3"
                   onClick={() => {
-                    if (item.type === 'file') {
-                      workbenchStore.unlockFile(item.path);
-                    } else {
-                      workbenchStore.unlockFolder(item.path);
+                    if (!unlock(item)) {
+                      toast.error(copy['lockManager.toast.failed']);
+                      return;
                     }
 
-                    /*
-                     * Optimistically drop the just-unlocked item from the list and
-                     * selection so it disappears immediately, instead of lingering
-                     * (still showing the lock affordance) until the 5s poll, which
-                     * would contradict the success toast below. Mirrors the bulk
-                     * "Unlock all" path in handleUnlockSelected.
-                     */
                     setLockedItems((prev) => removeLockedPaths(prev, item.path));
                     setSelectedItems((prev) => removeSelectedPath(prev, item.path));
 

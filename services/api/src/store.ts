@@ -15,6 +15,24 @@ import type { DatabaseBackupProvenanceRepository } from './database-backup-prove
 import { appPublicEnglish } from './app-public-copy.js';
 import type { LoginLockoutState, LoginThrottleConfig } from './login-throttle.js';
 
+export const passwordEvidenceActions = [
+  'auth.register',
+  'auth.login',
+  'auth.password.update',
+  'auth.password_reset.confirm',
+];
+
+// Match the verification screen's resend interval, independently of the IP rate limit.
+export const accountLinkIntervalSeconds = 60;
+
+export interface AccountLinkInput {
+  kind: 'verify' | 'reset';
+  userId: string;
+  email: string;
+  token: string;
+  expiresAt: Date;
+}
+
 export interface UserRecord {
   id: string;
   email: string;
@@ -107,8 +125,9 @@ export interface ProjectRecord {
   deletedAt?: string;
   runtimeDeletionPending?: boolean;
 
-  /** Number of deployment records; drives the Deployed/Draft project filters. */
+  /** Attempt count, including failed builds and previews. */
   deploymentCount?: number;
+  hasPublishedDeployment?: boolean;
 }
 
 export interface WorkspaceRecord {
@@ -1446,9 +1465,9 @@ export interface ApiStore {
   /** Refresh a session's lastActiveAt (idle-timeout heartbeat); throttled write. */
   touchSession(sessionId: string, nowMs: number, throttleMs?: number): Promise<void>;
   markSessionReauthenticated(sessionId: string): Promise<SessionRecord | undefined>;
-  createEmailVerification(input: { userId: string; token: string; expiresAt: Date; email?: string }): Promise<void>;
+  issueAccountLink(input: AccountLinkInput): Promise<boolean>;
+  cancelAccountLink(kind: AccountLinkInput['kind'], token: string): Promise<void>;
   consumeEmailVerification(token: string): Promise<UserRecord | undefined>;
-  createPasswordReset(input: { userId: string; token: string; expiresAt: Date }): Promise<void>;
   consumePasswordReset(token: string, passwordHash: string): Promise<UserRecord | undefined>;
   setRecoveryCodes(userId: string, codeHashes: string[]): Promise<RecoveryCodeRecord[]>;
   consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean>;
@@ -2301,6 +2320,12 @@ export interface ApiStore {
     configDigest?: string;
     dbMigrationPoint?: string;
   }): Promise<ReleaseManifestRecord>;
+  finalizeStaticRollback(input: {
+    manifest: Omit<Parameters<ApiStore['createReleaseManifest']>[0], 'version'>;
+    expectedCurrentId: string;
+    url: string;
+    logs: DeploymentRecord['logs'];
+  }): Promise<DeploymentRecord>;
   listReleaseManifests(
     projectId: string,
     environment: string,
@@ -2596,6 +2621,10 @@ export interface ApiStore {
   /** Look up an OAuth connection by its provider identity, to reject linking a
    *  provider account already bound to a DIFFERENT user (account-takeover guard). */
   findOAuthConnectionByExternalId(provider: string, externalId: string): Promise<OAuthConnectionRecord | null>;
+
+  /** Check for successful password setup or sign-in. OAuth placeholders also have hashes. */
+  hasPasswordSignInEvidence(userId: string): Promise<boolean>;
+
   /** Unlink a provider from a user (account settings). Returns whether a row was removed. */
   deleteOAuthConnection(userId: string, provider: string): Promise<boolean>;
   upsertUserConnection(input: {

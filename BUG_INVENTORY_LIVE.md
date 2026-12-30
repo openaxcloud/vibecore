@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-630 entrées.
+632 entrées.
 
 ## Sans section
 
@@ -902,6 +902,8 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 - [BUG-PUBLISH-HISTORY-OPEN-BEFORE-READY](docs/bugs/BUG-PUBLISH-HISTORY-OPEN-BEFORE-READY.md) — 📤 Dispatché : Sur 75da10e9, la vue Gérer propose « Ouvert » lorsqu’une compilation possède déjà une URL. Un fournisseur peut · 💻 Codé : L’action d’ouverture de chaque ligne de l’historique exige un statut READY et une URL. Elle reprend le libellé · ✅ Testé live : Sur banc local avec des états de fournisseur synthétiques, Chromium affiche l’action uniquement pour READY et
 - [BUG-EDITOR-PEER-SNAPSHOT-REFRESH](docs/bugs/BUG-EDITOR-PEER-SNAPSHOT-REFRESH.md) — 📤 Dispatché : Sur 7428dd56, deux onglets du même espace de travail affichent index.html. Après la sauvegarde de Draft-A, l’u · 💻 Codé : La restauration synchronisée signale sa réussite sur le canal du projet et de l’espace de travail. L’éditeur d · ✅ Testé live : Vérification en production en attente.
 - [BUG-IDE-MOBILE-AGENT-START](docs/bugs/BUG-IDE-MOBILE-AGENT-START.md) — Sur la carte de départ de l’Agent, « Aperçu disponible » s’affiche sans contrôle du rendu. « Exécuter l’aperçu » envoie une demande à l’agent. Les icônes du bas — 📤 Dispatché : ☑ Parcours du premier projet, téléphone et tablette. · 💻 Codé : ☐ main. La branche propose des boutons Fichiers, Aperçu et Publier utilisant la navigation existante. Le bouto · ✅ Testé live : ☐ Production et Safari sur appareil à vérifier.
+- [BUG-AGENT-IPHONE-WALL](docs/bugs/BUG-AGENT-IPHONE-WALL.md) — 📤 Dispatché : Recette iPhone de 09 h 36 à 09 h 37. Rapport dupliqué, brouillon sur le texte, arrêts ambigus, cartes et espac · 💻 Codé : Base 661b522f0. Le fil distingue les modifications dans l’éditeur des relectures pour une réponse. Le brouillo · ✅ Testé live : non renseigné
+- [BUG-COLLABORATORS-READ-PRESENCE](docs/bugs/BUG-COLLABORATORS-READ-PRESENCE.md) — Une lecture en erreur affiche une liste vide. Une réponse HTTP tardive peut effacer l’état de connexion du panneau Collaborateurs. — 📤 Dispatché : ☑ Reproduction locale sur 2806bd4f avec réponses synthétiques et client simulé. · 💻 Codé : ☐ Correctif local uniquement. Le panneau attend une lecture réussie et lit l’état de connexion directement sur · ✅ Testé live : ☐ Aucune connexion réelle. La cause de la capture reste inconnue.
 
 ## Résidus non tabulaires — reportés mot pour mot
 
@@ -933,3 +935,51 @@ The preflight is a conservative transaction-boundary filter, not a full SQL
 parser. Ordinary quoted/dollar-quoted bodies and nested comments are supported;
 ambiguous backslash quoting is refused. Command tags are verified. An uncertain
 final journal acknowledgement is reread and never blindly downgraded.
+
+### Génération SaaS sur iPhone — 📤 oui | 💻 non | ✅ non
+
+Imports futurs refusés, README avec blocs de code signalé invalide, 40 modifications non appliquées. Vérifier écriture et reprise avant démarrage.
+
+En local, le chat attend la clôture de l’artefact avant de proposer le lot à l’application automatique. Une dépendance tardive ne déclenche l’unique reprise que lorsque tous les imports relatifs contrôlés sont disponibles. Une erreur de syntaxe ou une écriture non confirmée bloque le démarrage. La sauvegarde du lot attend les confirmations.
+
+Reproduction hors ligne dans `workbench.invalid-syntax-proposal.spec.ts` avec le hook du chat, une réponse déterministe, 40 fichiers relus sur disque et une archive ZIP vérifiée par un récepteur de test. Le fichier README.md n’a pas produit d’erreur de syntaxe localement. Les extensions Markdown en majuscules et les blocs source en CRLF sont couverts dans `message-parser.spec.ts`. À confirmer sur iPhone avec le service réel.
+
+Contrôles complémentaires avant intégration. Stop annule les propositions en attente et le lancement différé. Une écriture déjà envoyée peut aboutir sur disque, son accusé tardif ne valide pas le lot annulé. Les contrôles de reprise couvrent le refus d’écriture, la perte d’accusé, les cycles, la réémission après échec et un arbre de fichiers devenu obsolète. La route de chat est testée en français et en anglais avec un flux déterministe. Avec le correctif Stop a88cd60df intégré localement, le test d’interruption pendant la recherche du dossier de sortie a révélé une annonce prématurée de réussite. ActionRunner attend désormais la fin de cette recherche et le dernier contrôle d’annulation. Les tests couvrent Stop pendant la commande et pendant cette recherche, ainsi que le succès sans interruption. Aucun des deux arrêts n’autorise de nouvelle écriture, de lancement ou de notification de réussite dans ces scénarios.
+
+### Points de restauration du lot SaaS — 📤 oui | 💻 non | ✅ non
+
+Le banc local au commit 25960b8f a relevé 41 demandes pour un tour de 40 fichiers, dont 36 refusées en HTTP 429. Chaque acceptation demandait un instantané manuel du projet avant la synchronisation complète. La fin de tour en demandait un autre avec le message et les statistiques.
+
+Le lot conserve l’historique de chaque fichier. Le producteur attend la fin de l’analyse du message et les reçus ZIP avant de demander le point automatique du tour, y compris si plusieurs sous-agents contribuent. Les demandes simultanées pour ce message partagent le résultat. Aucun renvoi automatique après un refus ou un résultat incertain. Une réponse 429 assortie de Retry-After suspend les nouvelles demandes automatiques pendant le délai indiqué. Les quotas et les API de restauration restent inchangés.
+
+Recette locale FR et EN dans l’IDE compilé. Un seul POST de restauration après réception du ZIP. L’API de simulation de restauration trouve 42 fichiers identiques. Après réouverture dans un dossier vide, les 40 versions de l’agent sont présentes dans IndexedDB. Le refus 403 simulé affiche un avertissement et ne déclenche aucun renvoi. Stop pendant la première écriture empêche les suivantes et ne produit aucun instantané.
+
+- Safari iPhone — conflit de sauvegarde pendant la génération et préfixe de langue visible. 📤 oui · 💻 non · ✅ non
+  - Un PUT accepté dont la réponse se perd peut revenir en 412 alors que le même message assistant a progressé. Ne retenir le texte le plus avancé que pour une continuation de même identifiant, sans reçu terminal sur la version courte. Garder séparés les messages du rendu et ceux du serveur lors des sauvegardes suivantes.
+  - Vérifier avec `tests/e2e/stream-ack.spec.ts` (flux HTTP local déterministe, API de persistance réelle), puis sur Safari physique. En cas de divergence du même message, conserver le serveur et proposer le texte local dans l’onglet. Seul un préfixe généré et lié au message par identifiant, longueur et empreinte peut être retiré. Conserver les balises littérales sans cette preuve.
+  - Rejouer les changements de texte, pièces jointes et métadonnées depuis la version connue. Conserver les champs indépendants et les retraits explicites. Une suppression face à un remplacement concurrent de la même pièce reste un conflit.
+
+### Sauvegarde du lot et fil de l’autre onglet — 📤 oui | 💻 non | ✅ non
+
+Sur le banc FR et EN à b9b825eb0, le chat récupérait les trois messages après un 412. L’import ZIP de fin de lot demandait ensuite le remplacement du projet. L’API vidait alors le fil, y compris la pièce jointe et le message de l’autre onglet. La sauvegarde du lot utilise désormais l’import par fusion. La recette vérifie les trois messages après réouverture et l’ordre ZIP puis point de restauration. Les restaurations explicites restent indépendantes.
+
+### Incident 2026-12-28 — Webview 5173
+Serveur disparu après remplacement agent, erreurs proxy et démarrage persistant. Vérifier bornage et reprise sur révision confirmée.
+
+Contrôle local de la Webview (hors GKE) — couper le serveur derrière le proxy, conserver le port annoncé avec `serving=false`. Au plus huit rechargements par URL et vingt secondes d’attente continue du port indisponible avant le diagnostic FR/EN. Vérifier que la reprise non forcée reste soumise au budget de session, que Stop interdit toute reprise tardive et qu’une nouvelle réponse HTTP ne valide pas les modifications du projet. Banc reproductible dans `Preview.load-evidence.spec.tsx` (HTTP local, événements iframe et sondes injectés). Validation du remplacement réel d’agent en attente.
+
+### IDE 1142 — Nouvelle tentative après Arrêt
+
+Après un échec d’écriture, un arrêt du même tour ou du suivant annulait le contrôleur mais laissait « Réessayer » actif dans le chat et Studio. La demande retournait ignored. Conserver le diagnostic et le diff, demander une régénération, et empêcher toute reprise par une dépendance tardive. Vérifications dans workbench.invalid-syntax-proposal.spec.ts et AgentPatchReviewQueue.spec.tsx.
+
+### IDE 1142 — Terminal épinglé
+Dans un conteneur de 620 px, 420 px de tiroir réduisent une vue de 505 px à 85 px. Deux Shell visibles si le panneau principal est déjà Terminal. Le bouton Journaux ferme un Shell ouvert et la commande Actualiser les journaux ne lit que les ports. Reproduction en Chromium local sur la tête 537fa85b, JSX et styles du tiroir avec contenus synthétiques.
+
+### IDE 1142 — Recherche et navigation
+Fichier 21 exclu avant filtrage de la palette, aucune ligne fichier sur mobile, alias de navigation introuvables. Réunir les commandes apparentées sans toucher au bloc Terminal mobile gelé.
+
+### IDE 1142 — Verrous
+Une réponse false du store affiche un succès et masque le verrou. La sélection masquée par un filtre peut aussi déverrouiller une autre ligne que celle affichée. Reproduction par clic dans LockManager.i18n.spec.tsx.
+
+### IDE 1142 — Ports, lecture indisponible et écriture destructive
+Le changement de port principal après échec GET env-vars reprend un état vide et peut effacer les visibilités privées. Recette locale dans le test ports-preserve, aucune action réelle sur un workspace.

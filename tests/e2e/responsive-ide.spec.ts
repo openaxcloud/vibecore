@@ -1,6 +1,7 @@
-import { ownRegistration, test } from './helpers/private-runtime-lease';
 import { expect, type TestInfo } from '@playwright/test';
 import JSZip from 'jszip';
+import { ownRegistration, test } from './helpers/private-runtime-lease';
+import { showAllTools } from './helpers/show-all-tools';
 import { observeWorkspaceStartup } from './helpers/workspace-startup-evidence';
 
 function isCompactIdeProject(testInfo: TestInfo) {
@@ -610,6 +611,7 @@ async function openMobileToolsSheet(page: import('@playwright/test').Page) {
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (await toolsSheet.isVisible().catch(() => false)) {
+      await showAllTools(page);
       await expectMobileToolsSheetFitsViewport(page);
 
       return toolsSheet;
@@ -634,6 +636,7 @@ async function openMobileToolsSheet(page: import('@playwright/test').Page) {
         continue;
       }
 
+      await showAllTools(page);
       await expectMobileToolsSheetFitsViewport(page);
 
       return toolsSheet;
@@ -641,6 +644,7 @@ async function openMobileToolsSheet(page: import('@playwright/test').Page) {
   }
 
   await expect(toolsSheet).toBeVisible({ timeout: 15000 });
+  await showAllTools(page);
   await expectMobileToolsSheetFitsViewport(page);
 
   return toolsSheet;
@@ -1364,7 +1368,7 @@ createServer((_request, response) => {
       });
     }
 
-    await expect(runButton).toHaveAttribute('aria-label', /^(Starting project|Stop running)$/, { timeout: 45_000 });
+    await expect(runButton).toHaveAttribute('aria-label', 'Stop preview', { timeout: 45_000 });
     await expect(runButton).toHaveAttribute('aria-pressed', 'true');
     await expect(runButton).toHaveAttribute('data-run-state', /^(starting|running|static)$/);
     await expect(runButton).toHaveClass(/bolt-mobile-replit-run--active/);
@@ -1383,7 +1387,7 @@ createServer((_request, response) => {
     await expect(page.getByTestId('preview-loading-overlay')).toContainText(/Starting npm run dev|Building|Ready/, {
       timeout: 45_000,
     });
-    await expect(runButton).toHaveAttribute('aria-label', /^(Starting project|Stop running)$/, { timeout: 15_000 });
+    await expect(runButton).toHaveAttribute('aria-label', 'Stop preview', { timeout: 15_000 });
     await expect(runButton).toHaveAttribute('data-run-state', /^(starting|running|static)$/);
 
     await mobileBottomNavigation(page).getByTestId('tab-editor').click();
@@ -1733,7 +1737,14 @@ createServer((request, response) => {
         'true',
       );
       await page.goBack();
+      await expect(page).not.toHaveURL(/panel=/);
       await expect(page.getByTestId('ide-agent-panel')).toBeVisible();
+      await expect(mobileBottomNavigation(page).getByTestId('tab-agent')).toHaveAttribute('aria-pressed', 'true');
+
+      await page.goForward();
+      await expect(page).toHaveURL(/panel=files/);
+      await expect(page.getByTestId('mobile-files-panel')).toBeVisible();
+      await expect(mobileBottomNavigation(page).getByTestId('tab-files')).toHaveAttribute('aria-pressed', 'true');
     } finally {
       releaseMemory();
     }
@@ -1747,6 +1758,7 @@ createServer((request, response) => {
 
     const nav = mobileBottomNavigation(page);
     await nav.getByTestId('button-add-tab').click();
+    await page.getByTestId('tool-item-group-code').click();
     await page.getByTestId('tool-item-editor').click();
 
     const editor = page.getByTestId('responsive-code-editor').first();
@@ -1762,6 +1774,7 @@ createServer((request, response) => {
       expect(await editor.evaluate((node) => node.contains(node.ownerDocument.activeElement))).toBe(false);
     }
     await nav.getByTestId('button-add-tab').click();
+    await page.getByTestId('tool-item-group-code').click();
     await page.getByTestId('tool-item-editor').click();
     await document.click();
     await expect(document).toBeFocused();

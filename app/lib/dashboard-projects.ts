@@ -15,6 +15,7 @@ export type ApiProject = {
   gitRepositoryUrl?: string;
   deletedAt?: string | null;
   deploymentCount?: number;
+  hasPublishedDeployment?: boolean;
 };
 
 /**

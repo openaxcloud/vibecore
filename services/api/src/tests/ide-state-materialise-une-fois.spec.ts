@@ -273,3 +273,49 @@ describe('ide-state — un message de l’agent n’est matérialisé qu’une f
     await app.close();
   });
 });
+
+it('ne livre pas un lot encore ouvert via la sauvegarde du fil, même après un Stop et une mise à jour UI', async () => {
+  const { app, poserEtat, copieServeur } = await banc();
+
+  try {
+    const complete = messageAgent('c', '// C');
+    const pending = { ...complete, content: complete.content.replace('</boltArtifact>', '') };
+    const before = await copieServeur();
+    await poserEtat({ chat: { messages: [pending] } });
+    expect(await copieServeur()).toBe(before);
+    await poserEtat({ ui: { activePanel: 'preview' } });
+    expect(await copieServeur()).toBe(before);
+    await poserEtat({ chat: { messages: [complete] } });
+    expect(await copieServeur()).toBe('// C\n');
+  } finally {
+    await app.close();
+  }
+});
+
+it('keeps refused and unconfirmed remote actions out of the manifest on save, reload and later UI writes', async () => {
+  const { app, headers, projectId, poserEtat, copieServeur, enregistrerCommeLUtilisateur, store } = await banc();
+
+  try {
+    const before = await copieServeur();
+    const file = messageAgent('blocked', 'import Billing from "./Missing";');
+    const state = { chat: { messages: [file] } };
+
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/projects/${projectId}/ide-state`,
+      headers: { ...headers, 'x-vc-file-authority': 'workspace' },
+      payload: { state },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(await copieServeur()).toBe(before);
+    expect((await store.getProjectIdeState(projectId))?.state).toMatchObject(state);
+    await poserEtat({ ui: { activePanel: 'preview' } });
+    expect(await copieServeur()).toBe(before);
+    await enregistrerCommeLUtilisateur('// verified version\n');
+    await poserEtat({ chat: { messages: [file, messageAgent('next', '// proposal')] } });
+    expect(await copieServeur()).toBe('// verified version\n');
+  } finally {
+    await app.close();
+  }
+});

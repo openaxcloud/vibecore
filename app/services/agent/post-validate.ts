@@ -300,6 +300,11 @@ export function importResolvesToPopulatedDirectory(
 }
 
 export async function validateImports(file: GeneratedFile, allFiles: Map<string, string>) {
+  checkSourceImports(file, allFiles);
+}
+
+/** Also used synchronously before consuming the one dependency-triggered retry. */
+export function checkSourceImports(file: GeneratedFile, allFiles: Map<string, string>) {
   const normalizedPath = normalizeGeneratedPath(file.path);
 
   if (!isSourceFile(normalizedPath)) {

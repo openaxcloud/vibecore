@@ -10,6 +10,7 @@ import { optimizeCssModules } from 'vite-plugin-optimize-css-modules';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import { cataloguesI18nPlugin } from './build-config/catalogues-i18n-plugin';
 import { manualChunks } from './build-config/manual-chunks';
+import { stableAppSideEffects } from './build-config/stable-app-side-effects';
 import { redirectLegacyMarketingEntry } from './legacy-marketing-entry.mjs';
 
 /*
@@ -228,6 +229,7 @@ export default defineConfig((config) => {
       },
       katexModernFontsPlugin(),
       cataloguesI18nPlugin(),
+      stableAppSideEffects(normalizePath(join(RACINE_DU_DEPOT, 'app'))),
       nodePolyfills({
         include: ['buffer', 'process', 'util', 'stream'],
         globals: {

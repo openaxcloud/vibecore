@@ -49,6 +49,7 @@ export class PreviewsStore {
   #initGeneration = 0;
   #disposed = false;
   #observationEnabled = true;
+  #waitingForWorkspaceId = false;
   #storageSyncTimer?: ReturnType<typeof setTimeout>;
 
   /*
@@ -254,11 +255,13 @@ export class PreviewsStore {
      * The WorkbenchStore constructs this store with the ID-less module-singleton
      * runtime adapter and calls #init() eagerly, BEFORE ProjectWorkspaceProvider
      * configures the project-scoped adapter. Watching that unconfigured adapter
-     * throws "Remote workspace has not been started" and floods a misleading
-     * reconnect loop on every page. Skip until a real workspace is bound;
-     * setRuntime() re-runs #init() once configureRuntime() wires the project adapter.
+     * throws "Remote workspace has not been started". A project-only adapter
+     * can also acquire its id later, in startWorkspace(), without being replaced.
+     * Retry once on the first port refresh after that binding.
      */
-    if (this.#runtime.hasWorkspaceId?.() === false) {
+    this.#waitingForWorkspaceId = this.#runtime.hasWorkspaceId?.() === false;
+
+    if (this.#waitingForWorkspaceId) {
       this.#stopWatchingPorts?.();
       this.#stopWatchingPorts = undefined;
 
@@ -368,6 +371,10 @@ export class PreviewsStore {
   async refreshPorts() {
     if (this.#disposed || !this.#observationEnabled) {
       return;
+    }
+
+    if (this.#waitingForWorkspaceId && this.#runtime.hasWorkspaceId?.()) {
+      void this.#init();
     }
 
     const generation = this.#initGeneration;

@@ -173,6 +173,8 @@ export default function ProjectIdeRoute() {
    */
   const optimisticShell = (
     <PendingComposerShell
+      key={JSON.stringify([projectId, viewerId])}
+      viewerId={viewerId}
       chatStarted
       projectIdeMode
       projectId={projectId}
@@ -886,6 +888,8 @@ function IdeProjectTopBar({
             <button
               type="button"
               data-testid="button-run-stop"
+              aria-label={previewRunning ? copy['projectIde.stopPreview'] : undefined}
+              title={previewRunning ? copy['projectIde.stopPreview'] : undefined}
               disabled={previewRunState === 'stopping'}
               data-preview-state={previewRunState}
               className={previewRunning ? 'bolt-project-run-button is-running' : 'bolt-project-run-button'}
@@ -925,11 +929,13 @@ function IdeProjectTopBar({
             })}
             className="bolt-project-publish-button"
             title={
-              (project.deploymentCount ?? 0) > 0 ? copy['projectIde.republish.title'] : copy['projectIde.publish.title']
+              project.hasPublishedDeployment === true
+                ? copy['projectIde.republish.title']
+                : copy['projectIde.publish.title']
             }
           >
             <Rocket className="h-3 w-3" aria-hidden />
-            {(project.deploymentCount ?? 0) > 0 ? copy['projectIde.republish'] : copy['projectIde.publish']}
+            {project.hasPublishedDeployment === true ? copy['projectIde.republish'] : copy['projectIde.publish']}
           </Link>
         </div>
       </div>

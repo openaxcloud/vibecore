@@ -1,21 +1,83 @@
+import * as Dialog from '@radix-ui/react-dialog';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { PatchEvidenceTarget } from './PatchEvidence';
 import { scheduleAppliedFilesToast } from './schedule-applied-files-toast';
 import { workbenchStore, type AgentPatchProposal } from '~/lib/stores/workbench';
 import { canRetryAgentPatchAutomatically, propositionsAMontrer } from '~/utils/agent-auto-apply';
 
-export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProposal[]; autoApplyEnabled?: boolean }) {
+export function AgentPatchReviewQueue({
+  proposals,
+  conversation = false,
+  expanded = false,
+}: {
+  proposals: AgentPatchProposal[];
+  autoApplyEnabled?: boolean;
+  conversation?: boolean;
+  expanded?: boolean;
+}) {
   const { t } = useTranslation();
 
   // A stored manual-review preference must not resurrect Accept/Reject controls.
   const visibleProposals = useMemo(() => propositionsAMontrer(proposals, true), [proposals]);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(expanded);
 
   if (!visibleProposals.length) {
     return null;
   }
 
   const retryable = visibleProposals.filter(canRetryAgentPatchAutomatically);
+
+  if (conversation) {
+    const safeRetry =
+      retryable.length === visibleProposals.length && !visibleProposals.some((row) => row.missingImport);
+
+    const status = t(safeRetry ? 'baseChatAst.patch.tryAgain' : 'baseChatAst.patch.startFresh');
+
+    return (
+      <Dialog.Root>
+        <div
+          data-testid="agent-change-status"
+          className="flex items-center gap-2 text-sm text-bolt-elements-textPrimary"
+        >
+          <span role="status" className="min-w-0 flex-1">
+            {status}
+          </span>
+          <Dialog.Trigger className="min-h-[44px] min-w-[44px] shrink-0 underline px-1">
+            {t('baseChatAst.patch.inspect')}
+          </Dialog.Trigger>
+        </div>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[9998] bg-black/50" />
+          <Dialog.Content
+            className="bolt-project-ide-shell fixed z-[9999] bg-bolt-elements-background-depth-1 text-bolt-elements-textPrimary rounded-xl shadow-xl"
+            style={{
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 'min(44rem, 96vw)',
+              height: 'auto',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              padding: '0 12px 12px',
+              overscrollBehavior: 'contain',
+              display: 'block',
+            }}
+          >
+            <div className="sticky top-0 z-1 flex items-center justify-between gap-2 bg-bolt-elements-background-depth-1">
+              <Dialog.Title className="text-sm font-semibold">{t('baseChatAst.patch.detailsOnly')}</Dialog.Title>
+              <Dialog.Close className="min-h-[44px] min-w-[44px] text-sm underline">
+                {t('baseChatAst.patch.close')}
+              </Dialog.Close>
+            </div>
+            <Dialog.Description className="sr-only">{status}</Dialog.Description>
+            <AgentPatchReviewQueue proposals={visibleProposals} expanded />
+            <PatchEvidenceTarget />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    );
+  }
 
   const retry = async (ids: string[]) => {
     const results = await workbenchStore.retryAutomaticAgentPatchProposals(ids);
@@ -37,29 +99,32 @@ export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProp
       className="bolt-project-agent-patch-review bolt-project-agent-patch-review--automatic"
       aria-label={t('chat.copy.aiPatchReviewQueue_b6f83c83')}
     >
-      {
-        <p role="status" className="text-sm text-bolt-elements-textPrimary">
-          {t(retryable.length ? 'baseChatAst.patch.failed' : 'baseChatAst.patch.notApplied', {
-            count: visibleProposals.length,
-          })}
-        </p>
-      }
       <details
         open={detailsOpen}
         onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
         className="bolt-project-agent-patch-review-details"
       >
-        <summary className="cursor-pointer text-sm text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2">
-          {t(retryable.length ? 'baseChatAst.patch.detailsAndRetry' : 'baseChatAst.patch.detailsOnly')}
+        <summary className="cursor-pointer text-sm focus-visible:outline focus-visible:outline-2">
+          <span role="status">
+            {t(retryable.length ? 'baseChatAst.patch.failed' : 'baseChatAst.patch.notApplied', {
+              count: visibleProposals.length,
+            })}
+          </span>
+          <span className="sr-only">
+            {t(retryable.length ? 'baseChatAst.patch.detailsAndRetry' : 'baseChatAst.patch.detailsOnly')}
+          </span>
         </summary>
         <div hidden={!detailsOpen}>
-          <div className="bolt-project-agent-patch-review-head">
-            <div className="bolt-project-agent-patch-review-bulk">
-              <button type="button" disabled={!retryable.length} onClick={retryAll}>
-                {t('baseChatAst.patch.retryChanges')}
-              </button>
+          {retryable.length > 1 && (
+            <div className="bolt-project-agent-patch-review-head">
+              <div className="bolt-project-agent-patch-review-bulk">
+                <button type="button" onClick={retryAll}>
+                  {t('baseChatAst.patch.retryChanges')}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+          {!retryable.length && <p>{t('baseChatAst.patch.regenerateSafely')}</p>}
           <div className="bolt-project-agent-patch-review-list">
             {visibleProposals.map((proposal) => {
               return (
@@ -67,26 +132,18 @@ export function AgentPatchReviewQueue({ proposals }: { proposals: AgentPatchProp
                   <div className="bolt-project-agent-patch-card-head">
                     <div>
                       <strong title={proposal.relativePath}>{proposal.relativePath}</strong>
-                      <span>
-                        {/*
-                         * BUG-QA-I18N-COUNT-002 : compteurs collés au libellé, et
-                         * pluriel fabriqué avec un « s » ANGLAIS ajouté à une chaîne
-                         * traduite (« Segments » en français par accident).
-                         */}
-                        {t('baseChatAst.patch.hunks', { count: proposal.hunks.length })}
-                      </span>
                     </div>
-                    <div className="bolt-project-agent-patch-actions">
-                      <button
-                        type="button"
-                        disabled={!canRetryAgentPatchAutomatically(proposal)}
-                        onClick={() => void retry([proposal.id])}
-                      >
-                        {t('baseChatAst.patch.retryChange')}
-                      </button>
-                    </div>
+                    {canRetryAgentPatchAutomatically(proposal) && (
+                      <div className="bolt-project-agent-patch-actions">
+                        <button type="button" onClick={() => void retry([proposal.id])}>
+                          {t('baseChatAst.patch.retryChange')}
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  {!canRetryAgentPatchAutomatically(proposal) ? <p>{t('baseChatAst.patch.regenerateSafely')}</p> : null}
+                  {retryable.length > 0 && !canRetryAgentPatchAutomatically(proposal) ? (
+                    <p>{t('baseChatAst.patch.regenerateSafely')}</p>
+                  ) : null}
                   {proposal.error ? <p className="bolt-project-agent-patch-error">{proposal.error}</p> : null}
                   <details className="bolt-project-agent-patch-hunks-toggle">
                     <summary>

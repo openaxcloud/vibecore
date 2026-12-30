@@ -395,9 +395,12 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
     setIsToolsMenuOpen(false);
   };
 
+  const attachmentButtonRef = React.useRef<HTMLButtonElement>(null);
+
   const attachControl = (
     <>
       <IconButton
+        ref={attachmentButtonRef}
         title={copy['chatBox.attachments.attach']}
         tooltip={copy['chatBox.attachments.attach']}
         className="bolt-chatbox-toolbar-button"
@@ -711,6 +714,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         onRemove={(index) => {
           props.setUploadedFiles?.(props.uploadedFiles.filter((_, i) => i !== index));
           props.setImageDataList?.(props.imageDataList.filter((_, i) => i !== index));
+          attachmentButtonRef.current?.focus({ preventScroll: true });
         }}
       />
       <ClientOnly>
@@ -796,7 +800,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             )}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
-                if (event.shiftKey) {
+                if (event.shiftKey || (props.projectIdeMode && props.isStreaming)) {
                   return;
                 }
 
@@ -805,7 +809,8 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                  * preventDefault so an IME-confirm Enter isn't swallowed and
                  * doesn't wrongly trigger handleStop while streaming)
                  */
-                if (event.nativeEvent.isComposing) {
+                // Some IMEs clear isComposing before the confirmation keydown (229).
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
                   return;
                 }
 

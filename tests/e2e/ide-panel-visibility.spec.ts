@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import JSZip from 'jszip';
+import { showAllTools } from './helpers/show-all-tools';
 import { waitForWorkbenchViewSettled } from './helpers/workbench-view-settled';
 
 async function createProject(page: Page, appBase: string) {
@@ -53,6 +54,7 @@ async function createProject(page: Page, appBase: string) {
 
 async function openTool(page: Page, id: string) {
   await page.getByTestId('mobile-bottom-navigation').getByTestId('button-add-tab').click();
+  await showAllTools(page);
   await page.getByTestId(`tool-item-${id}`).click();
   await expect(page.getByTestId('tools-sheet')).toHaveCount(0);
 }

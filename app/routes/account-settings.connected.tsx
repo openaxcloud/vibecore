@@ -164,7 +164,12 @@ function normalizeIntegrationConnection(value: unknown): IntegrationConnection |
     id: value.id,
     provider: value.provider,
     externalAccountLabel: value.externalAccountLabel,
-    status: value.status,
+    status:
+      value.status === 'active' &&
+      value.tokenExpiresAt != null &&
+      (typeof value.tokenExpiresAt !== 'string' || !(Date.parse(value.tokenExpiresAt) > Date.now()))
+        ? 'needs_reconnect'
+        : value.status,
     forAgentUse: value.forAgentUse,
     revokedAt: value.revokedAt,
     createdAt: value.createdAt,
@@ -290,10 +295,18 @@ export async function action({ request }: EnterpriseActionArgs) {
   }
 
   try {
-    await apiRequest(request, `/auth/connections/${encodeURIComponent(provider)}`, {
-      method: 'DELETE',
-      redirectOn401: false,
-    });
+    const receipt = await apiRequest<{ deleted?: boolean }>(
+      request,
+      `/auth/connections/${encodeURIComponent(provider)}`,
+      {
+        method: 'DELETE',
+        redirectOn401: false,
+      },
+    );
+
+    if (receipt?.deleted !== true) {
+      return actionError('unlinkFailed', 502);
+    }
 
     return json<AccountSettingsConnectedActionData>({ statusCode: 'identityUnlinked' });
   } catch (error) {
@@ -549,9 +562,11 @@ export default function ConnectedAccountsPage() {
             ? copy['accountSettingsConnected.status.unavailable']
             : needsReconnect
               ? copy['accountSettingsConnected.status.needsReconnect']
-              : isConnected
-                ? copy['accountSettingsConnected.status.connected']
-                : copy['accountSettingsConnected.status.notConnected'];
+              : identity
+                ? copy['accountSettingsConnected.status.linked']
+                : isConnected
+                  ? copy['accountSettingsConnected.status.connected']
+                  : copy['accountSettingsConnected.status.notConnected'];
 
           return (
             <li
@@ -605,7 +620,8 @@ export default function ConnectedAccountsPage() {
                   >
                     <span className="min-w-0 break-words">{copy['accountSettingsConnected.action.link']}</span>
                   </Link>
-                ) : !unavailable && isConnected && provider.kind === 'integration' && integration ? (
+                ) : null}
+                {!unavailable && (isConnected || needsReconnect) && integration ? (
                   <IntegrationDisconnectButton
                     connectionId={integration.id}
                     providerLabel={providerLabel}

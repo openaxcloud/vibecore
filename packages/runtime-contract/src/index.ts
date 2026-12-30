@@ -259,6 +259,9 @@ export interface RuntimeAdapter {
    */
   readFile(path: string): Promise<{ content: string; encoding?: 'utf8' | 'base64' }>;
 
+  /** Save an editor buffer only while the previously read text still matches. */
+  writeFileIfCurrent?(path: string, content: string, previous: string, receipt?: FileWriteReceipt): Promise<void>;
+
   /**
    * Le troisième paramètre est UNION et non remplacé, pour ne pas casser le
    * chemin des binaires : les adaptateurs locaux y reçoivent déjà un encodage
@@ -300,6 +303,9 @@ export interface RuntimeAdapter {
   createSnapshot(label?: string): Promise<Snapshot>;
   restoreSnapshot(snapshotId: string): Promise<void>;
   exportZip(path?: string): Promise<Uint8Array>;
+
+  /** Bootstrap from the current project, without replacing existing runtime files. */
+  seedProjectZip?(data: Uint8Array): Promise<void>;
   importZip(data: Uint8Array, targetPath?: string): Promise<void>;
 }
 

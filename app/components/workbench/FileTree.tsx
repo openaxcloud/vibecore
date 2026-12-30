@@ -83,6 +83,7 @@ const DEFAULT_HIDDEN_FILES = [
 ];
 
 interface Props {
+  onPathRenamed?: (from: string, to: string) => void;
   files?: FileMap;
   selectedFile?: string;
   onFileSelect?: (filePath: string) => void;
@@ -132,6 +133,7 @@ export const FileTree = memo(
   ({
     files = {},
     onFileSelect,
+    onPathRenamed,
     selectedFile,
     rootFolder,
     hideRoot = false,
@@ -608,6 +610,12 @@ export const FileTree = memo(
                   return (
                     <File
                       key={fileOrFolder.id}
+                      onPathRenamed={
+                        onPathRenamed ??
+                        (selectedFile === fileOrFolder.fullPath
+                          ? (_, to) => (onFilePreview ?? onFileOpen)?.(to)
+                          : undefined)
+                      }
                       selected={selectedFile === fileOrFolder.fullPath}
                       file={fileOrFolder}
                       unsavedChanges={unsavedFiles instanceof Set && unsavedFiles.has(fileOrFolder.fullPath)}
@@ -635,6 +643,7 @@ export const FileTree = memo(
                   return (
                     <Folder
                       key={fileOrFolder.id}
+                      onPathRenamed={onPathRenamed}
                       folder={fileOrFolder}
                       selected={allowFolderSelection && selectedFile === fileOrFolder.fullPath}
                       collapsed={collapsedFolders.has(fileOrFolder.fullPath)}
@@ -679,6 +688,7 @@ export const FileTree = memo(
 export default FileTree;
 
 interface FolderProps {
+  onPathRenamed?: (from: string, to: string) => void;
   folder: FolderNode;
   collapsed: boolean;
   selected?: boolean;
@@ -689,6 +699,7 @@ interface FolderProps {
 }
 
 interface FolderContextMenuProps {
+  onPathRenamed?: (from: string, to: string) => void;
   onCopyPath?: () => void;
   onCopyRelativePath?: () => void;
   children: ReactNode;
@@ -736,8 +747,8 @@ function InlineInput({ depth, placeholder, initialValue = '', onSubmit, onCancel
 
       const value = inputRef.current?.value?.trim();
 
-      if (value) {
-        onSubmit(value);
+      if (value || initialValue) {
+        onSubmit(value ?? '');
       }
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -772,6 +783,7 @@ function InlineInput({ depth, placeholder, initialValue = '', onSubmit, onCancel
 }
 
 function FileContextMenu({
+  onPathRenamed,
   onCopyPath,
   onCopyRelativePath,
   fullPath,
@@ -1033,6 +1045,12 @@ function FileContextMenu({
   };
 
   const handleRename = async (nextName: string) => {
+    if (!nextName || nextName === '.' || nextName === '..' || /[/\\]/.test(nextName)) {
+      toast.error(copy.toast.invalidName);
+      return;
+    }
+
+    const scope = getCurrentChatId();
     const nextPath = path.join(path.dirname(fullPath), nextName);
     const files = workbenchStore.files.get();
 
@@ -1098,7 +1116,9 @@ function FileContextMenu({
           if (entry?.type === 'folder') {
             await workbenchStore.createFolder(renamedPath);
           } else if (entry?.type === 'file') {
-            await workbenchStore.createFile(renamedPath, await resolveContentForCopy(entryPath, entry));
+            if (!(await workbenchStore.createFile(renamedPath, await resolveContentForCopy(entryPath, entry)))) {
+              throw new Error(formatFileTreeCopy(copy.toast.lockedCannotRename, { entityLower }));
+            }
           }
         }
 
@@ -1116,8 +1136,16 @@ function FileContextMenu({
          * the original — so a transient runtime error can never lose the file.
          */
         const copyContent = await resolveContentForCopy(fullPath, entry);
-        await workbenchStore.createFile(nextPath, copyContent);
+
+        if (!(await workbenchStore.createFile(nextPath, copyContent))) {
+          throw new Error(formatFileTreeCopy(copy.toast.lockedCannotRename, { entityLower }));
+        }
+
         await workbenchStore.deleteFile(fullPath);
+      }
+
+      if (scope === getCurrentChatId()) {
+        onPathRenamed?.(fullPath, nextPath);
       }
 
       toast.success(formatFileTreeCopy(copy.toast.renamed, { entityTitle }));
@@ -1490,7 +1518,15 @@ function FileContextMenu({
   );
 }
 
-function Folder({ folder, collapsed, selected = false, onCopyPath, onCopyRelativePath, onClick }: FolderProps) {
+function Folder({
+  onPathRenamed,
+  folder,
+  collapsed,
+  selected = false,
+  onCopyPath,
+  onCopyRelativePath,
+  onClick,
+}: FolderProps) {
   const { i18n } = useTranslation();
   const copy = getFileTreeCopy(i18n.resolvedLanguage ?? i18n.language);
 
@@ -1508,7 +1544,12 @@ function Folder({ folder, collapsed, selected = false, onCopyPath, onCopyRelativ
       : readFolderLockedFromStorage(getCurrentChatId(), folder.fullPath).locked;
 
   return (
-    <FileContextMenu onCopyPath={onCopyPath} onCopyRelativePath={onCopyRelativePath} fullPath={folder.fullPath}>
+    <FileContextMenu
+      onPathRenamed={onPathRenamed}
+      onCopyPath={onCopyPath}
+      onCopyRelativePath={onCopyRelativePath}
+      fullPath={folder.fullPath}
+    >
       <NodeButton
         className={classNames('group', {
           'bg-transparent text-bolt-elements-item-contentDefault hover:text-bolt-elements-item-contentActive hover:bg-bolt-elements-item-backgroundActive':
@@ -1540,6 +1581,7 @@ function Folder({ folder, collapsed, selected = false, onCopyPath, onCopyRelativ
 }
 
 interface FileProps {
+  onPathRenamed?: (from: string, to: string) => void;
   file: FileNode;
   selected: boolean;
   unsavedChanges?: boolean;
@@ -1554,6 +1596,7 @@ interface FileProps {
 }
 
 function File({
+  onPathRenamed,
   file,
   onClick,
   onDoubleClick,
@@ -1589,6 +1632,7 @@ function File({
 
   return (
     <FileContextMenu
+      onPathRenamed={onPathRenamed}
       onCopyPath={onCopyPath}
       onCopyRelativePath={onCopyRelativePath}
       fullPath={fullPath}

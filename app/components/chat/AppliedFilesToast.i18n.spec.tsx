@@ -23,7 +23,11 @@ describe('<AppliedFilesToast /> i18n', () => {
     );
 
     expect(screen.getByText('10 fichiers appliqués')).toBeTruthy();
-    expect(screen.getByText('Les patchs de l’agent ont bien été appliqués.')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Modifications appliquées dans l’éditeur. Les relectures dans l’environnement d’exécution sont comptées par réponse.',
+      ),
+    ).toBeTruthy();
     expect(screen.getByText('2 fichiers supplémentaires')).toBeTruthy();
     expect(screen.getByText('src/fichier-1.tsx')).toBeTruthy();
 
@@ -73,7 +77,7 @@ describe('<AppliedFilesToast /> — une génération tronquée ne s’annonce pa
       />,
     );
 
-    expect(screen.queryByText(/applied successfully/i), 'le succès ne doit plus être promis').toBeNull();
+    expect(screen.queryByText(/changes applied in the editor/i), 'le succès ne doit plus être promis').toBeNull();
     expect(screen.getByText(/stopped early/i)).toBeTruthy();
     expect(screen.getByText(/src\/main\.tsx/)).toBeTruthy();
   });
@@ -83,6 +87,6 @@ describe('<AppliedFilesToast /> — une génération tronquée ne s’annonce pa
       <AppliedFilesToast files={['src/App.tsx']} onUndoAll={vi.fn()} onDismissAll={vi.fn()} constat={constatSain} />,
     );
 
-    expect(screen.getByText(/applied successfully/i)).toBeTruthy();
+    expect(screen.getByText(/changes applied in the editor/i)).toBeTruthy();
   });
 });

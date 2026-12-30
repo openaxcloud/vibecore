@@ -1,4 +1,17 @@
 export const chatEn = {
+  'chat.groups.all': 'All tools',
+  'chat.groups.browse': 'By category',
+  'chat.groups.hint': 'Search across all categories',
+  'chat.groups.agent': 'Agent tools',
+  'chat.groups.code': 'Code',
+  'chat.groups.runtime': 'Runtime',
+  'chat.groups.versions': 'Versions / Publishing',
+  'chat.groups.dataConfig': 'Data / Configuration',
+  'chat.groups.projectConnections': 'Project / Connections',
+  'chat.groups.data': 'Data',
+  'chat.groups.connections': 'Connections',
+  'chat.groups.publish': 'Publishing',
+  'chat.groups.project': 'Project',
   'chat.skills.resourceInstallFailed':
     'This skill could not be installed: a required reference file is missing, unsupported, or exceeds the size limit. No skill was installed.',
   'chat.skills.resourcesTitle': 'Reference files',
@@ -147,7 +160,7 @@ export const chatEn = {
   'chat.copy.ciCd_25ef1b43': 'CI/CD',
   'chat.copy.clearConversation_751e4570': 'Clear conversation',
   'chat.copy.clearConversationHistory_95f3d926': 'Clear conversation history?',
-  'chat.copy.clearFilters_41222671': 'Clear filters',
+  'chat.copy.clearFilters_41222671': 'Reset type and user',
   'chat.copy.clearHistory_53b5158b': 'Clear history',
   'chat.copy.clearHistorySearch_9758bed5': 'Clear history search',
   'chat.copy.clearLogs_532ffc7a': 'Clear logs',
@@ -560,7 +573,8 @@ export const chatEn = {
   'chat.copy.no_816c52fd': 'No',
   'chat.copy.noActivePresenceYet_5bb4c6e2': 'No active presence yet.',
   'chat.copy.noActiveSessionsReturnedByApi_93156dfd': 'No active sessions.',
-  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf': 'No activity matches the current filters.',
+  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf':
+    'No events to display. Check the filters or refresh the activity list.',
   'chat.copy.noAgentMemoriesRecordedForThis_538bbffe': 'No agent memories recorded for this project yet.',
   'chat.copy.noAiChangesAreWaitingFor_625a8e45':
     'No AI changes are waiting for review. Accepted and rejected changes are applied automatically.',
@@ -759,7 +773,7 @@ export const chatEn = {
   'chat.copy.refreshFiles_75bfab07': 'Refresh files',
   'chat.copy.refreshNow_29664b3f': 'Refresh now',
   'chat.copy.refreshRuntime_f5c4addc': 'Refresh runtime',
-  'chat.copy.refreshRuntimeLogs_1554f590': 'Refresh runtime logs',
+  'chat.copy.refreshRuntimeLogs_1554f590': 'Refresh workspace ports',
   'chat.copy.regex_6e681935': 'Regex',
   'chat.copy.rejectAll_35c291a4': 'Reject all',
   'chat.copy.rejectFile_a52b87d3': 'Reject file',
@@ -806,7 +820,11 @@ export const chatEn = {
   'chat.copy.runtime_c4740e4c': 'Runtime',
   'chat.copy.runtimeDiagnosticsPreviewErrorsAndWarnings_0b9c0dad':
     'Runtime diagnostics, preview errors, and warnings will appear here when they are reported.',
-  'chat.copy.runtimeOutput_fb71b522': 'Runtime output',
+  'chat.copy.runtimeOutput_fb71b522': 'Runtime log history',
+  'chat.debugger.portServing': 'Latest check · Port {port} is serving HTTP.',
+  'chat.debugger.portUnavailable': 'Latest check · No active HTTP server confirmed on port {port}.',
+  'chat.debugger.previewStopped': 'Preview stopped by request.',
+  'chat.debugger.portUnknown': 'Current status of port {port} unconfirmed.',
   'chat.copy.runtimePanels_8560a91c': 'Runtime panels',
   'chat.copy.runWorkflow_f59d958d': 'Run Workflow',
   'chat.copy.sastOnly_fef4382e': 'SAST only',
@@ -971,8 +989,7 @@ export const chatEn = {
   'chat.copy.thisProjectHasNoWorkspaceYet_c3f6040c':
     'This project has no workspace yet. Open the project once, then install workspace-scoped skills.',
   'chat.copy.time_6c82e6dd': 'Time',
-  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac':
-    'Tip: drag & drop files anywhere in this panel to upload them to the current folder.',
+  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac': 'Drop files here to add them to the current folder.',
   'chat.copy.toggleLiveTail_e5a60fa5': 'Toggle live tail',
   'chat.copy.toggleRegexSearch_4ed228f4': 'Toggle regex search',
   'chat.copy.togglesAreStoredPerProjectOver_7e9883ea':
@@ -989,7 +1006,7 @@ export const chatEn = {
   'chat.copy.typeDeleteMyAccountToConfirm_1eff2ac0': 'Type DELETE MY ACCOUNT to confirm',
   'chat.copy.unableToReachIdePanelApi_d66f72aa': 'Unable to reach IDE panel API',
   'chat.copy.uninstall_a735da1d': 'Uninstall',
-  'chat.copy.up_12493f7d': '⬆ Up',
+  'chat.copy.up_12493f7d': 'Up',
   'chat.copy.updatePassword_350c355e': 'Update password',
   'chat.copy.uploadFiles_41aca16f': 'Upload files',
   'chat.copy.uploadFolder_e77a1496': 'Upload folder',
@@ -1591,6 +1608,19 @@ export const chatEn = {
 } as const;
 
 export const chatFr = {
+  'chat.groups.all': 'Tous les outils',
+  'chat.groups.browse': 'Par catégories',
+  'chat.groups.hint': 'Recherche dans toutes les catégories',
+  'chat.groups.agent': 'Outils Agent',
+  'chat.groups.code': 'Code source',
+  'chat.groups.runtime': 'Exécution',
+  'chat.groups.versions': 'Versions / Publication',
+  'chat.groups.dataConfig': 'Données / Configuration',
+  'chat.groups.projectConnections': 'Projet / Connexions',
+  'chat.groups.data': 'Données',
+  'chat.groups.connections': 'Connexions',
+  'chat.groups.publish': 'Publication',
+  'chat.groups.project': 'Projet',
   'chat.skills.resourceInstallFailed':
     'Cette compétence n’a pas pu être installée : un fichier de référence requis est absent, non pris en charge ou dépasse la taille autorisée. Aucune compétence n’a été installée.',
   'chat.skills.resourcesTitle': 'Fichiers de référence',
@@ -1742,7 +1772,7 @@ export const chatFr = {
   'chat.copy.ciCd_25ef1b43': 'CI/CD',
   'chat.copy.clearConversation_751e4570': 'Conversation claire',
   'chat.copy.clearConversationHistory_95f3d926': "Effacer l'historique des conversations ?",
-  'chat.copy.clearFilters_41222671': 'Effacer les filtres',
+  'chat.copy.clearFilters_41222671': 'Réinitialiser le type et l’utilisateur',
   'chat.copy.clearHistory_53b5158b': "Effacer l'historique",
   'chat.copy.clearHistorySearch_9758bed5': "Effacer la recherche de l'historique",
   'chat.copy.clearLogs_532ffc7a': 'Effacer les journaux',
@@ -2158,7 +2188,8 @@ export const chatFr = {
   'chat.copy.no_816c52fd': 'Non',
   'chat.copy.noActivePresenceYet_5bb4c6e2': "Pas de présence active pour l'instant.",
   'chat.copy.noActiveSessionsReturnedByApi_93156dfd': 'Aucune session active.',
-  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf': 'Aucune activité ne correspond aux filtres actuels.',
+  'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf':
+    'Aucun événement à afficher. Vérifiez les filtres ou actualisez la liste.',
   'chat.copy.noAgentMemoriesRecordedForThis_538bbffe':
     "Aucun souvenir d'agent enregistré pour ce projet pour l'instant.",
   'chat.copy.noAiChangesAreWaitingFor_625a8e45':
@@ -2368,7 +2399,7 @@ export const chatFr = {
   'chat.copy.refreshFiles_75bfab07': 'Actualiser les fichiers',
   'chat.copy.refreshNow_29664b3f': 'Actualiser maintenant',
   'chat.copy.refreshRuntime_f5c4addc': 'Actualiser l’environnement d’exécution',
-  'chat.copy.refreshRuntimeLogs_1554f590': 'Actualiser les journaux de l’environnement d’exécution',
+  'chat.copy.refreshRuntimeLogs_1554f590': 'Actualiser les ports de l’espace de travail',
   'chat.copy.regex_6e681935': 'Expression régulière',
   'chat.copy.rejectAll_35c291a4': 'Rejeter tout',
   'chat.copy.rejectFile_a52b87d3': 'Rejeter le fichier',
@@ -2418,7 +2449,11 @@ export const chatFr = {
   'chat.copy.runtime_c4740e4c': 'Environnement d’exécution',
   'chat.copy.runtimeDiagnosticsPreviewErrorsAndWarnings_0b9c0dad':
     'Les diagnostics de l’environnement d’exécution, les erreurs d’aperçu et les avertissements apparaîtront ici lorsqu’ils seront signalés.',
-  'chat.copy.runtimeOutput_fb71b522': 'Sortie de l’environnement d’exécution',
+  'chat.copy.runtimeOutput_fb71b522': 'Historique des journaux d’exécution',
+  'chat.debugger.portServing': 'Dernière vérification · Le port {port} répond en HTTP.',
+  'chat.debugger.portUnavailable': 'Dernière vérification · Aucun serveur HTTP actif confirmé sur le port {port}.',
+  'chat.debugger.previewStopped': 'Aperçu arrêté à la demande.',
+  'chat.debugger.portUnknown': 'État actuel du port {port} non confirmé.',
   'chat.copy.runtimePanels_8560a91c': 'Panneaux de l’environnement d’exécution',
   'chat.copy.runWorkflow_f59d958d': 'Exécuter le flux de travail',
   'chat.copy.sastOnly_fef4382e': 'SAST uniquement',
@@ -2474,7 +2509,7 @@ export const chatFr = {
   'chat.copy.searchSkillsByNameRepoOr_32760210': 'Rechercher des compétences par nom, dépôt ou catégorie',
   'chat.copy.searchTabs_04552c6d': 'Rechercher dans les onglets…',
   'chat.copy.searchTheMcpMarketplace_48179a04': 'Rechercher dans la place de marché MCP',
-  'chat.copy.searchThisFolder_3bbb9af2': 'Recherchez ce dossier…',
+  'chat.copy.searchThisFolder_3bbb9af2': 'Rechercher dans ce dossier…',
   'chat.copy.searchToolsFilesAndCommands_c085ba2a': 'Rechercher des outils, des fichiers et des commandes…',
   'chat.copy.secret_e5e9fa1b': 'donnée secrète',
   'chat.copy.secretName_a3321681': 'Nom secret',
@@ -2589,8 +2624,7 @@ export const chatFr = {
   'chat.copy.thisProjectHasNoWorkspaceYet_c3f6040c':
     "Ce projet n'a pas encore d'espace de travail. Ouvrez le projet une fois, puis installez les compétences adaptées à l'espace de travail.",
   'chat.copy.time_6c82e6dd': 'Temps',
-  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac':
-    "Astuce : faites glisser et déposez les fichiers n'importe où dans ce panneau pour les télécharger dans le dossier actuel.",
+  'chat.copy.tipDragDropFilesAnywhereIn_330e97ac': 'Déposez des fichiers ici pour les ajouter au dossier actuel.',
   'chat.copy.toggleLiveTail_e5a60fa5': 'Activer la queue en direct',
   'chat.copy.toggleRegexSearch_4ed228f4': "Activer la recherche d'expressions régulières",
   'chat.copy.togglesAreStoredPerProjectOver_7e9883ea':
@@ -2607,10 +2641,10 @@ export const chatFr = {
   'chat.copy.typeDeleteMyAccountToConfirm_1eff2ac0': 'Tapez SUPPRIMER MON COMPTE pour confirmer',
   'chat.copy.unableToReachIdePanelApi_d66f72aa': "Impossible d'accéder à l'API du panneau IDE",
   'chat.copy.uninstall_a735da1d': 'Désinstaller',
-  'chat.copy.up_12493f7d': '⬆ Haut',
+  'chat.copy.up_12493f7d': 'Dossier parent',
   'chat.copy.updatePassword_350c355e': 'Mettre à jour le mot de passe',
   'chat.copy.uploadFiles_41aca16f': 'Téléverser des fichiers',
-  'chat.copy.uploadFolder_e77a1496': 'Télécharger le dossier',
+  'chat.copy.uploadFolder_e77a1496': 'Téléverser un dossier',
   'chat.copy.usage_0bb18642': 'Utilisation',
   'chat.copy.usageMonitoring_6e358d3b': 'Utilisation et surveillance',
   'chat.copy.useAFullyQualifiedDomainWildcards_7dda886c':

@@ -28,6 +28,7 @@ export async function writeAcceptedAgentFile(
   runtime: AgentFileWriteRuntime,
   relativePath: string,
   content: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const folder = path.dirname(relativePath).replace(/\/+$/g, '');
 
@@ -37,6 +38,7 @@ export async function writeAcceptedAgentFile(
 
   const sanitized = sanitizeFileContent(content, relativePath);
 
+  signal?.throwIfAborted();
   await runtime.writeFile(relativePath, sanitized.sanitized);
 
   return sanitized.sanitized;

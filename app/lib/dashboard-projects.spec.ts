@@ -27,8 +27,8 @@ describe('toProjectCards', () => {
     expect(card.previewImageUrl).toBe('/api/projects/p1/thumbnail');
   });
 
-  it('marks projects with deployments as deployed', () => {
-    const [card] = toProjectCards([project({ id: 'p1', deploymentCount: 2 })]);
+  it('marks projects with a published release as deployed', () => {
+    const [card] = toProjectCards([project({ id: 'p1', deploymentCount: 2, hasPublishedDeployment: true })]);
 
     expect(card.status).toBe('Deployed');
     expect(card.lifecycle).toBe('deployed');

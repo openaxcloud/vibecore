@@ -3,6 +3,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { requireDatabaseSetup } from './helpers/ide-db-setup';
 import { expect, test } from './helpers/ide-failure-diagnostics';
+import { expectGroupedToolsRoot, showAllTools } from './helpers/show-all-tools';
 
 /**
  * Lot IDE-MOBILE-2026-09-06 — « fixe tous les panneaux, tout sans exception ».
@@ -240,6 +241,7 @@ const FAUX_MOTEUR_DE_DICTEE = `(() => {
 /* Le vrai chemin : la feuille « + », puis l'outil. */
 async function ouvrirOutil(page: Page, id: string) {
   await page.getByTestId('button-add-tab').click();
+  await showAllTools(page);
   await page.getByTestId(`tool-item-${id}`).click({ timeout: 15_000 });
 }
 
@@ -426,16 +428,58 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     entier(niveaux, 'puce de niveau');
   });
 
+  test('feuille « + » : Journaux, Secrets, Git et Publier par groupe, retour puis tous les outils', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    await page.context().addCookies([{ name: 'vibecore-lang', value: 'fr', url: appBaseUrl }]);
+    await ouvrirIde(page, request, { fil: true });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+    await page.getByTestId('button-add-tab').click();
+
+    const sheet = page.getByTestId('tools-sheet');
+
+    await expectGroupedToolsRoot(page);
+
+    for (const [group, destinations] of [
+      ['runtime', [['logs', 'Journaux']]],
+      ['data', [['secrets', 'Secrets']]],
+      [
+        'versions',
+        [
+          ['git', 'Git'],
+          ['deployments', 'Publier'],
+        ],
+      ],
+    ] as const) {
+      await sheet.getByTestId(`tool-item-group-${group}`).click();
+
+      for (const [id, title] of destinations) {
+        const item = sheet.getByTestId(`tool-item-${id}`);
+
+        await expect(item).toBeVisible();
+        await expect(item).toHaveAccessibleName(title);
+      }
+
+      await sheet.getByTestId('tool-item-back').click();
+      await expectGroupedToolsRoot(page);
+    }
+
+    await showAllTools(page);
+  });
+
   test('feuille « + » : titres 13 px, descriptions 12 px entières, une colonne', async ({ page, request }) => {
     test.setTimeout(150_000);
     await ouvrirIde(page, request, { fil: true });
     await page.getByTestId('button-add-tab').click();
     await expect(page.getByTestId('tools-sheet')).toBeVisible({ timeout: 15_000 });
 
+    const titresAttendus = await expectGroupedToolsRoot(page);
     const titres = await mesurer(page, '.bolt-mobile-more-item-copy > span');
     const descriptions = await mesurer(page, '.bolt-mobile-more-item-copy > small');
 
-    expect(titres.length).toBeGreaterThan(10);
+    expect(titres.map(({ text }) => text)).toEqual(titresAttendus);
 
     for (const m of titres) {
       expect(m.font, `titre « ${m.text} » à ${m.font}px`).toBe(13);
@@ -1228,6 +1272,19 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     request,
   }) => {
     test.setTimeout(150_000);
+
+    // Une apparition même transitoire avant le geste doit faire échouer le test.
+    await page.addInitScript(() => {
+      const observer = () => {
+        if (document.querySelector('.bolt-agent-scroll-to-bottom')) {
+          document.documentElement.dataset.pastillePrematuree = 'true';
+        } else {
+          requestAnimationFrame(observer);
+        }
+      };
+
+      requestAnimationFrame(observer);
+    });
     await ouvrirIde(page, request, { fil: true, long: true });
 
     /*
@@ -1240,7 +1297,16 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     const rangee = page.locator('.bolt-chat-message-row').last();
 
     await expect(rangee).toBeVisible({ timeout: 60_000 });
-    await page.waitForTimeout(1500);
+
+    /*
+     * WebKit peut rendre les lignes mesurables avant la première notification ResizeObserver.
+     * Laisser passer une peinture, puis contrôler la position sans forcer le défilement.
+     */
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
+
+    const fil = page.locator('.bolt-project-agent-transcript').locator('..');
 
     const geometrie = () =>
       page.evaluate(() => {
@@ -1248,6 +1314,7 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
         const derniere = rows[rows.length - 1];
         const transcript = document.querySelector('.bolt-project-agent-transcript')?.getBoundingClientRect();
         const pastille = document.querySelector('.bolt-agent-scroll-to-bottom')?.getBoundingClientRect();
+
         // Le conteneur englobe aussi la pastille ; mesurer le bord visible du champ de saisie.
         const composeur = document.querySelector('[data-testid="ide-agent-composer"]')?.getBoundingClientRect();
 
@@ -1270,21 +1337,19 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
 
     expect(enBas.pastille, 'en bas du fil, pas de pastille').toBeNull();
 
-    /*
-     * Remonter le fil : la boîte qui défile est la plus PROFONDE des boîtes défilantes contenant les messages
-     * (StickToBottom en intercale une ; un conteneur extérieur qui déborde ne ferait pas apparaître la pastille).
-     */
-    await page.evaluate(() => {
-      const boite = [...document.querySelectorAll<HTMLElement>('*')]
-        .filter(
-          (el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.querySelector('.bolt-chat-message-row'),
-        )
-        .sort((a, b) => a.clientHeight - b.clientHeight)[0];
+    const initial = await fil.evaluate((el) => {
+      const prematuree = document.documentElement.dataset.pastillePrematuree === 'true';
+      const depart = el.scrollTop;
+      const ecart = el.scrollHeight - el.clientHeight - depart;
 
-      if (boite) {
-        boite.scrollTop = Math.max(0, boite.scrollTop - 600);
-      }
+      el.scrollTop = Math.max(0, depart - 600);
+
+      return { prematuree, ecart, remontee: depart - el.scrollTop };
     });
+
+    expect(initial.prematuree, 'aucune pastille avant la remontée').toBe(false);
+    expect(Math.abs(initial.ecart), 'le fil démarre réellement en bas').toBeLessThanOrEqual(2);
+    expect(initial.remontee, 'la remontée dépasse le seuil de proximité du bas').toBeGreaterThan(70);
 
     const pastille = page.locator('.bolt-agent-scroll-to-bottom');
 
@@ -1304,10 +1369,48 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     expect(remonte.pastille!.bottom, 'la pastille ne recouvre pas la zone de saisie').toBeLessThanOrEqual(
       remonte.composeurTop!,
     );
-    expect(
-      remonte.composeurTop! - remonte.pastille!.bottom,
-      'la pastille est JUSTE au-dessus de la zone de saisie',
-    ).toBeLessThanOrEqual(16);
+
+    const apercu = page.getByTestId('agent-open-preview');
+    await expect(apercu).toBeVisible();
+    await apercu.click({ trial: true });
+
+    // Seule la hauteur du bouton utilisable entre la pastille et le champ est déduite.
+    const action = (await apercu.boundingBox())!;
+    expect(action.height).toBe(44);
+    expect(action.y).toBeGreaterThanOrEqual(remonte.pastille!.bottom);
+    expect(action.y + action.height).toBeLessThanOrEqual(remonte.composeurTop!);
+
+    const espaceLibre = remonte.composeurTop! - remonte.pastille!.bottom - action.height;
+    expect(espaceLibre).toBeGreaterThanOrEqual(4);
+    expect(espaceLibre).toBeLessThanOrEqual(14);
+
+    const champ = page.locator('.bolt-project-chatbox textarea');
+    const position = await fil.evaluate((el) => el.scrollTop);
+    await champ.fill('Brouillon local');
+    await expect(apercu).toBeHidden();
+    await expect(pastille).toBeVisible();
+
+    const sansAction = await geometrie();
+    expect(sansAction.composeurTop).not.toBeNull();
+    expect(sansAction.pastille).not.toBeNull();
+
+    const distance = sansAction.composeurTop! - sansAction.pastille!.bottom;
+    expect(distance).toBeGreaterThanOrEqual(4);
+    expect(distance, 'la pastille est JUSTE au-dessus de la zone de saisie').toBeLessThanOrEqual(14);
+    expect(await fil.evaluate((el) => el.scrollTop)).toBe(position);
+    await expect(champ).toBeFocused();
+    await pastille.click();
+    await expect(pastille).toHaveCount(0);
+    await expect(champ).toBeFocused();
+    await expect(champ).toHaveValue('Brouillon local');
+    await expect
+      .poll(() => fil.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(2);
+
+    await champ.fill('');
+    await apercu.click();
+    await expect(page).toHaveURL(/panel=preview/);
+    await expect(champ).toBeHidden();
   });
 
   test('menu contextuel sur le dernier message : la barre reste au-dessus de la zone de saisie, et le fil ne bouge pas', async ({
@@ -3759,6 +3862,7 @@ test.describe('outils sur petit écran', () => {
     // Comme pour l’appui long, viser la feuille montée après l’hydratation du projet.
     await page.waitForLoadState('load');
     await page.getByTestId('button-add-tab').click();
+    await page.getByTestId('tool-item-group-project').press('Enter');
     await page.getByTestId('tool-item-settings').press('Enter');
 
     const settings = page.getByTestId('settings-hub-panel');
@@ -3802,6 +3906,7 @@ test.describe('outils sur petit écran', () => {
       await ouvrirIde(page, request, { fil: false });
       await expect.poll(() => loading).toBe(true);
       await page.getByTestId('button-add-tab').click();
+      await page.getByTestId('tool-item-group-project').press('Enter');
       await page.getByTestId('tool-item-settings').press('Enter');
 
       const region = page.locator('[data-testid="ide-service-panel"][data-panel="settings"]').filter({ visible: true });

@@ -420,6 +420,7 @@ export default function OrganizationMembersPage() {
                   <input type="hidden" name="orgId" value={orgId} />
                   <input type="hidden" name="userId" value={member.userId} />
                   <select
+                    key={member.roleKey}
                     name="roleKey"
                     aria-label={formatOrganizationMembersCopy(copy['organizationMembers.members.roleAria'], {
                       member: displayName,

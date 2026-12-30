@@ -35,9 +35,9 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function mount(projectId = 'p1') {
+function mount(projectId = 'p1', language: 'fr' | 'en' = 'en') {
   return (
-    <I18nextProvider i18n={createI18nInstance('en')}>
+    <I18nextProvider i18n={createI18nInstance(language)}>
       <GitTab projectId={projectId} />
     </I18nextProvider>
   );
@@ -51,6 +51,91 @@ describe('Git panel async recovery', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it.each(['fr', 'en'] as const)('filters loaded history in %s without requesting more data', async (language) => {
+    vi.mocked(fetch).mockResolvedValue(
+      Response.json({
+        ...state,
+        data: {
+          ...state.data,
+          commits: [
+            ...state.data.commits,
+            { sha: '12340000abcd', shortSha: '12340000', message: 'Fix layout', author: 'You', refs: 'feature/ui' },
+          ],
+        },
+      }),
+    );
+    render(mount('p1', language));
+
+    const input = await screen.findByRole('searchbox', {
+      name: language === 'fr' ? 'Filtrer les commits chargés' : 'Filter loaded commits',
+    });
+
+    const requests = vi.mocked(fetch).mock.calls.length;
+
+    for (const value of [' LAYOUT ', '0000ab', 'feature/', language === 'fr' ? 'vous' : 'you']) {
+      fireEvent.change(input, { target: { value } });
+      expect(screen.getAllByTestId('git-commit-row')).toHaveLength(1);
+      expect(screen.getByText('Fix layout')).toBeTruthy();
+    }
+
+    fireEvent.change(input, { target: { value: 'xyz' } });
+    expect(
+      screen.getByText(language === 'fr' ? 'Aucun commit ne correspond au filtre.' : 'No matching commits.'),
+    ).toBeTruthy();
+    fireEvent.change(input, { target: { value: '' } });
+    expect(screen.getAllByTestId('git-commit-row')).toHaveLength(2);
+    expect(fetch).toHaveBeenCalledTimes(requests);
+  });
+
+  it('focuses file inspection, reports loading and offers a read-only retry on failure', async () => {
+    const pending = deferred<Response>();
+
+    const changed = {
+      ...state,
+      data: { ...state.data, status: { branch: 'main', fileStatuses: [{ path: 'note.md', status: 'M' }] } },
+    };
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(changed))
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json(changed));
+    render(mount());
+    fireEvent.click(await screen.findByRole('button', { name: /View changes in note.md/ }));
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: /Inspect file/ }));
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: 'Stage note.md' }) as HTMLInputElement).checked).toBe(false);
+    await act(async () => pending.resolve(Response.json({}, { status: 503 })));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([url, options]) => [String(url).includes('diffFile=note.md'), options?.method ?? 'GET']),
+    ).toEqual([
+      [false, 'GET'],
+      [true, 'GET'],
+      [true, 'GET'],
+    ]);
+  });
+
+  it('keeps placeholder status distinct from a clean tree until a successful retry', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        ...state,
+        data: { gitLoadError: 'fixture', status: { fileStatuses: [] } },
+      }),
+    );
+    render(mount());
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByText('No changed files.')).toBeNull();
+    expect(screen.queryByText('0 changed files')).toBeNull();
+    expect(screen.queryByTestId('git-branch-dropdown-trigger')).toBeNull();
+    fireEvent.click(retry);
+    await screen.findByText('No changed files.');
+    expect(screen.getByTestId('git-branch-dropdown-trigger').textContent).toContain('main');
   });
 
   it.each([
@@ -105,6 +190,61 @@ describe('Git panel async recovery', () => {
     await screen.findByText('Isolated test commit');
     await waitFor(() => expect(screen.queryByText('Could not refresh commit history.')).toBeNull());
     expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
+  });
+
+  it.each(['{"ok":tr', '{"ok":false}', '{}'])(
+    'keeps a local branch draft without a confirmed receipt (%s)',
+    async (body) => {
+      vi.mocked(fetch).mockImplementation(async (_url, options) =>
+        options?.method === 'POST' ? new Response(body) : Response.json(state),
+      );
+
+      const view = render(mount());
+      await screen.findByText('Isolated test commit');
+
+      const branch = view.container.querySelector<HTMLInputElement>('#git-tab-new-branch')!;
+      fireEvent.change(branch, { target: { value: 'fixture-topic' } });
+      fireEvent.submit(branch.closest('form')!);
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(branch.value).toBe('fixture-topic');
+      expect(vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+    },
+  );
+
+  it.each(['main', 'fixture-topic'])('waits for the reloaded branch before reporting creation (%s)', async (branch) => {
+    const reload = deferred<Response>();
+
+    let submitted = false;
+    vi.mocked(fetch).mockImplementation(async (_url, options) => {
+      if (options?.method === 'POST') {
+        submitted = true;
+        return Response.json({ ok: true });
+      }
+
+      return submitted ? reload.promise : Response.json(state);
+    });
+
+    const view = render(mount());
+    await screen.findByText('Isolated test commit');
+
+    const input = view.container.querySelector<HTMLInputElement>('#git-tab-new-branch')!;
+    fireEvent.change(input, { target: { value: 'fixture-topic' } });
+    await act(async () => {
+      fireEvent.submit(input.closest('form')!);
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(input.value).toBe('fixture-topic');
+    await act(async () => {
+      reload.resolve(
+        Response.json({
+          ...state,
+          data: { ...state.data, activeWorkspaceId: 'w2', selectedWorkspaceId: 'w1', status: { branch } },
+        }),
+      );
+    });
+    expect(toast.success).toHaveBeenCalledTimes(branch === 'main' ? 0 : 1);
+    expect(input.value).toBe(branch === 'main' ? 'fixture-topic' : '');
   });
 
   it('serializes rapid submissions before React renders busy state', async () => {

@@ -259,6 +259,15 @@ export class AgentPatchFloodGuard {
     return { kind: 'apply', delayMs: 0 };
   }
 
+  /** A cancelled or superseded proposal is no longer queued. Keep all rate limits. */
+  releaseQueued(path: string, fingerprint: number) {
+    const state = this.#files.get(path);
+
+    if (state?.lastQueuedFingerprint === fingerprint) {
+      state.lastQueuedFingerprint = undefined;
+    }
+  }
+
   /** A patch for `path` landed; remember the written bytes' fingerprint. */
   recordAccepted(path: string, fingerprint: number) {
     const state = this.#state(path);

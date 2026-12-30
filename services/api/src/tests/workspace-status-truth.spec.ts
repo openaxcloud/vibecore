@@ -35,10 +35,17 @@ async function startFakeRuntime(healthy: boolean) {
 
   await new Promise<void>((resolve) => agent.listen(0, '127.0.0.1', resolve));
 
+  const activity: Array<string | string[] | undefined> = [];
+
   const manager = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://manager.local').pathname;
 
     response.setHeader('content-type', 'application/json');
+
+    if (path.endsWith('/agent-token')) {
+      activity.push(request.headers['x-workspace-activity']);
+    }
+
     response.end(JSON.stringify(path.endsWith('/agent-token') ? { token: 'probe-token' } : { status: 'RUNNING' }));
   });
 
@@ -56,6 +63,7 @@ async function startFakeRuntime(healthy: boolean) {
   process.env.WORKSPACE_AGENT_URL_TEMPLATE = `http://127.0.0.1:${agentPort}`;
 
   return {
+    activity,
     async close() {
       process.env.WORKSPACE_MANAGER_URL = previous.manager;
       process.env.WORKSPACE_AGENT_URL_TEMPLATE = previous.agent;
@@ -144,6 +152,7 @@ describe('le statut d’un espace de travail décrit le cluster, pas une ligne p
     const { app, store, workspaceId, read } = await setUp('RUNNING');
 
     expect((await read()).json().workspace.status).toBe('RUNNING');
+    expect(runtime.activity).toEqual(['observe']);
     expect((await store.getWorkspace(workspaceId))?.status).toBe('RUNNING');
 
     await app.close();

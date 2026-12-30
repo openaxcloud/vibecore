@@ -56,14 +56,14 @@ describe('decidePreviewLoadOutcome', () => {
     expect(decision.scheduleReload).toBe(false);
   });
 
-  it('surfaces a stuck not-ready load as rendered once retries are exhausted (avoids an infinite spinner)', () => {
+  it('never calls an exhausted upstream failure a render', () => {
     const decision = decidePreviewLoadOutcome({
       attempt: MAX_PREVIEW_LOAD_RETRIES,
       ready: false,
       erroredLoad: false,
     });
 
-    expect(decision.treatAsRendered).toBe(true);
+    expect(decision.treatAsRendered).toBe(false);
     expect(decision.scheduleReload).toBe(false);
     expect(decision.nextAttempt).toBe(MAX_PREVIEW_LOAD_RETRIES);
   });

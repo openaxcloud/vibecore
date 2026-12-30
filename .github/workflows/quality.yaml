@@ -59,9 +59,22 @@ jobs:
       - name: Check bundle size
         timeout-minutes: 15
         run: |
-          pnpm run build
-          echo "Bundle analysis completed (bundlesize tool requires configuration)"
-        continue-on-error: true
+          set -euo pipefail
+          # Measure the client and SSR output from Setup and Build in this checkout.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for entry in build/server/index.js build/client/assets/entry.client-*.js; do
+            if [[ ! -f "$entry" || ! -s "$entry" ]]; then
+              echo "::error::Missing or empty bundle entry: $entry"
+              exit 1
+            fi
+          done
+          for directory in build/client build/server build; do
+            find "$directory" -type f -printf '%s\n' | awk -v path="$directory" '
+              { bytes += $1 }
+              END { printf "%s files=%d bytes=%.0f\n", path, NR, bytes }'
+          done
+          echo "Build inventory SHA-256 for $GITHUB_SHA"
+          find build -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --zero | sha256sum
 
       - name: Dead code elimination check
         run: |

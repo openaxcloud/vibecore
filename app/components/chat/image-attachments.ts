@@ -36,9 +36,10 @@ export const REENCODE_SKIP_BYTES = 512 * 1024;
 
 const ATTACHMENT_LIMIT_REASON = 'attachment-limit' as const;
 const FILE_TOO_LARGE_REASON = 'file-too-large' as const;
+const INVALID_TYPE_REASON = 'invalid-type' as const;
 
 export type ImageAttachmentDecision =
-  | { action: 'reject'; reason: 'file-too-large' | 'attachment-limit'; message: string }
+  | { action: 'reject'; reason: 'file-too-large' | 'attachment-limit' | 'invalid-type'; message: string }
   | { action: 'accept' };
 
 /**
@@ -47,6 +48,7 @@ export type ImageAttachmentDecision =
  */
 export function decideImageAttachment(input: {
   fileSizeBytes: number;
+  fileType?: string;
   currentAttachmentCount: number;
   language?: string | null;
 }): ImageAttachmentDecision {
@@ -72,6 +74,10 @@ export function decideImageAttachment(input: {
         size: MAX_IMAGE_ATTACHMENT_LABEL,
       }),
     };
+  }
+
+  if (input.fileType !== undefined && !input.fileType.startsWith('image/')) {
+    return { action: 'reject', reason: INVALID_TYPE_REASON, message: copy['clientAst.chat.attachments.type'] };
   }
 
   return { action: 'accept' };

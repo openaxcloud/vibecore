@@ -87,13 +87,24 @@ describe('AI patch review presentation', () => {
     async (flags) => {
       const { container } = renderQueue([proposal(flags)]);
       fireEvent.click(container.querySelector('summary')!);
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Retry this change' })).toBeTruthy());
-      expect((screen.getByRole('button', { name: 'Retry this change' }) as HTMLButtonElement).disabled).toBe(true);
+      await waitFor(() => expect(screen.getByRole('article')).toBeTruthy());
+      expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
       expect(screen.getByText(/cannot be retried safely/)).toBeTruthy();
       expect(screen.queryByText(/accept|reject/i)).toBeNull();
       expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
     },
   );
+
+  it('offers only the safe retry in a mixed queue', async () => {
+    const { container } = renderQueue([proposal({ id: 'safe' }), proposal({ id: 'blocked', relueDeLaBase: true })]);
+    fireEvent.click(container.querySelector('summary')!);
+
+    const retry = await screen.findByRole('button', { name: 'Retry this change' });
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByText(/cannot be retried safely/)).toBeTruthy();
+    fireEvent.click(retry);
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).toHaveBeenCalledExactlyOnceWith(['safe']);
+  });
 
   it('offers Undo only for confirmed results and retains their proposal identities in a mixed batch', async () => {
     const changes = ['confirmed', 'failed', 'ignored'].map((id) => proposal({ id, relativePath: `${id}.ts` }));
@@ -119,5 +130,83 @@ describe('AI patch review presentation', () => {
   it('does not show a review queue for safe pending changes handled by auto-apply', () => {
     const { container } = renderQueue([proposal({ status: 'pending', error: undefined })]);
     expect(container.childElementCount).toBe(0);
+  });
+});
+
+it.each([
+  ['fr', 'Réessayer cette modification', 'Demandez à l’agent de repartir des fichiers actuels.'],
+  ['en', 'Retry this change', 'Ask the agent to regenerate them from your current files.'],
+])(
+  'updates open Retry controls after Stop and leaves only new live changes actionable in %s',
+  async (language, retry, guidance) => {
+    const old = proposal();
+    const current = proposal({ id: 'new', relativePath: 'src/current.ts' });
+
+    const queue = (rows: AgentPatchProposal[]) => (
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <AgentPatchReviewQueue proposals={rows} />
+      </I18nextProvider>
+    );
+
+    const view = render(queue([old]));
+    fireEvent.click(view.container.querySelector('summary')!);
+    await screen.findByRole('button', { name: retry });
+
+    const stopped = { ...old, stopped: true };
+    view.rerender(queue([stopped]));
+
+    const stale = screen.queryByRole('button', { name: retry });
+
+    if (stale) {
+      fireEvent.click(stale);
+    }
+
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
+    expect(stale).toBeNull();
+    expect(screen.getByText(old.error!)).toBeTruthy();
+    expect(view.container.textContent).toContain(guidance);
+    view.rerender(queue([stopped, current]));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(view.container.textContent).toContain(guidance);
+    fireEvent.click(screen.getByRole('button', { name: retry }));
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).toHaveBeenCalledExactlyOnceWith(['new']);
+  },
+);
+
+describe('conversation status', () => {
+  it.each([
+    ['en', false],
+    ['fr', true],
+  ] as const)('keeps 70 failures and raw diagnostics outside the conversation in %s', async (language, restored) => {
+    const rows = Array.from({ length: 70 }, (_, index) =>
+      proposal({
+        id: String(index),
+        relativePath: 'src/pages/Overview' + index + '.tsx',
+        error: 'Missing import: ./dependency',
+        relueDeLaBase: restored,
+      }),
+    );
+    const { container } = render(
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <AgentPatchReviewQueue proposals={rows} conversation />
+      </I18nextProvider>,
+    );
+    expect(container.querySelectorAll('article,details,pre')).toHaveLength(0);
+    expect(container.textContent).not.toMatch(/70|Overview|Missing import/);
+    expect(screen.getByRole('status').textContent).toMatch(restored ? /fichiers actuels/ : /try again/i);
+
+    const trigger = screen.getByRole('button');
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.querySelectorAll('article')).toHaveLength(70);
+    expect(dialog.textContent).toContain('Overview69.tsx');
+    expect(dialog.textContent).toContain('Missing import');
+    expect(dialog.querySelectorAll('.bolt-project-agent-patch-actions button')).toHaveLength(restored ? 0 : 70);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.querySelector('article')).toBeNull();
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
   });
 });

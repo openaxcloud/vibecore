@@ -139,8 +139,12 @@ interface MessageState {
   contenuBrutEnCours?: string;
 }
 
+function isMarkdownFile(path?: string) {
+  return /\.(?:md|markdown|mdx)$/i.test(path ?? '');
+}
+
 function cleanoutMarkdownSyntax(content: string) {
-  const codeBlockRegex = /^\s*```\w*\n([\s\S]*?)\n\s*```\s*$/;
+  const codeBlockRegex = /^\s*```\w*[ \t]*\r?\n([\s\S]*?)\r?\n\s*```\s*$/;
   const match = content.match(codeBlockRegex);
 
   // console.log('matching', !!match, content);
@@ -382,7 +386,7 @@ export class StreamingMessageParser {
 
             if ('type' in currentAction && currentAction.type === 'file') {
               // Remove markdown code block syntax if present and file is not markdown
-              if (!currentAction.filePath?.endsWith('.md')) {
+              if (!isMarkdownFile(currentAction.filePath)) {
                 content = cleanFileActionContent(content, currentAction.filePath);
               }
 
@@ -442,7 +446,7 @@ export class StreamingMessageParser {
                */
               let content = withoutTrailingCloseTagPrefix(input.slice(i));
 
-              if (!currentAction.filePath?.endsWith('.md')) {
+              if (!isMarkdownFile(currentAction.filePath)) {
                 content = cleanFileActionContent(content, currentAction.filePath);
 
                 /*
@@ -452,7 +456,7 @@ export class StreamingMessageParser {
                  * any save of it before the action closes — doesn't keep a literal
                  * ```lang first line.
                  */
-                content = content.replace(/^\s*```[a-zA-Z0-9]*\n/, '');
+                content = content.replace(/^\s*```[a-zA-Z0-9]*[ \t]*\r?\n/, '');
               }
 
               this._options.callbacks?.onActionStream?.({
@@ -716,7 +720,7 @@ export class StreamingMessageParser {
       let content = action.content.trim();
 
       if ('type' in action && action.type === 'file') {
-        if (!action.filePath?.endsWith('.md')) {
+        if (!isMarkdownFile(action.filePath)) {
           content = cleanFileActionContent(content, action.filePath);
 
           /*
@@ -726,7 +730,7 @@ export class StreamingMessageParser {
            * commencerait par une ligne ```lang. Même retrait que la branche de
            * streaming, pour la même raison.
            */
-          content = content.replace(/^\s*```[a-zA-Z0-9]*\n/, '');
+          content = content.replace(/^\s*```[a-zA-Z0-9]*[ \t]*\r?\n/, '');
         }
 
         content += '\n';

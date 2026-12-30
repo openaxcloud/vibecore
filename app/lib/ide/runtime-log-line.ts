@@ -142,3 +142,28 @@ export function texteRuntimeLisible(ligne: string): string {
 export function journalLisible(lignes: readonly string[]): string {
   return lignes.map((ligne) => (ligne.trim().startsWith('{') ? texteRuntimeLisible(ligne) : ligne)).join('\n');
 }
+
+/** Only a complete agent event can be correlated with a live preview. */
+export function unreachablePreviewPort(message: string): number | undefined {
+  if (!message.trimStart().startsWith('{')) {
+    return undefined;
+  }
+
+  try {
+    const { service, event, port } = JSON.parse(message);
+
+    if (
+      service === 'workspace-agent' &&
+      event === 'preview.proxy.unreachable' &&
+      Number.isInteger(port) &&
+      port > 0 &&
+      port <= 65535
+    ) {
+      return port;
+    }
+  } catch {
+    // Truncated JSON stays readable but cannot establish a port identity.
+  }
+
+  return undefined;
+}

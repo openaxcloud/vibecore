@@ -72,7 +72,7 @@ export const databaseStudioEn = {
   'databaseStudio.page': '{limit} / {offset}',
   'databaseStudio.pagePrevious': 'Previous rows',
   'databaseStudio.pageNext': 'Next rows',
-  'databaseStudio.pageEmpty': 'No rows — limit {limit} offset {offset}',
+  'databaseStudio.pageEmpty': 'Query successful. No rows on this page (limit {limit}, offset {offset}).',
   'databaseWorkbench.note.title': 'Not sure where your data went?',
   'databaseWorkbench.note.body':
     'Your project has two separate databases. What you add while building goes to the development database; your live app reads and writes the production one. A row saved on one side never appears on the other.',
@@ -95,7 +95,7 @@ export const databaseStudioEn = {
   'databaseStudio.rowsChanged': '{count} row(s) changed',
   'databaseStudio.noRowsDescription': 'The query ran successfully but returned no rows.',
   'databaseStudio.noResults': 'No results yet',
-  'databaseStudio.noResultsDescription': 'Run a query or select a table on the left to see results.',
+  'databaseStudio.noResultsDescription': 'Run a query or select a table to see results.',
   'databaseStudio.destructive.title': 'Run destructive statement?',
   'databaseStudio.destructive.confirm': 'Run statement',
   'databaseStudio.destructive.description': 'This statement can modify or delete data. Review it before running:',
@@ -230,7 +230,7 @@ export const databaseStudioFr: DatabaseStudioCopy = {
   'databaseStudio.page': '{limit} / {offset}',
   'databaseStudio.pagePrevious': 'Lignes précédentes',
   'databaseStudio.pageNext': 'Lignes suivantes',
-  'databaseStudio.pageEmpty': 'Aucune ligne — limite {limit}, décalage {offset}',
+  'databaseStudio.pageEmpty': 'Requête réussie. Aucune ligne sur cette page (limite {limit}, décalage {offset}).',
   'databaseWorkbench.note.title': 'Vous ne retrouvez pas vos données ?',
   'databaseWorkbench.note.body':
     'Votre projet a deux bases séparées. Ce que vous ajoutez pendant que vous construisez va dans la base de développement ; votre application en ligne, elle, lit et écrit celle de production. Une ligne enregistrée d’un côté n’apparaît jamais de l’autre.',
@@ -253,8 +253,7 @@ export const databaseStudioFr: DatabaseStudioCopy = {
   'databaseStudio.rowsChanged': '{count} ligne(s) modifiée(s)',
   'databaseStudio.noRowsDescription': 'La requête a réussi, mais n’a renvoyé aucune ligne.',
   'databaseStudio.noResults': 'Aucun résultat pour le moment',
-  'databaseStudio.noResultsDescription':
-    'Exécutez une requête ou sélectionnez une table à gauche pour afficher les résultats.',
+  'databaseStudio.noResultsDescription': 'Exécutez une requête ou sélectionnez une table pour afficher les résultats.',
   'databaseStudio.destructive.title': 'Exécuter l’instruction destructive ?',
   'databaseStudio.destructive.confirm': 'Exécuter l’instruction',
   'databaseStudio.destructive.description':

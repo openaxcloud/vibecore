@@ -16,7 +16,6 @@ vi.mock('remix-utils/client-only', () => ({
 vi.mock('./APIKeyManager', () => ({ APIKeyManager: () => null }));
 vi.mock('./ComposerMentionsOverlay', () => ({ ComposerMentionsOverlay: () => null }));
 vi.mock('./ComposerSlashOverlay', () => ({ ComposerSlashOverlay: () => null }));
-vi.mock('./FilePreview', () => ({ default: () => null }));
 vi.mock('./ScreenshotStateManager', () => ({ ScreenshotStateManager: () => null }));
 vi.mock('./SendButton.client', () => ({
   SendButton: ({ show, disabled, onClick }: React.ButtonHTMLAttributes<HTMLButtonElement> & { show: boolean }) =>
@@ -116,9 +115,42 @@ describe('<ChatBox /> toolbar', () => {
     window.localStorage.clear();
   });
 
+  it('returns focus to the attachment picker when the focused preview is removed', () => {
+    renderChatBox({
+      uploadedFiles: [new File(['test'], 'tiny.png', { type: 'image/png' })],
+      imageDataList: ['data:image/png;base64,AA=='],
+    });
+
+    const remove = screen.getByRole('button', { name: 'Remove tiny.png' });
+    remove.focus();
+    fireEvent.click(remove);
+    expect(baseProps.setUploadedFiles).toHaveBeenCalledWith([]);
+    expect(baseProps.setImageDataList).toHaveBeenCalledWith([]);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Attach images' }));
+    expect(baseProps.handleSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('leaves IME confirmation to the editor and sends only on the next ordinary Enter', () => {
+    const handleSendMessage = vi.fn();
+    renderChatBox({ handleSendMessage, input: 'Été 日本語' });
+
+    const editor = screen.getByRole('textbox');
+
+    fireEvent.compositionStart(editor);
+    expect(fireEvent.keyDown(editor, { key: 'Enter', isComposing: true })).toBe(true);
+    fireEvent.compositionEnd(editor);
+    expect(fireEvent.keyDown(editor, { key: 'Enter', isComposing: false, keyCode: 229 })).toBe(true);
+    expect(handleSendMessage).not.toHaveBeenCalled();
+
+    expect(fireEvent.keyDown(editor, { key: 'Enter', keyCode: 13 })).toBe(false);
+    expect(handleSendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('can stop an active request even when no providers are available for new requests', () => {
     const handleStop = vi.fn();
     const { unmount } = renderChatBox({ isStreaming: true, providerList: [], input: '', handleStop });
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    expect(handleStop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     expect(handleStop).toHaveBeenCalledTimes(1);
     unmount();

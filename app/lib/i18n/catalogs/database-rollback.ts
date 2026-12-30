@@ -17,8 +17,11 @@ export const databaseRollbackEn = {
   'databaseRollback.restore.unavailable':
     'Database restoration is currently unavailable. Your current database connection is unchanged.',
   'databaseRollback.restore.error': 'The database operation could not be completed. Try again.',
-  'databaseRollback.snapshots.title': 'Recovery points',
-  'databaseRollback.previousSnapshots': 'Last loaded recovery points',
+  'databaseRollback.snapshots.title': 'Backup requests',
+  'databaseRollback.backup.unverified': 'Recovery unverified',
+  'databaseRollback.backup.reported': 'Provider reported completion',
+  'databaseRollback.backup.events': 'Retry events unavailable. A pending request does not confirm a retry.',
+  'databaseRollback.previousSnapshots': 'Last loaded backup requests',
   'databaseRollback.retry': 'Retry',
   'databaseRollback.snapshots.empty': 'No snapshots yet.',
   'databaseRollback.restores.title': 'Restores',
@@ -62,8 +65,12 @@ export const databaseRollbackFr: DatabaseRollbackCopy = {
   'databaseRollback.restore.unavailable':
     'La restauration de la base est actuellement indisponible. La connexion actuelle à votre base est inchangée.',
   'databaseRollback.restore.error': 'Impossible d’effectuer l’opération sur la base de données. Réessayez.',
-  'databaseRollback.snapshots.title': 'Points de restauration',
-  'databaseRollback.previousSnapshots': 'Derniers points de restauration chargés',
+  'databaseRollback.snapshots.title': 'Demandes de sauvegarde',
+  'databaseRollback.backup.unverified': 'Restauration non vérifiée',
+  'databaseRollback.backup.reported': 'Fin signalée par le fournisseur',
+  'databaseRollback.backup.events':
+    'Événements de reprise indisponibles. Une demande en attente ne confirme pas une reprise.',
+  'databaseRollback.previousSnapshots': 'Dernières demandes de sauvegarde chargées',
   'databaseRollback.retry': 'Réessayer',
   'databaseRollback.snapshots.empty': 'Aucun instantané pour le moment.',
   'databaseRollback.restores.title': 'Restaurations',
@@ -149,4 +156,21 @@ export function databaseSnapshotKindLabel(kind: string, language?: string | null
         : 'databaseRollback.snapshot.unknown';
 
   return getDatabaseRollbackCopy(language)[key];
+}
+
+export function backupPhaseLabel(phase: string | undefined, language: string) {
+  const copy = getDatabaseRollbackCopy(language);
+
+  switch (phase) {
+    case 'pending':
+      return copy['databaseRollback.status.pending'];
+    case 'failed':
+      return copy['databaseRollback.status.failed'];
+    case 'running':
+      return copy['databaseRollback.status.processing'];
+    case 'reported_complete':
+      return copy['databaseRollback.backup.reported'];
+    default:
+      return copy['databaseRollback.status.unknown'];
+  }
 }

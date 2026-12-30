@@ -174,7 +174,6 @@ export default function HelpCenter() {
                           <div className="flex min-w-0 items-start gap-3 p-4 sm:items-center sm:gap-4 sm:p-5">
                             <BookOpen className="h-5 w-5 shrink-0 text-primary" aria-hidden />
                             <span className="min-w-0 flex-1 break-words text-[15px]">{article}</span>
-                            <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                           </div>
                         </li>
                       ))}

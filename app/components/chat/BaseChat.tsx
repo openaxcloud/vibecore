@@ -20,13 +20,18 @@
  * La directive reste une ligne `//` et non un bloc : en bloc, tsc l'ignore
  * silencieusement.
  */
+import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
+import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { keepComposerFocus } from './composer-pointer';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
 import { totalAiUsage } from '~/lib/ai-usage-totals';
 import { latestTurnModelOutput } from '~/lib/model-output-evidence';
 import { SkillResources, type SkillResourceSnapshot } from './SkillResources';
 import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
+import { focusSelectedTab } from './selector-focus';
 import { useDesktopTabHandoff, useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
+import { MobileToolMenuMode, ToolMenuModeButton, useToolMenuMode } from './ToolMenuMode';
+import { groupToolRows, useToolGroup } from './ide-tool-groups';
 import { useMobileModalFocus } from './useMobileModalFocus';
 import { useHydrated } from 'remix-utils/use-hydrated';
 import { hasStandaloneBody, useProjectPreviewEntry } from './useProjectPreviewEntry';
@@ -40,7 +45,8 @@ import {
   pointsDeRestaurationParMessage,
   type PointDeRestauration,
 } from '~/components/chat/fin-de-tour';
-import { PreviewLanding, PreviewRecoveryProvider, PreviewStatusButton } from '~/components/workbench/PreviewRecovery';
+import { PreviewRuntimeBadge } from '~/components/workbench/PreviewRuntimeBadge';
+import { PreviewLanding, PreviewRecoveryProvider } from '~/components/workbench/PreviewRecovery';
 import { commitDemande } from '~/components/workbench/commit-demande';
 import { getFinDeTourCopy } from '~/lib/i18n/catalogs/fin-de-tour';
 import {
@@ -114,7 +120,7 @@ import {
   pngHasAlpha,
   renderImageToCanvas,
 } from './image-attachments';
-import { clearComposerDraft, createComposerDraftWriter, readComposerDraft } from './composer-draft';
+import { clearComposerDraft, composerDraftScope, createComposerDraftWriter, readComposerDraft } from './composer-draft';
 import {
   composerHandoffScope,
   peekPendingComposerInput,
@@ -123,6 +129,8 @@ import {
   useComposerHandoffLayoutEffect,
 } from './composer-handoff';
 import { devServerStatusText } from './dev-server-status';
+import { clampTerminalHeight, terminalDragHeight } from './pinned-terminal-layout';
+import { matchingIdeFiles, matchesToolAlias, mobileToolResults } from './ide-tool-search';
 import { etatDeConnexionBarre } from './connexion-barre-etat';
 
 import {
@@ -165,12 +173,14 @@ import {
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
 import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest } from './project-reply';
 import { editableUserText } from './UserMessage';
+import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { formatRailBadgeValue } from '~/lib/labels/rail-badge';
 import { pairCheckpointsToSnapshots, type CheckpointTurn } from '~/lib/chat/checkpoint-snapshots';
 import { useAutoApplyEnabled } from '~/lib/hooks/useAutoApplyEnabled';
 import { autoApplyAttemptKey, propositionsAMontrer, shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
 import GitCloneButton from './GitCloneButton';
+import { PatchEvidenceProvider } from './PatchEvidence';
 import { AgentRepairHistory } from './AgentRepairHistory';
 import { ConversationBranchesMenu } from './ConversationBranchesMenu';
 import { Messages } from './Messages.client';
@@ -402,7 +412,8 @@ import { fournisseurParDefaut, fournisseursOffrables } from '~/components/deploy
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
 import { publicationSelection, validPublicationId } from '~/components/deploy/publication-selection';
 import { causeDeLEchec, intentionDeRepublication, lignesDeJournal } from '~/components/deploy/publication';
-import { ligneRuntimeLisible } from '~/lib/ide/runtime-log-line';
+import { getProjectIdeCopy } from '~/lib/i18n/catalogs/project-ide';
+import { ligneRuntimeLisible, unreachablePreviewPort } from '~/lib/ide/runtime-log-line';
 import {
   formatBaseChatAstDate,
   formatBaseChatAstDateTime,
@@ -593,7 +604,7 @@ function readProjectBottomTerminalUiState() {
     const parsed = JSON.parse(stored ?? '{}');
 
     return {
-      height: typeof parsed.height === 'number' ? Math.min(720, Math.max(320, parsed.height)) : 420,
+      height: typeof parsed.height === 'number' ? clampTerminalHeight(parsed.height) : 420,
       open: typeof parsed.open === 'boolean' ? parsed.open : false,
       stored: Boolean(stored),
     };
@@ -1100,62 +1111,6 @@ function runtimeWorkspaceFromPanelData(data: any) {
   return data?.workspace ?? null;
 }
 
-function previewPortText(
-  t: TFunction,
-  input: {
-    previews: Array<{ port: number; ready?: boolean }>;
-    workspaceLoading: boolean;
-    workspaceError?: string;
-    previewServerState: { status: string };
-  },
-) {
-  const activePreview = input.previews.find((preview) => preview.ready !== false) ?? input.previews[0];
-
-  if (activePreview) {
-    return t('baseChatAst.port.number', { port: activePreview.port });
-  }
-
-  if (input.workspaceError) {
-    return t('baseChatAst.port.unavailable');
-  }
-
-  if (input.previewServerState.status === 'static') {
-    return t('baseChatAst.port.static');
-  }
-
-  return input.workspaceLoading || input.previewServerState.status === 'starting'
-    ? t('baseChatAst.port.detecting')
-    : t('baseChatAst.port.none');
-}
-
-function previewPortCompactText(
-  t: TFunction,
-  input: {
-    previews: Array<{ port: number; ready?: boolean }>;
-    workspaceLoading: boolean;
-    workspaceError?: string;
-    previewServerState: { status: string };
-  },
-) {
-  const activePreview = input.previews.find((preview) => preview.ready !== false) ?? input.previews[0];
-
-  if (activePreview) {
-    return String(activePreview.port);
-  }
-
-  if (input.workspaceError) {
-    return t('baseChatAst.port.compactUnavailable');
-  }
-
-  if (input.previewServerState.status === 'static') {
-    return t('baseChatAst.port.compactStatic');
-  }
-
-  return input.workspaceLoading || input.previewServerState.status === 'starting'
-    ? t('baseChatAst.port.compactDetecting')
-    : t('baseChatAst.port.compactNone');
-}
-
 /*
  * devServerStatusText lives in ./dev-server-status so the
  * BUG-UX-DEV-BLOCKED-STUCK decision is unit-testable without importing this
@@ -1561,7 +1516,7 @@ function buildProjectAgentSuggestions(input: {
   t: TFunction;
   files: FileMap;
   selectedFile?: string;
-  messages?: Message[];
+  messages?: Array<Message & { firstIdeaProvenance?: FirstIdeaProvenance }>;
   backendState: ProjectIdeBackendState;
   runtimeState: ProjectIdeBackendState;
   workspaceLogs: string[];
@@ -1589,7 +1544,15 @@ function buildProjectAgentSuggestions(input: {
     .join(' ')
     .toLowerCase();
 
-  const lastUserText = [...messages].reverse().find((message) => message.role === 'user')?.content;
+  /*
+   * Quote exactly what the bubble and editor show. A checkpoint summary would
+   * include generated instructions and truncate or strip the user's own markup.
+   */
+  const lastUser = [...messages]
+    .reverse()
+    .find((message) => message.role === 'user' && !message.annotations?.includes('hidden'));
+
+  const lastUserText = lastUser && editableUserText(lastUser.content, lastUser.id, lastUser.firstIdeaProvenance);
   const recentLogs = workspaceLogs.slice(-40).join('\n').toLowerCase();
 
   /*
@@ -1750,7 +1713,7 @@ function buildProjectAgentSuggestions(input: {
       id: 'continue-last-request',
       label: t('chat.copy.continueLastRequest_6d14c48e'),
       prompt: t('baseChatAst.suggestion.continuePrompt', {
-        request: shortContent(lastUserText, t('baseChatAst.suggestion.lastRequestFallback')),
+        request: lastUserText,
       }),
       reason: t('chat.copy.basedOnTheLatestConversation_ec330857'),
       icon: 'i-ph:arrow-bend-down-right',
@@ -2330,6 +2293,7 @@ function HeaderTip({
 }
 
 interface BaseChatProps {
+  draftHostRef?: React.RefCallback<HTMLDivElement>;
   textareaRef?: React.RefObject<HTMLTextAreaElement> | undefined;
 
   /**
@@ -2359,7 +2323,7 @@ interface BaseChatProps {
   setProvider?: (provider: ProviderInfo) => void;
   providerList?: ProviderInfo[];
   handleStop?: () => void;
-  sendMessage?: (event: React.UIEvent, messageInput?: string) => void;
+  sendMessage?: (event: React.UIEvent, messageInput?: string, userText?: string) => void;
   handleInputChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   enhancePrompt?: () => void;
   importChat?: (description: string, messages: Message[]) => Promise<void>;
@@ -2396,6 +2360,7 @@ interface BaseChatProps {
   /** Prompt d'origine récupéré depuis `ProjectIdeState.chat` (voir GenerateAppCta). */
   promptDeSecours?: string;
   projectId?: string;
+  viewerId?: string;
   projectUrl?: string;
   initialIdePanels?: Record<string, any>;
 }
@@ -2408,6 +2373,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       showChat = true,
       chatStarted = false,
       isStreaming = false,
+      draftHostRef,
       stopNotice,
       preparingFirstRequest = false,
       onStreamingChange,
@@ -2458,6 +2424,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       projectIdeMode = false,
       promptDeSecours,
       projectId,
+      viewerId,
       projectUrl,
       initialIdePanels,
     },
@@ -2704,12 +2671,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     /*
      * Composer draft persistence — the typed-but-unsent prompt survives a
-     * reload/tab restore via sessionStorage (per project, per tab; helpers in
+     * reload/tab restore via sessionStorage (per member, project and tab; helpers in
      * composer-draft.ts). Restore runs once, as soon as a projectId is known,
      * and ONLY into an empty composer so prefilled prompts (e.g. the homepage
      * Build-Now handoff) are never clobbered. Writes are debounced 300ms; an
      * actual send clears the draft (see handleSendMessage).
      */
+    const draftScope = composerDraftScope(projectId, viewerId);
+
+    const handoffScope = composerHandoffScope(
+      projectId,
+      typeof window === 'undefined' ? undefined : window.location.pathname,
+      viewerId,
+    );
+
     const composerDraftWriter = useMemo(() => createComposerDraftWriter(), []);
     const composerDraftRestoreDoneRef = useRef(false);
 
@@ -2730,9 +2705,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       composerHandoffDoneRef.current = true;
 
-      const handedOver = takePendingComposerInput(
-        composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname),
-      );
+      const handedOver = takePendingComposerInput(handoffScope);
 
       if (handedOver === '') {
         textareaRef?.current?.focus({ preventScroll: true });
@@ -2762,10 +2735,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         field.focus();
         field.setSelectionRange(handedOver.length, handedOver.length);
       }
-    }, [handleInputChange, input, projectId, textareaRef]);
+    }, [handleInputChange, handoffScope, input, textareaRef]);
 
     useEffect(() => {
-      if (composerDraftRestoreDoneRef.current || !projectId) {
+      if (composerDraftRestoreDoneRef.current || !draftScope) {
         return;
       }
 
@@ -2779,11 +2752,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
        * Une frappe transmise par la coquille de chargement est plus récente que
        * le brouillon stocké : la restaurer par-dessus l'effacerait.
        */
-      if (peekPendingComposerInput()) {
+      if (peekPendingComposerInput()?.scope === handoffScope) {
         return;
       }
 
-      const draft = readComposerDraft(projectId);
+      const draft = readComposerDraft(draftScope);
 
       if (!draft) {
         return;
@@ -2794,22 +2767,37 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         currentTarget: { value: draft },
       } as unknown as React.ChangeEvent<HTMLTextAreaElement>;
       handleInputChange(syntheticEvent);
-    }, [projectId, input, handleInputChange]);
+    }, [draftScope, handleInputChange, handoffScope, input]);
 
-    useEffect(() => {
+    useComposerHandoffLayoutEffect(() => {
       /*
        * Don't persist before the restore decision ran — an initial empty
        * `input` would otherwise race to delete the very draft being restored.
        */
-      if (!projectId || !composerDraftRestoreDoneRef.current) {
+      if (!draftScope || !composerDraftRestoreDoneRef.current) {
         return;
       }
 
-      composerDraftWriter.schedule(projectId, input);
-    }, [composerDraftWriter, input, projectId]);
+      composerDraftWriter.schedule(draftScope, input);
+    }, [composerDraftWriter, input, draftScope]);
 
-    // Unmount (IDE navigation away) persists the last keystrokes immediately.
-    useEffect(() => () => composerDraftWriter.flush(), [composerDraftWriter]);
+    // Full-page login redirects can skip React unmount and the debounce timer.
+    useComposerHandoffLayoutEffect(() => {
+      const flushWhenHidden = () => {
+        if (document.visibilityState === 'hidden') {
+          composerDraftWriter.flush();
+        }
+      };
+
+      document.addEventListener('visibilitychange', flushWhenHidden);
+      window.addEventListener('pagehide', composerDraftWriter.flush);
+
+      return () => {
+        document.removeEventListener('visibilitychange', flushWhenHidden);
+        window.removeEventListener('pagehide', composerDraftWriter.flush);
+        composerDraftWriter.flush();
+      };
+    }, [composerDraftWriter]);
 
     /*
      * Agentic Git conflict resolution (Replit parity): the Git panel dispatches a
@@ -3088,7 +3076,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       'chat' | 'files' | 'editor' | 'search' | 'locks' | 'terminal' | 'preview' | 'deploy'
     >(() =>
       projectIdeMode &&
-      (activeProjectPanel === 'search' || activeProjectPanel === 'editor' || activeProjectPanel === 'terminal')
+      (activeProjectPanel === 'files' ||
+        activeProjectPanel === 'search' ||
+        activeProjectPanel === 'editor' ||
+        activeProjectPanel === 'terminal')
         ? activeProjectPanel
         : 'chat',
     );
@@ -3505,7 +3496,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const [activeMobileOpenTabId, setActiveMobileOpenTabId] = useState(() =>
       projectIdeMode &&
-      (activeProjectPanel === 'search' || activeProjectPanel === 'editor' || activeProjectPanel === 'terminal')
+      (activeProjectPanel === 'files' ||
+        activeProjectPanel === 'search' ||
+        activeProjectPanel === 'editor' ||
+        activeProjectPanel === 'terminal')
         ? activeProjectPanel
         : 'agent',
     );
@@ -3588,20 +3582,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         ECODE_MOBILE_TOOLS.map((item) => ({ ...item, title: t(item.titleKey), description: t(item.descriptionKey) })),
       [t],
     );
-    const filteredMobileToolsSheetItems = useMemo(() => {
-      const query = mobileToolsQuery.trim().toLowerCase();
-
-      if (!query) {
-        return localizedMobileTools;
-      }
-
-      return localizedMobileTools.filter(
-        (item) =>
-          item.title.toLowerCase().includes(query) ||
-          item.description.toLowerCase().includes(query) ||
-          item.id.toLowerCase().includes(query),
-      );
-    }, [localizedMobileTools, mobileToolsQuery]);
     const filteredMobileOpenTabs = useMemo(() => {
       const query = mobileTabSearchQuery.trim().toLowerCase();
 
@@ -3901,6 +3881,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [terminalBottomOpen, setTerminalBottomOpen] = useState<boolean>(initialBottomTerminalUiState.open);
     const [terminalBottomHeight, setTerminalBottomHeight] = useState<number>(initialBottomTerminalUiState.height);
     const [bottomTerminalView, setBottomTerminalView] = useBottomTerminalView(terminalBottomOpen && !useMobileIde);
+    const showingPinnedLogs = !useMobileIde && terminalBottomOpen && bottomTerminalView === 'output';
     const [editorMinimapEnabled, setEditorMinimapEnabled] = useState(true);
     const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile' | 'custom'>('desktop');
 
@@ -3996,9 +3977,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       modeHandoffDoneRef.current = true;
 
-      const handedOver = takePendingComposerMode(
-        composerHandoffScope(projectId, typeof window === 'undefined' ? undefined : window.location.pathname),
-      );
+      const handedOver = takePendingComposerMode(handoffScope);
 
       const entry = PROJECT_AGENT_EXECUTION_MODES.find((item) => item.id === handedOver);
 
@@ -4009,7 +3988,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setProjectAgentExecutionMode(entry.id);
       setChatMode?.(entry.chatMode);
       onProjectAgentExecutionModeChange?.(entry.id);
-    }, [onProjectAgentExecutionModeChange, projectId, setChatMode]);
+    }, [handoffScope, onProjectAgentExecutionModeChange, setChatMode]);
 
     const isAgentRunning = projectIdeMode && isStreaming;
     const observedModelOutput = latestTurnModelOutput(messages ?? []);
@@ -4294,6 +4273,29 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [scrollPositions, setScrollPositions] = useState<Record<string, number>>({});
     const [recentTabIds, setRecentTabIds] = useState<string[]>([]);
     const [closedTabs, setClosedTabs] = useState<IdePaneTab[]>([]);
+
+    const onPathRenamed = useCallback(
+      (from: string, to: string) => {
+        function retarget(tab: IdePaneTab): IdePaneTab {
+          const path = tab.filePath;
+
+          return path && (path === from || path.startsWith(from + '/'))
+            ? { ...tab, filePath: to + path.slice(from.length) }
+            : tab;
+        }
+
+        const leaf = (pane: IdePaneLeaf): IdePaneLeaf => ({ ...pane, tabs: pane.tabs.map(retarget) });
+
+        const tree = (node: IdePaneNode): IdePaneNode =>
+          node.type === 'leaf' ? leaf(node) : { ...node, first: tree(node.first), second: tree(node.second) };
+
+        setPaneTree(tree);
+        setFloatingPanes((panes) => panes.map((entry) => ({ ...entry, pane: leaf(entry.pane) })));
+        setClosedTabs((tabs) => tabs.map(retarget));
+      },
+      [setPaneTree],
+    );
+
     const [agentToolAction, setAgentToolAction] = useState<AgentToolAction | null>(null);
     const [projectStateReady, setProjectStateReady] = useState(!projectIdeMode || !projectId);
 
@@ -4446,6 +4448,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [projectFilePaths],
     );
 
+    const { grouped: groupedTools, toggle: toggleToolMenu } = useToolMenuMode(import.meta.env.VITE_IDE_TOOL_MENU);
+
+    const { group: mobileGroup, navigate: navigateMobileGroup } = useToolGroup(
+      mobileToolsSheetOpen && groupedTools,
+      mobileToolsFocusRef,
+    );
+    const filteredMobileToolsSheetItems = useMemo(
+      () =>
+        groupedTools
+          ? groupToolRows(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, mobileGroup, t)
+          : mobileToolResults(localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery),
+      [localizedMobileTools, visibleProjectFilePaths, mobileToolsQuery, groupedTools, mobileGroup, t],
+    );
+
     const recentProjectFiles = useMemo(() => projectFilePaths.slice(0, 5), [projectFilePaths]);
 
     const editorProjectFiles = useMemo(
@@ -4562,7 +4578,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const isMobilePreviewRunActive = isCompactPreviewRunActive(mobilePreviewRunState);
     const isMobilePreviewStopping = mobilePreviewRunState === 'stopping';
     const isMobilePreviewTransitioning = mobilePreviewRunState === 'starting' || mobilePreviewRunState === 'stopping';
-    const mobilePreviewRunLabel = compactPreviewRunAriaLabel(mobilePreviewRunState, language);
+
+    const mobilePreviewRunLabel =
+      isMobilePreviewRunActive && !isMobilePreviewStopping
+        ? getProjectIdeCopy(language)['projectIde.stopPreview']
+        : compactPreviewRunAriaLabel(mobilePreviewRunState, language);
+
     const mobilePreviewRunIcon = compactPreviewRunIcon(mobilePreviewRunState);
 
     useEffect(() => {
@@ -4592,35 +4613,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }),
       [projectRuntimeState.workspace, runtimePorts, t, workspaceError, workspaceLoading],
     );
-    const runtimePortSummary = useMemo(
-      () =>
-        previewPortText(t, {
-          previews: runtimePreviews,
-          workspaceLoading,
-          workspaceError,
-          previewServerState,
-        }),
-      [previewServerState, runtimePreviews, t, workspaceError, workspaceLoading],
-    );
-    const runtimePortCompactSummary = useMemo(
-      () =>
-        previewPortCompactText(t, {
-          previews: runtimePreviews,
-          workspaceLoading,
-          workspaceError,
-          previewServerState,
-        }),
-      [previewServerState, runtimePreviews, t, workspaceError, workspaceLoading],
-    );
     const runtimeDevServerSummary = useMemo(
       () =>
         devServerStatusText(t, {
           previews: runtimePreviews,
           workspaceLoading,
           workspaceError,
-          previewServerState,
+
+          // A launch command can mention another port. Keep failure details in the badge.
+          previewServerState: { status: previewServerState.status, error: previewServerState.error },
         }),
-      [previewServerState, runtimePreviews, t, workspaceError, workspaceLoading],
+      [previewServerState.status, previewServerState.error, runtimePreviews, t, workspaceError, workspaceLoading],
     );
     const workspaceStatusLabel = useMemo(() => {
       // A live serving port means Running — beats a stale error or a lagging status.
@@ -5598,7 +5601,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           }
 
           if (!localBottomTerminalUiState.stored && typeof ui?.terminalBottomHeight === 'number') {
-            setTerminalBottomHeight(Math.min(720, Math.max(320, ui.terminalBottomHeight)));
+            setTerminalBottomHeight(clampTerminalHeight(ui.terminalBottomHeight));
           }
 
           if (ui?.cursorPositions && typeof ui.cursorPositions === 'object') {
@@ -6437,6 +6440,39 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const activateMobileTool = useCallback(
       (toolId: string) => {
+        if ((toolId.startsWith('group-') || toolId === 'back') && navigateMobileGroup(toolId)) {
+          return;
+        }
+
+        if (toolId === 'run') {
+          // Only the explicit sheet command can resume a stopped workspace.
+          if (!groupedTools || !mobileToolsSheetOpen) {
+            return;
+          }
+
+          setMobileIdePanel('preview');
+          setProjectPanelSearchParam('preview');
+          closeMobileOverlays();
+          void workbenchStore
+            .startPreviewServer({ intent: 'user' })
+            .catch(() => toast.error(t('baseChatAst.preview.startFailed')));
+
+          return;
+        }
+
+        if (toolId.startsWith('file:')) {
+          const path = toolId.slice(5);
+
+          if (visibleProjectFilePaths.includes(path)) {
+            openProjectFile(path, { preview: false });
+            setMobileIdePanel('editor');
+            setProjectPanelSearchParam('editor');
+            closeMobileOverlays();
+          }
+
+          return;
+        }
+
         const normalizedToolId = toolId === 'deployment' ? 'deployments' : toolId;
 
         if (normalizedToolId === 'commands') {
@@ -6471,6 +6507,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           closeMobileOverlays();
 
           return;
+        }
+
+        if (
+          (normalizedToolId === 'agent' || normalizedToolId === 'preview') &&
+          mobileTabsFocusRef.current?.contains(document.activeElement) &&
+          document.activeElement?.matches(':focus-visible')
+        ) {
+          focusSelectedTab(mobileFocusRootRef.current, normalizedToolId);
         }
 
         if (
@@ -6536,8 +6580,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         closeMobileOverlays();
       },
       [
+        navigateMobileGroup,
+        groupedTools,
+        mobileToolsSheetOpen,
+        t,
+        visibleProjectFilePaths,
+        openProjectFile,
         closeMobileOverlays,
         ensureMobileOpenTab,
+        mobileFocusRootRef,
+        mobileTabsFocusRef,
         mobilePanelsFocusRef,
         mobileToolsFocusRef,
         openCommandPalette,
@@ -6574,7 +6626,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       const handleOpenProjectIdePanel = (event: Event) => {
         const panel = (event as CustomEvent<{ panel?: string }>).detail?.panel;
 
-        if (!panel) {
+        if (!panel || panel === 'run') {
           return;
         }
 
@@ -6923,27 +6975,29 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         event.preventDefault();
 
         const startY = event.clientY;
-        const startHeight = terminalBottomHeight;
 
         /*
          * Drive the live drag straight through the DOM CSS vars instead of React
          * state: setTerminalBottomHeight on every mousemove frame re-rendered the
-         * entire (very large) BaseChat and wrote localStorage per frame. Capture
-         * the two elements that carry the height vars, mutate them during the
-         * drag, and commit to state only once on mouseup.
+         * entire (very large) BaseChat and wrote localStorage per frame. Use the measured height
+         * so a restored preference above the visible cap never creates a dead zone.
          */
         const terminalShell = (event.currentTarget as HTMLElement).closest(
           '.bolt-project-bottom-terminal-shell',
         ) as HTMLElement | null;
 
-        const mainPanes = terminalShell?.parentElement?.querySelector('.bolt-project-main-panes') as HTMLElement | null;
+        if (!terminalShell?.parentElement) {
+          return;
+        }
 
-        let nextHeight = startHeight;
+        const startHeight = terminalShell.getBoundingClientRect().height;
+        const available = terminalShell.parentElement.clientHeight;
+
+        let nextHeight = terminalBottomHeight;
 
         const onMove = (moveEvent: MouseEvent) => {
-          nextHeight = Math.min(720, Math.max(320, startHeight + startY - moveEvent.clientY));
-          terminalShell?.style.setProperty('--project-terminal-height', `${nextHeight}px`);
-          mainPanes?.style.setProperty('--project-terminal-bottom-height', `${nextHeight}px`);
+          nextHeight = terminalDragHeight(startHeight + startY - moveEvent.clientY, available);
+          terminalShell.style.setProperty('--project-terminal-height', nextHeight + 'px');
         };
 
         const onUp = () => {
@@ -7629,12 +7683,36 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
 
       if (sendMessage) {
-        sendMessage(event, messageInput);
+        if (projectIdeMode) {
+          const rawMessage = messageInput ?? input;
+          const action = inferAgentToolAction(t, rawMessage);
+
+          if (action) {
+            setAgentToolAction(action);
+          }
+
+          const mentionedFiles = resolveMentionedProjectFiles(rawMessage, projectFilePaths);
+          const mentionedSymbols = resolveMentionedProjectSymbols(rawMessage, projectFiles);
+
+          const agentMessage = buildProjectAgentPrompt({
+            t,
+            message: rawMessage,
+            mode: projectAgentExecutionMode,
+            planFirst: projectPlanFirst,
+            mentionedFiles,
+            mentionedSymbols,
+          });
+
+          sendMessage(event, agentMessage, rawMessage);
+        } else {
+          sendMessage(event, messageInput);
+        }
+
         setSelectedElement?.(null);
 
         // An actual send consumes the composer draft — drop pending debounced writes too.
         composerDraftWriter.cancel();
-        clearComposerDraft(projectId);
+        clearComposerDraft(draftScope);
 
         if (recognition) {
           recognition.abort(); // Stop current recognition
@@ -7654,11 +7732,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     /**
      * Downscales images above the max edge and re-encodes opaque ones to JPEG
-     * (alpha PNGs stay PNG; already-small files pass through untouched). Any
-     * processing failure falls back to the original file — it already passed
-     * the size gate in decideImageAttachment.
+     * (alpha PNGs stay PNG; already-small files pass through untouched). Only a
+     * successfully decoded image can fall back to the original on canvas failure.
      */
-    const optimizeImageFile = async (file: File): Promise<File> => {
+    const optimizeImageFile = async (file: File): Promise<File | null> => {
+      let decoded = false;
       let hasAlpha = false;
 
       if (file.type === 'image/png') {
@@ -7675,6 +7753,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           element.onerror = () => reject(new Error(t('baseChatAst.images.decodeFailed', { file: file.name })));
           element.src = objectUrl;
         });
+
+        decoded = true;
 
         const plan = planImageReencode({
           width: image.naturalWidth,
@@ -7710,6 +7790,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         return new File([blob], `${baseName}.${extension}`, { type: plan.outputType });
       } catch (error) {
+        if (!decoded) {
+          return null;
+        }
+
         console.warn('Image optimization failed; attaching the original file.', error);
 
         return file;
@@ -7726,6 +7810,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const attachImageFile = (file: File, source: 'selected' | 'pasted') => {
       const decision = decideImageAttachment({
         fileSizeBytes: file.size,
+        fileType: file.type,
         currentAttachmentCount: uploadedFiles.length,
         language,
       });
@@ -7737,6 +7822,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
 
       void optimizeImageFile(file).then((processedFile) => {
+        if (!processedFile) {
+          toast.error(t('baseChatAst.images.decodeFailed', { file: file.name }));
+
+          return;
+        }
+
         const reader = new FileReader();
 
         reader.onload = (event) => {
@@ -7792,48 +7883,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }
       }
     };
-
-    const handleProjectAgentSendMessage = useCallback(
-      (event: React.UIEvent, messageInput?: string) => {
-        const rawMessage = messageInput ?? input;
-
-        if (projectIdeMode) {
-          const action = inferAgentToolAction(t, rawMessage);
-
-          if (action) {
-            setAgentToolAction(action);
-          }
-
-          const mentionedFiles = resolveMentionedProjectFiles(rawMessage, projectFilePaths);
-          const mentionedSymbols = resolveMentionedProjectSymbols(rawMessage, projectFiles);
-
-          const agentMessage = buildProjectAgentPrompt({
-            t,
-            message: rawMessage,
-            mode: projectAgentExecutionMode,
-            planFirst: projectPlanFirst,
-            mentionedFiles,
-            mentionedSymbols,
-          });
-
-          handleSendMessage?.(event, agentMessage);
-
-          return;
-        }
-
-        handleSendMessage?.(event, messageInput);
-      },
-      [
-        handleSendMessage,
-        input,
-        projectAgentExecutionMode,
-        projectFilePaths,
-        projectFiles,
-        projectIdeMode,
-        projectPlanFirst,
-        t,
-      ],
-    );
 
     const viewProjectCheckpoint = useCallback(
       async (checkpoint: ProjectConversationCheckpoint) => {
@@ -8130,6 +8179,23 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const shouldRenderAgentComposer = !projectIdeMode || !useMobileIde || mobilePanel === 'chat';
 
+    const showAgentSuggestions =
+      projectIdeMode &&
+      !requestToEdit &&
+      !shouldShowMobileAgentStartState &&
+      !llmErrorAlert &&
+      !actionAlert &&
+      !projectHistoryLoadFailed &&
+      !isAgentRunning &&
+      !input;
+
+    const showMobileLivePreview = projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview;
+
+    const duplicatePreviewAction =
+      useMobileIde &&
+      agentToolAction?.panel === 'preview' &&
+      (showMobileLivePreview || (showAgentSuggestions && !recoverReply && hasPreviewSource));
+
     const agentPanel = (
       <div
         data-testid="ide-agent-panel"
@@ -8418,10 +8484,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             <ClientOnly>
               {() => {
                 return chatStarted ? (
-                  <>
+                  <PatchEvidenceProvider enabled={shouldRenderAgentPatchReviewQueue}>
                     <Messages
                       refusedReplies={refusedReplies}
-                      className="flex flex-col w-full flex-1 max-w-chat pb-4 mx-auto z-1"
+                      className={classNames(
+                        'flex flex-col w-full max-w-chat mx-auto z-1',
+                        !projectIdeMode && 'flex-1 pb-4',
+                      )}
                       messages={messages}
                       finDeTour={{
                         pointsParMessage: pointsDeRestaurationParMessageId,
@@ -8442,20 +8511,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     {shouldRenderAgentPatchReviewQueue && (
                       <div className="w-full max-w-chat mx-auto px-0 pb-4">
                         <AgentPatchReviewQueue
+                          conversation
                           proposals={pendingAgentPatchProposals}
                           autoApplyEnabled={projectAutoApply}
                         />
                       </div>
                     )}
-                    {projectIdeMode && projectId ? (
-                      <div className="w-full max-w-chat mx-auto px-0 pb-4">
-                        <AgentRepairHistory projectId={projectId} />
-                      </div>
-                    ) : null}
-                  </>
+                  </PatchEvidenceProvider>
                 ) : null;
               }}
             </ClientOnly>
+            {projectIdeMode && <div ref={draftHostRef} className="empty:hidden" />}
             {stopNotice && (
               <div
                 data-testid="agent-stop-notice"
@@ -8465,8 +8531,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 <span>{stopNotice}</span>
               </div>
             )}
-            {!useMobileIde && <ScrollToBottom />}
+            {!projectIdeMode && <ScrollToBottom />}
           </StickToBottom.Content>
+          {projectIdeMode && <ScrollToBottom docked desktop={!useMobileIde} />}
           {projectIdeMode && <AppliedFilesNoticeDock />}
           {shouldRenderAgentComposer && (
             <div
@@ -8479,7 +8546,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               })}
             >
               <div className="flex flex-col gap-2 bolt-project-agent-notice-stack">
-                {projectIdeMode && useMobileIde && visibleProjectMessageCount > 0 && liveWebPreview ? (
+                {showMobileLivePreview ? (
                   <button
                     type="button"
                     data-testid="agent-open-live-preview"
@@ -8536,7 +8603,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     alternativeModels={[]}
                   />
                 )}
-                {projectIdeMode && agentToolAction && (
+                {projectIdeMode && agentToolAction && !duplicatePreviewAction && (
                   <div className="bolt-project-agent-action-card" role="region" aria-label={agentToolAction.title}>
                     <div>
                       <span className={agentToolAction.icon} aria-hidden />
@@ -8588,14 +8655,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     </button>
                   </div>
                 )}
-              {projectIdeMode &&
-                !requestToEdit &&
-                !shouldShowMobileAgentStartState &&
-                !llmErrorAlert &&
-                !actionAlert &&
-                !projectHistoryLoadFailed &&
-                !isAgentRunning &&
-                !input &&
+              {showAgentSuggestions &&
                 (recoverReply ? (
                   visibleSuggestions.length > 0 && (
                     <div className="bolt-project-agent-suggestions">
@@ -8604,7 +8664,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                           key={suggestion.id}
                           type="button"
                           disabled={isStreaming}
-                          onClick={(event) => handleProjectAgentSendMessage(event, suggestion.prompt)}
+                          onClick={(event) => handleSendMessage(event, suggestion.prompt)}
                         >
                           <span className={suggestion.icon} aria-hidden />
                           <span>{suggestion.label}</span>
@@ -8614,17 +8674,21 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   )
                 ) : (
                   <div className="vc-agent-next">
-                    {hasPreviewSource && (useMobileIde || activeWorkspacePanel !== 'preview') && (
-                      <button
-                        type="button"
-                        data-testid="agent-open-preview"
-                        onClick={() => (useMobileIde ? activateMobileTool('preview') : openWorkspacePanel('preview'))}
-                      >
-                        <span className="i-ph:monitor" aria-hidden />
-                        {t('baseChatAst.agent.openPreview')}
-                      </button>
-                    )}
-                    {!useMobileIde && visibleSuggestions.length > 0 && (
+                    {hasPreviewSource &&
+                      !showMobileLivePreview &&
+                      (useMobileIde || activeWorkspacePanel !== 'preview') && (
+                        <button
+                          type="button"
+                          data-testid="agent-open-preview"
+                          onClick={() => (useMobileIde ? activateMobileTool('preview') : openWorkspacePanel('preview'))}
+                        >
+                          <span className="i-ph:monitor" aria-hidden />
+                          {t('baseChatAst.agent.openPreview')}
+                        </button>
+                      )}
+                    {/* PendingComposerShell hands off drafts, but its native details state is lost on remount.
+                        Only the live chat supplies sendMessage. Keep the composer usable throughout. */}
+                    {!useMobileIde && sendMessage && projectStateReady && visibleSuggestions.length > 0 && (
                       <details>
                         <summary>{t('baseChatAst.agent.ideas')}</summary>
                         <div
@@ -8658,8 +8722,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   onGenerate={(prompt) => handleProjectAgentSendMessage({} as React.UIEvent, prompt)}
                 />
               )}
-              {/* Keep the jump button below preview and recovery actions, next to the input. */}
-              {useMobileIde && <ScrollToBottom docked />}
               <ChatBox
                 runShortcutHint={composerRunHint}
                 isModelSettingsCollapsed={isModelSettingsCollapsed}
@@ -8686,7 +8748,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 TEXTAREA_MAX_HEIGHT={projectIdeMode ? 140 : TEXTAREA_MAX_HEIGHT}
                 isStreaming={isStreaming}
                 handleStop={handleStop}
-                handleSendMessage={projectIdeMode ? handleProjectAgentSendMessage : handleSendMessage}
+                handleSendMessage={handleSendMessage}
                 enhancingPrompt={enhancingPrompt}
                 enhancePrompt={enhancePrompt}
                 isListening={isListening}
@@ -9276,6 +9338,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         if (panel === 'files') {
           return (
             <ProjectFilesTool
+              onPathRenamed={onPathRenamed}
               files={projectFiles}
               selectedFile={selectedFile}
               unsavedFiles={unsavedFiles}
@@ -9510,6 +9573,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 closeWorkspacePanel(panel, leaf.id, tabId);
               }}
               onOpenTool={(panel) => openIdeTool(panel, leaf.id)}
+              groupedActions={{
+                grouped: groupedTools,
+                toggle: toggleToolMenu,
+                agent: focusAgentPanel,
+                paths: visibleProjectFilePaths,
+                run: () => {
+                  openWorkspacePanel('preview', { paneId: leaf.id });
+                  void workbenchStore
+                    .startPreviewServer({ intent: 'user' })
+                    .catch(() => toast.error(t('baseChatAst.preview.startFailed')));
+                },
+              }}
               onCloseOthers={(tabId) => closePaneTabs(leaf.id, 'others', tabId)}
               onCloseToRight={(tabId) => closePaneTabs(leaf.id, 'right', tabId)}
               onCloseAll={() => closePaneTabs(leaf.id, 'all')}
@@ -9595,6 +9670,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         onProjectEditorSave,
         saveProjectEditorFile,
         openIdeTool,
+        groupedTools,
+        toggleToolMenu,
+        visibleProjectFilePaths,
+        focusAgentPanel,
+        openWorkspacePanel,
         paneDropTarget,
         projectId,
         recentProjectFiles,
@@ -9921,11 +10001,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     <div
                       className="bolt-project-main-panes"
                       data-window-id={projectEditorWindowId}
-                      style={
-                        {
-                          '--project-terminal-bottom-height': terminalBottomOpen ? `${terminalBottomHeight}px` : '0px',
-                        } as React.CSSProperties
-                      }
+                      style={{ flex: '1 1 0%' }}
                     >
                       {renderPaneNode(paneTree)}
                       {floatingPanes.map((floating) => {
@@ -9953,7 +10029,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     {terminalBottomOpen && (
                       <div
                         className="bolt-project-bottom-terminal-shell"
-                        style={{ '--project-terminal-height': `${terminalBottomHeight}px` } as React.CSSProperties}
+                        style={
+                          {
+                            '--project-terminal-height': `${terminalBottomHeight}px`,
+                            minHeight: 0,
+                            maxHeight: '40%',
+                            display:
+                              activeWorkspacePanel === 'terminal' && bottomTerminalView === 'terminal'
+                                ? 'none'
+                                : undefined,
+                          } as React.CSSProperties
+                        }
                       >
                         <div
                           className="bolt-project-terminal-resize-handle"
@@ -10053,6 +10139,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     >
                       {rightPanelMode === 'files' ? (
                         <ProjectFilesTool
+                          onPathRenamed={onPathRenamed}
                           files={projectFiles}
                           selectedFile={selectedFile}
                           unsavedFiles={unsavedFiles}
@@ -10232,11 +10319,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                    * lost — the execution mode + chatMode sync is identical.
                    */}
                   {isAgentRunning && (
-                    <ProjectAgentRunStatus
-                      preparing={preparingFirstRequest}
-                      stopLabel={stopAgentLabel}
-                      onStop={handleStop}
-                    />
+                    <ProjectAgentRunStatus preparing={preparingFirstRequest} stopLabel={stopAgentLabel} />
                   )}
                   {conversationHistoryOpen && (
                     <div
@@ -10387,7 +10470,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const commandPaletteEntries = useMemo(
       () =>
         [
-          ...projectFilePaths.slice(0, 20).map((filePath) => ({
+          ...matchingIdeFiles(projectFilePaths, commandPaletteQuery, 20).map((filePath) => ({
             id: `file:${filePath}`,
             section: t('baseChatAst.common.files'),
             title: filePath.replace(WORK_DIR, '') || filePath,
@@ -10464,6 +10547,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             const query = commandPaletteQuery.trim().toLocaleLowerCase(language);
 
             if (!query) {
+              return true;
+            }
+
+            if (entry.kind === 'file') {
+              return true;
+            }
+
+            if (entry.kind === 'tool' && matchesToolAlias(entry.panel, query)) {
               return true;
             }
 
@@ -11775,48 +11866,44 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   type="button"
                   className="bolt-project-statusbar-pill bolt-project-statusbar-logs bolt-project-statusbar-tier-secondary"
                   onClick={() => {
-                    setBottomTerminalView('output');
-
                     if (useMobileIde) {
-                      setMobileIdePanel('terminal');
+                      activateMobileTool('logs');
+                    } else if (showingPinnedLogs) {
+                      setTerminalBottomOpen(false);
                     } else {
-                      setTerminalBottomOpen((value) => !value);
+                      openBottomTerminal('output');
                     }
                   }}
                   title={
                     useMobileIde
                       ? t('chat.copy.showWorkspaceLogs_fb555ca7')
-                      : terminalBottomOpen
+                      : showingPinnedLogs
                         ? t('chat.copy.hideWorkspaceLogs_47034470')
                         : t('chat.copy.showWorkspaceLogs_fb555ca7')
                   }
                   aria-label={t('chat.copy.value0WorkspaceLogsValue1LogLines_8bbbae16', {
-                    value0: terminalBottomOpen ? t('baseChatAst.common.hide') : t('baseChatAst.common.show'),
+                    value0: showingPinnedLogs ? t('baseChatAst.common.hide') : t('baseChatAst.common.show'),
                     value1: workspaceLogs.length,
                   })}
                 >
                   <span className="i-ph:list-magnifying-glass" aria-hidden />
                   <span className="bolt-project-statusbar-label">
-                    {!useMobileIde && terminalBottomOpen
-                      ? t('chat.copy.hideLogs_d1fea8c5')
-                      : t('chat.copy.logs_126dd3b7')}
+                    {showingPinnedLogs ? t('chat.copy.hideLogs_d1fea8c5') : t('chat.copy.logs_126dd3b7')}
                   </span>
                   <span className="bolt-project-statusbar-count">{workspaceLogs.length}</span>
                 </button>
               ) : null}
-              <PreviewStatusButton
+              <PreviewRuntimeBadge
+                projectId={projectId}
                 language={language}
-                type="button"
-                className="bolt-project-statusbar-pill bolt-project-statusbar-runtime"
-                aria-label={
-                  workspaceError
-                    ? t('chat.copy.crashedRuntime_28a31e36')
-                    : workspaceLoading
-                      ? t('chat.copy.buildingRuntime_054f1799')
-                      : isRuntimeReallyRunning
-                        ? t('chat.copy.runningOnValue0_0f8bc1d7', { value0: runtimePortSummary })
-                        : t('chat.copy.stoppedRuntime_94f5c638')
-                }
+                previews={runtimePreviews}
+                stopped={previewStoppedByUser}
+                workspaceError={workspaceError}
+                workspaceLoading={workspaceLoading}
+                previewServerState={previewServerState}
+                isRuntimeReallyRunning={isRuntimeReallyRunning}
+                runtimeStatusSummary={runtimeStatusSummary}
+                runtimeDevServerSummary={runtimeDevServerSummary}
                 onClick={() => {
                   if (useMobileIde) {
                     setMobileIdePanel('preview');
@@ -11826,19 +11913,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
                   openWorkspacePanel('preview');
                 }}
-                title={t('chat.copy.openPreviewValue0Value1Value2_a2664c5a', {
-                  value0: runtimeStatusSummary,
-                  value1: runtimePortSummary,
-                  value2: runtimeDevServerSummary,
-                })}
-              >
-                <span className="i-ph:monitor-play" aria-hidden />
-                <span className="bolt-project-statusbar-label">{t('chat.copy.preview_f1fbb2b4')}</span>
-                <span className="bolt-project-statusbar-muted">{runtimePortCompactSummary}</span>
-                <span className="bolt-project-statusbar-muted bolt-project-statusbar-optional">
-                  {runtimeDevServerSummary}
-                </span>
-              </PreviewStatusButton>
+              />
             </div>
             <div className="bolt-project-statusbar-secondary" aria-label={t('chat.copy.editorStatus_93f582c4')}>
               {(() => {
@@ -11917,8 +11992,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 title={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 className="bolt-project-statusbar-icon-button"
                 onClick={() => {
-                  setBottomTerminalView('terminal');
-                  setTerminalBottomOpen((value) => !value);
+                  if (terminalBottomOpen && bottomTerminalView === 'terminal' && !useMobileIde) {
+                    setTerminalBottomOpen(false);
+                  } else {
+                    openBottomTerminal('terminal');
+                  }
                 }}
               >
                 <span className="i-ph:terminal-window" aria-hidden />
@@ -11934,6 +12012,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               </button>
             </div>
           </footer>
+        )}
+        {showMobileChrome && mobileToolsSheetOpen && (
+          <MobileToolMenuMode
+            dialog={mobileToolsFocusRef}
+            grouped={groupedTools}
+            toggle={() => {
+              setMobileToolsQuery('');
+              toggleToolMenu();
+            }}
+            label={groupedTools ? t('chat.groups.all') : t('chat.groups.browse')}
+          />
         )}
         {projectIdeMode && guidedTourOpen ? (
           <ProjectIdeGuidedTour
@@ -12262,7 +12351,10 @@ function ProjectIdeApiServicePanel({
 
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
-  const [busy, setBusy] = useState(false);
+
+  // A cold settings panel must not offer Tab an export button that the first load will unmount.
+  const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
+  const captureActionFocus = usePanelActionFocus(busy);
   const publicationRequest = useRef(0);
   const [selectionParams, setSelectionParams] = useSearchParams();
   const [verifiedPublicationPayload, setVerifiedPublicationPayload] = useState<unknown>();
@@ -12351,9 +12443,9 @@ function ProjectIdeApiServicePanel({
   }, []);
 
   const loadPanel = useCallback(
-    async (options?: { silent?: boolean; retry?: boolean }) => {
+    async (options?: { silent?: boolean; retry?: boolean; afterWrite?: boolean }) => {
       if (!projectId) {
-        return;
+        return undefined;
       }
 
       /*
@@ -12361,16 +12453,22 @@ function ProjectIdeApiServicePanel({
        * Ordinary loads/polls still join the current request without cancelling it.
        */
       if (options?.retry) {
-        // A failed envelope is not database content to preserve during Retry.
-        if (panel === 'database') {
+        // Discard failed reads before showing the retry loader.
+        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions') {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
         panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
       }
 
-      if (loadingPanelRef.current) {
-        return;
+      if (options?.afterWrite) {
+        /*
+         * Replace any poll that started before the mutation. The existing
+         * consumers and the submitter await the same fresh GET.
+         */
+        panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
+      } else if (loadingPanelRef.current) {
+        return undefined;
       }
 
       loadingPanelRef.current = true;
@@ -12383,7 +12481,7 @@ function ProjectIdeApiServicePanel({
        * A background database retry must not erase the only recovery action
        * while its replacement response is still pending.
        */
-      if (!['database', 'debugger', 'deployments'].includes(panel) || !options?.silent) {
+      if (!['database', 'debugger', 'deployments', 'extensions'].includes(panel) || !options?.silent) {
         setError(undefined);
       }
 
@@ -12414,7 +12512,7 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' ? { cache: 'no-store' as const } : {}),
+              ...(panel === 'deployments' || options?.afterWrite ? { cache: 'no-store' as const } : {}),
               signal,
             },
           );
@@ -12445,7 +12543,7 @@ function ProjectIdeApiServicePanel({
             window.location.assign(panelAuthRedirectTarget(window.location.href));
           }
 
-          return;
+          return undefined;
         }
 
         if (!response.ok) {
@@ -12460,13 +12558,13 @@ function ProjectIdeApiServicePanel({
             setPayload(undefined);
           }
 
-          return;
+          return undefined;
         }
 
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
           console.warn('IDE panel returned an error envelope', { panel, serverError: result.error });
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
-        } else if (panel === 'database' && options?.silent) {
+        } else if ((panel === 'database' || panel === 'extensions') && options?.silent) {
           setError(undefined);
         }
 
@@ -12489,6 +12587,8 @@ function ProjectIdeApiServicePanel({
         if (projectId) {
           writeProjectPanelCache(panelCacheKey!, { payload: result, lastLoadedAt: loadedAt });
         }
+
+        return result;
       } catch (requestError) {
         console.error('IDE panel request failed', { panel, requestError });
         setError(t('baseChatAst.panel.loadFailed'));
@@ -12503,6 +12603,8 @@ function ProjectIdeApiServicePanel({
           setBusy(false);
         }
       }
+
+      return undefined;
     },
     [fetchPanel, panel, projectId, requestedWorkspaceId, panelCacheKey, t],
   );
@@ -12568,11 +12670,6 @@ function ProjectIdeApiServicePanel({
             collaborationRealtime.snapshot?.presence ?? current.data?.presence ?? [],
           ),
           comments: collaborationRealtime.snapshot?.comments ?? current.data?.comments ?? [],
-          realtime: {
-            status: collaborationRealtime.snapshot?.status,
-            error: collaborationRealtime.snapshot?.error,
-            lastEvent: collaborationRealtime.snapshot?.lastEvent,
-          },
         },
       };
     });
@@ -12702,12 +12799,16 @@ function ProjectIdeApiServicePanel({
         shareLink?: { url?: string };
       };
 
-      if (!response.ok || result.ok === false) {
+      // Require a receipt even if the HTTP status arrived before a truncated body.
+      const needsReceipt = ['secrets', 'env', 'database', 'deployments'].includes(panel);
+      const workflowUnconfirmed = panel === 'workflows' && response.ok && result?.ok !== true && result?.ok !== false;
+
+      if (workflowUnconfirmed || !response.ok || result?.ok === false) {
         console.warn('IDE panel action failed', {
           panel,
           intent,
           status: response.status,
-          serverError: result.error,
+          serverError: result?.error,
         });
 
         /*
@@ -12717,7 +12818,9 @@ function ProjectIdeApiServicePanel({
          */
         const { message } = panelActionFailureMessage(
           result,
-          t('baseChatAst.panel.actionFailedHttp', { status: response.status }),
+          workflowUnconfirmed
+            ? t('baseChatAst.panel.workflowUnconfirmed')
+            : t('baseChatAst.panel.actionFailedHttp', { status: response.status }),
         );
         setError(message);
         setActionNotice(undefined);
@@ -12725,10 +12828,49 @@ function ProjectIdeApiServicePanel({
           new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
         );
 
-        if (result.run || result.scan || (panel === 'debugger' && result.session?.persistencePending)) {
+        if (
+          workflowUnconfirmed ||
+          result?.run ||
+          result?.scan ||
+          (panel === 'debugger' && result?.session?.persistencePending)
+        ) {
           await loadPanel({ silent: true });
           setError(message);
         }
+
+        return false;
+      }
+
+      const checkWrite =
+        ((panel === 'secrets' || panel === 'env') && intent === 'upsert') ||
+        (panel === 'database' && intent === 'upsert-secret') ||
+        (panel === 'workflows' && intent === 'create-workflow') ||
+        requestNumber !== undefined;
+
+      const invalidReceipt = needsReceipt && result?.ok !== true;
+      const readback = checkWrite && !invalidReceipt ? await loadPanel({ silent: true, afterWrite: true }) : undefined;
+
+      if (
+        invalidReceipt ||
+        (checkWrite &&
+          !confirmsPanelWrite(
+            readback,
+            projectId,
+            panel,
+            panel,
+            formData,
+            payload,
+            result.deploymentId,
+            requestedWorkspaceId,
+          ))
+      ) {
+        const message = t('chatRenderers.artifact.status.unconfirmed');
+
+        setError(message);
+        setActionNotice(undefined);
+        window.dispatchEvent(
+          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
+        );
 
         return false;
       }
@@ -12798,7 +12940,10 @@ function ProjectIdeApiServicePanel({
       }
 
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
-      void loadPanel({ silent: true });
+
+      if (!checkWrite) {
+        void loadPanel({ silent: true });
+      }
 
       return true;
     } catch (requestError) {
@@ -12833,13 +12978,27 @@ function ProjectIdeApiServicePanel({
     }
   }
 
-  const data = payload?.data ?? {};
+  /*
+   * A GET can finish after the last client event, including on silent refresh.
+   * Keep connection status independent of the replaceable HTTP payload.
+   */
+  const snapshot = collaborationRealtime.snapshot;
+
+  const data =
+    panel === 'collaborators'
+      ? {
+          ...payload?.data,
+          realtime: { status: snapshot?.status, error: snapshot?.error, lastEvent: snapshot?.lastEvent },
+        }
+      : (payload?.data ?? {});
+
   const project = payload?.project ?? {};
 
   return (
     <div
       className="bolt-project-service-panel"
       data-testid="ide-service-panel"
+      onClickCapture={captureActionFocus}
       data-panel={panel}
       role="region"
       aria-label={title}
@@ -12928,14 +13087,15 @@ function ProjectIdeApiServicePanel({
             </div>
           </div>
         ) : null}
-        {/* No response is not an empty database. Keep context from the first
-            render, without mounting a second loader or offering provisioning. */}
-        {(panel === 'database' && (!payload || payload.status === 'error')) || (busy && !payload) ? (
+        {/* Keep failed reads out of forms and the project extensions marketplace. */}
+        {((panel === 'database' || panel === 'collaborators' || (panel === 'extensions' && projectId)) &&
+          (!payload || payload.status === 'error')) ||
+        (busy && !payload) ? (
           <div className="flex flex-col gap-3">
             {panel === 'database' ? <DatabaseHeading /> : null}
             {/* Discreet skeleton while the first fetch is in flight — no raw
                 "from backend" text and no immediate Retry (which reads as broken). */}
-            {panel === 'database' && !projectId ? (
+            {(panel === 'database' || panel === 'collaborators') && !projectId ? (
               <p role="alert">{t('chat.copy.missingProjectIdReloadTheIde_66a40459')}</p>
             ) : null}
             {!error && projectId && payload?.status !== 'error' ? (
@@ -13194,8 +13354,9 @@ function ProjectBottomTerminal({
             type="button"
             aria-label={t('chat.copy.refreshRuntimeLogs_1554f590')}
             onClick={() => {
-              onActiveChange('terminal');
-              void workbenchStore.refreshRuntimePorts().catch(() => undefined);
+              void workbenchStore
+                .refreshRuntimePorts()
+                .catch(() => toast.error(t('idePanels.preview.refreshPortsFailed')));
             }}
           >
             <span className="i-ph:arrow-clockwise" aria-hidden />
@@ -13533,7 +13694,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
   const loadPanel = useCallback(async () => {
     if (!projectId || paused || workbenchStore.stoppedWorkspace.get()?.projectId === projectId) {
-      return;
+      return undefined;
     }
 
     setBusy(true);
@@ -13553,7 +13714,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         });
         setError(t('baseChatAst.terminal.loadFailedHttp', { status: response.status }));
 
-        return;
+        return undefined;
       }
 
       if (result.status === 'error' && result.error) {
@@ -13565,6 +13726,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
       if (workbenchStore.stoppedWorkspace.get()?.projectId !== projectId) {
         setPayload(result);
+        return result;
       }
     } catch (requestError) {
       console.error('Terminal panel request failed', requestError);
@@ -13572,6 +13734,8 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
     } finally {
       setBusy(false);
     }
+
+    return undefined;
   }, [projectId, t, paused]);
 
   useEffect(() => {
@@ -13599,12 +13763,20 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
       setMessage('');
 
       try {
+        const formData = donneesDuFormulaire(event);
+
         const response = await fetch(`/api/projects/${projectId}/ide-panel/${panel}`, {
           method: 'POST',
-          body: donneesDuFormulaire(event),
+          body: formData,
         });
 
         const result = (await response.json().catch(() => ({}))) as any;
+
+        if (panel !== 'ports' && response.ok && typeof result?.ok !== 'boolean') {
+          setError(t('chatRenderers.artifact.status.unconfirmed'));
+
+          return false;
+        }
 
         if (!response.ok || result.ok === false) {
           console.warn('Environment action request failed', {
@@ -13614,6 +13786,17 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           });
           setError(t('baseChatAst.terminal.actionFailedHttp', { status: response.status }));
 
+          return false;
+        }
+
+        const readback = await loadPanel();
+
+        if (
+          panel !== 'ports' &&
+          formData.get('intent') === 'upsert' &&
+          !confirmsPanelWrite(readback, projectId, 'terminal', panel, formData)
+        ) {
+          setError(t('chatRenderers.artifact.status.unconfirmed'));
           return false;
         }
 
@@ -13628,7 +13811,6 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
           new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent: 'upsert', ok: true } }),
         );
         setMessage(t('baseChatAst.terminal.actionApplied'));
-        await loadPanel();
 
         return true;
       } catch (requestError) {
@@ -14219,6 +14401,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 }
 
 function ProjectFilesTool({
+  onPathRenamed,
   files,
   selectedFile,
   unsavedFiles,
@@ -14234,6 +14417,7 @@ function ProjectFilesTool({
   openEditors?: Array<{ id: string; filePath?: string; dirty?: boolean; pinned?: boolean }>;
   changedFiles?: unknown[];
   openFilesOnSelect?: boolean;
+  onPathRenamed?: (from: string, to: string) => void;
   onFilePreview: (filePath: string) => void;
   onFileOpen: (filePath: string) => void;
 }) {
@@ -14314,8 +14498,20 @@ function ProjectFilesTool({
     }
 
     if (kind === 'file') {
+      const isCurrent = workbenchStore.captureRuntimeScope();
+      const created = await workbenchStore.createFile(target, '').catch(() => false);
+
+      // A successful write in a previous project must not open a tab here.
+      if (!isCurrent()) {
+        return;
+      }
+
+      if (!created || workbenchStore.files.get()[target]?.type !== 'file') {
+        toast.error(`${t('chat.copy.error_7f2f6a15')} — ${t('chat.copy.newFile_3cb7ea0f')} (${target})`);
+        return;
+      }
+
       onFileOpen(target);
-      await workbenchStore.createFile(target, '');
     } else {
       await workbenchStore.createFolder(target);
     }
@@ -14421,6 +14617,7 @@ function ProjectFilesTool({
         />
       </label>
       <FileTree
+        onPathRenamed={onPathRenamed}
         key={collapsed ? 'collapsed' : 'expanded'}
         className="bolt-project-file-tree"
         files={filteredFiles}
@@ -14459,6 +14656,7 @@ function IdeTabBar({
   onSelect,
   onClose,
   onOpenTool,
+  groupedActions,
   onCloseOthers,
   onCloseToRight,
   onCloseAll,
@@ -14496,6 +14694,13 @@ function IdeTabBar({
   trailing?: React.ReactNode;
   onSelect: (tabId: string, panel: IdeWorkspacePanel) => void;
   onClose?: (tabId: string, panel: IdeWorkspacePanel) => void;
+  groupedActions?: {
+    grouped: boolean;
+    toggle: () => void;
+    paths: readonly string[];
+    agent: () => void;
+    run: () => void;
+  };
   onOpenTool?: (panel: IdeWorkspacePanel | IdeRightPanel) => void;
   onCloseOthers?: (tabId: string) => void;
   onCloseToRight?: (tabId: string) => void;
@@ -14653,7 +14858,7 @@ function IdeTabBar({
     };
   }, [handoff, paneId, activeTabId]);
 
-  const toolMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolMenuRef = useMobileModalFocus<HTMLDivElement>(open && Boolean(groupedActions));
   const commandPaletteShortcut = formatKeybindingCombo('cmd+k');
 
   const closeToolMenu = useCallback(
@@ -14882,13 +15087,12 @@ function IdeTabBar({
   const normalizedToolQuery = toolQuery.trim().toLowerCase();
 
   /*
-   * Browsing shows the GRID (aliased tools hidden — that is the duplicate card
-   * Avi hit); searching shows everything, because a query for "domains" that
-   * returns nothing is a worse answer than a shortcut row. Either way the row
-   * opens Deploy → Domains, never a second copy of the screen.
+   * The explicitly expanded inventory includes shortcuts such as Domains.
+   * A selection still routes to the owner tab. Keep the compact catalog for
+   * hosts that do not supply the grouped menu actions.
    */
   const tools: Array<[IdeWorkspacePanel | IdeRightPanel, string, string, string, string, string]> = (
-    normalizedToolQuery ? projectEditorToolsByCategory('search') : projectEditorToolsByCategory()
+    normalizedToolQuery || groupedActions ? projectEditorToolsByCategory('search') : projectEditorToolsByCategory()
   ).flatMap(([category, categoryTools]) =>
     categoryTools.map(
       (tool) =>
@@ -14908,7 +15112,9 @@ function IdeTabBar({
     .slice(0, 5);
   const filteredTools = tools.filter(
     ([id, title, description, , , category]) =>
-      !normalizedToolQuery || [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
+      !normalizedToolQuery ||
+      matchesToolAlias(id, normalizedToolQuery) ||
+      [id, title, description, category].join(' ').toLowerCase().includes(normalizedToolQuery),
   );
   const toolGroups = Array.from(
     filteredTools
@@ -14924,11 +15130,44 @@ function IdeTabBar({
       .entries(),
   );
 
+  const { group, navigate } = useToolGroup(open && Boolean(groupedActions?.grouped), toolMenuRef);
+
+  const groupedRows =
+    open && groupedActions
+      ? groupToolRows(
+          [
+            {
+              id: 'agent',
+              section: 'tools',
+              title: t('chat.copy.agent_5ce2e6f4'),
+              description: '',
+              icon: 'i-ph:sparkle',
+            },
+            ...projectEditorToolList('search').map(({ id, icon }) => ({
+              id,
+              icon,
+              section: 'tools' as const,
+              title:
+                id === 'files'
+                  ? t('mobileIdeTabs.files.title')
+                  : id === 'preview'
+                    ? t('mobileIdeTabs.preview.title')
+                    : toolDisplayTitle(id, t),
+              description: t(IDE_TOOL_DESCRIPTIONS[id as keyof typeof IDE_TOOL_DESCRIPTIONS]),
+            })),
+          ],
+          groupedActions.paths,
+          toolQuery,
+          group,
+          t,
+        )
+      : [];
   const toolMenu = open ? (
     <div className="bolt-project-tool-modal" data-testid="ide-add-tab-command-palette">
       <div
         ref={toolMenuRef}
         className="bolt-project-tool-menu bolt-project-tool-menu--modal"
+        data-ide-escape-owner="add-tab-menu"
         role="dialog"
         aria-label={t('chat.copy.addTabCommandPalette_83a59334')}
       >
@@ -14960,68 +15199,179 @@ function IdeTabBar({
             </button>
           </div>
         </div>
-        <div className="bolt-project-tool-menu-body">
-          {!normalizedToolQuery && (
-            <>
-              <div className="bolt-project-tool-section">{t('chat.copy.recentFiles_2944f38c')}</div>
-              {filteredRecentFiles.map((filePath) => (
+        {groupedActions && (groupedActions.grouped || normalizedToolQuery) ? (
+          <div className="bolt-project-tool-menu-body">
+            <div
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(220px,100%),1fr))', gap: 4 }}
+            >
+              {groupedRows.map((item) => (
                 <button
-                  key={`recent-file-${filePath}`}
+                  key={item.id}
                   type="button"
                   className="bolt-project-tool-item"
-                  onClick={() => {
-                    onOpenFile?.(filePath, false);
+                  style={{ border: '1px solid var(--vc-ide-border-subtle)' }}
+                  data-testid={'tool-item-' + item.id}
+                  onClick={(event) => {
+                    if (event.detail === 0 && item.id === 'preview') {
+                      focusSelectedTab(tabStripRef.current, 'desktop-preview');
+                    }
+
+                    if (navigate(item.id)) {
+                      return;
+                    }
+
+                    if (item.id === 'agent' || item.id === 'run') {
+                      groupedActions[item.id]();
+                    } else if (item.id.startsWith('file:')) {
+                      onOpenFile?.(item.id.slice(5), false);
+                    } else {
+                      onOpenTool?.(item.id as IdeWorkspacePanel | IdeRightPanel);
+                    }
+
                     closeToolMenu();
                   }}
                 >
-                  <span className="i-ph:file-code" aria-hidden />
-                  <span>
-                    <strong>{filePath.split('/').pop() || filePath}</strong>
-                    <small>{filePath.replace(WORK_DIR, '')}</small>
+                  <span className={item.icon} aria-hidden />
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    <strong>{item.title}</strong>
+                    <small>{item.description}</small>
                   </span>
-                  <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
-                </button>
-              ))}
-            </>
-          )}
-          <div className="bolt-project-tool-section">{t('chat.copy.tools_9d0e510b')}</div>
-          {toolGroups.map(([category, groupTools]) => (
-            <div key={category} className="bolt-project-tool-group">
-              <div className="bolt-project-tool-section">{category}</div>
-              {groupTools.map(([id, title, description, icon, color]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="bolt-project-tool-item"
-                  data-testid={`feature-${id}`}
-                  onClick={() => {
-                    onOpenTool?.(id);
-                    closeToolMenu();
-                  }}
-                >
-                  <span className={icon} style={{ color }} aria-hidden />
-                  <span>
-                    <strong>{title}</strong>
-                    <small>{description}</small>
-                  </span>
-                  {tabs.some((tab) => tab.panel === id) && <em>{t('chat.copy.open_cf9b7706')}</em>}
-                  <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
+                  {item.id.startsWith('group-') && (
+                    <span
+                      className="bolt-project-tool-item-chevron i-ph:caret-right"
+                      style={{ opacity: 1 }}
+                      aria-hidden
+                    />
+                  )}
                 </button>
               ))}
             </div>
-          ))}
-          {!filteredTools.length && (
-            <PanelEmptyState
-              icon="i-ph:sparkle"
-              title={t('chat.copy.noFeaturesFound_295ba03b')}
-              description={t('chat.copy.tryADifferentSearchTerm_0ba628a3')}
-              className="m-2"
-            />
-          )}
-        </div>
+            {!groupedRows.length && (
+              <div role="status" className="bolt-project-tool-section">
+                {t('chat.copy.noFeaturesFound_295ba03b')}
+              </div>
+            )}
+            {!normalizedToolQuery && group === 'code' && filteredRecentFiles.length > 0 && (
+              <>
+                <div className="bolt-project-tool-section">{t('chat.copy.recentFiles_2944f38c')}</div>
+                {filteredRecentFiles.map((file) => (
+                  <button
+                    type="button"
+                    key={file}
+                    className="bolt-project-tool-item"
+                    onClick={() => {
+                      onOpenFile?.(file, false);
+                      closeToolMenu();
+                    }}
+                  >
+                    {file.replace(WORK_DIR, '')}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="bolt-project-tool-menu-body">
+            {groupedActions &&
+              groupedRows
+                .filter((item) => item.id === 'agent' || item.id === 'run')
+                .map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    className="bolt-project-tool-item"
+                    data-testid={'feature-' + item.id}
+                    onClick={() => {
+                      if (item.id === 'agent' || item.id === 'run') {
+                        groupedActions[item.id]();
+                        closeToolMenu();
+                      }
+                    }}
+                  >
+                    <span className={item.icon} aria-hidden />
+                    {item.title}
+                  </button>
+                ))}
+            {!normalizedToolQuery && (
+              <>
+                <div className="bolt-project-tool-section">{t('chat.copy.recentFiles_2944f38c')}</div>
+                {filteredRecentFiles.map((filePath) => (
+                  <button
+                    key={`recent-file-${filePath}`}
+                    type="button"
+                    className="bolt-project-tool-item"
+                    onClick={() => {
+                      onOpenFile?.(filePath, false);
+                      closeToolMenu();
+                    }}
+                  >
+                    <span className="i-ph:file-code" aria-hidden />
+                    <span>
+                      <strong>{filePath.split('/').pop() || filePath}</strong>
+                      <small>{filePath.replace(WORK_DIR, '')}</small>
+                    </span>
+                    <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
+                  </button>
+                ))}
+              </>
+            )}
+            <div className="bolt-project-tool-section">{t('chat.copy.tools_9d0e510b')}</div>
+            {toolGroups.map(([category, groupTools]) => (
+              <div key={category} className="bolt-project-tool-group" role="group" aria-label={category}>
+                <div className="bolt-project-tool-section">{category}</div>
+                {groupTools.map(([id, title, description, icon, color]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="bolt-project-tool-item"
+                    data-testid={`feature-${id}`}
+                    onClick={(event) => {
+                      if (event.detail === 0 && id === 'preview') {
+                        focusSelectedTab(tabStripRef.current, 'desktop-preview');
+                      }
+
+                      onOpenTool?.(id);
+                      closeToolMenu();
+                    }}
+                  >
+                    <span className={icon} style={{ color }} aria-hidden />
+                    <span>
+                      <strong>{title}</strong>
+                      <small>{description}</small>
+                    </span>
+                    {tabs.some((tab) => tab.panel === id) && <em>{t('chat.copy.open_cf9b7706')}</em>}
+                    <span className="bolt-project-tool-item-chevron i-ph:caret-right" aria-hidden />
+                  </button>
+                ))}
+              </div>
+            ))}
+            {!filteredTools.length && (
+              <PanelEmptyState
+                icon="i-ph:sparkle"
+                title={t('chat.copy.noFeaturesFound_295ba03b')}
+                description={t('chat.copy.tryADifferentSearchTerm_0ba628a3')}
+                className="m-2"
+              />
+            )}
+          </div>
+        )}
+        {groupedActions && (
+          <ToolMenuModeButton
+            grouped={groupedActions.grouped}
+            toggle={() => {
+              setToolQuery('');
+              groupedActions.toggle();
+            }}
+            label={groupedActions.grouped ? t('chat.groups.all') : t('chat.groups.browse')}
+          />
+        )}
         <div className="bolt-project-tool-footer">
           <span>
-            {t('baseChatAst.tool.featureAvailable', { count: filteredTools.length })}
+            {groupedActions
+              ? normalizedToolQuery
+                ? t('baseChatAst.common.matches') + ' · ' + groupedRows.length
+                : t('chat.groups.hint')
+              : t('baseChatAst.tool.featureAvailable', { count: filteredTools.length })}
             {normalizedToolQuery ? t('chat.copy.matchingValue0_5feb64b4', { value0: toolQuery.trim() }) : ''}
           </span>
           <span>
@@ -15676,7 +16026,7 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'object-storage') {
-    return <ProjectObjectStoragePanel projectId={projectId} busy={busy} />;
+    return <ProjectObjectStoragePanel key={projectId} projectId={projectId} busy={busy} />;
   }
 
   if (panel === 'packages') {
@@ -15879,9 +16229,11 @@ function ProjectIdePanelContent({
         ? t('baseChatAst.status.live')
         : realtime.status === 'reconnecting'
           ? t('baseChatAst.status.reconnecting')
-          : realtime.status === 'error'
+          : realtime.status === 'error' || realtime.status === 'closed'
             ? t('baseChatAst.status.offline')
-            : t('baseChatAst.status.connecting');
+            : realtime.status === 'connecting'
+              ? t('baseChatAst.status.connecting')
+              : t('baseChatAst.status.unknown');
 
     return (
       <div className="bolt-project-collaboration-tool">
@@ -18225,6 +18577,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   // Per-project bucket provisioning (Replit App Storage first-run). null = unknown.
   const [provisioned, setProvisioned] = useState<boolean | null>(null);
   const [enabling, setEnabling] = useState(false);
+  const listRequest = useRef(0);
+  const [listingComplete, setListingComplete] = useState(false);
+  const [listedPrefix, setListedPrefix] = useState<string | null>(null);
   const [objects, setObjects] = useState<ObjectStorageObject[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -18238,12 +18593,34 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   // G5: token-styled dialogs replacing window.prompt/window.confirm.
   const [renameKey, setRenameKey] = useState<string | null>(null);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ key: string } | { prefix: string } | null>(null);
+  const [listFailed, setListFailed] = useState(false);
   const [confirmDeleteBucket, setConfirmDeleteBucket] = useState(false);
 
   // F8: highlight the Objects view while files are dragged over it for drop-to-upload.
   const [dragActive, setDragActive] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  // React may batch consecutive clicks before the disabled state is painted.
+  const actionPending = useRef(false);
+
+  const beginAction = useCallback(() => {
+    if (busy || actionPending.current) {
+      return false;
+    }
+
+    actionPending.current = true;
+    setWorking(true);
+    setStatus(null);
+
+    return true;
+  }, [busy]);
+
+  const endAction = useCallback(() => {
+    actionPending.current = false;
+    setWorking(false);
+  }, []);
 
   const postIntent = useCallback(
     async (fields: Record<string, string>): Promise<any> => {
@@ -18265,8 +18642,45 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       const result = (await response.json().catch(() => ({}))) as any;
 
       if (fields.intent === 'status' && !response.ok) {
-        console.warn('Object storage status request failed', { status: response.status, serverError: result.error });
-        throw new Error(t('baseChatAst.storage.unreachable'));
+        console.warn('Object storage status request failed', { status: response.status, serverError: result?.error });
+        throw response;
+      }
+
+      if (!response.ok) {
+        console.warn('Object storage request failed', { intent: fields.intent, status: response.status });
+        throw response;
+      }
+
+      if (result?.ok !== undefined && result.ok !== true) {
+        throw new Error(t('baseChatAst.storage.operationFailed'));
+      }
+
+      if (fields.intent === 'upload-url' || fields.intent === 'download-url') {
+        const upload = fields.intent === 'upload-url';
+
+        if (upload && result?.enabled === false) {
+          return result;
+        }
+
+        const url = result?.url;
+
+        // Uploads also support a same-origin root path. Downloads require an absolute HTTPS link.
+        if (
+          result?.enabled !== true ||
+          result.error ||
+          typeof url !== 'string' ||
+          (!/^https:\/\/[^/]/.test(url) && !(upload && /^\/[^/]/.test(url))) ||
+          /[\s\\]/.test(url) ||
+          (result.method != null && result.method !== (upload ? 'PUT' : 'GET'))
+        ) {
+          throw new Error(t(upload ? 'baseChatAst.storage.uploadFailed' : 'baseChatAst.storage.downloadLinkFailed'));
+        }
+
+        const target = new URL(url, window.location.href);
+
+        if (target.username || target.password) {
+          throw new Error(t('baseChatAst.storage.operationFailed'));
+        }
       }
 
       return result;
@@ -18275,35 +18689,83 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   );
 
   const refresh = useCallback(
-    async (nextPrefix: string) => {
+    async (nextPrefix: string, keepStatus = false) => {
       if (!projectId) {
-        return;
+        return null;
       }
 
+      const requestId = ++listRequest.current;
       setLoading(true);
+      setListFailed(false);
+
+      if (!keepStatus) {
+        setStatus(null);
+      }
 
       try {
         const result = await postIntent({ intent: 'list', prefix: nextPrefix });
 
-        if (!result) {
-          return;
+        if (requestId !== listRequest.current) {
+          return null;
         }
 
-        setEnabled(Boolean(result.enabled));
-        setObjects(Array.isArray(result.objects) ? result.objects : []);
-        setFolders(Array.isArray(result.folders) ? result.folders : []);
-
-        if (result.error) {
-          console.warn('Object storage list request failed', { serverError: result.error });
-          setStatus(t('baseChatAst.storage.operationFailed'));
-        } else {
-          setStatus(null);
+        if (result?.enabled === false && !result.error) {
+          setEnabled(false);
+          return null;
         }
+
+        if (
+          result?.error ||
+          result?.enabled !== true ||
+          !Array.isArray(result.objects) ||
+          !Array.isArray(result.folders) ||
+          result.objects.some(
+            (object: ObjectStorageObject) =>
+              typeof object?.key !== 'string' ||
+              !object.key ||
+              !object.key.startsWith(nextPrefix) ||
+              (object.contentType != null && typeof object.contentType !== 'string'),
+          ) ||
+          result.folders.some(
+            (folder: string) => typeof folder !== 'string' || !folder || !folder.startsWith(nextPrefix),
+          )
+        ) {
+          throw new Error(t('baseChatAst.storage.invalidListResponse'));
+        }
+
+        const complete = result.nextPageToken == null || result.nextPageToken === '';
+        setListingComplete(complete);
+        setListedPrefix(nextPrefix);
+        setObjects(result.objects);
+        setFolders(result.folders);
+
+        // Only the current response can prove an outcome. Absence on a partial page proves nothing.
+        return {
+          complete,
+          objects: result.objects as ObjectStorageObject[],
+          folders: result.folders as string[],
+        };
       } catch (error) {
         console.error('Object storage list request failed', error);
-        setStatus(t('baseChatAst.storage.unreachable'));
+
+        if (requestId === listRequest.current) {
+          if (error instanceof Response && (error.status === 401 || error.status === 403)) {
+            setListedPrefix(null);
+            setObjects([]);
+            setFolders([]);
+          }
+
+          setListFailed(true);
+
+          const message = t('baseChatAst.storage.unreachable');
+          setStatus((previous) => (keepStatus && previous ? `${previous} ${message}` : message));
+        }
+
+        return null;
       } finally {
-        setLoading(false);
+        if (requestId === listRequest.current) {
+          setLoading(false);
+        }
       }
     },
     [postIntent, projectId, t],
@@ -18393,8 +18855,11 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
   // Replit-style first-run: create the project's GCS bucket, then reveal the panel.
   const enableStorage = useCallback(async () => {
+    if (!beginAction()) {
+      return;
+    }
+
     setEnabling(true);
-    setStatus(null);
 
     try {
       const result = await postIntent({ intent: 'ensure-bucket' });
@@ -18411,42 +18876,118 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         return;
       }
 
+      if (result?.enabled !== true || result?.ok !== true) {
+        setStatus(t('baseChatAst.storage.enableFailed'));
+        return;
+      }
+
+      // The provisioned effect performs the single verification read.
       setProvisioned(true);
-      setStatus(t('baseChatAst.storage.enabled'));
-      await refresh(prefix);
     } catch (error) {
       console.error('Object storage enable request failed', error);
       setStatus(t('baseChatAst.storage.enableFailed'));
     } finally {
       setEnabling(false);
+      endAction();
     }
-  }, [postIntent, prefix, refresh, t]);
+  }, [beginAction, endAction, postIntent, t]);
 
   const runOperation = useCallback(
     async (fields: Record<string, string>, successMessage: string) => {
-      setWorking(true);
-      setStatus(null);
+      if (!beginAction()) {
+        return;
+      }
 
       try {
         const result = await postIntent(fields);
 
-        if (result && result.error) {
-          console.warn('Object storage operation failed', { fields, serverError: result.error });
+        if (
+          result?.error ||
+          result?.enabled !== true ||
+          result?.ok !== true ||
+          result.deleted === false ||
+          result.moved === false
+        ) {
+          console.warn('Object storage operation failed', { fields, serverError: result?.error });
           setStatus(t('baseChatAst.storage.operationFailed'));
 
           return;
         }
 
-        setStatus(successMessage);
-        await refresh(prefix);
+        const unconfirmed = t('baseChatAst.storage.unconfirmed');
+
+        if (fields.intent === 'delete-bucket') {
+          // Do not list a deleted bucket or infer its absence from a failed list.
+          ++listRequest.current;
+          setLoading(false);
+
+          let probe: { enabled?: boolean; error?: unknown; provisioned?: boolean } | null;
+
+          try {
+            probe = await postIntent({ intent: 'status' });
+          } catch (error) {
+            if (error instanceof Response && (error.status === 401 || error.status === 403)) {
+              setListedPrefix(null);
+              setObjects([]);
+              setFolders([]);
+            }
+
+            setStatus(unconfirmed);
+
+            return;
+          }
+
+          if (probe?.enabled !== true || probe.error || probe.provisioned !== false) {
+            setStatus(unconfirmed);
+            return;
+          }
+
+          setObjects([]);
+          setFolders([]);
+          setListedPrefix(null);
+          setProvisioned(false);
+          setView('objects');
+          setStatus(successMessage);
+
+          return;
+        }
+
+        const page = await refresh(prefix, true);
+
+        if (!page) {
+          return;
+        }
+
+        const hasKey = (key: string) => page.objects.some((item) => item.key === key);
+
+        let confirmed = fields.intent === 'ensure-bucket';
+
+        if (fields.intent === 'move') {
+          confirmed =
+            listingComplete &&
+            listedPrefix === prefix &&
+            page.complete &&
+            !hasKey(fields.from) &&
+            hasKey(fields.to) &&
+            !objects.some((item) => item.key === fields.to);
+        } else if (fields.intent === 'delete-object') {
+          confirmed =
+            page.complete &&
+            (fields.prefix
+              ? !page.folders.some((folder) => folder.startsWith(fields.prefix)) &&
+                !page.objects.some((item) => item.key.startsWith(fields.prefix))
+              : !hasKey(fields.key));
+        }
+
+        setStatus(confirmed ? successMessage : unconfirmed);
       } catch (error) {
         console.error('Object storage operation failed', { fields, error });
         setStatus(t('baseChatAst.storage.operationFailed'));
       } finally {
-        setWorking(false);
+        endAction();
       }
     },
-    [postIntent, prefix, refresh, t],
+    [beginAction, endAction, listedPrefix, listingComplete, objects, postIntent, prefix, refresh, t],
   );
 
   const handleUpload = useCallback(
@@ -18455,11 +18996,19 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         return;
       }
 
-      setWorking(true);
-      setStatus(null);
+      if (!beginAction()) {
+        return;
+      }
+
+      const uploaded: { key: string; size: number }[] = [];
+
+      let complete = false;
+      let currentFile = '';
 
       try {
         for (const file of Array.from(fileList)) {
+          currentFile = file.name;
+
           /*
            * For a folder upload the browser sets webkitRelativePath (e.g.
            * "src/index.ts"); preserve it so the bucket keeps the folder tree.
@@ -18472,7 +19021,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
           if (!signed || signed.enabled === false || !signed.url) {
             console.warn('Object storage upload URL request failed', { key, serverError: signed?.error });
-            setStatus(t('baseChatAst.storage.notEnabled'));
+            setStatus(
+              t(signed?.enabled === false ? 'baseChatAst.storage.notEnabled' : 'baseChatAst.storage.uploadFailed'),
+            );
 
             return;
           }
@@ -18487,15 +19038,44 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             setStatus(t('baseChatAst.storage.uploadFailedHttp', { file: file.name, status: put.status }));
             return;
           }
+
+          uploaded.push({ key, size: file.size });
         }
 
-        setStatus(t('baseChatAst.storage.uploadComplete'));
-        await refresh(prefix);
+        complete = true;
       } catch (error) {
         console.error('Object storage upload failed', error);
-        setStatus(t('baseChatAst.storage.uploadFailed'));
+        setStatus(
+          error instanceof Response
+            ? t('baseChatAst.storage.uploadFailedHttp', { file: currentFile, status: error.status })
+            : t('baseChatAst.storage.uploadFailed'),
+        );
       } finally {
-        setWorking(false);
+        // A later rejection does not roll back earlier PUTs. Show those files without clearing the error.
+        if (uploaded.length) {
+          const page = await refresh(prefix, true);
+
+          if (page && complete) {
+            // An existing name alone does not prove that an overwrite succeeded.
+            const verified =
+              listingComplete &&
+              listedPrefix === prefix &&
+              uploaded.every(({ key, size }) => {
+                const before = objects.find((item) => item.key === key);
+                const after = page.objects.find((item) => item.key === key);
+
+                return (
+                  after?.size === size &&
+                  (!before ||
+                    before.size !== size ||
+                    (after.updated && before.updated && after.updated !== before.updated))
+                );
+              });
+            setStatus(t(verified ? 'baseChatAst.storage.uploadComplete' : 'baseChatAst.storage.unconfirmed'));
+          }
+        }
+
+        endAction();
 
         if (uploadInputRef.current) {
           uploadInputRef.current.value = '';
@@ -18506,21 +19086,25 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         }
       }
     },
-    [postIntent, prefix, refresh, t],
+    [beginAction, endAction, listedPrefix, listingComplete, objects, postIntent, prefix, refresh, t],
   );
 
   const handleDownload = useCallback(
     async (key: string) => {
-      const result = await postIntent({ intent: 'download-url', key });
+      if (!beginAction()) {
+        return;
+      }
 
-      if (result && result.url) {
+      try {
+        const result = await postIntent({ intent: 'download-url', key });
         window.open(result.url, '_blank', 'noopener,noreferrer');
-      } else {
-        console.warn('Object storage download URL request failed', { key, serverError: result?.error });
+      } catch {
         setStatus(t('baseChatAst.storage.downloadLinkFailed'));
+      } finally {
+        endAction();
       }
     },
-    [postIntent, t],
+    [beginAction, endAction, postIntent, t],
   );
 
   const handleRename = useCallback(
@@ -18547,15 +19131,18 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
       const key = `${prefix}${name.trim().replace(/^\/+|\/+$/g, '')}/`;
 
-      setWorking(true);
-      setStatus(null);
+      if (!beginAction()) {
+        return;
+      }
 
       try {
         const signed = await postIntent({ intent: 'upload-url', key, contentType: 'application/x-directory' });
 
         if (!signed || signed.enabled === false || !signed.url) {
           console.warn('Object storage folder upload URL request failed', { key, serverError: signed?.error });
-          setStatus(t('baseChatAst.storage.notEnabled'));
+          setStatus(
+            t(signed?.enabled === false ? 'baseChatAst.storage.notEnabled' : 'baseChatAst.storage.folderCreateFailed'),
+          );
 
           return;
         }
@@ -18571,17 +19158,27 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
           return;
         }
 
-        setStatus(t('baseChatAst.storage.folderCreated'));
-        await refresh(prefix);
+        const page = await refresh(prefix, true);
+
+        if (page) {
+          const created =
+            listingComplete && listedPrefix === prefix && !folders.includes(key) && page.folders.includes(key);
+          setStatus(t(created ? 'baseChatAst.storage.folderCreated' : 'baseChatAst.storage.unconfirmed'));
+        }
       } catch (error) {
         console.error('Object storage folder creation failed', error);
         setStatus(t('baseChatAst.storage.folderCreateFailed'));
       } finally {
-        setWorking(false);
+        endAction();
       }
     },
-    [postIntent, prefix, refresh, t],
+    [beginAction, endAction, folders, listedPrefix, listingComplete, postIntent, prefix, refresh, t],
   );
+
+  function navigateTo(nextPrefix: string) {
+    setFilter('');
+    setPrefix(nextPrefix);
+  }
 
   const parentPrefix = (() => {
     const trimmed = prefix.replace(/\/$/, '');
@@ -18691,7 +19288,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
     <div
       className="bolt-project-managed-panel bolt-project-object-storage-panel relative"
       onDragOver={(event) => {
-        if (view !== 'objects' || working) {
+        if (view !== 'objects' || working || busy) {
           return;
         }
 
@@ -18710,7 +19307,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         }
       }}
       onDrop={(event) => {
-        if (view !== 'objects' || working) {
+        if (view !== 'objects' || working || busy) {
           return;
         }
 
@@ -18763,9 +19360,47 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         validate={(value) => (value.trim() ? undefined : t('baseChatAst.storage.enterFolderName'))}
       />
       <ConfirmationDialog
+        isOpen={deleteTarget !== null}
+        isLoading={working || busy}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget || working || busy) {
+            return;
+          }
+
+          setDeleteTarget(null);
+          void runOperation(
+            { intent: 'delete-object', ...deleteTarget },
+            'prefix' in deleteTarget ? t('baseChatAst.storage.folderDeleted') : t('baseChatAst.storage.objectDeleted'),
+          );
+        }}
+        title={
+          deleteTarget && 'prefix' in deleteTarget
+            ? t('baseChatAst.storage.deleteFolderTitle')
+            : t('baseChatAst.storage.deleteObjectTitle')
+        }
+        description={
+          <>
+            <bdi className="block font-mono [overflow-wrap:anywhere]">
+              {deleteTarget && ('prefix' in deleteTarget ? deleteTarget.prefix : deleteTarget.key)}
+            </bdi>
+            {deleteTarget && 'prefix' in deleteTarget
+              ? t('baseChatAst.storage.deleteContents')
+              : t('baseChatAst.storage.deletePermanent')}
+          </>
+        }
+        confirmLabel={t('chat.copy.delete_f6fdbe48')}
+        variant="destructive"
+      />
+      <ConfirmationDialog
         isOpen={confirmDeleteBucket}
+        isLoading={working || busy}
         onClose={() => setConfirmDeleteBucket(false)}
         onConfirm={() => {
+          if (working || busy) {
+            return;
+          }
+
           setConfirmDeleteBucket(false);
           void runOperation({ intent: 'delete-bucket' }, t('baseChatAst.storage.bucketDeleted'));
         }}
@@ -18774,7 +19409,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
         confirmLabel={t('baseChatAst.storage.deleteBucket')}
         variant="destructive"
       />
-      <section className="grid gap-3">
+      <section className="grid min-w-0 grid-cols-1 gap-3">
         {/* Bucket header + Objects | Settings switch (Replit App Storage parity). */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm text-bolt-elements-textPrimary">
@@ -18833,9 +19468,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {t('chat.copy.deleteBucket_0d2c8e99')}
               </PanelButton>
             </section>
-            {status ? (
-              <p className="text-xs text-bolt-elements-textSecondary" role="status">
-                {status}
+            {status || working ? (
+              <p className="text-xs text-bolt-elements-textSecondary" role={listFailed ? 'alert' : 'status'}>
+                {status ?? t('baseChatAst.storage.working')}
               </p>
             ) : null}
           </div>
@@ -18847,8 +19482,9 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {t('chat.copy.prefixFolder_db73cfed')}
                 <PanelInput
                   size="sm"
+                  disabled={working || busy}
                   value={prefix}
-                  onChange={(event) => setPrefix(event.target.value)}
+                  onChange={(event) => navigateTo(event.target.value)}
                   placeholder={t('chat.copy.assets_79f5d556')}
                   autoCapitalize="none"
                   spellCheck={false}
@@ -18923,7 +19559,13 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             {prefix ? (
               <div className="flex items-center gap-2 text-xs text-bolt-elements-textSecondary">
                 {/* UNIF lot 7 — « Up » n'est plus un lien souligné ad hoc mais un PanelButton outline. */}
-                <PanelButton type="button" variant="outline" size="sm" onClick={() => setPrefix(parentPrefix)}>
+                <PanelButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={working || busy}
+                  onClick={() => navigateTo(parentPrefix)}
+                >
                   <span className="i-ph:arrow-elbow-left-up mr-1" aria-hidden />
                   {t('chat.copy.up_12493f7d')}
                 </PanelButton>
@@ -18942,68 +19584,74 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
               className="w-full text-bolt-elements-textPrimary"
             />
 
-            {visibleFolders.length ? (
+            {status || working ? (
+              <p className="text-xs text-bolt-elements-textSecondary" role={listFailed ? 'alert' : 'status'}>
+                {status ?? t('baseChatAst.storage.working')}
+              </p>
+            ) : null}
+            {listedPrefix === prefix && visibleFolders.length ? (
               <div className="flex flex-wrap gap-2">
                 {visibleFolders.map((folder) => (
-                  <span key={folder} className="inline-flex items-center gap-1">
+                  <span key={folder} className="inline-flex min-w-0 max-w-full items-center gap-1">
                     {/* UNIF lot 4 — plus d'emoji brut : icône Phosphor, même gabarit que les badges. */}
                     <button
                       type="button"
-                      onClick={() => setPrefix(folder)}
-                      className="inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
+                      disabled={working || busy}
+                      onClick={() => navigateTo(folder)}
+                      className="inline-flex min-h-11 min-w-0 items-center gap-1 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
                     >
                       <span className="i-ph:folder" aria-hidden />
-                      {folder.replace(prefix, '').replace(/\/$/, '')}
+                      <span className="[overflow-wrap:anywhere]">{folder.replace(prefix, '').replace(/\/$/, '')}</span>
                     </button>
                     {/* UNIF lot 7 — croix typographique remplacée par l'icône Phosphor standard. */}
                     <button
                       type="button"
-                      onClick={() =>
-                        void runOperation(
-                          { intent: 'delete-object', prefix: folder },
-                          t('baseChatAst.storage.folderDeleted'),
-                        )
-                      }
+                      onClick={() => setDeleteTarget({ prefix: folder })}
                       aria-label={t('chat.copy.deleteFolderValue0_f97d9e9f', { value0: folder })}
-                      className="inline-flex items-center rounded p-0.5 text-bolt-elements-textTertiary transition-colors hover:text-bolt-elements-item-contentDanger disabled:cursor-not-allowed disabled:opacity-60"
-                      disabled={working}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-bolt-elements-textTertiary transition-colors hover:text-bolt-elements-item-contentDanger disabled:cursor-not-allowed disabled:opacity-60"
+                      disabled={working || busy}
                     >
-                      <span className="i-ph:x" aria-hidden />
+                      <span className="i-ph:trash" aria-hidden />
                     </button>
                   </span>
                 ))}
               </div>
             ) : null}
 
-            {visibleObjects.length ? (
+            {listedPrefix === prefix && visibleObjects.length ? (
               <div className="grid gap-1">
                 {visibleObjects.map((object) => (
                   <div
                     key={object.key}
-                    className="flex items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs"
+                    role="group"
+                    aria-label={object.key}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bolt-elements-borderColor px-2 py-1 text-xs"
                   >
                     {/* UNIF lot 7 — ligne fichier : icône Phosphor + taille en Badge, actions en PanelButton. */}
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 grow basis-56 items-center gap-2">
                       <span className="i-ph:file shrink-0 text-bolt-elements-textSecondary" aria-hidden />
                       <div className="min-w-0">
-                        <strong className="block truncate text-bolt-elements-textPrimary">
+                        <strong className="block [overflow-wrap:anywhere] text-bolt-elements-textPrimary">
                           {object.key.replace(prefix, '')}
                         </strong>
                         <span className="flex flex-wrap items-center gap-1 text-bolt-elements-textSecondary">
                           <Badge variant="subtle" size="sm">
                             {formatObjectStorageSize(t, language, object.size)}
                           </Badge>
+                          {object.contentType ? (
+                            <span className="[overflow-wrap:anywhere]">{object.contentType}</span>
+                          ) : null}
                           {object.updated ? (formatBaseChatAstDateTime(language, object.updated) ?? '') : ''}
                         </span>
                       </div>
                     </div>
-                    <div className="bolt-project-object-actions flex shrink-0 items-center gap-2">
+                    <div className="bolt-project-object-actions flex max-w-full flex-wrap items-center gap-2">
                       <PanelButton
                         type="button"
                         variant="outline"
                         size="sm"
                         onClick={() => void handleDownload(object.key)}
-                        disabled={working}
+                        disabled={working || busy}
                       >
                         {t('chat.copy.download_a479c9c3')}
                       </PanelButton>
@@ -19012,21 +19660,16 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                         variant="outline"
                         size="sm"
                         onClick={() => setRenameKey(object.key)}
-                        disabled={working}
+                        disabled={working || busy}
                       >
-                        {t('chat.copy.move_76cdb950')}
+                        {t('baseChatAst.storage.renameMove')}
                       </PanelButton>
                       <PanelButton
                         type="button"
                         variant="danger"
                         size="sm"
-                        onClick={() =>
-                          void runOperation(
-                            { intent: 'delete-object', key: object.key },
-                            t('baseChatAst.storage.objectDeleted'),
-                          )
-                        }
-                        disabled={working}
+                        onClick={() => setDeleteTarget({ key: object.key })}
+                        disabled={working || busy}
                       >
                         {t('chat.copy.delete_f6fdbe48')}
                       </PanelButton>
@@ -19034,9 +19677,11 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                   </div>
                 ))}
               </div>
-            ) : loading ? (
-              <div className="bolt-project-empty-panel">{t('chat.copy.loadingObjects_9bcff057')}</div>
-            ) : (
+            ) : loading || (listedPrefix !== prefix && !status) ? (
+              <div role="status" className="bolt-project-empty-panel">
+                {t('chat.copy.loadingObjects_9bcff057')}
+              </div>
+            ) : listedPrefix !== prefix || visibleFolders.length || listFailed ? null : (
               <PanelEmptyState
                 icon="i-ph:hard-drives"
                 title={
@@ -19048,12 +19693,6 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 }
               />
             )}
-
-            {status ? (
-              <p className="text-xs text-bolt-elements-textSecondary" role="status">
-                {status}
-              </p>
-            ) : null}
           </>
         )}
       </section>
@@ -23835,6 +24474,31 @@ function ProjectDebuggerPanel({
   const activeSession = sessions.find((session: any) => session.status === 'paused') ?? sessions[0];
   const processes = data.runtimeProcesses?.processes ?? data.runtimeProcesses ?? [];
   const logs = data.runtimeLogs?.logs ?? [];
+  const workspace = useStore(workbenchStore.workspaceStatus);
+  const previews = useStore(workbenchStore.previews);
+  const stopped = useStore(workbenchStore.previewStoppedByUser);
+
+  const matchingWorkspace = Boolean(
+    workspace?.id && workspace.id === (data.runtimeLogs?.workspaceId ?? data.workspaceId),
+  );
+
+  function previewSignal(port: number) {
+    const preview = matchingWorkspace ? previews.find((item) => item.port === port) : undefined;
+
+    if (matchingWorkspace && stopped) {
+      return t('chat.debugger.previewStopped');
+    }
+
+    if (preview?.serving === false) {
+      return t('chat.debugger.portUnavailable', { port });
+    }
+
+    if (preview?.serving === true && preview.ready) {
+      return t('chat.debugger.portServing', { port });
+    }
+
+    return t('chat.debugger.portUnknown', { port });
+  }
 
   const hasLiveDebugger = sessions.some(
     (session: any) =>
@@ -24156,14 +24820,27 @@ function ProjectDebuggerPanel({
               <div className="mt-3 max-h-44 overflow-auto font-mono text-xs text-bolt-elements-textSecondary">
                 {logs.slice(-12).map((log: any, index: number) => {
                   // L'agent journalise en JSON, parfois tronqué : on montre ce qu'un humain lit.
-                  const lisible = ligneRuntimeLisible(String(log.message ?? ''));
+                  const message = String(log.message ?? '');
+                  const lisible = ligneRuntimeLisible(message);
+                  const port = unreachablePreviewPort(message);
+
+                  const time =
+                    log.timestampSource === 'source' && log.timestamp
+                      ? formatBaseChatAstDateTime(language, log.timestamp, { dateStyle: 'medium', timeStyle: 'medium' })
+                      : null;
 
                   return (
                     <div key={`${log.timestamp}-${index}`} data-level={lisible.niveau ?? undefined}>
+                      {time ? (
+                        <time dateTime={log.timestamp} className="mr-1">
+                          {time}
+                        </time>
+                      ) : null}
                       {lisible.niveau ? (
                         <span className="mr-1 uppercase text-bolt-elements-textTertiary">[{lisible.niveau}]</span>
                       ) : null}
                       {lisible.texte}
+                      {port !== undefined ? <p data-testid="debugger-preview-signal">{previewSignal(port)}</p> : null}
                     </div>
                   );
                 })}
@@ -24431,7 +25108,13 @@ function ProjectLogsPanel({
       {split && (
         <LogStreamView
           logs={secondaryLogs}
-          empty={filtersActive ? t('baseChatAst.logs.empty.secondaryFiltered') : t('baseChatAst.logs.empty.secondary')}
+          empty={
+            cleared
+              ? activeStreamEmptyMessage
+              : filtersActive
+                ? t('baseChatAst.logs.empty.secondaryFiltered')
+                : t('baseChatAst.logs.empty.secondary')
+          }
         />
       )}
     </div>
@@ -25389,9 +26072,38 @@ function panelTitle(panel: string, t?: TFunction) {
  * onglets, le rail, la palette « + » et les tuiles mobile.
  */
 
-function ScrollToBottom({ docked = false }: { docked?: boolean }) {
+function useDesktopReadingMargin(desktop: boolean) {
+  const { scrollRef, contentRef } = useStickToBottomContext();
+
+  // Reserve the desktop reading margin according to overflow, not the scroll position.
+  useEffect(() => {
+    const port = scrollRef.current;
+    const content = contentRef.current;
+
+    if (!desktop || !port || !content || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+
+    const update = () =>
+      content.toggleAttribute('data-scrollable-thread', port.clientHeight > 0 && port.scrollHeight > port.clientHeight);
+
+    const observer = new ResizeObserver(update);
+    observer.observe(port);
+    observer.observe(content);
+    update();
+
+    return () => {
+      observer.disconnect();
+      content.removeAttribute('data-scrollable-thread');
+    };
+  }, [contentRef, desktop, scrollRef]);
+}
+
+function ScrollToBottom({ docked = false, desktop = false }: { docked?: boolean; desktop?: boolean }) {
   const { t } = useTranslation();
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
+
+  useDesktopReadingMargin(desktop);
 
   /*
    * Apparaît dès qu'on n'est PLUS en bas — c'est tout.

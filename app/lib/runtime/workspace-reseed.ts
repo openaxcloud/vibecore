@@ -254,7 +254,7 @@ export async function clearProjectTreeForReseed(
  * not proven. Valid imports and concurrent writers are not made atomic here.
  */
 export async function reseedProjectTree(steps: {
-  runtime: Pick<RuntimeAdapter, 'listFiles' | 'deleteFile'>;
+  runtime: Pick<RuntimeAdapter, 'listFiles' | 'deleteFile'> & Partial<Pick<RuntimeAdapter, 'mode' | 'seedProjectZip'>>;
   fetchArchive: () => Promise<Uint8Array>;
   beforeMutation: () => Promise<void>;
   assertCurrent?: () => void;
@@ -278,6 +278,23 @@ export async function reseedProjectTree(steps: {
 
   if (plan.mode === 'empty') {
     return { mode: 'empty', deleted: 0 };
+  }
+
+  /*
+   * The ZIP predates the listing. A remote delete also removes the durable
+   * manifest entry. Never use destructive import or stop a concurrent Run here.
+   */
+  if (steps.runtime.mode === 'remote-kubernetes') {
+    const runtime = steps.runtime;
+
+    if (!runtime.seedProjectZip) {
+      throw new ReseedPreflightError('workspace-reseed: safe bootstrap unavailable');
+    }
+
+    await runtime.seedProjectZip(archive);
+    steps.assertCurrent?.();
+
+    return { mode: plan.mode, deleted: 0 };
   }
 
   await steps.beforeMutation();

@@ -8,10 +8,14 @@ import { decisionEcritureMessage } from './message-ne-raccourcit-pas.js';
 import { PrismaDatabaseBackupProvenanceRepository } from './database-backup-provenance.js';
 import { matchesExplicitExtensionPolicy } from './explicit-budget-extension-policy.js';
 import { extensionPermit, stableExtensionApproval, explicitBudgetSnapshotDigest } from './explicit-budget-extension.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { promises as dnsPromises } from 'node:dns';
 import { redactAuditMetadata, type AuditEvent } from '@vibecore/audit';
 import { hashToken } from '@vibecore/auth';
 import {
+  isPublicationActive,
+  toEntitlementPlanKey,
   reserveExplicitRunBudget,
   applyExplicitBudgetExtension,
   type ExplicitBudgetExtensionInput,
@@ -44,6 +48,9 @@ import {
 import { isSessionIdleExpired, sessionIdleTimeoutMs } from './session-idle.js';
 import { slugify } from './slugify.js';
 import {
+  passwordEvidenceActions,
+  accountLinkIntervalSeconds,
+  type AccountLinkInput,
   creditPackConflict,
   creditPackPurchaseKeys,
   validateCreditPackReceipt,
@@ -317,6 +324,29 @@ function workflowIds(value: string): Set<number> {
   throw Object.assign(new Error(), { statusCode: 409, code: 'WORKFLOW_STATE_CONFLICT' });
 }
 
+/*
+ * Keep attempt counts for deletion safeguards. Only the latest READY production
+ * release determines publication, even after a later preview or failed build.
+ */
+const projectPublicationInclude = {
+  _count: { select: { deployments: true } },
+  deployments: {
+    where: { environmentName: 'production', status: 'READY' },
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: { createdAt: true },
+  },
+  organization: {
+    select: {
+      subscriptions: {
+        where: { status: 'ACTIVE' },
+        take: 1,
+        select: { plan: { select: { key: true } } },
+      },
+    },
+  },
+} satisfies Prisma.ProjectInclude;
+
 export class PrismaApiStore implements ApiStore {
   readonly backupProvenance: PrismaDatabaseBackupProvenanceRepository;
 
@@ -373,6 +403,16 @@ export class PrismaApiStore implements ApiStore {
   }
 
   #lockClient?: DatabaseClient;
+
+  /** Called by the server after HTTP drain. Never create a lock pool during shutdown. */
+  async disconnect(): Promise<void> {
+    const clients = this.#lockClient ? [this.prisma, this.#lockClient] : [this.prisma];
+    const results = await Promise.allSettled(clients.map(async (client) => client.$disconnect()));
+
+    if (results.some((result) => result.status === 'rejected')) {
+      throw Object.assign(new Error(), { code: 'API_DATABASE_DISCONNECT_FAILED' });
+    }
+  }
 
   async createUser(input: {
     email: string;
@@ -632,89 +672,130 @@ export class PrismaApiStore implements ApiStore {
     return session ? mapSession(session) : undefined;
   }
 
-  async createEmailVerification(input: { userId: string; token: string; expiresAt: Date; email?: string }) {
-    await this.prisma.emailVerificationToken.create({
-      data: {
-        userId: input.userId,
-        tokenHash: hashToken(input.token),
-        expiresAt: input.expiresAt,
-        email: input.email,
-      },
+  async issueAccountLink(input: AccountLinkInput) {
+    /*
+     * Serialize issuance and consumption on the account row.
+     * Release the lock before contacting the mail provider.
+     */
+    return this.prisma.$transaction(async (tx) => {
+      const [owner] = await tx.$queryRaw<{ email: string; emailVerifiedAt: Date | null }[]>`
+        SELECT email, "emailVerifiedAt" FROM "User" WHERE id = ${input.userId} FOR UPDATE
+      `;
+
+      if (!owner || owner.email !== input.email || (input.kind === 'verify' && owner.emailVerifiedAt)) {
+        return false;
+      }
+
+      const now = new Date();
+      const pending = { userId: input.userId, usedAt: null };
+
+      const recent = {
+        ...pending,
+        expiresAt: { gt: now },
+        createdAt: { gt: new Date(now.getTime() - accountLinkIntervalSeconds * 1000) },
+      };
+
+      const data = { userId: input.userId, tokenHash: hashToken(input.token), expiresAt: input.expiresAt };
+
+      if (input.kind === 'verify') {
+        if (
+          await tx.emailVerificationToken.findFirst({ where: { ...recent, email: input.email }, select: { id: true } })
+        ) {
+          return false;
+        }
+
+        await tx.emailVerificationToken.updateMany({ where: pending, data: { usedAt: now } });
+        await tx.emailVerificationToken.create({ data: { ...data, email: input.email } });
+      } else {
+        if (await tx.passwordResetToken.findFirst({ where: recent, select: { id: true } })) {
+          return false;
+        }
+
+        await tx.passwordResetToken.updateMany({ where: pending, data: { usedAt: now } });
+        await tx.passwordResetToken.create({ data });
+      }
+
+      return true;
     });
+  }
+
+  async cancelAccountLink(kind: AccountLinkInput['kind'], token: string) {
+    // A delayed failure must only retire its own link.
+    const query = { where: { tokenHash: hashToken(token), usedAt: null }, data: { usedAt: new Date() } };
+
+    if (kind === 'verify') {
+      await this.prisma.emailVerificationToken.updateMany(query);
+    } else {
+      await this.prisma.passwordResetToken.updateMany(query);
+    }
   }
 
   async consumeEmailVerification(token: string) {
-    const tokenHash = hashToken(token);
-    const record = await this.prisma.emailVerificationToken.findUnique({ where: { tokenHash } });
-
-    if (!record) {
-      return undefined;
-    }
-
-    /*
-     * Bind to the issued-for email: the user's CURRENT email must still match, so
-     * a token requested for address A can't mark the account verified after the
-     * user switched to address B (and vice versa). Legacy tokens (email null)
-     * keep the prior userId-only behaviour.
-     */
-    if (record.email) {
-      const tokenUser = await this.prisma.user.findUnique({
-        where: { id: record.userId },
-        select: { email: true },
-      });
-
-      if (!tokenUser || tokenUser.email.toLowerCase() !== record.email.toLowerCase()) {
-        return undefined;
-      }
-    }
-
-    const consumed = await this.prisma.emailVerificationToken.updateMany({
-      where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() } },
-      data: { usedAt: new Date() },
-    });
-
-    if (consumed.count === 0) {
-      return undefined;
-    }
-
-    return this.updateUser({ userId: record.userId, emailVerifiedAt: now() });
-  }
-
-  async createPasswordReset(input: { userId: string; token: string; expiresAt: Date }) {
-    await this.prisma.passwordResetToken.create({
-      data: { userId: input.userId, tokenHash: hashToken(input.token), expiresAt: input.expiresAt },
-    });
+    return this._consumeAccountLink(token, { kind: 'verify' });
   }
 
   async consumePasswordReset(token: string, passwordHash: string) {
+    return this._consumeAccountLink(token, { kind: 'reset', passwordHash });
+  }
+
+  private async _consumeAccountLink(
+    token: string,
+    action: { kind: 'verify' } | { kind: 'reset'; passwordHash: string },
+  ) {
     const tokenHash = hashToken(token);
-    const record = await this.prisma.passwordResetToken.findUnique({ where: { tokenHash } });
 
-    if (!record) {
-      return undefined;
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const where = { tokenHash };
 
-    const consumed = await this.prisma.passwordResetToken.updateMany({
-      where: { tokenHash, usedAt: null, expiresAt: { gt: new Date() } },
-      data: { usedAt: new Date() },
+      const record =
+        action.kind === 'verify'
+          ? await tx.emailVerificationToken.findUnique({ where })
+          : await tx.passwordResetToken.findUnique({ where });
+
+      if (!record || record.usedAt) {
+        return undefined;
+      }
+
+      const [owner] = await tx.$queryRaw<{ email: string }[]>`
+        SELECT email FROM "User" WHERE id = ${record.userId} FOR UPDATE
+      `;
+
+      // Preserve the issued-for email check, including legacy rows with no email.
+      if (
+        !owner ||
+        ('email' in record && record.email && String(record.email).toLowerCase() !== owner.email.toLowerCase())
+      ) {
+        return undefined;
+      }
+
+      const now = new Date();
+      const claim = { where: { tokenHash, usedAt: null, expiresAt: { gt: now } }, data: { usedAt: now } };
+
+      const consumed =
+        action.kind === 'verify'
+          ? await tx.emailVerificationToken.updateMany(claim)
+          : await tx.passwordResetToken.updateMany(claim);
+
+      if (!consumed.count) {
+        return undefined;
+      }
+
+      // Retire siblings issued before this change too, in the same commit as the account update.
+      const siblings = { where: { userId: record.userId, usedAt: null }, data: { usedAt: now } };
+
+      if (action.kind === 'verify') {
+        await tx.emailVerificationToken.updateMany(siblings);
+      } else {
+        await tx.passwordResetToken.updateMany(siblings);
+      }
+
+      return mapUser(
+        await tx.user.update({
+          where: { id: record.userId },
+          data: action.kind === 'verify' ? { emailVerifiedAt: now } : { passwordHash: action.passwordHash },
+        }),
+      );
     });
-
-    if (consumed.count === 0) {
-      return undefined;
-    }
-
-    /*
-     * Single-use must be per-user, not just per-token: invalidate every other
-     * outstanding reset token for this user so a previously-issued link (or one
-     * an attacker triggered) can no longer re-reset the password after a
-     * successful reset.
-     */
-    await this.prisma.passwordResetToken.updateMany({
-      where: { userId: record.userId, usedAt: null },
-      data: { usedAt: new Date() },
-    });
-
-    return this.updateUser({ userId: record.userId, passwordHash });
   }
 
   async setRecoveryCodes(userId: string, codeHashes: string[]) {
@@ -1100,11 +1181,9 @@ export class PrismaApiStore implements ApiStore {
   }
 
   async getProject(id: string) {
-    // Count deployments so callers (e.g. the IDE top bar) can show Publish vs
-    // Republish without a second query; mapProject surfaces it as deploymentCount.
     const project = await this.prisma.project.findUnique({
       where: { id },
-      include: { _count: { select: { deployments: true } } },
+      include: projectPublicationInclude,
     });
     return project ? mapProject(project) : undefined;
   }
@@ -1116,6 +1195,7 @@ export class PrismaApiStore implements ApiStore {
         deletedAt: null,
         organization: { slug: input.organizationSlug },
       },
+      include: projectPublicationInclude,
     });
     return project ? mapProject(project) : undefined;
   }
@@ -1239,7 +1319,7 @@ export class PrismaApiStore implements ApiStore {
       await this.prisma.project.findMany({
         where: { organizationId, ...(options.includeArchived ? {} : { deletedAt: null }) },
         orderBy: { createdAt: 'desc' },
-        include: { _count: { select: { deployments: true } } },
+        include: projectPublicationInclude,
       })
     ).map(mapProject);
   }
@@ -3954,6 +4034,58 @@ export class PrismaApiStore implements ApiStore {
     );
   }
 
+  async finalizeStaticRollback(input: Parameters<ApiStore['finalizeStaticRollback']>[0]) {
+    const { manifest, url } = input;
+    return this.prisma.$transaction(async (tx) => {
+      const key = `release-manifest:${manifest.projectId}:${manifest.environment}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+
+      const current = await tx.releaseManifest.findFirst({
+        where: { projectId: manifest.projectId, environment: manifest.environment },
+        orderBy: { version: 'desc' },
+      });
+
+      if (!current || current.deploymentId !== input.expectedCurrentId) {
+        throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+      }
+
+      /*
+       * Match the policy actually copied to the destination against the current
+       * release. Hold both rows through manifest commit so a mid-copy rotation
+       * cannot expose the restored bytes under an obsolete policy.
+       */
+      const policy = await tx.$queryRaw<Array<{ consistent: boolean }>>`
+        SELECT (a.metadata->'access' IS NOT DISTINCT FROM b.metadata->'access') AS consistent
+        FROM "Deployment" a JOIN "Deployment" b ON a."projectId"=b."projectId"
+        WHERE a.id=${input.expectedCurrentId} AND b.id=${manifest.deploymentId}
+          AND a."projectId"=${manifest.projectId} FOR SHARE OF a FOR UPDATE OF b
+      `;
+
+      if (!policy[0]?.consistent) {
+        throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+      }
+
+      const ready = await tx.deployment.updateMany({
+        where: { id: manifest.deploymentId, projectId: manifest.projectId, status: 'QUEUED', provider: 'static' },
+        data: {
+          status: 'READY',
+          url,
+          ...(manifest.environment === 'production' ? { productionUrl: url } : { previewUrl: url }),
+          logs: input.logs as any,
+          finishedAt: new Date(),
+        },
+      });
+
+      if (ready.count !== 1) {
+        throw new Error(appPublicEnglish('ROLLBACK_RESTORE_FAILED_LOG'));
+      }
+
+      await tx.releaseManifest.create({ data: { ...manifest, version: current.version + 1 } });
+
+      return mapDeployment(await tx.deployment.findUniqueOrThrow({ where: { id: manifest.deploymentId } }));
+    });
+  }
+
   async listReleaseManifests(projectId: string, environment: string, options?: { take?: number }) {
     return (
       await this.prisma.releaseManifest.findMany({
@@ -5179,6 +5311,33 @@ export class PrismaApiStore implements ApiStore {
     accessToken: string;
     refreshToken?: string;
   }) {
+    if (input.provider === 'github' || input.provider === 'google') {
+      const identity = { provider: input.provider, externalId: input.externalId };
+      const owner = { ...identity, userId: input.userId };
+
+      const tokens = {
+        accessHash: hashToken(input.accessToken),
+        refreshHash: input.refreshToken ? hashToken(input.refreshToken) : undefined,
+      };
+
+      return this.prisma.$transaction(async (tx) => {
+        await tx.oAuthConnection.createMany({ data: [{ ...owner, ...tokens }], skipDuplicates: true });
+
+        const updated = await tx.oAuthConnection.updateMany({ where: owner, data: tokens });
+
+        if (!updated.count) {
+          throw Object.assign(new Error(appPublicEnglish('OAUTH_ACCOUNT_ALREADY_LINKED', { value1: input.provider })), {
+            statusCode: 409,
+            code: 'OAUTH_ALREADY_LINKED',
+          });
+        }
+
+        return mapOAuthConnection(
+          await tx.oAuthConnection.findUniqueOrThrow({ where: { provider_externalId: identity } }),
+        );
+      });
+    }
+
     return mapOAuthConnection(
       await this.prisma.oAuthConnection.upsert({
         where: { provider_externalId: { provider: input.provider, externalId: input.externalId } },
@@ -5213,6 +5372,15 @@ export class PrismaApiStore implements ApiStore {
     });
 
     return row ? mapOAuthConnection(row) : null;
+  }
+
+  async hasPasswordSignInEvidence(userId: string) {
+    return Boolean(
+      await this.prisma.auditLog.findFirst({
+        where: { resourceType: 'user', resourceId: userId, action: { in: passwordEvidenceActions } },
+        select: { id: true },
+      }),
+    );
   }
 
   async deleteOAuthConnection(userId: string, provider: string) {
@@ -5545,11 +5713,16 @@ export class PrismaApiStore implements ApiStore {
     terminalReceipt?: TranscriptTerminal;
   }): Promise<{ message: AiMessageRecord; stale: boolean }> {
     if (input.terminalReceipt) bindTranscriptTerminal(input.content, input.terminalReceipt, input.id);
-    try {
-      // Serializable protects insertion too. Only a terminal conflict can enter bounded, content-checked reconciliation.
-      return await this.prisma.$transaction(
+    // At COMMIT adapter-pg may expose SQLSTATE 40001 directly instead of Prisma P2034.
+    // Retry only this aborted transaction, and only against the exact original message.
+    let snapshot: unknown;
+    const write = () =>
+      this.prisma.$transaction(
         async (tx) => {
           const current = await tx.aiMessage.findUnique({ where: { id: input.id } });
+
+          if (snapshot === undefined) snapshot = current;
+          else if (!isDeepStrictEqual(current, snapshot)) return null;
 
           if (current && current.conversationId !== input.conversationId) {
             throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
@@ -5590,15 +5763,36 @@ export class PrismaApiStore implements ApiStore {
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
-        if (input.terminalReceipt && input.role === 'assistant')
-          return this.reconcileTerminalSnapshot({ ...input, terminalReceipt: input.terminalReceipt });
-        throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
-      }
 
-      throw error;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await write();
+        if (result) return result;
+        break;
+      } catch (error) {
+        if (isPrismaKnownRequestError(error) && error.code === 'P2002') break;
+
+        const cause = error instanceof Error ? error.cause : undefined;
+        const aborted =
+          (isPrismaKnownRequestError(error) && error.code === 'P2034') ||
+          (error instanceof Error &&
+            error.name === 'DriverAdapterError' &&
+            cause !== null &&
+            typeof cause === 'object' &&
+            'kind' in cause &&
+            cause.kind === 'TransactionWriteConflict' &&
+            'originalCode' in cause &&
+            cause.originalCode === '40001');
+
+        if (!aborted) throw error;
+        if (attempt >= 3) break;
+        await delay((5 + Math.random() * 10) * 2 ** attempt);
+      }
     }
+
+    if (input.terminalReceipt && input.role === 'assistant')
+      return this.reconcileTerminalSnapshot({ ...input, terminalReceipt: input.terminalReceipt });
+    throw Object.assign(new Error(appPublicEnglish('TRANSCRIPT_CONFLICT')), { statusCode: 409, code: 'TRANSCRIPT_CONFLICT' });
   }
 
   private async reconcileTerminalSnapshot(input: {
@@ -7669,6 +7863,17 @@ function mapProject(project: any): ProjectRecord {
     updatedAt: toIso(project.updatedAt)!,
     deletedAt: toIso(project.deletedAt),
     runtimeDeletionPending: project.runtimeDeletionPending ?? false,
+    ...(Array.isArray(project.deployments) && {
+      hasPublishedDeployment: Boolean(
+        !project.deletedAt &&
+          project.deployments[0]?.createdAt &&
+          isPublicationActive({
+            plan: toEntitlementPlanKey(project.organization?.subscriptions?.[0]?.plan?.key),
+            publishedAt: project.deployments[0].createdAt,
+            now: new Date(),
+          }),
+      ),
+    }),
     ...(typeof project._count?.deployments === 'number' ? { deploymentCount: project._count.deployments } : {}),
   };
 }

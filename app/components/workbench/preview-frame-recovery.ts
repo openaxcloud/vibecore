@@ -93,9 +93,9 @@ export function decidePreviewLoadOutcome(state: PreviewLoadRetryState): PreviewL
    * Do not dismiss the overlay; schedule another reload until the port is ready
    * or we exhaust the retry budget.
    */
-  if (state.ready === false) {
+  if (state.serving === false || state.ready === false) {
     return {
-      treatAsRendered: exhausted,
+      treatAsRendered: false,
       scheduleReload: !exhausted,
       nextAttempt: exhausted ? state.attempt : state.attempt + 1,
     };
@@ -146,7 +146,7 @@ export function shouldHoldPreviewLoadingOverlay(input: {
    * body is the app; ready's extra manager/beacon vetoes must not keep a
    * finished render hidden behind "Starting dev server".
    */
-  return input.ready === false && input.serving !== true;
+  return input.serving === false || (input.ready === false && input.serving !== true);
 }
 
 /*

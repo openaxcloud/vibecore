@@ -636,6 +636,7 @@ test('opens preserved Bolt IDE route for a project', async ({ page }) => {
   await ideas.click();
   await agentPanel.getByRole('button', { name: 'Add a feature', exact: true }).click();
   await expect(prompt).toHaveValue(/Inspect the current project and add one useful, coherent feature/);
+  await expect(prompt).toBeFocused();
   await prompt.fill('');
 
   /*
@@ -755,6 +756,13 @@ test('opens preserved Bolt IDE route for a project', async ({ page }) => {
   await expect(toolMenu.getByText('Add tab')).toBeVisible();
   await expect(toolMenu.locator('kbd').filter({ hasText: /K/ }).first()).toBeVisible();
   await expect(toolMenu.getByPlaceholder('Search commands, tools, or files...')).toBeVisible();
+
+  const code = toolMenu.getByTestId('tool-item-group-code');
+  await code.click();
+  await expect(toolMenu.locator('.bolt-project-tool-section', { hasText: 'RECENT FILES' })).toBeVisible();
+  await toolMenu.getByTestId('tool-item-back').click();
+  await expect(code).toBeFocused();
+  await toolMenu.getByTestId('ide-tool-menu-mode').click();
   await expect(toolMenu.locator('.bolt-project-tool-section', { hasText: 'RECENT FILES' })).toBeVisible();
   await expect(toolMenu.locator('.bolt-project-tool-section', { hasText: 'TOOLS' })).toBeVisible();
 
@@ -768,9 +776,9 @@ test('opens preserved Bolt IDE route for a project', async ({ page }) => {
   await expect(toolMenu.getByRole('button', { name: /Shell \(Terminal\) Workspace shell/ })).toBeVisible();
   await expect(toolMenu.getByRole('button', { name: /Logs Runtime logs/ })).toBeVisible();
   await expect(toolMenu.getByRole('button', { name: /Database SQL browser/ })).toBeVisible();
-  await toolMenu
-    .getByRole('button', { name: /Database SQL browser/ })
-    .evaluate((element) => (element as HTMLButtonElement).click());
+  await toolMenu.getByTestId('ide-tool-menu-mode').click();
+  await toolMenu.getByTestId('tool-item-group-data').click();
+  await toolMenu.getByTestId('tool-item-database').click();
   await expect(page.locator('[data-testid="ide-service-panel"][data-panel="database"]').first()).toBeVisible({
     timeout: 15000,
   });
@@ -781,7 +789,7 @@ test('opens preserved Bolt IDE route for a project', async ({ page }) => {
   await expect(dismissibleToolMenu).toBeHidden();
 
   const filesToolMenu = await openVisibleIdeToolMenu(page);
-  const filesToolButton = filesToolMenu.getByRole('button', { name: /Library/ });
+  const filesToolButton = filesToolMenu.getByRole('button', { name: /Files Browse project files/ });
 
   await expect(filesToolButton).toBeVisible();
   await filesToolButton.click();

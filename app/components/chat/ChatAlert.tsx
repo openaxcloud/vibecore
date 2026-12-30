@@ -19,23 +19,16 @@ export default function ChatAlert({ alert, clearAlert, postMessage, busy = false
 
   const isPreview = source === 'preview';
 
-  /*
-   * UN AVERTISSEMENT DU MOTEUR N'EST PAS UNE ERREUR. Fichier verrouillé,
-   * écriture bloquée, conflit avec ce que l'utilisateur a enregistré… : ces
-   * alertes portent un titre et un message déjà traduits par le moteur. Les
-   * habiller en « erreur d'aperçu » avec « Demander à l'agent » envoyait vers un
-   * faux problème (mesuré le 2026-10-01, conflit #667). Une ERREUR garde
-   * l'habillage traduit : son titre brut est technique.
-   */
-  const avertissement = alert.type === 'warning' && Boolean(alert.title?.trim());
+  // Storage failures already carry localized guidance and cannot be repaired by a terminal prompt.
+  const useEngineMessage = source === 'storage' || (alert.type === 'warning' && Boolean(alert.title?.trim()));
 
-  const title = avertissement
+  const title = useEngineMessage
     ? alert.title
     : isPreview
       ? copy['chatAlert.preview.title']
       : copy['chatAlert.terminal.title'];
 
-  const message = avertissement
+  const message = useEngineMessage
     ? description
     : isPreview
       ? copy['chatAlert.preview.message']
@@ -80,9 +73,9 @@ export default function ChatAlert({ alert, clearAlert, postMessage, busy = false
               className="mt-2 text-sm text-bolt-elements-textSecondary"
             >
               <p className="break-words">
-                {busy && !avertissement && !isPreview ? copy['chatAlert.terminal.active'] : message}
+                {busy && !useEngineMessage && !isPreview ? copy['chatAlert.terminal.active'] : message}
               </p>
-              {description && !avertissement && (
+              {description && !useEngineMessage && (
                 <details className="mt-4 mb-4 text-xs text-bolt-elements-textSecondary">
                   <summary className="inline-flex min-h-11 max-w-full cursor-pointer items-center break-words font-medium text-bolt-elements-textPrimary">
                     {copy['chatAlert.details']}
@@ -102,7 +95,7 @@ export default function ChatAlert({ alert, clearAlert, postMessage, busy = false
               transition={{ delay: 0.3 }}
             >
               <div className={classNames('flex flex-wrap gap-2')}>
-                {!avertissement && !busy && (
+                {!useEngineMessage && !busy && (
                   <button
                     onClick={() =>
                       postMessage(

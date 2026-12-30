@@ -100,13 +100,23 @@ const BranchRow = memo(({ node, depth, activeId, onSwitch, onRename, onRemove }:
 BranchRow.displayName = 'ConversationBranchesMenu.BranchRow';
 
 export const ConversationBranchesMenu = memo(
+  forwardRef<HTMLDivElement, ConversationBranchesMenuProps>((props, ref) => (
+    <ProjectBranches key={props.projectId} {...props} ref={ref} />
+  )),
+);
+
+const ProjectBranches = memo(
   forwardRef<HTMLDivElement, ConversationBranchesMenuProps>(({ projectId, className }, forwardedRef) => {
     const { t } = useTranslation();
-    const { conversations, tree, switchTo, rename, remove } = useProjectChatBranches(projectId);
+
+    const { conversations, tree, activeId, loading, failed, retry, switchTo, rename, remove } =
+      useProjectChatBranches(projectId);
+
     const [isOpen, setIsOpen] = useState(false);
     const [renameTarget, setRenameTarget] = useState<{ id: string; title?: string } | null>(null);
     const [removeTarget, setRemoveTarget] = useState<string | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
       if (!isOpen) {
@@ -126,13 +136,6 @@ export const ConversationBranchesMenu = memo(
 
       return () => window.removeEventListener('keydown', closeOnEscape, true);
     }, [isOpen]);
-
-    /*
-     * "Active" branch detection — we don't have an explicit current-branch
-     * field, but the convention for the live thread is conversation id
-     * `project:${projectId}`. Anything else is an archived branch.
-     */
-    const activeId = `project:${projectId}`;
 
     const handleSwitch = useCallback(
       async (conversationId: string) => {
@@ -194,6 +197,20 @@ export const ConversationBranchesMenu = memo(
       }
     }, [remove, removeTarget, t]);
 
+    if (loading) {
+      return <span role="status" aria-label={t('branches.trigger.title')} className="i-ph:spinner animate-spin" />;
+    }
+
+    if (failed) {
+      const label = t('branches.trigger.title') + ' — ' + t('root.startupRetry');
+
+      return (
+        <button type="button" className={className} title={label} aria-label={label} onClick={retry}>
+          <span className="i-ph:warning-circle" aria-hidden />
+        </button>
+      );
+    }
+
     if (conversations.length === 0) {
       return null;
     }
@@ -204,6 +221,7 @@ export const ConversationBranchesMenu = memo(
           <Popover.Trigger asChild>
             <button
               type="button"
+              ref={triggerRef}
               className="bolt-branches-menu-trigger"
               aria-haspopup="menu"
               aria-expanded={isOpen}
@@ -229,7 +247,7 @@ export const ConversationBranchesMenu = memo(
                     key={node.conversation.id}
                     node={node}
                     depth={0}
-                    activeId={activeId}
+                    activeId={activeId ?? undefined}
                     onSwitch={handleSwitch}
                     onRename={handleRename}
                     onRemove={handleRemove}
@@ -244,6 +262,8 @@ export const ConversationBranchesMenu = memo(
           onClose={() => setRenameTarget(null)}
           onSubmit={(value) => void performRename(value)}
           title={t('branches.renamePrompt')}
+          description={t('branches.renameDescription')}
+          returnFocusRef={triggerRef}
           label={t('branches.renameLabel')}
           initialValue={renameTarget?.title ?? ''}
           confirmLabel={t('branches.renameAction')}
@@ -263,6 +283,7 @@ export const ConversationBranchesMenu = memo(
   }),
 );
 
+ProjectBranches.displayName = 'ProjectBranches';
 ConversationBranchesMenu.displayName = 'ConversationBranchesMenu';
 
 // Re-export the underlying types so consumers know what they're rendering.

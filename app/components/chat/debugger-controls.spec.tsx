@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React, { useEffect, useState } from 'react';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as runtimeLog from '~/lib/ide/runtime-log-line';
 
 /*
  * Render the actual panel declaration with controlled leaf components and data.
@@ -16,7 +17,15 @@ const panel = tree.statements.find(
   (node): node is ts.FunctionDeclaration =>
     ts.isFunctionDeclaration(node) && node.name?.text === 'ProjectDebuggerPanel',
 )!;
+const live = {
+  workspaceStatus: { id: 'ws1' },
+  previews: [{ port: 5173, ready: true, serving: true }],
+  previewStoppedByUser: false,
+};
 const bindings = {
+  ...runtimeLog,
+  workbenchStore: live,
+  useStore: (value: unknown) => value,
   React,
   useEffect,
   useState,
@@ -160,4 +169,60 @@ describe('Actual debugger panel with controlled data', () => {
       true,
     );
   });
+});
+
+describe('Debugger distinguishes preview history from present signals', () => {
+  function history(workspaceId = 'ws1') {
+    const message = (event: string, port = 5173) =>
+      JSON.stringify({ level: 'error', service: 'workspace-agent', event, port, error: 'fetch failed' });
+    const logs = [
+      { timestampSource: 'source', timestamp: '2026-06-01T10:55:22Z', message: message('preview.proxy.unreachable') },
+      { timestampSource: 'unknown', receivedAt: '2026-06-01T10:56:22Z', message: message('build.failed') },
+      { message: message('preview.proxy.unreachable', 4000) },
+    ];
+
+    return render(<Panel data={{ workspaceId, runtimeLogs: { logs } }} />);
+  }
+
+  it('keeps all errors and their source times without reclassifying another port or build', () => {
+    const { container } = history();
+    expect(container.querySelectorAll('[data-level="error"]')).toHaveLength(3);
+    expect(screen.getByText(/build.failed/)).toBeTruthy();
+    expect(container.querySelectorAll('time')).toHaveLength(1);
+    expect(container.querySelector('time')?.dateTime).toBe('2026-06-01T10:55:22Z');
+    expect(screen.getAllByText('chat.debugger.portServing')).toHaveLength(1);
+    expect(screen.getAllByText('chat.debugger.portUnknown')).toHaveLength(1);
+  });
+
+  it('never treats a different workspace as evidence', () => {
+    history('ws2');
+    expect(screen.queryByText('chat.debugger.portServing')).toBeNull();
+    expect(screen.getAllByText('chat.debugger.portUnknown')).toHaveLength(2);
+  });
+
+  it('keeps a negative observation and prioritizes explicit Stop', () => {
+    try {
+      live.previews[0].serving = false;
+      history();
+      expect(screen.getByText('chat.debugger.portUnavailable')).toBeTruthy();
+      cleanup();
+      live.previewStoppedByUser = true;
+      history();
+      expect(screen.getAllByText('chat.debugger.previewStopped')).toHaveLength(2);
+      expect(screen.queryByText('chat.debugger.portServing')).toBeNull();
+    } finally {
+      live.previewStoppedByUser = false;
+      live.previews[0].serving = true;
+    }
+  });
+});
+
+it.each([
+  'preview.proxy.unreachable port 5173',
+  '{"service":"workspace-agent","event":"preview.proxy.unreachable","port":5173,',
+  '{"service":"other","event":"preview.proxy.unreachable","port":5173}',
+  '{"service":"workspace-agent","event":"preview.proxy.unreachable","port":65536}',
+  '{"service":"workspace-agent","event":"preview.proxy.unreachable","port":"5173"}',
+])('does not infer a live preview from unrelated or incomplete data: %s', (message) => {
+  expect(runtimeLog.unreachablePreviewPort(message)).toBeUndefined();
 });

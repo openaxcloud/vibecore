@@ -26,9 +26,9 @@ afterEach(() => {
 
 const i18n = createI18nInstance('en');
 
-function panel(id: string) {
+function panel(id: string, locale = i18n) {
   return (
-    <I18nextProvider i18n={i18n}>
+    <I18nextProvider i18n={locale}>
       <GitTab projectId={id} />
     </I18nextProvider>
   );
@@ -206,4 +206,59 @@ it('keeps sync unconfirmed when the panel acknowledgement is missing', async () 
   fireEvent.submit(screen.getByTestId('git-sync-changes').closest('form')!);
   expect(await screen.findByText('Result unconfirmed')).toBeTruthy();
   expect(sent).toBe(1);
+});
+
+it.each([
+  ['en', /Fetch the remote branch/],
+  ['fr', /Récupérez la branche distante/],
+] as const)('explains a rejected push once in %s without retrying', async (language, recovery) => {
+  let sent = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input, init) => {
+      if (init?.method === 'POST') {
+        sent++;
+
+        return Response.json({ code: 'GIT_PUSH_NON_FAST_FORWARD' }, { status: 409 });
+      }
+
+      return Response.json(String(input).includes('/ide-panel/git') ? envelope('A') : {});
+    }),
+  );
+  render(panel('A', createI18nInstance(language)));
+  await screen.findByText('Commit A');
+  fireEvent.submit(screen.getByTestId('git-sync-changes').closest('form')!);
+  expect(await screen.findByText(recovery)).toBeTruthy();
+  expect(sent).toBe(1);
+});
+
+it.each([
+  ['en', /authorized Git client/],
+  ['fr', /client Git autorisé/],
+] as const)('disables private pull and sync but keeps push available in %s', async (language, recovery) => {
+  const project = envelope('A');
+  Object.assign(project.project, { sourceType: 'github-private' });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(project)),
+  );
+  render(panel('A', createI18nInstance(language)));
+  await screen.findByText('Commit A');
+
+  const sync = screen.getByTestId('git-sync-changes');
+  expect(sync).toHaveProperty('disabled', true);
+  expect(screen.getByText(recovery)).toBeTruthy();
+  expect(screen.getByTestId('git-fetch').textContent).toMatch(/Refresh git status|Actualiser le statut Git/);
+
+  const action = (intent: string) =>
+    document
+      .querySelector('input[value="' + intent + '"]')
+      ?.closest('form')
+      ?.querySelector('button');
+  expect(action('pull')).toHaveProperty('disabled', true);
+  expect(action('push')).toHaveProperty('disabled', false);
+  fireEvent.click(screen.getByTestId('git-ahead-behind-badge'));
+  expect(await screen.findByTestId('git-badge-pull')).toHaveProperty('disabled', true);
+  expect(screen.getByTestId('git-badge-push')).toHaveProperty('disabled', false);
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
 });

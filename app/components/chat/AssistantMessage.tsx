@@ -19,6 +19,7 @@ import { Markdown } from './Markdown';
 import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu';
 import { MessagePatchReview } from './MessagePatchReview';
 import { MessageTechnicalActivity } from './MessageTechnicalActivity';
+import { RefusedReplyEvidence } from './PatchEvidence';
 import { PlanChecklistView } from './PlanChecklist';
 import { ProjectActivity } from './ProjectActivity';
 import VerificationDetails from './ThoughtBox';
@@ -557,16 +558,25 @@ export const AssistantMessage = memo(
 
     const showDetails = hasTechnicalDetails || foldUnconfirmedReply || simulation;
 
+    const outcome = agentExecution?.consensus?.outcome;
+
+    const disclosureLabel =
+      outcome && outcome !== 'ACCEPTED'
+        ? text(copy['assistantMessage.lanes.consensusStatus'], {
+            status: localizeAssistantEnum(copy, 'outcome', outcome),
+          })
+        : isStreaming && lanePanelRoles.length
+          ? `${copy['assistantMessage.lanes.title']} (${lanePanelRoles.length})`
+          : copy['assistantMessage.activity.details'];
+
     const technicalDetails = showDetails ? (
       <details
         key={`technical:${messageId ?? 'message'}`}
-        className="my-2 min-w-0 text-sm"
+        className="min-w-0 text-sm"
         data-testid="agent-technical-details"
       >
         <summary className="min-h-11 cursor-pointer rounded px-2 py-3 text-bolt-elements-textSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-          {isStreaming && lanePanelRoles.length > 0
-            ? `${copy['assistantMessage.lanes.title']} (${lanePanelRoles.length})`
-            : copy['assistantMessage.activity.details']}
+          {disclosureLabel}
         </summary>
         {foldUnconfirmedReply || simulation ? (
           <div>
@@ -888,7 +898,9 @@ export const AssistantMessage = memo(
                       <div className="grid gap-2">
                         {agentOrchestration.roles.map((role) => (
                           <div key={role.id} className="bolt-message-context-item">
-                            <div className="text-xs font-medium text-bolt-elements-textPrimary">{role.title}</div>
+                            <div className="text-xs font-medium text-bolt-elements-textPrimary">
+                              {copy[`assistantMessage.role.${role.id}` as keyof typeof copy] ?? role.title}
+                            </div>
                             <div className="bolt-message-context-meta">{role.responsibility}</div>
                           </div>
                         ))}
@@ -952,23 +964,17 @@ export const AssistantMessage = memo(
           agentLaneStreams?.length) &&
           lanePanelRoles.length > 0 && (
             <div className="bolt-agent-lanes my-1" data-testid="agent-lanes-panel">
-              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-bolt-elements-textPrimary">
-                <span className="i-ph:users-three text-bolt-elements-item-contentAccent" aria-hidden />
-                <span>{copy['assistantMessage.lanes.title']}</span>
-                <span className="min-w-0 truncate [margin-inline-start:auto] text-[11px] font-normal text-bolt-elements-textSecondary">
+              {!outcome && (
+                <div className="mb-1 text-xs text-bolt-elements-textSecondary">
                   {agentExecution
-                    ? text(copy['assistantMessage.lanes.consensusStatus'], {
-                        status: agentExecution.consensus?.outcome
-                          ? localizeAssistantEnum(copy, 'outcome', agentExecution.consensus.outcome)
-                          : localizeAssistantEnum(copy, 'status', agentExecution.status),
-                      })
+                    ? localizeAssistantEnum(copy, 'status', agentExecution.status)
                     : !isStreaming
                       ? copy['assistantMessage.lanes.stopped']
                       : agentLaneStreams?.some((lane) => lane.status === 'running')
                         ? copy['assistantMessage.lanes.running']
                         : copy['assistantMessage.lanes.finalizing']}
-                </span>
-              </div>
+                </div>
+              )}
               <p
                 className="mb-2 break-words text-[11px] text-bolt-elements-textSecondary"
                 data-testid="agent-write-evidence"
@@ -996,7 +1002,7 @@ export const AssistantMessage = memo(
                     <div key={ecart.roleId} className="mt-1">
                       <div>
                         {text(copy['assistantMessage.lanes.shortfallRole'], {
-                          role: ecart.roleId,
+                          role: localizeAssistantEnum(copy, 'role', ecart.roleId),
                           written: String(ecart.ecrits),
                           announced: String(ecart.annonces),
                         })}
@@ -1052,24 +1058,27 @@ export const AssistantMessage = memo(
                       <div className="flex items-center gap-1.5">
                         <span className={icon} aria-hidden />
                         <span className="truncate text-xs font-medium text-bolt-elements-textPrimary">
-                          {role.title}
+                          {copy[`assistantMessage.role.${role.id}` as keyof typeof copy] ?? role.title}
                         </span>
                       </div>
-                      <div
-                        className="bolt-agent-lane-status mt-1 text-bolt-elements-textSecondary"
-                        data-streaming={state === 'running'}
-                      >
-                        {outputLabel
-                          ? state !== 'complete' && !interrupted
-                            ? `${localizeAssistantEnum(copy, 'status', state)} · ${outputLabel}`
-                            : outputLabel
-                          : state === 'complete'
+                      {!outputLabel && (
+                        <div
+                          className="bolt-agent-lane-status text-bolt-elements-textSecondary"
+                          data-streaming={state === 'running'}
+                        >
+                          {state === 'complete'
                             ? copy['assistantMessage.lanes.taskFinished']
                             : !agentExecution && !isStreaming && (!stream || stream.status === 'running')
                               ? copy['assistantMessage.lanes.stopped']
                               : localizeAssistantEnum(copy, 'status', state)}
-                      </div>
+                        </div>
+                      )}
                       <AgentLaneSummary
+                        status={
+                          outputLabel && state !== 'complete' && !interrupted
+                            ? `${localizeAssistantEnum(copy, 'status', state)} · ${outputLabel}`
+                            : outputLabel
+                        }
                         streaming={state === 'running'}
                         copy={copy}
                         result={output}
@@ -1273,7 +1282,11 @@ export const AssistantMessage = memo(
         {!streamTerminal && observedModel && !isStreaming ? (
           <p className="my-2 text-xs">{copy['assistantMessage.activity.unknown']}</p>
         ) : null}
-        {technicalDetails}
+        {projectBuild && writeRefused ? (
+          <RefusedReplyEvidence>{technicalDetails}</RefusedReplyEvidence>
+        ) : (
+          technicalDetails
+        )}
         {/*
           La rangée d'actions n'est plus posée sous chaque message : c'est
           exactement ce qu'Avi entoure en rouge sur ses captures — « pourquoi

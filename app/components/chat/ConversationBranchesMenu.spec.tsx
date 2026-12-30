@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,6 +29,7 @@ let hookReturn: {
 
 vi.mock('~/lib/hooks/useProjectChatBranches', () => ({
   useProjectChatBranches: () => ({
+    activeId: 'project:p-1',
     conversations: hookReturn.conversations,
     tree: hookReturn.tree,
     fork: vi.fn(),
@@ -134,6 +135,29 @@ describe('<ConversationBranchesMenu />', () => {
     const archivedRow = screen.getByText('Archived').closest('li');
     expect(liveRow?.getAttribute('data-active')).toBe('true');
     expect(archivedRow?.getAttribute('data-active')).toBe('false');
+  });
+
+  it.each([
+    ['fr', 'Renommer la branche', 'Titre de la branche', 'Saisissez un nouveau titre pour cette branche.'],
+    ['en', 'Rename branch', 'Branch title', 'Enter a new title for this branch.'],
+  ] as const)('labels the rename dialog and restores focus after Escape (%s)', async (language, title, label, hint) => {
+    setBranches([{ id: 'fork-1', title: 'Alpha' }]);
+    renderMenu(<ConversationBranchesMenu projectId="p-1" />, language);
+
+    const trigger = screen.getByRole('button');
+    fireEvent.click(trigger);
+
+    const renameButton = screen.getByTitle(title);
+    renameButton.focus();
+    fireEvent.click(renameButton);
+
+    const dialog = screen.getByRole('dialog', { name: title });
+    expect(document.getElementById(dialog.getAttribute('aria-describedby') ?? '')?.textContent).toBe(hint);
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: label }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: label }), { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(rename).not.toHaveBeenCalled();
   });
 
   it('renders French controls while preserving user-authored branch titles', () => {

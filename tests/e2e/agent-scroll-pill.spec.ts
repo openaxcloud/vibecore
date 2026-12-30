@@ -365,6 +365,29 @@ test.describe('pilule « descendre au dernier message »', () => {
        * Témoin positif : si le fil n'a pas réellement défilé, « pas de pilule »
        * ne prouve rien — c'est exactement l'erreur que ma première sonde faisait.
        */
+      const viewport = page.locator('.bolt-project-agent-transcript').locator('..');
+      const before = await viewport.boundingBox();
+
+      const readingWidths = () =>
+        viewport.evaluate((port) => {
+          const row = port.querySelector<HTMLElement>('.bolt-chat-message-row-assistant')!;
+          const bubble = port.querySelector<HTMLElement>('.bolt-user-message-bubble')!;
+
+          return {
+            row: row.getBoundingClientRect().width,
+            text: row.firstElementChild!.getBoundingClientRect().width,
+            bubble: bubble.getBoundingClientRect().width,
+            reserved: getComputedStyle(row).paddingInlineEnd,
+          };
+        });
+
+      const widths = await readingWidths();
+
+      expect(widths.reserved).toBe('0px');
+      expect(widths.bubble).toBeGreaterThan(0);
+      expect(widths.text).toBeGreaterThan(0);
+
+      const originalHeight = await viewport.evaluate((port) => port.scrollHeight);
       const remontee = await remonterLeFil(page);
       expect(
         remontee.ok,
@@ -399,19 +422,29 @@ test.describe('pilule « descendre au dernier message »', () => {
         };
       });
 
-      if (vue.width < 1200) {
-        // Mobile/tablet uses a dedicated row outside the scrolling transcript.
-        const dock = page.locator('.bolt-agent-scroll-dock');
-        await expect(dock.locator('.bolt-agent-scroll-to-bottom')).toHaveCount(1);
+      expect(await viewport.evaluate((port) => port.scrollHeight)).toBe(originalHeight);
 
-        const scrollport = await page.locator('.bolt-project-agent-transcript').locator('..').boundingBox();
-        expect(scrollport).not.toBeNull();
-        expect(boite!.y, 'la pastille recouvre encore le fil').toBeGreaterThanOrEqual(
-          scrollport!.y + scrollport!.height,
-        );
-      } else {
-        expect(atteignable.position, 'la pastille a perdu son ancrage collant').toBe('sticky');
-      }
+      const dock = page.locator('.bolt-agent-scroll-dock');
+      await expect(dock.locator('.bolt-agent-scroll-to-bottom')).toHaveCount(1);
+      expect(await readingWidths()).toEqual(widths);
+      expect(atteignable.position).toBe('absolute');
+      expect((await dock.boundingBox())?.height).toBe(0);
+
+      const scrollport = await viewport.boundingBox();
+      expect(scrollport).not.toBeNull();
+      expect(scrollport!.height).toBe(before!.height);
+      expect(boite!.y).toBeGreaterThanOrEqual(scrollport!.y);
+      expect(boite!.y + boite!.height).toBeLessThanOrEqual(scrollport!.y + scrollport!.height);
+
+      const sidesReachTranscript = await viewport.evaluate(
+        (port, y) => {
+          const bounds = port.getBoundingClientRect();
+
+          return [bounds.left + 12, bounds.right - 12].every((x) => port.contains(document.elementFromPoint(x, y)));
+        },
+        boite!.y + boite!.height / 2,
+      );
+      expect(sidesReachTranscript).toBe(true);
 
       expect(atteignable.dansLaFenetre, 'la pastille est rendue hors de la fenêtre').toBe(true);
       expect(atteignable.auCentre, 'un appui au centre de la pastille tombe sur autre chose').toBe(true);
@@ -426,6 +459,7 @@ test.describe('pilule « descendre au dernier message »', () => {
       await pilule.click();
 
       await expect(pilule, 'la pilule reste affichée après être revenu en bas').toHaveCount(0, { timeout: 15_000 });
+      expect(await readingWidths()).toEqual(widths);
     });
   }
 });

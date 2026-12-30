@@ -127,6 +127,8 @@ export const idePanelsEn = {
   'idePanels.git.loadFailed': 'Failed to load git panel.',
   'idePanels.git.degraded': 'Git status is temporarily unavailable; showing the last known changes.',
   'idePanels.git.actionFailed': 'Git action failed.',
+  'idePanels.git.pushNonFastForward':
+    'Push rejected. The remote branch has commits missing locally. Fetch the remote branch, review and integrate its changes, then push again.',
   'idePanels.git.actionCompleted': 'Git action completed.',
   'idePanels.git.commaCommitError': 'Cannot commit files whose path contains a comma: {paths}',
   'idePanels.git.commaDiscardError': 'Cannot discard a file whose path contains a comma: {path}',
@@ -144,6 +146,13 @@ export const idePanelsEn = {
   'idePanels.git.conflictBannerBody_other':
     '{count} files are still in conflict. Complete or abort the merge before other Git actions.',
   'idePanels.git.branch': 'Branch',
+  'idePanels.git.commitReadFailed': 'Could not load commit details.',
+  'idePanels.git.statusUnknown': 'Git status unavailable',
+  'idePanels.git.filterHistory': 'Filter loaded commits',
+  'idePanels.git.historyHint': 'Message, author, ref or SHA',
+  'idePanels.git.noMatches': 'No matching commits.',
+  'idePanels.git.viewFile': 'View changes in {path} (diff and blame)',
+  'idePanels.git.viewCommit': 'View changes for {sha} — {message}',
   'idePanels.git.detachedBranch': 'HEAD detached @ {branch}',
   'idePanels.git.changed_one': '{count} changed',
   'idePanels.git.changed_other': '{count} changed',
@@ -166,6 +175,8 @@ export const idePanelsEn = {
     "Authenticated with this project's SSH key inside the isolated workspace. Manage it in Settings, then SSH keys.",
   'idePanels.git.sshLabel': 'SSH',
   'idePanels.git.syncChanges': 'Sync changes',
+  'idePanels.git.privatePullUnavailable':
+    'Pull and Sync are unavailable for private imports. Keep your local changes and use an authorized Git client to fetch and integrate remote commits.',
   'idePanels.git.pullTitle': 'Pull origin/{branch} into the workspace. The first pull clones it into an empty tree.',
   'idePanels.git.pullAria': 'Pull remote updates from origin/{branch} into this workspace branch',
   'idePanels.git.pushTitle': 'Push local commits to origin/{branch}',
@@ -363,6 +374,8 @@ export const idePanelsEn = {
   'idePanels.preview.openLive': 'Open preview',
   'idePanels.preview.checkVersion': 'Preview · Latest changes not verified',
   'idePanels.preview.serverUnreachableRetry': 'Preview server is unreachable; retrying…',
+  'idePanels.preview.upstreamUnavailable':
+    'No response confirmed on port {port}. Automatic reloads stopped. Check the server logs or restart the preview.',
   'idePanels.preview.serverNotResponding': 'Preview server is not responding.',
   'idePanels.preview.inspectSelected': 'Open the source file that most likely renders the selected element',
   'idePanels.preview.inspectHint': 'Enable inspect to code, then click an element in the preview',
@@ -627,6 +640,8 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.git.degraded':
     'Le statut Git est temporairement indisponible ; affichage des dernières modifications connues.',
   'idePanels.git.actionFailed': 'L’action Git a échoué.',
+  'idePanels.git.pushNonFastForward':
+    'Envoi refusé. La branche distante contient des commits absents en local. Récupérez la branche distante, vérifiez et intégrez ses changements, puis relancez l’envoi.',
   'idePanels.git.actionCompleted': 'L’action Git est terminée.',
   'idePanels.git.commaCommitError':
     'Impossible de committer les fichiers dont le chemin contient une virgule : {paths}',
@@ -645,6 +660,13 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.git.conflictBannerBody_other':
     '{count} fichiers sont encore en conflit. Terminez ou annulez la fusion avant toute autre action Git.',
   'idePanels.git.branch': 'Branche',
+  'idePanels.git.commitReadFailed': 'Impossible de charger le détail du commit.',
+  'idePanels.git.statusUnknown': 'Statut Git indisponible',
+  'idePanels.git.filterHistory': 'Filtrer les commits chargés',
+  'idePanels.git.historyHint': 'Message, auteur, référence ou SHA',
+  'idePanels.git.noMatches': 'Aucun commit ne correspond au filtre.',
+  'idePanels.git.viewFile': 'Voir les modifications de {path} (diff et blame)',
+  'idePanels.git.viewCommit': 'Voir les modifications de {sha} — {message}',
   'idePanels.git.detachedBranch': 'HEAD détachée @ {branch}',
   'idePanels.git.changed_one': '{count} modification',
   'idePanels.git.changed_other': '{count} modifications',
@@ -667,6 +689,8 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
     'Authentifié avec la clé SSH de ce projet dans l’espace de travail isolé. Gérez-la dans Paramètres, puis Clés SSH.',
   'idePanels.git.sshLabel': 'SSH',
   'idePanels.git.syncChanges': 'Synchroniser les modifications',
+  'idePanels.git.privatePullUnavailable':
+    'Pull et Synchroniser sont indisponibles pour les imports privés. Conservez vos modifications locales et utilisez un client Git autorisé pour récupérer et intégrer les commits distants.',
   'idePanels.git.pullTitle':
     'Effectuer un pull de origin/{branch} dans l’espace de travail. Le premier pull le clone dans une arborescence vide.',
   'idePanels.git.pullAria':
@@ -877,6 +901,8 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.openLive': 'Ouvrir l’aperçu',
   'idePanels.preview.checkVersion': 'Aperçu · Dernières modifications à vérifier',
   'idePanels.preview.serverUnreachableRetry': 'Le serveur d’aperçu est inaccessible ; nouvelle tentative…',
+  'idePanels.preview.upstreamUnavailable':
+    'Aucune réponse confirmée sur le port {port}. Rechargements automatiques suspendus. Consultez les journaux du serveur ou relancez l’aperçu.',
   'idePanels.preview.serverNotResponding': 'Le serveur d’aperçu ne répond pas.',
   'idePanels.preview.inspectSelected': 'Ouvrir le fichier source qui affiche probablement l’élément sélectionné',
   'idePanels.preview.inspectHint': 'Activez l’inspection du code, puis sélectionnez un élément dans l’aperçu',

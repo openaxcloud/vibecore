@@ -6,14 +6,15 @@ export type ProjectLifecycle = 'deployed' | 'draft' | 'archived';
 type ProjectLifecycleSource = {
   deletedAt?: string | null;
   deploymentCount?: number | null;
+  hasPublishedDeployment?: boolean;
 };
 
-export function projectLifecycle({ deletedAt, deploymentCount }: ProjectLifecycleSource): ProjectLifecycle {
+export function projectLifecycle({ deletedAt, hasPublishedDeployment }: ProjectLifecycleSource): ProjectLifecycle {
   if (deletedAt) {
     return 'archived';
   }
 
-  return (deploymentCount ?? 0) > 0 ? 'deployed' : 'draft';
+  return hasPublishedDeployment === true ? 'deployed' : 'draft';
 }
 
 export function projectLifecycleDisplayLabel(lifecycle: ProjectLifecycle, language: SupportedLanguage = 'en'): string {

@@ -59,7 +59,7 @@ import { ActionRunner, actionApresReprise } from '~/lib/runtime/action-runner';
 import { hasInstalledPreviewDependencies, type PreviewPackageManifest } from '~/lib/runtime/preview-dependencies';
 import { buildPreviewManifestRepair } from '~/lib/runtime/preview-manifest';
 import { runProjectDoctor } from '~/lib/runtime/project-doctor';
-import { collectRuntimeTextFiles } from '~/lib/runtime/runtime-files';
+import { collectRuntimeTextFiles, isBinaryFilePath } from '~/lib/runtime/runtime-files';
 import { withRuntimeRetry } from '~/lib/runtime/retry';
 import { confirmAcceptedAgentFile, writeAcceptedAgentFile } from '~/lib/runtime/agent-file-write';
 import { topologicallySortFileActions } from '~/lib/runtime/topological-apply';
@@ -67,6 +67,7 @@ import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { reportOptTelemetry } from '~/lib/telemetry/report-opt-telemetry';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import {
+  checkSourceImports,
   GeneratedFileJsonError,
   GeneratedFileSyntaxError,
   validateGeneratedFile,
@@ -88,7 +89,7 @@ import {
   type ReviewableDiffHunk,
 } from '~/utils/diff';
 import { dropFailedPatchLogsForPath, isResolvedMissingImportPatchFailure } from '~/utils/agent-patch-logs';
-import { canRetryAgentPatchAutomatically } from '~/utils/agent-auto-apply';
+import { canRetryAgentPatchAutomatically, canSupersedeFailedAgentPatch } from '~/utils/agent-auto-apply';
 import { sanitizeFileContent } from '~/utils/sanitize-file-content';
 import { isJsoncFile } from '~/utils/jsonc';
 import { mergeJsonContent } from '~/lib/chat/merge-json-content';
@@ -123,12 +124,23 @@ function workbenchText(key: WorkbenchRuntimeKey, values: Readonly<Record<string,
   return formatWorkbenchRuntimeCopy(copy[key], values);
 }
 
+interface TurnCheckpoint {
+  messageId: string;
+  conversationId?: string;
+  turnIndex?: number;
+  label: string;
+  statistiques: unknown;
+}
+type CheckpointResult = { ok: boolean; commitSha?: string };
+
 export interface ArtifactState {
   id: string;
   messageId?: string;
   title: string;
   type?: string;
   closed: boolean;
+  collectingBatch?: boolean;
+  batchController?: AbortController;
   runner: ActionRunner;
   sourceVersion?: Promise<number | undefined>;
   confirmedWrites?: Map<string, { previous: string | null; content: string }>;
@@ -200,6 +212,10 @@ export interface AgentPatchProposal {
    * rattrapage à la reprise la complète quand la réponse entière revient.
    */
   enFlux?: boolean;
+  awaitingBatch?: boolean;
+
+  /** This proposal belongs to a stopped batch. Keep the diff for inspection only. */
+  stopped?: boolean;
   tronquee?: boolean;
 
   /*
@@ -238,14 +254,7 @@ export interface AgentPatchProposal {
 const WORKSPACE_LOG_LIMIT = 500;
 const WORKSPACE_LOG_FLUSH_INTERVAL_MS = 100;
 
-/*
- * Bounded retry for a preview SETUP command (npm/pnpm/yarn install). A freshly
- * provisioned pod is most fragile during the long install: the workspace-agent
- * WS can drop mid-stream (surfaced as a synthetic "stream closed before
- * completion"), the LB can idle-kill it, or a registry blip can 502. Those are
- * worth re-running; a deterministic install error (unknown package, ERESOLVE)
- * is not. Total attempts = 1 try + 2 retries, with exponential backoff.
- */
+// Retry transient package-manager failures only after a confirmed process exit.
 const PREVIEW_SETUP_RETRY_ATTEMPTS = 3;
 const PREVIEW_SETUP_RETRY_BASE_DELAY_MS = 1000;
 
@@ -500,7 +509,7 @@ export class WorkbenchStore {
    * "complete" ("Start application — Done") while `npm run dev` never ran.
    */
   #deferredStartArtifacts = new Map<string, Set<string>>();
-  #deferredRefreshArtifacts = new Set<string>();
+  #deferredRefreshArtifacts = new Map<string, { enregistrer: boolean; interrupted?: boolean }>();
   #runtimeFilesLoadedProjectId: string | undefined;
   #globalExecutionQueue = Promise.resolve();
   constructor() {
@@ -746,6 +755,9 @@ export class WorkbenchStore {
     const changed = this.#projectId !== projectId;
 
     if (changed) {
+      for (const cancel of this.#checkpointWaiters.values()) {
+        cancel(true);
+      }
       this.#lectureDeLAgent = null;
     }
 
@@ -793,6 +805,8 @@ export class WorkbenchStore {
      * artifacts on the exact path `configureRuntime` stopped wiping.
      */
     if (projectId && this.#artifactsProjectId && projectId !== this.#artifactsProjectId) {
+      this.#parsedTurns.clear();
+      this.#turnCheckpoints.clear();
       this.artifacts.set({});
       this.artifactIdList = [];
       this.#snapshottedArtifacts.clear();
@@ -907,7 +921,7 @@ export class WorkbenchStore {
         status: proposal.status === 'applying' ? 'pending' : proposal.status,
         relueDeLaBase: true,
       });
-      this.#agentPatchOriginals.set(proposal.actionId, proposal.originalContent);
+      this.#agentPatchOriginals.set(proposal.id, proposal.originalContent);
     }
 
     this.#retryResolvedMissingImportFailures();
@@ -1800,8 +1814,9 @@ export class WorkbenchStore {
           }
         }
 
+        // npm scripts resolve their tools from the project's installed dependencies.
         const hasRuntimeDeps = Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }).some(
-          (dep) => dep !== 'vite' && dep !== 'typescript',
+          (dep) => command.command === 'npm' || (dep !== 'vite' && dep !== 'typescript'),
         );
 
         /*
@@ -2137,15 +2152,6 @@ export class WorkbenchStore {
     return this.startPreviewServer({ forceInstall: true, forceRestart: true, ...options });
   }
 
-  /*
-   * Run a preview setup command (npm/pnpm/yarn install) with a bounded retry on
-   * TRANSIENT failure. #streamWorkspaceCommand returns a non-zero exit (not a
-   * throw) both for a genuine install error and for an interrupted command
-   * stream; we re-run only when the recent log tail looks transient
-   * (stream-closed / 502 / network), with exponential backoff, so a single
-   * cold-start drop mid-install doesn't blank the preview while a real package
-   * error still fails fast.
-   */
   async #runSetupCommandWithRetry(setupCommand: PreviewCommand, epoch: number): Promise<number> {
     let exitCode = 0;
 
@@ -2154,12 +2160,23 @@ export class WorkbenchStore {
 
       const tailStart = this.#currentWorkspaceLogLength();
 
+      let exitObserved = false;
+
       exitCode = await this.#streamWorkspaceCommand(setupCommand, {
         exitMessage: workbenchText('workbenchRuntime.preview.setupExited'),
         epoch,
+        onEvent(event) {
+          if (event.type === 'exit' && Number.isInteger(event.exitCode)) {
+            exitObserved = true;
+          }
+        },
       });
 
       this.#assertPreviewRunCurrent(epoch);
+
+      if (!exitObserved) {
+        throw new Error(workbenchText('workbenchRuntime.preview.streamInterrupted'));
+      }
 
       if (exitCode === 0) {
         return 0;
@@ -2752,6 +2769,44 @@ export class WorkbenchStore {
     }
   }
 
+  /** A confirmed replacement retires only earlier live failures, never a user review. */
+  #retireSupersededFailures(confirmed: AgentPatchProposal) {
+    const rows = this.agentPatchProposals.get();
+
+    let remaining: typeof rows | undefined;
+
+    const removed: string[] = [];
+
+    for (const row of Object.values(rows)) {
+      if (row.id === confirmed.id) {
+        break;
+      }
+
+      if (
+        row.filePath !== confirmed.filePath ||
+        row.messageId === confirmed.messageId ||
+        !canSupersedeFailedAgentPatch(row)
+      ) {
+        continue;
+      }
+
+      this.#deferredStartArtifacts.delete(row.artifactId);
+      this.#deferredRefreshArtifacts.delete(row.artifactId);
+      this.#agentPatchOriginals.delete(row.id);
+      remaining ??= { ...rows };
+      delete remaining[row.id];
+      removed.push(row.id);
+    }
+
+    if (remaining) {
+      this.agentPatchProposals.set(remaining);
+
+      for (const id of removed) {
+        this.#syncAgentPatchProposalToServer(id);
+      }
+    }
+  }
+
   #retryResolvedMissingImportFailures() {
     const files = this.#workspaceImportValidationFiles();
     const projectId = this.#projectId;
@@ -2760,7 +2815,17 @@ export class WorkbenchStore {
       return;
     }
 
-    for (const proposal of Object.values(this.agentPatchProposals.get())) {
+    const newerPaths = new Set<string>();
+
+    for (const proposal of Object.values(this.agentPatchProposals.get()).reverse()) {
+      if (newerPaths.has(proposal.filePath)) {
+        continue;
+      }
+
+      if (!proposal.enFlux && !proposal.tronquee && proposal.status !== 'rejected') {
+        newerPaths.add(proposal.filePath);
+      }
+
       if (proposal.status !== 'failed' || !canRetryAgentPatchAutomatically(proposal)) {
         continue;
       }
@@ -2778,6 +2843,16 @@ export class WorkbenchStore {
         : isResolvedMissingImportPatchFailure(proposal.error, files);
 
       if (!resolved) {
+        continue;
+      }
+
+      /*
+       * The first missing import may be just one of several. Do not spend
+       * the retry while the rest of the graph is still being written.
+       */
+      try {
+        checkSourceImports({ path: proposal.relativePath, content: proposal.proposedContent }, files);
+      } catch {
         continue;
       }
 
@@ -2807,27 +2882,173 @@ export class WorkbenchStore {
     ]);
   }
 
-  /**
-   * RP-CKPT-04 — point de restauration AUTOMATIQUE de fin de tour, à la
-   * Replit : attend que les fichiers du tour soient dans le stockage du
-   * projet, puis demande un commit + un instantané reliés au message de
-   * l'agent. Rien n'est demandé à l'utilisateur ; l'échec est journalisé,
-   * jamais montré comme une erreur du tour.
+  /*
+   * Chat can finish before the sampled parser or the deferred writes. A project
+   * snapshot only describes this turn once all of its archives were acknowledged.
    */
-  async creerLePointDeRestaurationDuTour(input: {
-    messageId: string;
-    conversationId?: string;
-    turnIndex?: number;
-    label: string;
-    statistiques: unknown;
-  }): Promise<{ ok: boolean; commitSha?: string }> {
+  #checkpointCooldown = 0;
+  #parsedTurns = new Set<string>();
+  #savedBatches = new WeakSet<AbortController>();
+  #checkpointWaiters = new Map<string, (cancel?: boolean) => void>();
+  #turnCheckpoints = new Map<string, Promise<CheckpointResult>>();
+
+  #turnBatches(messageId: string) {
+    return Object.values(this.artifacts.get()).filter(
+      ({ messageId: owner, batchController }) =>
+        batchController && owner && (owner === messageId || decoderLane(owner)?.messageId === messageId),
+    );
+  }
+
+  #readyForCheckpoint(messageId: string) {
+    return (
+      this.#parsedTurns.has(messageId) &&
+      this.#turnBatches(messageId).every((artifact) => {
+        const controller = artifact.batchController!;
+
+        if (controller.signal.aborted || !artifact.closed || artifact.collectingBatch) {
+          return false;
+        }
+
+        const files = Object.values(artifact.runner.actions.get()).some(
+          ({ type }) => type === 'file' || type === 'diff',
+        );
+
+        return !files || this.#savedBatches.has(controller);
+      })
+    );
+  }
+
+  #waitForCheckpoint(messageId: string) {
+    return new Promise<boolean>((resolve) => {
+      const deadline = setTimeout(() => {
+        this.#checkpointWaiters.delete(messageId);
+        resolve(false);
+        this.#reportCheckpointFailure();
+      }, 90_000);
+      const check = (cancel = false) => {
+        if (!cancel && !this.#readyForCheckpoint(messageId)) {
+          return;
+        }
+
+        clearTimeout(deadline);
+        this.#checkpointWaiters.delete(messageId);
+        resolve(!cancel);
+      };
+      this.#checkpointWaiters.set(messageId, check);
+      check(this.#turnBatches(messageId).some((a) => a.batchController?.signal.aborted));
+    });
+  }
+
+  #checkpointProgress(messageId: string) {
+    this.#checkpointWaiters.get(messageId)?.();
+
+    /*
+     * A turn consisting only of a lane or a diff has no file tag in the
+     * assistant text. Keep its restore point even without a Chat callback.
+     */
+    if (!this.#projectId || this.#turnCheckpoints.has(messageId) || !this.#readyForCheckpoint(messageId)) {
+      return;
+    }
+
+    const writes = this.#turnBatches(messageId).flatMap((a) => [...(a.confirmedWrites?.keys() ?? [])]);
+
+    if (!writes.length) {
+      return;
+    }
+
+    void this.creerLePointDeRestaurationDuTour({
+      messageId,
+      label: workbenchText('workbenchRuntime.patch.checkpointLabel', { file: writes[0] }),
+      statistiques: {},
+    }).catch(() => {
+      /* Already surfaced by the shared producer. */
+    });
+  }
+
+  #checkpointError(code: string, status?: number) {
+    return Object.assign(new Error(workbenchText('workbenchRuntime.patch.checkpointSkipped')), { code, status });
+  }
+
+  #checkSnapshotResponse(response: Response) {
+    if (response.status === 429) {
+      const value = response.headers.get('retry-after')?.trim();
+      const until = value && /^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value ?? '');
+
+      if (Number.isFinite(until)) {
+        this.#checkpointCooldown = Math.max(this.#checkpointCooldown, until);
+      }
+    }
+
+    if (!response.ok) {
+      throw this.#checkpointError('CHECKPOINT_ENDPOINT_HTTP_ERROR', response.status);
+    }
+  }
+
+  #reportCheckpointFailure() {
+    const description = workbenchText('workbenchRuntime.patch.checkpointSkipped');
+    this.appendWorkspaceLog(description);
+
+    if (!this.actionAlert.get()) {
+      this.actionAlert.set({
+        type: 'warning',
+        title: workbenchText('workbenchRuntime.patch.checkpointTitle'),
+        description,
+        content: '',
+      });
+    }
+  }
+
+  creerLePointDeRestaurationDuTour(input: TurnCheckpoint): Promise<CheckpointResult> {
     const projectId = this.#projectId;
 
     if (!projectId || !input.messageId) {
+      return Promise.resolve({ ok: false });
+    }
+
+    /*
+     * Keep the outcome even on a lost response. Replaying this non-idempotent
+     * endpoint could spend quota twice and create another Git commit.
+     */
+    const existing = this.#turnCheckpoints.get(input.messageId);
+
+    if (existing) {
+      return existing;
+    }
+
+    const current = this.captureRuntimeScope();
+
+    const task = this.#saveTurnCheckpoint(projectId, input, current).catch((error) => {
+      if (current()) {
+        this.#reportCheckpointFailure();
+      }
+
+      throw error;
+    });
+    this.#turnCheckpoints.set(input.messageId, task);
+
+    return task;
+  }
+
+  async #saveTurnCheckpoint(
+    projectId: string,
+    input: TurnCheckpoint,
+    current: () => boolean,
+  ): Promise<CheckpointResult> {
+    const review = this.agentPatchReviewRequired.get();
+
+    if (review && !(await this.#waitForCheckpoint(input.messageId))) {
       return { ok: false };
     }
 
     await this.attendreLaFinDesTaches();
+
+    if (!current() || (review && !this.#readyForCheckpoint(input.messageId))) {
+      return { ok: false };
+    }
+
+    if (Date.now() < this.#checkpointCooldown) {
+      throw this.#checkpointError('CHECKPOINT_RETRY_AFTER');
+    }
 
     const form = new FormData();
     form.set('intent', 'checkpoint');
@@ -2854,11 +3075,17 @@ export class WorkbenchStore {
       credentials: 'include',
     });
 
-    if (!response.ok) {
-      throw Object.assign(new Error(), { code: 'CHECKPOINT_ENDPOINT_HTTP_ERROR', status: response.status });
+    this.#checkSnapshotResponse(response);
+
+    const payload = (await response.json()) as { snapshot?: { id?: string }; commitSha?: string | null };
+
+    if (!payload?.snapshot?.id) {
+      throw this.#checkpointError('CHECKPOINT_RECEIPT_MISSING');
     }
 
-    const payload = (await response.json().catch(() => ({}))) as { commitSha?: string | null };
+    if (!current()) {
+      return { ok: false };
+    }
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('vibecore:snapshots-changed', { detail: { messageId: input.messageId } }));
@@ -3141,6 +3368,10 @@ export class WorkbenchStore {
   }
 
   async saveFile(filePath: string, options?: SaveFileOptions) {
+    return this.#saveDocument(filePath, options);
+  }
+
+  async #saveDocument(filePath: string, options?: SaveFileOptions, proposalContent?: string) {
     const pendingAutosave = this.#autosaveTimers.get(filePath);
 
     if (pendingAutosave) {
@@ -3171,7 +3402,7 @@ export class WorkbenchStore {
     let effectiveContent: string;
 
     try {
-      effectiveContent = await this.#filesStore.saveFile(filePath, document.value, options);
+      effectiveContent = await this.#filesStore.saveFile(filePath, proposalContent ?? document.value, options);
     } finally {
       const remaining = (this.#pendingFileSaves.get(saveKey) ?? 1) - 1;
 
@@ -3209,6 +3440,7 @@ export class WorkbenchStore {
     const newUnsavedFiles = new Set(this.unsavedFiles.get());
 
     if (
+      proposalContent === undefined &&
       currentDocument?.value === document.value &&
       !this.#pendingFileSaves.has(saveKey) &&
       !this.#unconfirmedEditorFiles.has(filePath)
@@ -3587,7 +3819,7 @@ export class WorkbenchStore {
     const artifact = this.#getArtifact(proposal.artifactId);
 
     artifact?.runner.skipAction(proposal.actionId);
-    this.#agentPatchOriginals.delete(proposal.actionId);
+    this.#agentPatchOriginals.delete(proposal.id);
     this.agentPatchProposals.setKey(proposalId, {
       ...proposal,
       status: 'rejected',
@@ -3646,9 +3878,16 @@ export class WorkbenchStore {
     if (
       !proposal ||
       proposal.status === 'applying' ||
+      proposal.stopped ||
       proposal.enFlux ||
       (options.automatic && !canRetryAgentPatchAutomatically(proposal))
     ) {
+      return 'ignored';
+    }
+
+    const signal = this.#getArtifact(proposal.artifactId)?.batchController?.signal;
+
+    if (signal?.aborted) {
       return 'ignored';
     }
 
@@ -3656,8 +3895,10 @@ export class WorkbenchStore {
     const projectId = this.#projectId;
     const binding = this.#projectStorageBinding;
 
-    const scopeIsCurrent = () =>
+    const sameWorkspace = () =>
       this.#runtime === runtime && this.#projectId === projectId && this.#projectStorageBinding === binding;
+
+    const scopeIsCurrent = () => !signal?.aborted && sameWorkspace();
 
     const acceptedIds = acceptedHunkIds?.length ? acceptedHunkIds : proposal.hunks.map((hunk) => hunk.id);
 
@@ -3875,7 +4116,11 @@ export class WorkbenchStore {
         const fileExistsInEditor = Boolean(this.#editorStore.documents.get()[proposal.filePath]);
 
         if (fileExistsInEditor) {
-          this.#editorStore.updateFile(proposal.filePath, acceptedContent);
+          const previousDocument = this.#editorStore.documents.get()[proposal.filePath];
+
+          if (!options.automatic) {
+            this.#editorStore.updateFile(proposal.filePath, acceptedContent);
+          }
 
           /*
            * onRemoteConflict:'reconcile' — if the file still changed under us (the
@@ -3885,7 +4130,13 @@ export class WorkbenchStore {
           this.#enregistrementsDeLAgent.add(proposal.filePath);
 
           try {
-            const saved = await this.saveFile(proposal.filePath, { onRemoteConflict: 'reconcile' });
+            const saved = options.automatic
+              ? await this.#saveDocument(
+                  proposal.filePath,
+                  { onRemoteConflict: 'reconcile', deferUntilWritten: true },
+                  acceptedContent,
+                )
+              : await this.saveFile(proposal.filePath, { onRemoteConflict: 'reconcile' });
 
             if (!scopeIsCurrent()) {
               return 'ignored';
@@ -3895,15 +4146,23 @@ export class WorkbenchStore {
               throw Object.assign(new Error(), { code: 'AGENT_WRITE_NOT_CONFIRMED' });
             }
 
+            if (
+              options.automatic &&
+              this.#editorStore.documents.get()[proposal.filePath] === previousDocument &&
+              !this.unsavedFiles.get().has(proposal.filePath)
+            ) {
+              this.#editorStore.updateFile(proposal.filePath, saved);
+            }
+
             writtenContent = saved;
           } finally {
-            if (scopeIsCurrent()) {
+            if (sameWorkspace()) {
               this.#enregistrementsDeLAgent.delete(proposal.filePath);
             }
           }
         } else {
           applyStage = 'runtime';
-          writtenContent = await writeAcceptedAgentFile(runtime, proposal.relativePath, acceptedContent);
+          writtenContent = await writeAcceptedAgentFile(runtime, proposal.relativePath, acceptedContent, signal);
         }
 
         if (!scopeIsCurrent()) {
@@ -3946,7 +4205,7 @@ export class WorkbenchStore {
           writtenContent,
         );
         confirmerEcritureDeMessage(proposal.messageId, proposal.relativePath, proposal.id);
-        this.#agentPatchOriginals.delete(proposal.actionId);
+        this.#agentPatchOriginals.delete(proposal.id);
         this.resetAllFileModifications();
         this.agentPatchProposals.setKey(proposalId, {
           ...proposal,
@@ -3964,17 +4223,30 @@ export class WorkbenchStore {
           artifactId: proposal.artifactId,
           actionId: proposal.actionId,
         });
+
+        if (signal) {
+          this.#retireSupersededFailures(proposal);
+        }
+
         this.#dropResolvedAgentPatchLogs(proposal.relativePath);
         this.#retryResolvedMissingImportFailures();
         this.#agentPatchFloodGuard.recordAccepted(proposal.relativePath, patchContentFingerprint(acceptedContent));
         this.#maybeRunDeferredStart(proposal.artifactId);
         this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.accepted', { file: proposal.relativePath }));
 
+        /*
+         * Batch writes already have per-file History. The linked end-of-turn
+         * checkpoint replaces the N project-wide snapshots of partial trees.
+         */
+        if (signal) {
+          return 'accepted';
+        }
+
         await this.#createProjectAgentCheckpoint(
           workbenchText('workbenchRuntime.patch.checkpointLabel', { file: proposal.relativePath }),
         ).catch(() => {
           if (scopeIsCurrent()) {
-            this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.checkpointSkipped'));
+            this.#reportCheckpointFailure();
           }
         });
 
@@ -4036,7 +4308,7 @@ export class WorkbenchStore {
       error: message,
       updatedAt: new Date().toISOString(),
     });
-    this.#agentPatchOriginals.set(proposal.actionId, versionUtilisateur);
+    this.#agentPatchOriginals.set(proposal.id, versionUtilisateur);
     this.#syncAgentPatchProposalToServer(proposal.id);
     this.actionAlert.set({
       type: 'warning',
@@ -4202,6 +4474,10 @@ export class WorkbenchStore {
       return;
     }
 
+    if (Date.now() < this.#checkpointCooldown) {
+      throw this.#checkpointError('CHECKPOINT_RETRY_AFTER');
+    }
+
     const form = new FormData();
     form.set('intent', 'create');
     form.set('label', label);
@@ -4212,9 +4488,7 @@ export class WorkbenchStore {
       credentials: 'include',
     });
 
-    if (!response.ok) {
-      throw Object.assign(new Error(), { code: 'SNAPSHOT_ENDPOINT_HTTP_ERROR', status: response.status });
-    }
+    this.#checkSnapshotResponse(response);
   }
 
   getDeletedPaths() {
@@ -4400,8 +4674,76 @@ export class WorkbenchStore {
     }
   }
 
-  abortAllActions() {
-    Object.values(this.artifacts.get()).forEach((artifact) => artifact.runner.abortAll());
+  abortAllActions({ manualStop = false }: { manualStop?: boolean } = {}) {
+    for (const cancel of this.#checkpointWaiters.values()) {
+      cancel(true);
+    }
+
+    const cancelled = new Set<string>();
+
+    for (const artifact of Object.values(this.artifacts.get())) {
+      artifact.runner.abortAll();
+
+      if (!artifact.batchController || artifact.batchController.signal.aborted) {
+        continue;
+      }
+
+      artifact.batchController.abort();
+      this.#deferredStartArtifacts.delete(artifact.id);
+      this.#deferredRefreshArtifacts.delete(artifact.id);
+      cancelled.add(artifact.id);
+    }
+
+    /*
+     * Publish one cancellation even for a large batch. Never discard saved bytes,
+     * restored review decisions or a conflict requiring the user's attention.
+     */
+    const remaining = { ...this.agentPatchProposals.get() };
+    const removed: string[] = [];
+
+    let retainedStoppedProposal = false;
+
+    for (const row of Object.values(remaining)) {
+      if (!cancelled.has(row.artifactId)) {
+        continue;
+      }
+
+      /*
+       * A complete file in an unfinished turn has already been submitted for review.
+       * Keep its draft on manual Stop without applying it or deleting the remote copy.
+       */
+      const closedDraft =
+        manualStop &&
+        row.status === 'pending' &&
+        row.enFlux === false &&
+        !row.tronquee &&
+        !row.relueDeLaBase &&
+        !row.conflit &&
+        this.#getArtifact(row.artifactId)?.closed === false;
+
+      if (closedDraft || (row.status === 'failed' && canRetryAgentPatchAutomatically(row))) {
+        remaining[row.id] = { ...row, stopped: true };
+        retainedStoppedProposal = true;
+        continue;
+      }
+
+      if (!['pending', 'applying'].includes(row.status) || row.relueDeLaBase || row.conflit || row.tronquee) {
+        continue;
+      }
+
+      this.#agentPatchFloodGuard.releaseQueued(row.relativePath, patchContentFingerprint(row.proposedContent));
+      this.#agentPatchOriginals.delete(row.id);
+      delete remaining[row.id];
+      removed.push(row.id);
+    }
+
+    if (retainedStoppedProposal || removed.length) {
+      this.agentPatchProposals.set(remaining);
+
+      for (const id of removed) {
+        this.#syncAgentPatchProposalToServer(id);
+      }
+    }
   }
 
   abortStreamingFileActions() {
@@ -4428,6 +4770,8 @@ export class WorkbenchStore {
       }
 
       runners.forEach((runner) => runner.abortStreamingFileActions());
+      this.#parsedTurns.add(messageId);
+      this.#checkpointProgress(messageId);
     });
   }
 
@@ -4443,6 +4787,17 @@ export class WorkbenchStore {
    */
   autoriserLaReprise(messageId: string) {
     this.#messagesRattrapes.add(messageId);
+
+    for (const artifact of Object.values(this.artifacts.get())) {
+      if (artifact.messageId === messageId && artifact.batchController?.signal.aborted) {
+        this.artifacts.setKey(artifact.id, {
+          ...artifact,
+          closed: false,
+          collectingBatch: true,
+          batchController: new AbortController(),
+        });
+      }
+    }
   }
 
   setReloadedMessages(messages: string[]) {
@@ -4499,7 +4854,7 @@ export class WorkbenchStore {
     }
   }
 
-  addArtifact({ messageId, title, id, type }: ArtifactCallbackData) {
+  addArtifact({ messageId, title, id, type }: ArtifactCallbackData, { batchReview = false } = {}) {
     if (this.agentPatchReviewRequired.get() && !this.#reloadedMessages.contient(messageId)) {
       observerEcrituresDeMessage(messageId);
     }
@@ -4519,6 +4874,8 @@ export class WorkbenchStore {
       messageId,
       title,
       closed: false,
+      collectingBatch: batchReview,
+      batchController: batchReview && this.agentPatchReviewRequired.get() ? new AbortController() : undefined,
       type,
       sourceVersion:
         this.#projectId && !this.#reloadedMessages.contient(messageId)
@@ -4567,7 +4924,13 @@ export class WorkbenchStore {
   }
 
   #recordConfirmedWrite(artifactId: string, path: string, previous: string | null, content: string) {
-    const writes = this.#getArtifact(artifactId)?.confirmedWrites;
+    const artifact = this.#getArtifact(artifactId);
+
+    if (artifact?.batchController) {
+      this.#savedBatches.delete(artifact.batchController);
+    }
+
+    const writes = artifact?.confirmedWrites;
     const first = writes?.get(path);
     writes?.set(path, { previous: first ? first.previous : previous, content });
   }
@@ -4610,7 +4973,47 @@ export class WorkbenchStore {
         }
 
         await artifact.runner.waitForIdle();
+
+        if (artifact.batchController?.signal.aborted || !scopeIsCurrent()) {
+          return;
+        }
+
         await this.#validatePendingAgentPatchProposalsForArtifact(artifactId);
+
+        if (artifact.batchController?.signal.aborted || !scopeIsCurrent()) {
+          return;
+        }
+
+        const current = this.#getArtifact(artifactId);
+
+        if (current?.collectingBatch) {
+          this.artifacts.setKey(artifactId, { ...current, collectingBatch: false });
+
+          if (this.#hasOpenAgentPatchProposalsForArtifact(artifactId) || this.#deferredStartArtifacts.has(artifactId)) {
+            /*
+             * Arm persistence before publishing the batch. An empty pre-apply
+             * snapshot cannot confirm the generated files or authorize start.
+             */
+            this.#deferredRefreshArtifacts.set(artifactId, {
+              enregistrer,
+              interrupted: fermetureDeSecours || recovering,
+            });
+
+            const batch = { ...this.agentPatchProposals.get() };
+
+            for (const proposal of Object.values(batch)) {
+              if (proposal.artifactId === artifactId && proposal.awaitingBatch) {
+                batch[proposal.id] = { ...proposal, awaitingBatch: false };
+              }
+            }
+
+            this.agentPatchProposals.set(batch);
+            this.#maybeRunDeferredStart(artifactId);
+
+            return;
+          }
+        }
+
         await this.#refreshPreviewAfterArtifactClose(artifactId, {
           enregistrer,
           interrupted: fermetureDeSecours || recovering,
@@ -4632,7 +5035,9 @@ export class WorkbenchStore {
       unreachable('Artifact not found');
     }
 
-    return artifact.runner.addAction(data);
+    if (!artifact.batchController?.signal.aborted) {
+      artifact.runner.addAction(data);
+    }
   }
 
   runAction(data: ActionCallbackData, isStreaming: boolean = false) {
@@ -4657,6 +5062,10 @@ export class WorkbenchStore {
      * streamé ne réarme rien — on ne repeint pas l'éditeur morceau par morceau
      * avec un texte déjà connu.
      */
+    if (artifact.batchController?.signal.aborted) {
+      return;
+    }
+
     const action = actionApresReprise(artifact.runner, data, isStreaming, this.#messagesRattrapes.has(data.messageId));
 
     if (!action || action.executed) {
@@ -4777,6 +5186,10 @@ export class WorkbenchStore {
       const existingProposal = this.agentPatchProposals.get()[`${data.artifactId}:${data.actionId}`];
 
       if (this.agentPatchReviewRequired.get() || aRevoir || data.fermetureDeSecours || existingProposal) {
+        if (artifact.batchController?.signal.aborted) {
+          return;
+        }
+
         this.#queueAgentPatchProposal(data, isStreaming, aRevoir);
 
         /*
@@ -4786,7 +5199,13 @@ export class WorkbenchStore {
          * reste ouverte ; la proposition, marquée tronquée, attend dans la file.
          */
         if (!isStreaming && !data.fermetureDeSecours) {
-          artifact.runner.skipAction(data.actionId);
+          const queued = this.agentPatchProposals.get()[`${data.artifactId}:${data.actionId}`];
+
+          if (artifact.batchController && queued?.status === 'pending') {
+            artifact.runner.deferFileWrite(data.actionId);
+          } else {
+            artifact.runner.skipAction(data.actionId);
+          }
         }
 
         return;
@@ -5016,7 +5435,11 @@ export class WorkbenchStore {
       });
       this.#retryResolvedMissingImportFailures();
     } else {
-      if (this.agentPatchReviewRequired.get() && this.#hasOpenAgentPatchProposalsForArtifact(artifactId)) {
+      if (
+        this.agentPatchReviewRequired.get() &&
+        (this.#hasOpenAgentPatchProposalsForArtifact(artifactId) ||
+          (artifact.collectingBatch && data.action.type === 'start'))
+      ) {
         /*
          * A skipped `start` is remembered and re-dispatched once the review
          * queue drains. skipAction marks the action "complete", so without this
@@ -5238,6 +5661,23 @@ export class WorkbenchStore {
      */
     const fingerprint = patchContentFingerprint(data.action.content);
 
+    if (!isStreaming && !data.fermetureDeSecours && this.#getArtifact(data.artifactId)?.batchController) {
+      const relativePath = data.action.filePath;
+
+      const previous = Object.values(this.agentPatchProposals.get())
+        .reverse()
+        .find((row) => row.relativePath === relativePath && !row.enFlux);
+
+      if (
+        previous &&
+        previous.messageId !== data.messageId &&
+        previous.proposedContent === data.action.content &&
+        canSupersedeFailedAgentPatch(previous)
+      ) {
+        this.#agentPatchFloodGuard.releaseQueued(relativePath, fingerprint);
+      }
+    }
+
     /*
      * Only the authoritative non-streaming close COUNTS toward the bounds: a
      * streamed file arrives as dozens of partial chunks (measured: 55 writes
@@ -5272,13 +5712,16 @@ export class WorkbenchStore {
     const existingFile = this.#filesStore.getFile(fullPath);
     const existingDocument = this.#editorStore.documents.get()[fullPath];
 
+    // Action IDs restart at zero for every artifact.
+    const proposalId = `${data.artifactId}:${data.actionId}`;
+
     const originalContent =
-      this.#agentPatchOriginals.get(data.actionId) ??
+      this.#agentPatchOriginals.get(proposalId) ??
       (existingFile?.type === 'file' ? existingFile.content : undefined) ??
       existingDocument?.value ??
       '';
 
-    this.#agentPatchOriginals.set(data.actionId, originalContent);
+    this.#agentPatchOriginals.set(proposalId, originalContent);
 
     const previousProposal = this.agentPatchProposals.get()[`${data.artifactId}:${data.actionId}`];
     const lu = this.#lectureDeLAgent?.fichiers[fullPath];
@@ -5286,7 +5729,6 @@ export class WorkbenchStore {
     const lueA = previousProposal?.lueA ?? this.#lectureDeLAgent?.instant ?? this.#horloge;
 
     const now = new Date().toISOString();
-    const proposalId = `${data.artifactId}:${data.actionId}`;
     const previous = this.agentPatchProposals.get()[proposalId];
     const hunks = buildReviewableDiffHunks(data.action.filePath, originalContent, data.action.content);
 
@@ -5304,6 +5746,7 @@ export class WorkbenchStore {
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
       enFlux: isStreaming,
+      awaitingBatch: this.#getArtifact(data.artifactId)?.collectingBatch,
       tronquee: !isStreaming && data.fermetureDeSecours === true,
       contenuLu,
       lueA,
@@ -5406,7 +5849,7 @@ export class WorkbenchStore {
         (proposal.status === 'pending' || proposal.status === 'applying' || proposal.status === 'failed'),
     );
 
-    if (stillBlocking) {
+    if (stillBlocking || this.#getArtifact(artifactId)?.collectingBatch) {
       return;
     }
 
@@ -5445,10 +5888,11 @@ export class WorkbenchStore {
     this.#deferredStartArtifacts.delete(artifactId);
     this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.deferredStartLog'));
 
-    const refresh = this.#deferredRefreshArtifacts.delete(artifactId);
+    const refresh = this.#deferredRefreshArtifacts.get(artifactId);
+    this.#deferredRefreshArtifacts.delete(artifactId);
     void (
       refresh
-        ? this.#refreshPreviewAfterArtifactClose(artifactId, { enregistrer: false, onDevCommandEvent })
+        ? this.#refreshPreviewAfterArtifactClose(artifactId, { ...refresh, onDevCommandEvent })
         : this.startPreviewServer({ onDevCommandEvent })
     ).catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.preview.startFailed'));
@@ -5467,11 +5911,42 @@ export class WorkbenchStore {
       onDevCommandEvent?: PreviewStartOptions['onDevCommandEvent'];
     },
   ) {
-    const current = this.captureRuntimeScope();
+    const artifact = this.#getArtifact(artifactId);
+    const signal = artifact?.batchController?.signal;
+    const scope = this.captureRuntimeScope();
+    const current = () => !signal?.aborted && scope();
 
     await this.loadRuntimeFiles('.').catch(() => {
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.validation.previewRefreshSkipped'));
     });
+
+    if (!current()) {
+      return;
+    }
+
+    /*
+     * A successful read-back followed by an older tree (or rejection of the
+     * entire batch) cannot authorize publishing that tree as this generation.
+     */
+    if (signal && enregistrer && artifact) {
+      const requestedFiles = Object.values(artifact.runner.actions.get()).some(
+        (action) => action.type === 'file' || action.type === 'diff',
+      );
+
+      const writes = artifact.confirmedWrites;
+
+      if (
+        requestedFiles &&
+        (!writes?.size ||
+          Array.from(writes).some(
+            ([name, write]) =>
+              this.#filesStore.getFile(path.join(this.#runtime.workdir, name))?.content !== write.content,
+          ))
+      ) {
+        this.#reportUnconfirmedStorage(artifactId);
+        return;
+      }
+    }
 
     const previewManifestChanged = await this.#syncPreviewManifestFromRuntime().catch(() => {
       this.appendWorkspaceLog(
@@ -5506,22 +5981,19 @@ export class WorkbenchStore {
       }
 
       if (!saved) {
-        this.#deferredStartArtifacts.delete(artifactId);
-        this.#deferredRefreshArtifacts.delete(artifactId);
-        this.actionAlert.set({
-          type: 'error',
-          title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
-          description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
-          content: '',
-        });
-
+        this.#reportUnconfirmedStorage(artifactId);
         return;
       }
     }
 
+    if (enregistrer && artifact?.batchController && artifact.messageId && artifact.confirmedWrites?.size) {
+      this.#savedBatches.add(artifact.batchController);
+      this.#checkpointProgress(decoderLane(artifact.messageId)?.messageId ?? artifact.messageId);
+    }
+
     // Persist first, but never restart over unresolved or failed file changes.
     if (this.#hasOpenAgentPatchProposalsForArtifact(artifactId)) {
-      this.#deferredRefreshArtifacts.add(artifactId);
+      this.#deferredRefreshArtifacts.set(artifactId, { enregistrer: false });
       this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.previewBlocked'));
 
       return;
@@ -5531,7 +6003,7 @@ export class WorkbenchStore {
       return;
     }
 
-    if (!this.#findPackageJsonEntry()) {
+    if (!current() || (signal && interrupted) || !this.#findPackageJsonEntry()) {
       return;
     }
 
@@ -5539,6 +6011,24 @@ export class WorkbenchStore {
       this.appendWorkspaceLog(
         workbenchText('workbenchRuntime.validation.previewRestartSkipped', { artifact: artifactId }),
       );
+    });
+  }
+
+  #reportUnconfirmedStorage(artifactId: string) {
+    const owner = this.#getArtifact(artifactId)?.messageId;
+
+    if (owner) {
+      this.#checkpointWaiters.get(decoderLane(owner)?.messageId ?? owner)?.(true);
+    }
+
+    this.#deferredStartArtifacts.delete(artifactId);
+    this.#deferredRefreshArtifacts.delete(artifactId);
+    this.actionAlert.set({
+      type: 'error',
+      source: 'storage',
+      title: workbenchText('workbenchRuntime.storage.unconfirmedTitle'),
+      description: workbenchText('workbenchRuntime.storage.unconfirmedDetail'),
+      content: '',
     });
   }
 
@@ -5569,7 +6059,7 @@ export class WorkbenchStore {
       }));
 
     try {
-      await validateGeneratedFiles(generatedFiles);
+      await validateGeneratedFiles(generatedFiles, files);
 
       return true;
     } catch {
@@ -5710,7 +6200,7 @@ export class WorkbenchStore {
      * Capture projectId + runtime as a consistent snapshot up-front. This is a
      * long async flow (collect files, zip) and WorkbenchStore is a singleton
      * whose #projectId/#runtime flip synchronously on a project switch. Re-reading
-     * the LIVE this.#projectId at the destructive replaceExisting POST below meant
+     * the LIVE this.#projectId at the archive POST below meant
      * a switch mid-flow sent one project's files to ANOTHER project's storage,
      * overwriting it. Bind both here and use the captured pair throughout.
      */
@@ -5722,7 +6212,10 @@ export class WorkbenchStore {
     }
 
     try {
-      const writes = this.#getArtifact(artifactId)?.confirmedWrites;
+      const artifact = this.#getArtifact(artifactId);
+      const writes = artifact?.confirmedWrites;
+      const signal = artifact?.batchController?.signal;
+      const current = this.captureRuntimeScope();
 
       if (interrupted && !writes?.size) {
         return false;
@@ -5744,6 +6237,26 @@ export class WorkbenchStore {
             excludeDirectory: (name) => PROJECT_STORAGE_SYNC_EXCLUDED_DIRECTORIES.has(name),
             excludeFile: (name) => PROJECT_STORAGE_SYNC_EXCLUDED_FILES.has(name),
           });
+
+      /*
+       * The archive is collected independently after manifest repairs. A
+       * stale or partial listing must never replace durable project storage.
+       */
+      if (signal && !interrupted && writes) {
+        for (const name of writes.keys()) {
+          const relative = this.#relativeWorkbenchPath(name).replace(/^\.\//, '');
+
+          if (isBinaryFilePath(relative) || PROJECT_STORAGE_SYNC_EXCLUDED_FILES.has(path.basename(relative))) {
+            continue;
+          }
+
+          const live = this.#filesStore.getFile(path.join(runtime.workdir, relative));
+
+          if (!live || files[relative] !== live.content) {
+            return false;
+          }
+        }
+      }
 
       const zip = new JSZip();
 
@@ -5773,6 +6286,12 @@ export class WorkbenchStore {
         return false;
       }
 
+      const zipBase64 = await zip.generateAsync({ type: 'base64' });
+
+      if (signal?.aborted || !current()) {
+        return false;
+      }
+
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files/import/zip`, {
         method: 'POST',
         credentials: 'include',
@@ -5781,8 +6300,14 @@ export class WorkbenchStore {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          zipBase64: await zip.generateAsync({ type: 'base64' }),
-          replaceExisting: !interrupted,
+          zipBase64,
+
+          /*
+           * A replacement also clears the IDE transcript on the server.
+           * Closing an artifact is an automatic merge, even when review
+           * is off and there is no batch controller.
+           */
+          replaceExisting: false,
           previousContents,
           sourceVersion,
         }),
