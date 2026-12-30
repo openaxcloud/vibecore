@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { generateId, type JSONValue, type Message } from 'ai';
 import { atom } from 'nanostores';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLoaderData, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
@@ -146,6 +146,9 @@ export function useChatHistory() {
   const navigate = useNavigate();
   const { id: mixedId, projectId, viewerId } = useLoaderData<{ id?: string; projectId?: string; viewerId?: string }>();
   const [searchParams] = useSearchParams();
+
+  // Toastify only checks active IDs. The global three-slot queue can also hold duplicates.
+  const pendingSaveNotices = useRef(new Set<string>());
 
   const [archivedMessages, setArchivedMessages] = useState<Message[]>([]);
   const [initialMessages, setInitialMessages] = useState<Message[]>([]);
@@ -548,6 +551,24 @@ ${value.content}
       const projectChat = projectId ? getProjectIdeMemorySync(projectId)?.chat : undefined;
       const projectChatId = projectId ? (projectChat?.id ?? `project:${projectId}`) : undefined;
 
+      const reportSaveFailure = (error: unknown) => {
+        const message = safeError('chatHistory.error.persistProjectMemory', error);
+        logSafeChatHistoryError(message);
+
+        // A failed clear is distinct from a failed save, even when the copy is identical.
+        const key = JSON.stringify([viewerId, projectId, projectChatId, messages.length === 0, message]);
+        const notices = pendingSaveNotices.current;
+
+        if (!notices.has(key)) {
+          notices.add(key);
+          toast.error(message, {
+            onClose: () => {
+              notices.delete(key);
+            },
+          });
+        }
+      };
+
       const readMetadata = () =>
         projectId
           ? (getProjectIdeMemorySync(projectId)?.chat?.metadata ??
@@ -594,11 +615,7 @@ ${value.content}
               clearMessages: true,
               archivedMessages,
             },
-          }).catch((error) => {
-            const message = safeError('chatHistory.error.persistProjectMemory', error);
-            logSafeChatHistoryError(message);
-            toast.error(message);
-          });
+          }).catch(reportSaveFailure);
         }
 
         return;
@@ -690,11 +707,7 @@ ${value.content}
             clearMessages: true,
             archivedMessages,
           },
-        }).catch((error) => {
-          const message = safeError('chatHistory.error.persistProjectMemory', error);
-          logSafeChatHistoryError(message);
-          toast.error(message);
-        });
+        }).catch(reportSaveFailure);
       }
     },
     duplicateCurrentChat: async (listItemId: string) => {
