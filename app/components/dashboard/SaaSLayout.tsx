@@ -1797,14 +1797,25 @@ function ProjectGridCard({ project }: { project: ProjectCard }) {
   );
 }
 
+type ProjectPreviewProps = { project: ProjectCard; className?: string; compact?: boolean };
+
 /*
  * Neutral, theme-correct placeholder shown until a REAL preview screenshot has
  * been captured (or if the capture fails to load). Deliberately NOT the old
  * synthetic "browser window" mock, which misrepresented the project as a generic
  * template. A real thumbnail replaces this fallback when it loads successfully.
  */
-function ProjectPreviewFallback({ project }: { project: ProjectCard }) {
+function ProjectPreviewFallback({ project, compact }: ProjectPreviewProps) {
   const { t } = useTranslation();
+
+  if (compact) {
+    return (
+      <div className="absolute inset-0 flex items-center justify-center bg-bolt-elements-background-depth-3 px-1 text-center text-xs leading-4 text-bolt-elements-textSecondary">
+        <span>{t('userArea.project.noPreviewCompact')}</span>
+        <span className="sr-only">{t('userArea.project.noPreviewFor', { name: project.name })}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-bolt-elements-background-depth-3 px-5 text-center text-bolt-elements-textTertiary">
@@ -1837,18 +1848,12 @@ const PREVIEW_IMAGE_DEADLINE_MS = 15_000;
 // A capture can finish after the card's first GET. Retry reads only, then retain the honest fallback.
 const PREVIEW_IMAGE_RETRY_DELAYS_MS = [5_000, 10_000, 20_000];
 
-export function ProjectPreviewMedia({ project, className }: { project: ProjectCard; className?: string }) {
+export function ProjectPreviewMedia(props: ProjectPreviewProps) {
   // A different project/URL owns fresh state; detached image events cannot clear its fallback.
-  return (
-    <ProjectPreviewImage
-      key={`${project.id}:${project.previewImageUrl ?? ''}`}
-      project={project}
-      className={className}
-    />
-  );
+  return <ProjectPreviewImage key={`${props.project.id}:${props.project.previewImageUrl ?? ''}`} {...props} />;
 }
 
-function ProjectPreviewImage({ project, className }: { project: ProjectCard; className?: string }) {
+function ProjectPreviewImage({ project, className, compact }: ProjectPreviewProps) {
   const { t } = useTranslation();
   const [retryCount, setRetryCount] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -1894,7 +1899,7 @@ function ProjectPreviewImage({ project, className }: { project: ProjectCard; cla
   }, [failed, retryCount, canRetry]);
 
   if (!url || failed) {
-    return <ProjectPreviewFallback project={project} />;
+    return <ProjectPreviewFallback project={project} compact={compact} />;
   }
 
   const [imagePath, fragment] = url.split('#');
@@ -1921,7 +1926,7 @@ function ProjectPreviewImage({ project, className }: { project: ProjectCard; cla
        * still-mounted image, and the image's onLoad clears the deadline so the
        * real preview replaces "No preview yet" as soon as it arrives.
        */}
-      {timedOut ? <ProjectPreviewFallback project={project} /> : null}
+      {timedOut ? <ProjectPreviewFallback project={project} compact={compact} /> : null}
     </>
   );
 }
