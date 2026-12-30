@@ -71,6 +71,7 @@ vi.mock('./db', () => ({
 }));
 
 vi.mock('./projectIdeMemory', () => ({
+  getProjectIdeMemorySync: () => undefined,
   getProjectIdeMemory: (...args: unknown[]) => mocks.getProjectIdeMemory(...args),
   saveProjectIdeMemory: (...args: unknown[]) => mocks.saveProjectIdeMemory(...args),
 }));
@@ -212,6 +213,51 @@ describe('useChatHistory i18n', () => {
     expect(resolveProjectAssistantDescription('Project assistant', 'imported-chat', 'project-1', 'fr')).toBe(
       'Project assistant',
     );
+  });
+
+  it.each([
+    ['fr', 'Impossible d’enregistrer la conversation du projet.'],
+    ['en', 'Failed to persist project chat memory.'],
+  ])('groups pending project save notices without skipping writes or logs (%s)', async (language, message) => {
+    mocks.loaderData = { projectId: 'project-1' };
+
+    const messages = [{ id: 'm', role: 'user' as const, content: 'hello' }];
+    mocks.getProjectIdeMemory.mockResolvedValue({ chat: { messages } });
+    mocks.saveProjectIdeMemory.mockRejectedValue(Object.assign(new Error('private detail'), { status: 412 }));
+
+    const { result } = renderHook(() => useChatHistory(), { wrapper: wrapper(language) });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    for (let i = 0; i < 3; i++) {
+      await result.current.storeMessageHistory(messages);
+    }
+
+    expect(mocks.saveProjectIdeMemory).toHaveBeenCalledTimes(3);
+    expect(mocks.logError).toHaveBeenCalledTimes(3);
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).toHaveBeenCalledWith(message, { onClose: expect.any(Function) });
+
+    await result.current.storeMessageHistory([]);
+    expect(mocks.toastError).toHaveBeenCalledTimes(2);
+    mocks.toastError.mock.calls[0][1].onClose();
+    await result.current.storeMessageHistory(messages);
+    expect(mocks.toastError).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a new project failure visible while the previous notice is still open', async () => {
+    const messages = [{ id: 'm', role: 'user' as const, content: 'hello' }];
+    mocks.loaderData = { projectId: 'project-1' };
+    mocks.getProjectIdeMemory.mockResolvedValue({ chat: { messages } });
+    mocks.saveProjectIdeMemory.mockRejectedValue(new Error('offline'));
+
+    const { result, rerender } = renderHook(() => useChatHistory(), { wrapper: wrapper('en') });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await result.current.storeMessageHistory(messages);
+    mocks.loaderData = { projectId: 'project-2' };
+    rerender();
+    await waitFor(() => expect(mocks.getProjectIdeMemory).toHaveBeenCalledWith('project-2'));
+    await result.current.storeMessageHistory(messages);
+    expect(mocks.toastError).toHaveBeenCalledTimes(2);
   });
 
   it('renders a persisted English project fallback in French without rewriting memory', async () => {
