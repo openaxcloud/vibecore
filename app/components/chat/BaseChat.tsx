@@ -1192,6 +1192,9 @@ function presenceStateLabel(t: TFunction, value: unknown, fallback: 'online' | '
 
   const key = {
     online: 'baseChatAst.presence.online',
+    offline: 'baseChatAst.presence.offline',
+    'read-only': 'baseChatAst.presence.readOnly',
+    'pair-programming': 'baseChatAst.presence.pairProgramming',
     viewing: 'baseChatAst.presence.viewing',
     editing: 'baseChatAst.presence.editing',
     typing: 'baseChatAst.presence.typing',

@@ -27,6 +27,17 @@ describe('collaboratorTitle', () => {
 });
 
 describe('collaboratorDetail', () => {
+  it.each([
+    ['fr', 'member', 'Rôle : Membre'],
+    ['fr-CA', 'member', 'Rôle : Membre'],
+    ['en', 'member', 'Role: member'],
+    ['fr', 'custom', 'Rôle : custom'],
+  ])('renders %s role %s without changing its value', (language, roleKey, expected) => {
+    const collaborator = { ...base, roleKey };
+    expect(collaboratorDetail(collaborator, language)).toBe(expected);
+    expect(collaborator.roleKey).toBe(roleKey);
+  });
+
   it('shows email alongside the role when the title used the name', () => {
     expect(collaboratorDetail({ ...base, displayName: 'Ada Lovelace', email: 'ada@example.com' })).toBe(
       'ada@example.com · Role: editor',
