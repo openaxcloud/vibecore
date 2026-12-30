@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -96,6 +97,35 @@ describe('an edit saved in the editor is visible to Git', () => {
     ]);
 
     expect(withNewFile.changedFiles).toContain('src/added.ts');
+  });
+
+  it.each(['notes.txt', 'notes test.txt'])('commits only the exact path reported by status for %s', async (path) => {
+    const { provider, projectId, projectDir } = await seedCommittedProject('git-selected');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: projectDir, encoding: 'utf8' });
+    const files = [file('App.tsx', 'unselected\n'), file(path, 'selected\n')];
+    const status = await provider.status(projectId, undefined, files);
+
+    expect(status.changedFiles).toEqual(['App.tsx', path]);
+    expect(status.fileStatuses).toContainEqual({ path, status: '??' });
+
+    const selectedFiles = status.fileStatuses.filter((entry) => entry.status === '??').map((entry) => entry.path);
+    const commit = await provider.commit({ projectId, message: 'Selected file', files, selectedFiles });
+
+    expect(git('rev-parse', 'HEAD').trim()).toBe(commit.sha);
+    expect(git('show', `HEAD:${path}`)).toBe('selected\n');
+    expect(git('diff', '--name-only', '-z', 'HEAD^', 'HEAD')).toBe(`${path}\0`);
+    expect((await provider.status(projectId)).changedFiles).toEqual(['App.tsx']);
+  });
+
+  it('reports only the destination of a rename and keeps the next status entry', async () => {
+    const { provider, projectId, projectDir } = await seedCommittedProject('git-rename');
+    execFileSync('git', ['mv', '--', 'App.tsx', 'New App.tsx'], { cwd: projectDir });
+    await writeFile(join(projectDir, 'notes.txt'), 'new file\n');
+
+    expect((await provider.status(projectId)).fileStatuses).toEqual([
+      { path: 'New App.tsx', status: 'R' },
+      { path: 'notes.txt', status: '??' },
+    ]);
   });
 
   it('commits the caller files rather than dying on an unchanged tree', async () => {

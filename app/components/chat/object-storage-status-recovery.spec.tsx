@@ -671,3 +671,96 @@ describe('Object Storage read-back evidence', () => {
     expect(fetch.mock.calls.map(([, init]) => init.body.get('intent'))).toEqual(['status', 'ensure-bucket', 'list']);
   });
 });
+
+describe('Object Storage page navigation', () => {
+  it.each(['en', 'fr'] as const)('searches 1001 objects one page at a time in %s', async (language) => {
+    const fr = language === 'fr';
+    const next = fr ? 'Page suivante' : 'Next page';
+    const first = fr ? 'Première page' : 'First page';
+    const files = Array.from({ length: 1001 }, (_, i) => ({ key: 'bulk/q' + (i + 1) + '.txt', size: 2 }));
+    const root = response({ enabled: true, folders: ['bulk/'], objects: [] });
+    const page = response({ enabled: true, folders: [], objects: files.slice(0, 1000), nextPageToken: 'a+b/=' });
+
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(response({ enabled: true, provisioned: true }))
+      .mockResolvedValueOnce(root)
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce(response({}, false))
+      .mockResolvedValueOnce(response({ enabled: true, folders: [], objects: files.slice(1000) }))
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce(root);
+    vi.stubGlobal('fetch', fetch);
+    mount(language);
+    fireEvent.click(await screen.findByText('bulk'));
+
+    const search = screen.getByLabelText(fr ? 'Rechercher des objets' : 'Search objects');
+    fireEvent.change(search, { target: { value: 'q1001' } });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(/No objects match|Aucun objet ne correspond/)).toBeNull();
+    fireEvent.click(await screen.findByText(next));
+    await screen.findByRole('alert');
+    expect(fetch).toHaveBeenCalledTimes(4);
+    fireEvent.click(screen.getByText(next));
+    await screen.findByText('q1001.txt');
+    expect(screen.queryByText(next)).toBeNull();
+    expect(Object.fromEntries(fetch.mock.calls[4][1].body)).toEqual({
+      intent: 'list',
+      prefix: 'bulk/',
+      pageToken: 'a+b/=',
+    });
+    fireEvent.change(search, { target: { value: 'other' } });
+    expect(screen.queryByText('q1001.txt')).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(5);
+    fireEvent.click(screen.getByText(first));
+    await screen.findByText(next);
+    expect(fetch.mock.calls[5][1].body.has('pageToken')).toBe(false);
+    fireEvent.click(screen.getByText(fr ? 'Dossier parent' : 'Up'));
+    await screen.findByText('bulk');
+    expect(Object.fromEntries(fetch.mock.calls[6][1].body)).toEqual({ intent: 'list', prefix: '' });
+    expect((search as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText(next)).toBeNull();
+  });
+
+  it('ignores an old page after opening another folder', async () => {
+    let finish!: (value: unknown) => void;
+
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(response({ enabled: true, provisioned: true }))
+      .mockResolvedValueOnce(response({ enabled: true, folders: ['new/'], objects: [], nextPageToken: 'cursor' }))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(response({ enabled: true, folders: [], objects: [{ key: 'new/current.txt' }] }));
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    fireEvent.click(await screen.findByText('Next page'));
+    fireEvent.click(screen.getByText('new'));
+    await screen.findByText('current.txt');
+    await act(async () => {
+      finish(response({ enabled: true, folders: [], objects: [{ key: 'old.txt' }], nextPageToken: 'old' }));
+    });
+    expect(screen.queryByText('old.txt')).toBeNull();
+    expect(screen.queryByText('Next page')).toBeNull();
+    expect(screen.getByText('current.txt')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops on a repeated continuation token and keeps the visible page', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(response({ enabled: true, provisioned: true }))
+      .mockResolvedValueOnce(
+        response({ enabled: true, folders: [], objects: [{ key: 'one.txt' }], nextPageToken: 'a' }),
+      )
+      .mockResolvedValueOnce(response({ enabled: true, folders: [], objects: [], nextPageToken: 'a' }));
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    fireEvent.click(await screen.findByText('Next page'));
+    await screen.findByRole('alert');
+    expect(screen.getByText('one.txt')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});
