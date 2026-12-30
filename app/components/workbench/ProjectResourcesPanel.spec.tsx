@@ -13,12 +13,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(inline = false) {
+function setup() {
   const replies: Array<(response: Response) => void> = [];
   vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => replies.push(resolve)));
 
-  const view = render(<ProjectResourcesPanel projectId="fixture" workspaceId="a" inline={inline} />);
-  const trigger = () => fireEvent.click(screen.getByRole('button', { name: 'workspaceResources.title' }));
+  const view = render(<ProjectResourcesPanel projectId="fixture" workspaceId="a" />);
+  const trigger = () => fireEvent.click(screen.getByTestId('project-resources-trigger'));
   const refresh = () => fireEvent.click(screen.getByLabelText('workspaceResources.refresh'));
 
   const reply = async (index: number, percent: number, day = 2) => {
@@ -39,10 +39,10 @@ function setup(inline = false) {
 }
 
 describe('ProjectResourcesPanel', () => {
-  it.each([false, true])('disables refresh without a workspace (inline: %s)', (inline) => {
+  it('disables refresh without a workspace', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    render(<ProjectResourcesPanel projectId="fixture" inline={inline} />);
+    render(<ProjectResourcesPanel projectId="fixture" />);
     fireEvent.click(screen.getByRole('button', { name: 'workspaceResources.title' }));
 
     const refresh = screen.getByRole('button', { name: 'workspaceResources.refresh' });
@@ -51,17 +51,6 @@ describe('ProjectResourcesPanel', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(screen.getByTestId('project-resources-unavailable')).toBeTruthy();
     expect(screen.queryByRole('meter')).toBeNull();
-  });
-
-  it('keeps the mobile disclosure and refresh inside the menu focus boundary', async () => {
-    const { container, trigger, refresh, reply } = setup(true);
-    expect(container.contains(screen.getByRole('region'))).toBe(true);
-    await reply(0, 20);
-    refresh();
-    await reply(1, 40);
-    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('40');
-    trigger();
-    expect(screen.queryByRole('region')).toBeNull();
   });
 
   it.each([null, 'b'])('clears readings when the workspace becomes %s', async (workspaceId) => {
