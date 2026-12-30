@@ -40,3 +40,15 @@ describe('root revalidation during IDE panel navigation', () => {
     expect(check('/projects/p1/ide?panel=files', '/projects/p1/ide?panel=editor', method)).toBe(true);
   });
 });
+
+const panel = '/projects/fixture/ide?panel=deployments';
+it.each(['', 'current'])('commits publication=%s locally and preserves other revalidations', (id) => {
+  const next = panel + '&publication=' + id;
+  expect(check(panel, next)).toBe(false);
+  expect(check(next, next)).toBe(true);
+  expect(check(panel, next, 'POST')).toBe(true);
+  expect(check(panel, next, 'GET')).toBe(true);
+  expect(check(panel, next + '&lang=fr')).toBe(true);
+  expect(check(panel, next + '&workspaceId=another')).toBe(true);
+  expect(check(panel, next.replace('fixture', 'other'))).toBe(true);
+});

@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { data as json, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from 'react-router';
 import { getEnterpriseApiErrorCopy } from '~/lib/i18n/catalogs/enterprise-api-errors';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { json as jsonResponse } from '~/lib/json-response';
+import { destinationMfa, destinationCreation } from '~/utils/idee-relayee';
 
 const sessionCookieName = 'vc_session';
 
@@ -152,6 +153,17 @@ export function clearSessionCookie() {
   return `${sessionCookieName}=; Path=/; HttpOnly; SameSite=Lax${cookieSecureFlag}; Max-Age=0`;
 }
 
+/* Per-navigation binding while mandatory enrollment blocks /auth/me. */
+export function creationBinding(request: Request, target: string) {
+  const token = readSessionToken(request);
+
+  return token && destinationCreation(target)
+    ? createHmac('sha256', token)
+        .update('landing:' + target)
+        .digest('hex')
+    : undefined;
+}
+
 /*
  * Platform-admin accounts created via /auth/register (or promoted via
  * PLATFORM_ADMIN_EMAILS) are forced to enroll MFA before any non-MFA
@@ -160,7 +172,7 @@ export function clearSessionCookie() {
  * would surface a bare "403" to the user. Instead, transparently
  * redirect them to /mfa-setup so they can complete enrollment and
  * resume the request afterwards. The /auth/mfa/* endpoints are exempt
- * from the gate, so the setup page itself never triggers this branch.
+ * from the gate. The enrollment page also checks /auth/me, which is gated.
  */
 const MFA_REQUIRED_REDIRECT_PATH = '/mfa-setup';
 
@@ -359,7 +371,14 @@ export async function apiRequest<T = unknown>(request: Request, path: string, in
        * JSON propagate so the caller can handle it instead of getting an opaque
        * redirect to an HTML page.
        */
-      throw redirect(MFA_REQUIRED_REDIRECT_PATH);
+      const url = new URL(request.url);
+
+      if (url.pathname === MFA_REQUIRED_REDIRECT_PATH && path === '/auth/me') {
+        // Let the enrollment loader distinguish the gate without redirecting to itself.
+        throw new Response(null, { status: 403, headers: { 'X-Mfa-Required': '1' } });
+      }
+
+      throw redirect(destinationMfa(url.pathname + url.search));
     }
 
     if (response.status === 401 && redirectOn401 && isPageNavigation(request)) {

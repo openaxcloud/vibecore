@@ -2,6 +2,8 @@ import { redirect, type LoaderFunctionArgs } from 'react-router';
 import { apiRequest, cookieSecure, safeReturnTo } from '~/lib/enterprise-api.server';
 import { classifyOAuthStartFailure } from '~/lib/oauth-start-failure';
 
+import { destinationCreation } from '~/utils/idee-relayee';
+
 const oauthStateCookie = 'vc_oauth_state';
 const oauthLinkCookie = 'vc_oauth_link';
 const oauthReturnCookie = 'vc_oauth_return';
@@ -17,6 +19,9 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
    * /auth/oauth/:provider/link instead of /callback.
    */
   const isLink = new URL(request.url).searchParams.get('mode') === 'link';
+
+  const creation = !isLink && destinationCreation(new URL(request.url).searchParams.get('returnTo'));
+  const retry = creation ? '&returnTo=' + encodeURIComponent(creation) : '';
 
   let result: { authorizationUrl?: string | null; ready?: boolean };
 
@@ -34,11 +39,11 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     }
 
     console.error('[oauth-start]', provider, 'fetch_failed', outcome.detail);
-    throw redirect(outcome.redirectTo);
+    throw redirect(outcome.redirectTo + retry);
   }
 
   if (!result.ready || !result.authorizationUrl) {
-    throw redirect(`/login?oauth=${provider}&error=not_configured`);
+    throw redirect(`/login?oauth=${provider}&error=not_configured${retry}`);
   }
 
   let url: URL;
@@ -46,7 +51,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
   try {
     url = new URL(result.authorizationUrl);
   } catch {
-    throw redirect(`/login?oauth=${provider}&error=not_configured`);
+    throw redirect(`/login?oauth=${provider}&error=not_configured${retry}`);
   }
 
   /*
@@ -61,7 +66,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
   const state = url.searchParams.get('state');
 
   if (!state) {
-    throw redirect(`/login?oauth=${provider}&error=not_configured`);
+    throw redirect(`/login?oauth=${provider}&error=not_configured${retry}`);
   }
 
   const headers = new Headers();

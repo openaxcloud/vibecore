@@ -3,13 +3,27 @@ import { HeaderOverflowMenu, type HeaderOverflowMenuProps } from './HeaderOverfl
 
 type MenuState = { open: boolean; focusedIndex: number };
 
+const BranchesContext = createContext<[boolean, Dispatch<SetStateAction<boolean>>] | undefined>(undefined);
+
+export function useBranchesMenuOpen() {
+  const shared = useContext(BranchesContext);
+  const local = useState(false);
+
+  return shared ?? local;
+}
+
 const initialState: MenuState = { open: false, focusedIndex: 0 };
 const Context = createContext<[MenuState, Dispatch<SetStateAction<MenuState>>] | undefined>(undefined);
 
 function ScopedProvider({ children }: { children: ReactNode }) {
   const state = useState(initialState);
+  const branches = useState(false);
 
-  return <Context.Provider value={state}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={state}>
+      <BranchesContext.Provider value={branches}>{children}</BranchesContext.Provider>
+    </Context.Provider>
+  );
 }
 
 /** Keep transient interaction above the loading shells, never across route scopes. */

@@ -33221,47 +33221,6 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
   margin-inline: auto;
 }
 
-/* Applied-file notices have their own row below the reading viewport. The
- * empty row has no height; open details scroll within a bounded notification. */
-.bolt-agent-applied-notice-dock {
-  flex: 0 0 auto;
-  min-height: 0;
-  min-width: 0;
-}
-body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toast-container {
-  position: relative;
-  inset: auto;
-  transform: none;
-  width: 100%;
-  max-height: min(180px, 18dvh);
-  padding: 0;
-  margin: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-.bolt-agent-applied-notice-dock .Toastify__toast {
-  min-height: 0;
-  margin: 0;
-  padding: 8px;
-  width: 100%;
-}
-.bolt-agent-applied-notice-dock .bolt-agent-applied-toast {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 8px;
-  width: 100%;
-}
-.bolt-agent-applied-notice-dock .bolt-agent-applied-toast-head {
-  grid-column: 1 / -1;
-}
-.bolt-agent-applied-notice-dock .bolt-agent-applied-toast-actions {
-  display: flex;
-  flex-wrap: nowrap;
-  align-self: start;
-}
-.bolt-agent-applied-notice-dock .bolt-agent-applied-toast details[open] {
-  grid-column: 1 / -1;
-}
-
 /* Automatic recovery has one retry action, not the former two review decisions. */
 .bolt-project-agent-patch-review.bolt-project-agent-patch-review--automatic {
   max-height: none;
@@ -33680,7 +33639,7 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
 }
 
 .bolt-project-agent-panel {
-  .bolt-agent-applied-notice-dock .bolt-agent-applied-toast-actions button {
+  .bolt-agent-applied-toast-actions button {
     width: auto;
     background: transparent;
     border: 0;

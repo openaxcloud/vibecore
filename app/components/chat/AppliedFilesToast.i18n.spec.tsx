@@ -28,10 +28,12 @@ describe('<AppliedFilesToast /> i18n', () => {
         'Modifications appliquées dans l’éditeur. Les relectures dans l’environnement d’exécution sont comptées par réponse.',
       ),
     ).toBeTruthy();
-    expect(screen.getByText('2 fichiers supplémentaires')).toBeTruthy();
+    expect(screen.getByText('src/fichier-10.tsx')).toBeTruthy();
     expect(screen.getByText('src/fichier-1.tsx')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Tout annuler' }));
+    expect(onUndoAll).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tout fermer' }));
 
     expect(onUndoAll).toHaveBeenCalledTimes(1);

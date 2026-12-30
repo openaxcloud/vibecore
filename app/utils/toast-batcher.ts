@@ -1,6 +1,6 @@
 import { toast } from 'react-toastify';
 
-import { AGENT_APPLIED_TOAST_ID, showCoalescedAppliedToast } from '~/components/chat/AppliedFilesToast';
+import { showCoalescedAppliedToast } from '~/components/chat/AppliedFilesToast';
 import {
   formatClientRuntimeUndoFailure,
   getClientRuntimeResidualCopy,
@@ -13,6 +13,7 @@ const COALESCE_WINDOW_MS = 800;
 export interface BatchedFileApplied {
   filePath: string;
   undo?: () => void | Promise<void>;
+  isCurrent?: () => boolean;
 }
 
 interface BatcherState {
@@ -44,9 +45,10 @@ function defaultEmit(entries: BatchedFileApplied[]): void {
     .map((entry) => entry.undo)
     .filter((undo): undo is NonNullable<BatchedFileApplied['undo']> => Boolean(undo));
 
-  showCoalescedAppliedToast(
+  const clear = showCoalescedAppliedToast(
     files,
     {
+      isCurrent: () => entries.every((entry) => entry.isCurrent?.() !== false),
       onUndoAll: () => {
         runUndos(undos)
           .then((failures) => {
@@ -54,7 +56,7 @@ function defaultEmit(entries: BatchedFileApplied[]): void {
               const i18n = getI18nInstance();
               toast.error(formatClientRuntimeUndoFailure(failures, i18n.resolvedLanguage ?? i18n.language));
             } else {
-              toast.dismiss(AGENT_APPLIED_TOAST_ID);
+              clear();
             }
           })
           .catch(() => {
@@ -98,7 +100,12 @@ function flushNow(): void {
 
   const entries = Array.from(state.buffer.values());
   state.buffer.clear();
-  state.emit(entries);
+
+  const current = entries.filter((entry) => entry.isCurrent?.() !== false);
+
+  if (current.length) {
+    state.emit(current);
+  }
 }
 
 export function batchFileApplied(entry: BatchedFileApplied): void {

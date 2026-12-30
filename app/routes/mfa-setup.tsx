@@ -1,5 +1,5 @@
 import { Check, Copy, Download, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { QRCode } from 'react-qrcode-logo';
 import type { MetaFunction } from 'react-router';
 import { redirect } from 'react-router';
@@ -8,6 +8,7 @@ import { Form, Link, useActionData, useLoaderData, useNavigation } from 'react-r
 import { EnterpriseFormPage, PrimaryButton } from '~/components/enterprise/EnterpriseFormPage';
 import {
   apiRequest,
+  creationBinding,
   formObject,
   json,
   type EnterpriseActionArgs,
@@ -16,6 +17,7 @@ import {
 import { getMfaSetupCopy, resolveMfaSetupLanguage, type MfaSetupCopy } from '~/lib/i18n/catalogs/mfa-setup';
 import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { isReauthRedirect } from '~/lib/route-reauth';
+import { destinationMfa, destinationCreation, lierCreation } from '~/utils/idee-relayee';
 
 export const meta: MetaFunction = ({ matches }) => {
   const rootData = matches.find((match) => match.id === 'root')?.data as { language?: string } | undefined;
@@ -26,6 +28,8 @@ export const meta: MetaFunction = ({ matches }) => {
 type MfaLoaderData = {
   status: 'enabled' | 'reauth' | 'setup';
   language: 'en' | 'fr';
+  resume?: string;
+  owner?: string;
   secret?: string;
   otpauthUrl?: string;
 };
@@ -39,10 +43,21 @@ type MfaLoaderData = {
  */
 export async function loader({ request }: EnterpriseLoaderArgs) {
   const language = resolveMfaSetupLanguage(resolveRequestLocale(request).language);
-  const me = await apiRequest<{ user?: { mfaEnabled?: boolean } }>(request, '/auth/me');
+
+  const me = await apiRequest<{ user?: { mfaEnabled?: boolean } }>(request, '/auth/me').catch((error) => {
+    if (error instanceof Response && error.headers.get('X-Mfa-Required') === '1') {
+      return null;
+    }
+
+    throw error;
+  });
+
+  const target = new URL(request.url).searchParams.get('returnTo');
+  const resume = destinationCreation(target) ?? (target === '/projects/new' ? target : undefined);
+  const flow = resume ? { resume, owner: creationBinding(request, resume) } : {};
 
   if (me?.user?.mfaEnabled) {
-    return json<MfaLoaderData>({ status: 'enabled', language });
+    return json<MfaLoaderData>({ status: 'enabled', language, ...flow });
   }
 
   try {
@@ -54,12 +69,13 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
     return json<MfaLoaderData>({
       status: 'setup',
       language,
+      ...flow,
       secret: setup.secret,
       otpauthUrl: setup.otpauthUrl,
     });
   } catch (error) {
     if (error instanceof Response && error.status === 403) {
-      return json<MfaLoaderData>({ status: 'reauth', language });
+      return json<MfaLoaderData>({ status: 'reauth', language, ...flow });
     }
 
     throw error;
@@ -91,7 +107,7 @@ export async function action({ request }: EnterpriseActionArgs) {
       throw error;
     }
 
-    return redirect('/mfa-setup');
+    return redirect(destinationMfa(new URL(request.url).searchParams.get('returnTo')));
   }
 
   // Verify the 6-digit code → enable MFA → mint recovery codes.
@@ -208,6 +224,17 @@ export default function MfaSetupPage() {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === 'submitting';
 
+  const { resume, owner } = loaderData;
+  useEffect(() => {
+    if (resume && owner) {
+      try {
+        lierCreation(sessionStorage, resume, owner);
+      } catch {
+        // Enrollment must still work with storage disabled.
+      }
+    }
+  }, [resume, owner]);
+
   // 1) Done — MFA just enabled: show recovery codes (or a fallback if minting failed).
   if (actionData?.enabled) {
     return (
@@ -240,7 +267,7 @@ export default function MfaSetupPage() {
           )}
           <div className="flex flex-wrap gap-3">
             <Link
-              to="/dashboard"
+              to={resume ?? '/dashboard'}
               className="inline-flex min-h-[44px] items-center justify-center whitespace-normal rounded-md bg-bolt-elements-button-primary-background px-4 py-2 text-center text-sm font-medium text-bolt-elements-button-primary-text hover:opacity-90"
             >
               {copy['mfaSetup.complete.done']}
@@ -273,6 +300,7 @@ export default function MfaSetupPage() {
             <ShieldCheck className="h-4 w-4" /> {copy['mfaSetup.enabled.badge']}
           </div>
           <div className="flex flex-wrap gap-3">
+            {resume && <Link to={resume}>{copy['mfaSetup.complete.done']}</Link>}
             <Link
               to="/recovery-codes"
               className="inline-flex min-h-[44px] items-center justify-center whitespace-normal rounded-md border border-bolt-elements-borderColor px-4 py-2 text-center text-sm font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-1"

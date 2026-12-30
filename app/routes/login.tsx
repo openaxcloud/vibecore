@@ -24,6 +24,7 @@ import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { translateServerMessage } from '~/lib/i18n/server';
 import { invalidateRuntimeToken } from '~/lib/runtime/RuntimeAdapterProvider';
 import { espaceDuClientDejaConnecte } from '~/lib/session-ouverte.server';
+import { destinationMfa } from '~/utils/idee-relayee';
 import { origineDeLApplication } from '~/utils/origine-application';
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
@@ -231,7 +232,7 @@ export async function action({ request }: EnterpriseActionArgs) {
     const mustEnrollMfa =
       readEnv('ADMIN_MFA_REQUIRED') !== 'false' && result.user?.platformAdmin && !result.user.mfaEnabled;
 
-    const redirectTo = mustEnrollMfa ? '/mfa-setup' : (returnToParam ?? '/dashboard');
+    const redirectTo = mustEnrollMfa ? destinationMfa(returnToParam) : (returnToParam ?? '/dashboard');
 
     return redirect(redirectTo, {
       headers: {

@@ -398,7 +398,9 @@ it('keeps a refused write primary when the transport completes and the agent cla
   const details = screen.getByTestId('agent-technical-details') as HTMLDetailsElement;
   expect(details.open).toBe(false);
   expect(screen.getByText(claim).closest('details')).toBe(details);
-  expect(screen.getByTestId('agent-attention').textContent).toContain('refusées');
+  expect(screen.getByTestId('agent-attention').textContent).toContain(
+    'Je n’ai pas pu appliquer toutes les modifications.',
+  );
   expect(screen.queryByTestId('agent-stream-terminal')).toBeNull();
   expect(screen.getByTestId('agent-attention').closest('details')).toBeNull();
   rerender(view({ ...props, messageId: 'unrelated' }));
@@ -533,7 +535,9 @@ it('moves the refused reply evidence into the report only for the lifetime of it
   );
 
   const { rerender } = render(report(false));
-  expect(screen.getByTestId('agent-attention').textContent).toContain('refusées');
+  expect(screen.getByTestId('agent-attention').textContent).toContain(
+    'Je n’ai pas pu appliquer toutes les modifications.',
+  );
   expect(screen.queryByText(claim)).toBeNull();
   rerender(report(true));
   expect(screen.getByText(claim).closest('aside')).not.toBeNull();

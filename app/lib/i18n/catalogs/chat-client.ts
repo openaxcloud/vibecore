@@ -6,7 +6,7 @@ export const chatClientEn = {
   'chatClient.history.saveFailed': 'Could not save the conversation history. Try again.',
   'chatClient.history.resetFailed': 'Could not reset the conversation history. Try again.',
   'chatClient.history.loadFailed': 'Could not load your conversation history. Try again.',
-  'chatClient.generation.stalled': 'The generation stalled and was stopped. Send your message again.',
+  'chatClient.generation.stalled': 'No response received for 50 seconds. Check the conversation before retrying.',
   'chatClient.generation.stopped': 'The current generation was stopped. Send your message again.',
   'chatClient.edit.title': 'Add to your draft?',
   'chatClient.edit.body': 'Keep your draft and add the earlier message below it. Nothing will be sent yet.',
@@ -61,7 +61,7 @@ export const chatClientFr: ChatClientCopy = {
   'chatClient.history.saveFailed': 'Impossible d’enregistrer l’historique de la conversation. Réessayez.',
   'chatClient.history.resetFailed': 'Impossible de réinitialiser l’historique de la conversation. Réessayez.',
   'chatClient.history.loadFailed': 'Impossible de charger l’historique de votre conversation. Réessayez.',
-  'chatClient.generation.stalled': 'La génération ne répondait plus et a été arrêtée. Renvoyez votre message.',
+  'chatClient.generation.stalled': 'Aucune réponse depuis 50 secondes. Vérifiez la conversation avant de réessayer.',
   'chatClient.generation.stopped': 'La génération en cours a été arrêtée. Renvoyez votre message.',
   'chatClient.edit.title': 'Ajouter au brouillon ?',
   'chatClient.edit.body':

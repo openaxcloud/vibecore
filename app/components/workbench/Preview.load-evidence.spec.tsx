@@ -266,7 +266,12 @@ it('dates only an observed DOM before an error and offers a reload without expos
   expect(warning.textContent).toContain('idePanels.preview.previousContent');
   expect(warning.textContent).not.toContain('Unexpected token');
   expect(warning.querySelector('time')?.dateTime).toBe(new Date().toISOString());
-  expect(warning.querySelector('button')?.textContent).toContain('idePanels.preview.refresh');
+  fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.refreshShort' }));
+  expect(view.queryByRole('alert')).toBeNull();
+  fireEvent.load(frame);
+  report(frame, 'PREVIEW_CONTENT_VISIBLE');
+  expect(view.getByTestId('preview-version-note').textContent).toBe('idePanels.preview.checkVersion');
+  expect(workbenchStore.restartPreviewServer).not.toHaveBeenCalled();
 });
 
 it('does not date a load, unrelated origin, or content reported after the failure', async () => {

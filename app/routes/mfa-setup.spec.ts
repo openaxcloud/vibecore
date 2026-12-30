@@ -50,6 +50,24 @@ describe('mfa-setup route', () => {
     }
   });
 
+  it('keeps creation through the mandatory /auth/me gate without bypassing reauthentication', async () => {
+    const resume = '/projects/new?build=0123456789abcdef0123456789abcdef';
+    const url = 'http://localhost/mfa-setup?returnTo=' + encodeURIComponent(resume);
+
+    const fetchSpy = vi.fn(async (path: string) =>
+      Response.json({ code: path.endsWith('/auth/me') ? 'MFA_REQUIRED' : 'REAUTH_REQUIRED' }, { status: 403 }),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const response = toResponse(await loader(args(new Request(url, { headers: { cookie: 'vc_session=local-test' } }))));
+    expect(await response.json()).toMatchObject({
+      status: 'reauth',
+      resume,
+      owner: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(fetchSpy.mock.calls.map(([path]) => new URL(path).pathname)).toEqual(['/auth/me', '/auth/mfa/setup']);
+  });
+
   it('loader auto-creates the secret + QR when MFA is off (no extra click)', async () => {
     const fetchSpy = vi.fn(async (url: string | URL | Request) => {
       const href = typeof url === 'string' ? url : url.toString();

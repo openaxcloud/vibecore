@@ -1384,9 +1384,12 @@ createServer((_request, response) => {
       page.getByTestId('preview-splash-sequence').or(page.getByTestId('preview-loading-overlay')).first(),
     ).toBeVisible({ timeout: 45_000 });
     await expect(page.getByTestId('preview-iframe')).toBeVisible({ timeout: 45_000 });
-    await expect(page.getByTestId('preview-loading-overlay')).toContainText(/Starting npm run dev|Building|Ready/, {
-      timeout: 45_000,
-    });
+    await expect(page.getByTestId('preview-loading-overlay')).toContainText(
+      /Starting npm run dev|Starting dev server|Loading the webview|Waiting for the preview port/,
+      {
+        timeout: 45_000,
+      },
+    );
     await expect(runButton).toHaveAttribute('aria-label', 'Stop preview', { timeout: 15_000 });
     await expect(runButton).toHaveAttribute('data-run-state', /^(starting|running|static)$/);
 
@@ -1455,9 +1458,9 @@ createServer((request, response) => {
     const loadingOverlay = page.getByTestId('preview-loading-overlay');
     await expect(loadingOverlay).toBeVisible({ timeout: 180_000 });
     await expect(loadingOverlay.getByTestId('preview-loading-current-step')).toContainText(
-      /Building|Starting dev server|Ready/,
+      /Starting|Loading the webview|Waiting for the preview port/,
     );
-    await expect(loadingOverlay).toContainText(/Webview startup|Loading the webview|Waiting for the preview port/);
+    await expect(loadingOverlay.locator('ol, pre')).toHaveCount(0);
     await expect(page.getByTestId('preview-iframe')).toBeVisible({ timeout: 15_000 });
     await expect(loadingOverlay).toBeVisible();
     await expectMobileWebviewStartupFitsViewport(

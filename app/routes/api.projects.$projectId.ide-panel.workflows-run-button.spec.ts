@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   defaultWorkflowsState,
   readWorkflowsState,
+  reindexWorkflowTasks,
   withRunButtonInstallStep,
 } from './api.projects.$projectId.ide-panel.$panel';
 
@@ -104,5 +105,24 @@ describe('Run-button workflow installs dependencies before starting the dev serv
     };
 
     expect(withRunButtonInstallStep(userWorkflow)).toBe(userWorkflow);
+  });
+});
+
+describe('workflow task order after a move', () => {
+  it.each([
+    [2, 0, [3, 1, 2]],
+    [0, 2, [2, 3, 1]],
+    [1, 0, [2, 1, 3]],
+  ] as const)('persists a move from %i to %i across a fresh read', (from, to, expected) => {
+    const tasks = [1, 2, 3].map((id, orderIndex) => ({ id, orderIndex, command: String(id), taskType: 'shell' }));
+    const [moved] = tasks.splice(from, 1);
+    tasks.splice(to, 0, moved);
+
+    const stored = envVarsWith({ workflows: [{ id: 42, tasks: reindexWorkflowTasks(tasks) }] });
+    const restored = readWorkflowsState(stored, 'en').workflows[0].tasks;
+
+    expect(restored.map((task) => task.id)).toEqual(expected);
+    expect(restored.map((task) => task.orderIndex)).toEqual([0, 1, 2]);
+    expect(restored.map((task) => task.command)).toEqual(expected.map(String));
   });
 });

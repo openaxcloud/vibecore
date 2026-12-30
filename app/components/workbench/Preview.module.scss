@@ -31,3 +31,76 @@
     }
   }
 }
+
+.startup:global(.bolt-preview-loading-card):not([data-vc-demarrage]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 8px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+
+  :global(.bolt-preview-loading-spinner) {
+    width: 20px;
+    height: 20px;
+    font-size: 16px;
+  }
+
+  h3 {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  button {
+    min-height: 44px;
+    font-size: 12px;
+  }
+}
+
+.warning {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  padding: 4px 10px;
+  background: var(--vc-ide-bg-panel);
+  color: var(--vc-ide-text-primary);
+  font-size: 12px;
+  line-height: 1.35;
+
+  p {
+    flex: 1 1 135px;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  > div {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 6px;
+    color: var(--vc-ide-accent-action-on-tint);
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    span {
+      display: inline-block;
+      font-size: 18px;
+      vertical-align: middle;
+    }
+  }
+}

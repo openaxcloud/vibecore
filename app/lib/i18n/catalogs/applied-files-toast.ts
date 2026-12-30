@@ -17,6 +17,8 @@ export const appliedFilesToastEn = {
   'appliedFilesToast.remaining_one': '{count} more file',
   'appliedFilesToast.remaining_other': '{count} more files',
   'appliedFilesToast.undoAll': 'Undo all',
+  'appliedFilesToast.confirm': 'Confirm undo',
+  'appliedFilesToast.cancel': 'Cancel',
   'appliedFilesToast.dismissAll': 'Dismiss all',
 } as const;
 
@@ -34,6 +36,8 @@ export const appliedFilesToastFr: AppliedFilesToastCopy = {
   'appliedFilesToast.remaining_one': '{count} fichier supplémentaire',
   'appliedFilesToast.remaining_other': '{count} fichiers supplémentaires',
   'appliedFilesToast.undoAll': 'Tout annuler',
+  'appliedFilesToast.confirm': 'Confirmer l’annulation',
+  'appliedFilesToast.cancel': 'Retour',
   'appliedFilesToast.dismissAll': 'Tout fermer',
 };
 

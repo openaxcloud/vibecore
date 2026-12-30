@@ -40,6 +40,8 @@ type SnapshotInput = Pick<AssistantMessageProps, 'parts'> & {
 };
 
 async function defaultApplyHandler(detail: InlineFileActionDiffApplyDetail, copy: ChatRenderersCopy) {
+  const isCurrent = workbenchStore.captureRuntimeScope();
+
   try {
     await workbenchStore.writeFileContent(detail.absolutePath, detail.acceptedContent);
 
@@ -49,6 +51,7 @@ async function defaultApplyHandler(detail: InlineFileActionDiffApplyDetail, copy
      * the captured originalContent back through the same path.
      */
     batchFileApplied({
+      isCurrent,
       filePath: detail.filePath,
       undo: () => workbenchStore.writeFileContent(detail.absolutePath, detail.originalContent),
     });

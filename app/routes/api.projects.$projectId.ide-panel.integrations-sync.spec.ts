@@ -12,6 +12,7 @@ let calls: Array<{ path: string; method: string }>;
 let denyRead: boolean;
 let deleteFailure: { status: number; code: string } | undefined;
 let fixtureToken: string | undefined;
+let secretKeys: string[];
 
 const originalFetch = globalThis.fetch;
 
@@ -26,6 +27,7 @@ beforeEach(async () => {
   state = structuredClone(initial);
   calls = [];
   denyRead = false;
+  secretKeys = [];
   deleteFailure = undefined;
   fixtureToken = undefined;
   server = createServer(async (request, response) => {
@@ -60,7 +62,16 @@ beforeEach(async () => {
       }
     }
 
-    if (path === '/projects/proj-fixture/secrets') {
+    if (path === '/projects/proj-fixture/secrets' && method !== 'GET') {
+      let body = '';
+
+      for await (const chunk of request) {
+        body += String(chunk);
+      }
+
+      const { key, value } = JSON.parse(body);
+      secretKeys.push(key);
+
       if (method === 'DELETE') {
         if (deleteFailure) {
           response.writeHead(deleteFailure.status).end(JSON.stringify({ code: deleteFailure.code }));
@@ -73,12 +84,7 @@ beforeEach(async () => {
       }
 
       if (method === 'PUT') {
-        let raw = '';
-
-        for await (const chunk of request) {
-          raw += String(chunk);
-        }
-        fixtureToken = JSON.parse(raw).value;
+        fixtureToken = value;
         response.end('{}');
 
         return;
@@ -228,6 +234,36 @@ for (const language of ['en', 'fr']) {
 }
 
 describe('webhook configuration boundaries', () => {
+  it('uses the same API-compatible key to store and remove a signing secret', async () => {
+    const fields = { intent: 'create-webhook', url: 'http://127.0.0.1/example', secret: 'synthetic' };
+    await action(args('en', fields));
+
+    const [{ id }] = state.webhooks as Array<{ id: string }>;
+    expect(secretKeys).toHaveLength(1);
+    expect(secretKeys[0]).toMatch(/^INTEGRATION_WEBHOOK_SECRET_[A-Z0-9_]+$/);
+    expect(JSON.stringify(state)).not.toContain(fields.secret);
+
+    await action(args('en', { intent: 'delete-webhook', webhookId: id }));
+    expect(secretKeys).toEqual([secretKeys[0], secretKeys[0]]);
+    expect(state.webhooks).toEqual([]);
+  });
+
+  it('removes a legacy unsigned UUID without touching a project secret', async () => {
+    const id = '014e5b0c-6352-4aa1-9b6d-8ed22950a1d7';
+    state.webhooks = [{ id }];
+    await action(args('fr', { intent: 'delete-webhook', webhookId: id }));
+    expect(secretKeys).toEqual([]);
+    expect(state.webhooks).toEqual([]);
+  });
+
+  it('rejects an unknown webhook before touching secrets or saving state', async () => {
+    const fields = { intent: 'delete-webhook', webhookId: 'UNRELATED' };
+    const result = unpack(await action(args('en', fields)).catch((error: unknown) => error));
+    expect(result.init?.status).toBe(404);
+    expect(secretKeys).toEqual([]);
+    expect(calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+
   it('preserves the upstream permission refusal for endpoint creation', async () => {
     denyRead = true;
 

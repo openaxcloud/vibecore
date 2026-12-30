@@ -1,54 +1,25 @@
 /** @vitest-environment jsdom */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { appliedFilesReceipt, showCoalescedAppliedToast } from './AppliedFilesToast';
 
-const { toast } = vi.hoisted(() => ({
-  toast: Object.assign(vi.fn(), { isActive: vi.fn(() => false), update: vi.fn(), dismiss: vi.fn() }),
-}));
-vi.mock('react-toastify', () => ({ toast }));
+afterEach(() => appliedFilesReceipt.set(undefined));
 
-import { AGENT_APPLIED_CONTAINER_ID, showCoalescedAppliedToast } from './AppliedFilesToast';
-
-afterEach(() => {
-  document.body.replaceChildren();
-  vi.clearAllMocks();
-  toast.isActive.mockReturnValue(false);
+it('updates the current receipt without a body portal and invalidates old actions', () => {
+  const undo = vi.fn();
+  const clear = showCoalescedAppliedToast(['a'], { onUndoAll: undo });
+  const old = appliedFilesReceipt.get()!;
+  showCoalescedAppliedToast(['a', 'b'], { onUndoAll: undo });
+  old.onUndoAll();
+  old.onDismissAll();
+  clear();
+  expect(undo).not.toHaveBeenCalled();
+  expect(appliedFilesReceipt.get()?.files).toEqual(['a', 'b']);
+  expect(document.body.childElementCount).toBe(0);
 });
 
-describe('applied-file notification destination', () => {
-  it('uses the visible dock and updates the same container as files accumulate', () => {
-    const dock = document.createElement('div');
-    dock.id = AGENT_APPLIED_CONTAINER_ID;
-    document.body.appendChild(dock);
-    vi.spyOn(dock, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
-    showCoalescedAppliedToast(['a.ts'], { onUndoAll: vi.fn() });
-    expect(toast).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        containerId: AGENT_APPLIED_CONTAINER_ID,
-        closeButton: false,
-      }),
-    );
-    toast.isActive.mockReturnValue(true);
-    showCoalescedAppliedToast(['a.ts', 'b.ts'], { onUndoAll: vi.fn() });
-    expect(toast.update).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        containerId: AGENT_APPLIED_CONTAINER_ID,
-      }),
-    );
-  });
-
-  it('keeps the same persistent container when the Agent panel is not visible', () => {
-    const dock = document.createElement('div');
-    dock.id = AGENT_APPLIED_CONTAINER_ID;
-    document.body.appendChild(dock);
-    showCoalescedAppliedToast(['a.ts'], { onUndoAll: vi.fn() });
-    expect(toast).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        containerId: AGENT_APPLIED_CONTAINER_ID,
-        closeButton: false,
-      }),
-    );
-  });
+it('does not undo a receipt after switching projects', () => {
+  const undo = vi.fn();
+  showCoalescedAppliedToast(['a'], { onUndoAll: undo, isCurrent: () => false });
+  appliedFilesReceipt.get()!.onUndoAll();
+  expect(undo).not.toHaveBeenCalled();
 });

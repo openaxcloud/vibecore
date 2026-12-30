@@ -17,6 +17,7 @@ import {
   isStreamStalled,
   RESPONSE_COMPLETE_GRACE_MS,
 } from '~/lib/chat/composer-send-guard';
+import { observeStreamLifecycle } from '~/lib/chat/stream-lifecycle';
 import { latestStreamTerminal } from '~/lib/runtime/stream-terminal';
 import { processStreamSnapshot } from '~/lib/chat/finalize-stream-message';
 import { formatClientAstResidualCopy, getClientAstResidualCopy } from '~/lib/i18n/catalogs/client-ast-residual';
@@ -532,7 +533,7 @@ export const ChatImpl = memo(
      * the stream is dead. See app/lib/chat/composer-send-guard.ts.
      */
     const lastStreamActivityRef = useRef<number>(0);
-    const stallWatchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const streamPaused = useRef<(() => boolean) | undefined>();
 
     /*
      * Rattrapage à la reprise — armé par `onError` et le chien de garde, défini
@@ -1284,32 +1285,36 @@ export const ChatImpl = memo(
      * through abort() directly, not this timer).
      */
     useEffect(() => {
-      if (isLoading) {
-        lastStreamActivityRef.current = Date.now();
-
-        stallWatchdogRef.current = setInterval(() => {
-          if (isStreamStalled(lastStreamActivityRef.current, Date.now())) {
-            if (stallWatchdogRef.current) {
-              clearInterval(stallWatchdogRef.current);
-              stallWatchdogRef.current = null;
-            }
-
-            stop();
-            setFakeLoading(false);
-            workbenchStore.abortAllActions();
-            toast.warning(copy['chatClient.generation.stalled']);
-
-            /* Un flux muet est une connexion perdue : le serveur a pu finir sans nous. */
-            armerRattrapageRef.current();
-          }
-        }, 10_000);
+      if (!isLoading) {
+        return undefined;
       }
 
-      return () => {
-        if (stallWatchdogRef.current) {
-          clearInterval(stallWatchdogRef.current);
-          stallWatchdogRef.current = null;
+      const heartbeat = () => {
+        lastStreamActivityRef.current = Date.now();
+      };
+
+      heartbeat();
+
+      const lifecycle = observeStreamLifecycle(heartbeat);
+      streamPaused.current = lifecycle.paused;
+
+      const watchdog = setInterval(() => {
+        if (lifecycle.paused() || !isStreamStalled(lastStreamActivityRef.current, Date.now())) {
+          return;
         }
+
+        clearInterval(watchdog);
+        stop();
+        setFakeLoading(false);
+        workbenchStore.abortAllActions();
+        toast.warning(copy['chatClient.generation.stalled']);
+        armerRattrapageRef.current();
+      }, 10_000);
+
+      return () => {
+        clearInterval(watchdog);
+        lifecycle.dispose();
+        streamPaused.current = undefined;
       };
     }, [copy, isLoading, stop]);
 
@@ -2310,6 +2315,10 @@ export const ChatImpl = memo(
        * is stuck on a STALLED stream (dropped LB/idle, no delta for the stall
        * window), reset and fall through to actually send the new message.
        */
+      if (isLoading && streamPaused.current?.()) {
+        return;
+      }
+
       const sendDecision = classifySend(isLoading, lastStreamActivityRef.current, Date.now());
 
       if (sendDecision === 'stop-active') {

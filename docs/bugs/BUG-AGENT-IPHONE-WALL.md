@@ -23,3 +23,19 @@ Sur `dca3347e`, les cibles du résumé et du diff mesuraient respectivement 20 e
 Le scénario local `tests/e2e/agent-iphone-patches.spec.ts` mesure le fil à 390 × 844 en français et 320 × 700 en anglais. Il simule les réponses du modèle, les propositions en échec et une alerte de connexion. La réduction de hauteur de 280 px simule l’espace occupé par le clavier. Elle ne valide ni le clavier iOS ni la barre d’adresse de Safari.
 
 Une demande explicite d’aperçu pouvait aussi déclencher deux raccourcis simultanés sur mobile. Le raccourci proposé d’après le texte reste disponible quand le composeur ne fournit pas déjà cette action. Le test vérifie la navigation vers `panel=preview`.
+
+## 29 décembre, 08 h 44 — 📤 Dispatché · 💻 non poussé · live non vérifié
+
+Ancien tableau de bord de ventes. Les erreurs de modification restaurées ouvrent une modale intrusive. Le chat cumule trois indications pendant la réponse.
+
+### 08 h 57 — récapitulatif des écritures et aperçu
+
+Quand le chat se masquait, le portail de confirmation reprenait place dans le corps de la page et recouvrait l’aperçu. La racine ne monte plus cette notification. Le reçu de la session et du tour courant reste consultable dans le diagnostic avancé, avec liste défilante et confirmation d’annulation. Un changement du lot invalide la confirmation. Les fichiers avec des modifications non enregistrées sont exclus du retour arrière. Une sauvegarde non confirmée garde une alerte courte avec son motif dans le diagnostic.
+
+Les erreurs relues et nouvelles gardent les données techniques et le diff dans ce même panneau, hors du journal des messages. Un conflit actif permet de garder son fichier dans le fil. Les règles de reprise du workbench restent en place. Une dépendance devenue disponible peut débloquer une tentative éligible après contrôle des imports. Ni la relecture de l’historique ni l’ouverture du panneau ne redémarrent une écriture. Le chat du projet garde Stop et les points de frappe accessibles avant le premier texte.
+
+### Vérification locale
+
+Le scénario Playwright couvre 390 × 844 et 1440 × 900 en français, 320 × 700 et 1366 × 900 en anglais. Il vérifie l’historique, un fichier TypeScript invalide émis dans le flux, la relecture après actualisation et l’arrêt. Il relève le temps entre injection du fragment et image suivant son apparition, la position et le focus du champ, les doublons et le défilement. Le scénario supplémentaire avec AGENT_LOCAL_VITE_FS=1 sur Vite simule le système de fichiers WebContainer et passe par l’adaptateur de lecture et d’écriture. Il ouvre l’aperçu après 14 ou 23 écritures, diagnostic ouvert ou fermé. Le lot de 23 est aussi couvert en test de composant.
+
+Chromium local, flux déterministe et comptes éphémères. Aucune mesure du réseau ou du modèle réel, aucun essai sur appareil iOS physique ou en production.

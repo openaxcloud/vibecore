@@ -1,4 +1,5 @@
 /* eslint-disable import/order */
+import { abandonnerCreation } from './utils/idee-relayee';
 import { discardInitialProjectArchiveExcept, initialArchiveProject } from './lib/ide/initial-project-archive';
 import { useStore } from '@nanostores/react';
 import EcodeBootMark from './components/brand/EcodeBootMark';
@@ -49,7 +50,6 @@ import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { cssTransition, ToastContainer } from 'react-toastify';
-import { AppliedFilesNoticeHost } from '~/components/chat/AppliedFilesNoticeDock';
 
 import { shouldShowGlobalRouteSplash } from './lib/global-route-splash';
 import { chargerLesCataloguesDuDocument, urlDuCatalogue } from './lib/i18n/catalogues-client';
@@ -967,7 +967,6 @@ function AppToastContainer() {
         newestOnTop={compactIde}
         theme={theme}
       />
-      <AppliedFilesNoticeHost />
     </>
   );
 }
@@ -1081,6 +1080,14 @@ export default function App() {
   const theme = useStore(themeStore);
   const location = useLocation();
   const language = resolveDocumentLanguage(useMatches());
+
+  useEffect(() => {
+    try {
+      abandonnerCreation(sessionStorage, location.pathname, location.search);
+    } catch {
+      // Private browsing may block tab storage.
+    }
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-ecode-hydrated', 'true');

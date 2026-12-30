@@ -186,27 +186,52 @@ describe('conversation status', () => {
         relueDeLaBase: restored,
       }),
     );
+
+    const host = document.body.appendChild(document.createElement('div'));
+
     const { container } = render(
       <I18nextProvider i18n={createI18nInstance(language)}>
-        <AgentPatchReviewQueue proposals={rows} conversation />
+        <AgentPatchReviewQueue proposals={rows} conversation panelHost={host} />
       </I18nextProvider>,
     );
     expect(container.querySelectorAll('article,details,pre')).toHaveLength(0);
     expect(container.textContent).not.toMatch(/70|Overview|Missing import/);
-    expect(screen.getByRole('status').textContent).toMatch(restored ? /fichiers actuels/ : /try again/i);
+    expect(screen.getByRole('status').textContent).toMatch(restored ? /précédents/ : /couldn’t apply/i);
 
     const trigger = screen.getByRole('button');
     fireEvent.click(trigger);
 
-    const dialog = await screen.findByRole('dialog');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    const dialog = await screen.findByTestId('agent-advanced-panel');
     expect(container.contains(dialog)).toBe(false);
     expect(dialog.querySelectorAll('article')).toHaveLength(70);
     expect(dialog.textContent).toContain('Overview69.tsx');
     expect(dialog.textContent).toContain('Missing import');
     expect(dialog.querySelectorAll('.bolt-project-agent-patch-actions button')).toHaveLength(restored ? 0 : 70);
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('agent-advanced-panel')).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    host.remove();
     expect(document.querySelector('article')).toBeNull();
     expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
   });
+});
+
+it('only asks for a decision on a current conflict and never retries on selection', () => {
+  const row = proposal({ status: 'pending', conflit: true });
+  const keep = vi.fn();
+  render(
+    <I18nextProvider i18n={createI18nInstance('fr')}>
+      <AgentPatchReviewQueue
+        proposals={[row, proposal({ id: 'stopped', stopped: true, conflit: true })]}
+        conversation
+        onKeep={keep}
+      />
+    </I18nextProvider>,
+  );
+  expect(screen.getByText(/Vous avez aussi/).textContent).toContain('src/example.ts');
+  fireEvent.click(screen.getByRole('button', { name: 'Garder ma version' }));
+  expect(keep).toHaveBeenCalledExactlyOnceWith(row);
+  expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
 });

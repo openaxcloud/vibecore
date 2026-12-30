@@ -146,7 +146,7 @@ describe('transcript de l’agent en mobile', () => {
     const baseChat = readFileSync(new URL('../components/chat/BaseChat.tsx', import.meta.url).pathname, 'utf8');
 
     expect(baseChat).toMatch(
-      /\{progressAnnotations\.length > 0 && !requestToEdit && \(\s*<div className="bolt-agent-statusline-dock sticky top-0 z-10">/,
+      /\{!projectIdeMode && progressAnnotations\.length > 0 && !requestToEdit && \(\s*<div className="bolt-agent-statusline-dock sticky top-0 z-10">/,
     );
     expect(baseChat).not.toContain('{progressAnnotations && (');
     expect(baseChat).toContain('className="bolt-agent-statusline-dock sticky top-0 z-10"');

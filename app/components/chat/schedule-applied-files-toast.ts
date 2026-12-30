@@ -1,6 +1,6 @@
-import { toast } from 'react-toastify';
-import { AGENT_APPLIED_TOAST_ID, showCoalescedAppliedToast } from './AppliedFilesToast';
+import { showCoalescedAppliedToast } from './AppliedFilesToast';
 import { AppliedFilesToastBuffer } from './applied-files-toast-buffer';
+import { decoderLane } from '~/lib/runtime/agent-lane-writes';
 import { constatDeGenerationStore } from '~/lib/stores/constat-de-generation';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -9,8 +9,9 @@ const buffer = new AppliedFilesToastBuffer();
 const reverting = new Set<string>();
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-let open = false;
-let closing = false;
+let clearReceipt: (() => void) | undefined;
+let isCurrent: (() => boolean) | undefined;
+let messageId: string | undefined;
 let generation = 0;
 
 function cancelFlush() {
@@ -22,43 +23,14 @@ function cancelFlush() {
 }
 
 function closeToast() {
-  open = false;
-
-  if (closing) {
-    return;
-  }
-
-  const element = typeof document === 'undefined' ? null : document.getElementById(String(AGENT_APPLIED_TOAST_ID));
-
-  if (element) {
-    closing = true;
-
-    /*
-     * Toastify emits "removed" before its exit animation removes the DOM node.
-     * Wait for actual removal before reusing the id, without a guessed delay.
-     */
-    const observer = new MutationObserver(() => {
-      if (element.isConnected) {
-        return;
-      }
-
-      observer.disconnect();
-      closing = false;
-
-      if (!buffer.isEmpty()) {
-        flush();
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  }
-
-  toast.dismiss(AGENT_APPLIED_TOAST_ID);
+  clearReceipt?.();
+  clearReceipt = undefined;
 }
 
 function flush() {
   cancelFlush();
 
-  if (closing) {
+  if (!isCurrent?.()) {
     return;
   }
 
@@ -69,41 +41,59 @@ function flush() {
   }
 
   const renderedGeneration = generation;
-  open = true;
-  showCoalescedAppliedToast(
+  clearReceipt = showCoalescedAppliedToast(
     files,
     {
+      isCurrent,
       onUndoAll: () => {
         if (generation !== renderedGeneration) {
           return;
         }
 
-        // Consume all confirmed writes atomically, including arrivals before this flush.
-        const { proposalIds } = buffer.snapshot();
+        // Never extend an already confirmed undo to new, unseen arrivals.
+        if (buffer.snapshot().proposalIds.length !== displayedIds.length) {
+          flush();
+          return;
+        }
+
         buffer.reset();
         cancelFlush();
 
         const consumedGeneration = ++generation;
 
-        for (const id of proposalIds) {
+        for (const id of displayedIds) {
           reverting.add(id);
         }
-
-        /*
-         * Keep the existing toast mounted while reverting: a new batch can update it
-         * without racing React Toastify's asynchronous dismissal of the same toast id.
-         */
         void Promise.allSettled(
-          proposalIds.map(async (id) => {
+          displayedIds.map(async (id) => {
             try {
+              const row = workbenchStore.agentPatchProposals.get()[id];
+
+              if (row && workbenchStore.unsavedFiles.get().has(row.filePath)) {
+                return;
+              }
+
               await workbenchStore.revertAgentPatchProposal(id);
             } finally {
               reverting.delete(id);
             }
           }),
         ).then(() => {
-          if (generation === consumedGeneration && buffer.isEmpty()) {
-            closeToast();
+          if (generation === consumedGeneration && buffer.isEmpty() && isCurrent?.()) {
+            // The store can refuse an undo. Keep confirmed writes that were not reverted.
+            for (const id of displayedIds) {
+              const row = workbenchStore.agentPatchProposals.get()[id];
+
+              if (row?.status === 'accepted') {
+                buffer.add(row.relativePath, id);
+              }
+            }
+
+            if (buffer.isEmpty()) {
+              closeToast();
+            } else {
+              flush();
+            }
           }
         });
       },
@@ -140,11 +130,15 @@ export function scheduleAppliedFilesToast(filePath: string, proposalId: string) 
     return;
   }
 
-  // Clear the previous closed batch BEFORE adding the new confirmed write.
-  if (open && !toast.isActive(AGENT_APPLIED_TOAST_ID)) {
-    open = false;
+  const source = workbenchStore.agentPatchProposals.get()[proposalId]?.messageId;
+  const turn = source ? (decoderLane(source)?.messageId ?? source) : undefined;
+
+  if (!isCurrent?.() || messageId !== turn) {
+    closeToast();
     buffer.reset();
     generation++;
+    messageId = turn;
+    isCurrent = workbenchStore.captureRuntimeScope();
   }
 
   buffer.add(filePath, proposalId);

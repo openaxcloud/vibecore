@@ -45,6 +45,7 @@ import { consignePremierProjet } from '~/lib/common/prompts/premier-projet';
 import {
   apiErrorMessage,
   apiRequest,
+  creationBinding,
   firstOrganization,
   formObject,
   isApiResponse,
@@ -78,7 +79,7 @@ import { effacerLeJetonDuRelais, lireLeJetonDuRelais } from '~/lib/relais-idee.s
 import { providersStore } from '~/lib/stores/settings';
 import type { ProviderInfo } from '~/types/model';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_LIST } from '~/utils/constants';
-import { lireIdeeRelayee, oublierLeRelais, REGISTRATION_DRAFT_KEY } from '~/utils/idee-relayee';
+import { prendreCreation, REGISTRATION_DRAFT_KEY } from '~/utils/idee-relayee';
 import { clearModelHandoff, readModelHandoff, resolveHandoffModelSelection } from '~/utils/model-handoff';
 import { projectIdePath } from '~/utils/project-url';
 import { categorizeProjectsNewError, type ProjectsNewErrorDescriptor } from '~/utils/projects-new-error';
@@ -460,7 +461,13 @@ type IdeeRelayeeParLeServeur = { idea: string; mode?: string; model?: string; pr
 export async function loader({ request, context }: EnterpriseLoaderArgs) {
   await requireFirstOrganization(request);
 
-  const identity = await apiRequest<{ user: { id: string } }>(request, '/auth/me').catch(() => null);
+  const identity = await apiRequest<{ user: { id: string } }>(request, '/auth/me').catch((error) => {
+    if (error instanceof Response || new URL(request.url).searchParams.has('build')) {
+      throw error;
+    }
+
+    return null;
+  });
 
   const language = resolveModelApiLanguage(resolveRequestLocale(request).language);
 
@@ -546,6 +553,7 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
 
   return json<
     ModelsPayload & {
+      buildOwner?: string;
       userId: string | null;
       initialPrompt: string;
       registrationDraft: boolean;
@@ -553,6 +561,7 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
     }
   >(
     {
+      buildOwner: creationBinding(request, new URL(request.url).pathname + new URL(request.url).search),
       userId: identity?.user?.id ?? null,
       modelList: visibleModelList,
       providers: visibleProviders,
@@ -580,12 +589,21 @@ export async function action({ request, context }: EnterpriseActionArgs) {
   const copy = getProjectCreationCopy(language);
 
   const body = formObject(await request.formData()) as {
+    buildOwner?: string;
     name?: string;
     prompt?: string;
     artifactType?: string;
     model?: string;
     provider?: string;
   };
+
+  if (body.buildOwner) {
+    const url = new URL(request.url);
+
+    if (creationBinding(request, url.pathname + url.search) !== body.buildOwner) {
+      throw new Response(null, { status: 403 });
+    }
+  }
 
   /*
    * Defense in depth: even though the client form enforces maxLength and
@@ -694,6 +712,10 @@ export async function action({ request, context }: EnterpriseActionArgs) {
 
       result = created.result;
     } catch (error) {
+      if (error instanceof Response && error.status < 400) {
+        throw error;
+      }
+
       aiGenerationFailed = true;
       console.error('AI project generation failed:', error);
       aiGenerationError = copy.errors.aiGenerationFailed;
@@ -936,6 +958,8 @@ function NewProjectForm({ entry }: { entry: string }) {
       return;
     }
 
+    const handoff = readModelHandoff();
+
     let stashedPrompt: string | null = null;
 
     try {
@@ -944,7 +968,15 @@ function NewProjectForm({ entry }: { entry: string }) {
        * oubliée ici au lieu d'être soumise : restée dans l'onglet, elle créait
        * des heures plus tard un projet que l'utilisateur n'avait pas redemandé.
        */
-      stashedPrompt = lireIdeeRelayee(sessionStorage);
+      if (!owner || !initialModelsPayload.buildOwner) {
+        return;
+      }
+
+      stashedPrompt = prendreCreation(
+        sessionStorage,
+        window.location.pathname + window.location.search,
+        initialModelsPayload.buildOwner,
+      );
     } catch {
       return;
     }
@@ -965,7 +997,6 @@ function NewProjectForm({ entry }: { entry: string }) {
      * seeding React state alone would be dropped. A stale/unknown id resolves to
      * null and we simply omit it, preserving the old default behaviour.
      */
-    const handoff = readModelHandoff();
     const candidateModelId = handoff.modelId || readPersistedModelId();
 
     const resolvedModel = candidateModelId
@@ -974,14 +1005,6 @@ function NewProjectForm({ entry }: { entry: string }) {
           initialModelsPayload.modelList,
         )
       : null;
-
-    try {
-      oublierLeRelais(sessionStorage);
-    } catch {
-      // best-effort cleanup; the ref above already prevents a re-submit
-    }
-
-    clearModelHandoff();
 
     const handoffPrompt = stashedPrompt.trim();
 
@@ -999,7 +1022,7 @@ function NewProjectForm({ entry }: { entry: string }) {
 
     setPrompt(handoffPrompt);
 
-    const submitBody: Record<string, string> = { prompt: handoffPrompt };
+    const submitBody: Record<string, string> = { prompt: handoffPrompt, buildOwner: initialModelsPayload.buildOwner };
 
     if (resolvedModel) {
       submitBody.model = resolvedModel.model;
@@ -1010,8 +1033,10 @@ function NewProjectForm({ entry }: { entry: string }) {
       setSelectedModel(resolvedModel.model);
     }
 
-    submit(submitBody, { method: 'post' });
+    submit(submitBody, { method: 'post', action: window.location.pathname + window.location.search });
   }, [
+    owner,
+    initialModelsPayload.buildOwner,
     initialModelsPayload.registrationDraft,
     initialModelsPayload.initialPrompt,
     initialModelsPayload.modelList,
