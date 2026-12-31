@@ -85,8 +85,21 @@ describe('thumbnail refresh (preview-ready) proxy action', () => {
     expect(apiRequest).not.toHaveBeenCalled();
   });
 
-  it('degrades to { enabled: false } when the screenshotter/storage is off (404)', async () => {
-    apiRequest.mockRejectedValueOnce(new Response(null, { status: 404 }));
+  it.each([null, JSON.stringify({ code: 'PROJECT_NOT_FOUND' })])(
+    'does not label an unrelated 404 as disabled (%s)',
+    async (body) => {
+      apiRequest.mockRejectedValueOnce(new Response(body, { status: 404 }));
+
+      const { action } = await import('./api.projects.$projectId.thumbnail.refresh');
+      const response = toResponse(await action(actionArgs('https://preview.test/'))) as Response;
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).not.toHaveProperty('enabled');
+    },
+  );
+
+  it('preserves the legacy disabled response for explicit feature unavailability', async () => {
+    apiRequest.mockRejectedValueOnce(new Response(JSON.stringify({ code: 'FEATURE_NOT_ENABLED' }), { status: 404 }));
 
     const { action } = await import('./api.projects.$projectId.thumbnail.refresh');
     const result = await action(actionArgs('https://ws-1.preview.e-code.ai/'));

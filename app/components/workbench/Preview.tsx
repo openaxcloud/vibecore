@@ -47,7 +47,6 @@ import {
 } from './preview-frame-recovery';
 import { previewStartStatus } from './preview-start-status';
 import { useAutomaticThumbnail } from './useAutomaticThumbnail';
-import { usePreviewStartNotice } from './usePreviewStartNotice';
 import { EmptyState } from '~/components/ui/EmptyState';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
@@ -1162,7 +1161,6 @@ export const Preview = memo(
       setIsStartingPreview(true);
       setPreviewRunFailed(false);
       setPreviewStatus(t('idePanels.preview.restartStatus'));
-      toast.info(t('idePanels.preview.restartStarted'), { toastId: 'preview-build-restart' });
       void workbenchStore
         .restartPreviewServer({ intent: 'user' })
         .catch(() => {
@@ -1610,14 +1608,10 @@ export const Preview = memo(
       onUnconfirmed: () => toast.info(t('idePanels.preview.thumbnailUnconfirmed')),
     });
 
-    const prepareStartNotice = usePreviewStartNotice(projectId);
-
     const startPreviewServer = useCallback(async () => {
       if (workbenchStore.previewStoppedByUser.get()) {
         return;
       }
-
-      const claimStartNotice = prepareStartNotice();
 
       setIsStartingPreview(true);
       setPreviewStatus(undefined);
@@ -1638,10 +1632,6 @@ export const Preview = memo(
             t('idePanels.preview.startingCommand', { label: command }),
           ),
         );
-
-        if (claimStartNotice()) {
-          toast.info(t('idePanels.preview.buildStarted', { label }), { toastId: 'preview-build-started' });
-        }
 
         window.setTimeout(() => setIsStartingPreview(false), 2500);
       } catch (error) {
@@ -1672,7 +1662,7 @@ export const Preview = memo(
           window.setTimeout(() => setIsStartingPreview(false), 2500);
         }
       }
-    }, [t, prepareStartNotice]);
+    }, [t]);
 
     useEffect(() => {
       if (lastPreviewableFilesSignature.current === previewableFilesSignature) {
