@@ -5252,7 +5252,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       };
     }, [projectIdeMode, projectId]);
 
-    // Follow the same project/workspace scope as the snapshots panel, independent of runtime status.
+    // The list belongs to the project. Workspace churn during provisioning must not trigger more GETs.
+    const refreshProjectSnapshots = useRef<(() => void) | undefined>(undefined);
+
     useEffect(() => {
       setProjectSnapshots([]);
 
@@ -5260,9 +5262,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         return undefined;
       }
 
-      const safeProjectId = projectId;
-      const query = currentWorkspaceId ? `?workspaceId=${encodeURIComponent(currentWorkspaceId)}` : '';
-      const url = `/api/projects/${encodeURIComponent(safeProjectId)}/ide-panel/snapshots${query}`;
+      const url = `/api/projects/${encodeURIComponent(projectId)}/ide-panel/snapshots`;
 
       let activeRead: AbortController | undefined;
 
@@ -5299,19 +5299,24 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }
       }
 
+      refreshProjectSnapshots.current = loadProjectSnapshots;
       void loadProjectSnapshots();
 
-      /*
-       * RP-CKPT-04 — un point de restauration vient d'être pris en fin de
-       * tour (workbench) : la liste se recharge, le bloc « Checkpoint made … »
-       * apparaît sous la réponse sans recharger la page.
-       */
-      const unsubscribe = subscribeToSnapshotChanges(safeProjectId, currentWorkspaceId, loadProjectSnapshots);
-
       return () => {
-        unsubscribe();
+        refreshProjectSnapshots.current = undefined;
         activeRead?.abort();
       };
+    }, [projectIdeMode, projectId]);
+
+    // Only receipts from the active workspace may invalidate this project's history.
+    useEffect(() => {
+      const refresh = refreshProjectSnapshots.current;
+
+      if (!projectIdeMode || !projectId || !refresh) {
+        return undefined;
+      }
+
+      return subscribeToSnapshotChanges(projectId, currentWorkspaceId, refresh);
     }, [projectIdeMode, projectId, currentWorkspaceId]);
 
     /*
