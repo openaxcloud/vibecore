@@ -14,6 +14,7 @@ const { transport } = vi.hoisted(() => ({ transport: vi.fn<typeof fetch>() }));
 
 vi.mock('~/lib/runtime/RuntimeAdapterProvider', async () => {
   const { RemoteKubernetesRuntimeAdapter } = await import('@vibecore/runtime-remote');
+
   const runtimeAdapter = new RemoteKubernetesRuntimeAdapter({
     baseUrl: 'http://api.local/api/runtime',
     workspaceId: 'ws-test',

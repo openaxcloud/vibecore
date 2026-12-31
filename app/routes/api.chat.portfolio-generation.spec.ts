@@ -385,6 +385,7 @@ test.each([
   const tool = formatDataStreamPart('tool_call', { toolCallId: 'public-tool', toolName: 'test', args: {} });
   const first = formatDataStreamPart('text', 'first');
   const last = formatDataStreamPart('text', 'second\u2028g:literal\u2029i:literal');
+
   const records = [
     tool,
     formatDataStreamPart('reasoning', 'SYNTHETIC_PRIVATE'),
@@ -407,8 +408,10 @@ test.each([
         [first, firstMs],
         [last, lastMs],
       ]);
+
   const observed: number[] = [];
   const encode = TextEncoder.prototype.encode;
+
   const encoder = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation(function (this: TextEncoder, input) {
     const elapsed = times.get(input ?? '');
 
