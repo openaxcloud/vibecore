@@ -424,7 +424,9 @@ test.each([
   });
 
   try {
-    const { stream } = await invoke('Create a synthetic example');
+    // A text-only build would otherwise trigger missing-file continuations and replay the mock.
+    const { stream } = await invoke('Describe a synthetic example. Do not create files.');
+    expect(boundary.streamText).toHaveBeenCalledTimes(1);
     const publicRecords = stream.split('\n').filter((line) => /^(?:9|0):/.test(line));
     expect(publicRecords).toEqual([tool.trimEnd(), first.trimEnd(), last.trimEnd()]);
     expect(stream).not.toContain('SYNTHETIC_PRIVATE');
