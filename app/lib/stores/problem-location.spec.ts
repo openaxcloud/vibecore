@@ -29,6 +29,14 @@ describe('parseProblemLocation', () => {
     });
   });
 
+  it('maps current-directory paths to the same workbench key in both formats', () => {
+    const target = { path: 'src/App.tsx', line: 7, column: 31 };
+
+    expect(parseProblemLocation('[vite] Pre-transform error: ./src/App.tsx: Bad JSX (7:31)')).toEqual(target);
+    expect(parseProblemLocation('ERROR: ./src/App.tsx:7:31: Unexpected token')).toEqual(target);
+    expect(parseProblemLocation('../src/App.tsx:7:31')?.path).toEqual('../src/App.tsx');
+  });
+
   it('does not invent a location when the message carries none', () => {
     expect(parseProblemLocation('npm warn allow-scripts esbuild@0.21.5 (postinstall: node install.js)')).toBeNull();
     expect(parseProblemLocation('Error: Port 5173 is already in use')).toBeNull();
