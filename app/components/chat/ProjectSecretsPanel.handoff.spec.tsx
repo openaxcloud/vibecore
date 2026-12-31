@@ -9,8 +9,8 @@ import { IdePaletteProvider } from './IdePaletteState';
 import { ProjectSecretsPanel } from './ProjectSecretsPanel';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
 import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
-import { revelerUnSecret } from '~/lib/reveler-un-secret';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
+import { revelerUnSecret } from '~/lib/reveler-un-secret';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('~/components/project-ide/PanelPrimitives', () => ({
@@ -175,6 +175,7 @@ const rowCopy = '[data-testid=secret-row-SYNTHETIC_KEY] .bolt-secrets-chip-copy'
 it('masks on rotation, deletion and recreation, and project changes without replacing the shell', async () => {
   const view = await mount({ existingSecret: true, local: true });
   const read = vi.mocked(revelerUnSecret);
+
   const masked = () => {
     assert.equal(view.get(rowEye).getAttribute('aria-pressed'), 'false');
     assert.equal(view.get(rowCopy).textContent, '••••••••');
@@ -736,4 +737,3 @@ it('actual terminal prop chain retains the scoped Secrets draft after shell repl
   await view.render({ pane: 'pane-main' });
   assert.equal(view.get<HTMLInputElement>(value).value, 'synthetic-unsaved-value');
 });
-

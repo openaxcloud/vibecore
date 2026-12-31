@@ -148,9 +148,7 @@ describe('<ProjectOverviewPanel /> i18n', () => {
     expect(screen.getByText('2 scripts')).toBeTruthy();
     expect(screen.getByText('1 active member')).toBeTruthy();
 
-    rerender(
-      <ProjectOverviewPanel project={{ id: 'b' }} data={{ collaborators: [{ userId: 'fixture-member' }] }} />,
-    );
+    rerender(<ProjectOverviewPanel project={{ id: 'b' }} data={{ collaborators: [{ userId: 'fixture-member' }] }} />);
     expect(screen.queryByText('0 scripts')).toBeNull();
     expect(screen.queryByText('1 active member')).toBeNull();
 

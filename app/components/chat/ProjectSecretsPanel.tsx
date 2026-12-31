@@ -854,4 +854,3 @@ function EditeurEnMasse({
 
   return cible ? createPortal(feuille, cible) : feuille;
 }
-
