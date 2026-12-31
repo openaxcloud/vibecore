@@ -291,9 +291,13 @@ export function formatProjectOverviewPanelNumber(value: number | bigint, languag
 
 export function formatProjectOverviewPanelCount(
   language: string | null | undefined,
-  count: number,
+  count: number | undefined,
   forms: Readonly<{ one: string; other: string }>,
 ): string {
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+    return getProjectOverviewPanelCopy(language)['projectOverview.value.unknown'];
+  }
+
   const locale = resolveProjectOverviewPanelLanguage(language) === 'fr' ? 'fr-FR' : 'en-US';
   const template = new Intl.PluralRules(locale).select(count) === 'one' ? forms.one : forms.other;
 

@@ -67,8 +67,8 @@ function fallbackOverview(data: ProjectOverviewPanelProps['data'], project: Proj
       runtimeMode: data.workspace?.runtimeMode ?? 'unavailable',
       branch: data.git?.branch ?? project.gitDefaultBranch,
       fileCount: data.files?.length,
-      activeMemberCount: collaborators.length,
-      scriptCount: 0,
+      activeMemberCount: data.collaborators?.length === 0 ? 0 : undefined,
+      scriptCount: data.files?.length === 0 ? 0 : undefined,
     },
     stack: [] as ProjectOverviewStackItem[],
     scripts: [] as ProjectOverviewScript[],
@@ -421,11 +421,7 @@ export function ProjectOverviewPanel({ data, project }: ProjectOverviewPanelProp
       : copy['projectOverview.value.unknown'];
 
   const branchLabel = overview.summary.branch || copy['projectOverview.value.unknown'];
-  const scriptCount = Number.isFinite(overview.summary.scriptCount) ? Math.max(0, overview.summary.scriptCount) : 0;
-
-  const activeMemberCount = Number.isFinite(overview.summary.activeMemberCount)
-    ? Math.max(0, overview.summary.activeMemberCount)
-    : 0;
+  const { scriptCount, activeMemberCount } = overview.summary;
 
   const projectName = project.name ?? project.id ?? copy['projectOverview.project.fallback'];
   const sourceLabel = projectOverviewSourceLabel(overview.summary.sourceType, language);
