@@ -11,6 +11,8 @@ export const projectDomainsEn = {
     'Domain verification failed. Check the DNS record, wait for propagation, then try again.',
   'projectDomains.error.addFailed': 'The domain could not be added. Check the value, then try again.',
   'projectDomains.tls.failed': 'TLS: verification failed',
+  'projectDomains.dns.cnameFqdn':
+    'The CNAME record shows the full hostname (FQDN). The relative name depends on your DNS zone and provider.',
   'projectDomains.tls.active': 'TLS certificate active',
   'projectDomains.tls.pending': 'TLS pending domain verification',
   'projectDomains.page.title': 'Custom domains',
@@ -53,6 +55,8 @@ export const projectDomainsFr: ProjectDomainsCopy = {
     'La vérification du domaine a échoué. Vérifiez l’enregistrement DNS, attendez sa propagation, puis réessayez.',
   'projectDomains.error.addFailed': 'Impossible d’ajouter le domaine. Vérifiez la valeur, puis réessayez.',
   'projectDomains.tls.failed': 'TLS : échec de la vérification',
+  'projectDomains.dns.cnameFqdn':
+    'Le nom de l’enregistrement CNAME est affiché en entier (FQDN). Le format relatif dépend de votre zone DNS et de votre fournisseur.',
   'projectDomains.tls.active': 'Certificat TLS actif',
   'projectDomains.tls.pending': 'TLS en attente de vérification du domaine',
   'projectDomains.page.title': 'Domaines personnalisés',
