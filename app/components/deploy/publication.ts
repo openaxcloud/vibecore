@@ -222,6 +222,10 @@ export function domainesConnectes(deploiements: readonly Deploiement[] | undefin
     try {
       const parsed = new URL(url);
 
+      if (deploiement.environment === 'production' && parsed.protocol !== 'https:') {
+        continue;
+      }
+
       if (parsed.hostname && !parsed.username && !parsed.password) {
         vus.add(url);
       }
