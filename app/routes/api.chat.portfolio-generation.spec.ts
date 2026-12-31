@@ -105,6 +105,7 @@ beforeEach(() => {
             }
             await input.options.onFinish({
               text: modelParts
+                .flatMap((chunk) => chunk.split('\n'))
                 .filter((part) => part.startsWith('0:'))
                 .map((part) => JSON.parse(part.slice(2)))
                 .join(''),
@@ -373,6 +374,43 @@ test.each([false, true])('preserves file text across SDK channels (interleaved=%
       .map((part) => JSON.parse(part.slice(2)))
       .join(''),
   );
+});
+
+test.each([false, true])('times the first public text after a tool call (batched=%s)', async (batched) => {
+  const tool = formatDataStreamPart('tool_call', { toolCallId: 'public-tool', toolName: 'test', args: {} });
+  const first = formatDataStreamPart('text', 'first');
+  const last = formatDataStreamPart('text', 'second\u2028g:literal\u2029i:literal');
+  const records = [
+    tool,
+    formatDataStreamPart('reasoning', 'SYNTHETIC_PRIVATE'),
+    formatDataStreamPart('reasoning_signature', { signature: 'SYNTHETIC_PRIVATE' }),
+    first,
+    formatDataStreamPart('redacted_reasoning', { data: 'SYNTHETIC_PRIVATE' }),
+    last,
+  ];
+  modelParts = batched ? [records.join('')] : records;
+
+  const start = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+  try {
+    boundary.streamStartup.mockImplementationOnce(() => clock.mockReturnValue(start + 17));
+
+    const { stream } = await invoke('Create a synthetic example');
+    const publicRecords = stream.split('\n').filter((line) => /^(?:9|0):/.test(line));
+    expect(publicRecords).toEqual([tool.trimEnd(), first.trimEnd(), last.trimEnd()]);
+    expect(stream).not.toContain('SYNTHETIC_PRIVATE');
+
+    const closed = log.mock.calls
+      .flat()
+      .find((value) => typeof value === 'string' && value.includes('"chat.stream.closed"'));
+
+    expect(JSON.parse(closed)).toMatchObject({ premierContenuMs: 17 });
+  } finally {
+    clock.mockRestore();
+    log.mockRestore();
+  }
 });
 
 test('keeps provider failure diagnostics out of English wire and handler logs', async () => {
