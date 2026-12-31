@@ -12458,7 +12458,7 @@ function ProjectIdeApiServicePanel({
        */
       if (options?.retry) {
         // Discard failed reads before showing the retry loader.
-        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions') {
+        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions' || panel === 'activity') {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
@@ -12485,7 +12485,7 @@ function ProjectIdeApiServicePanel({
        * A background database retry must not erase the only recovery action
        * while its replacement response is still pending.
        */
-      if (!['database', 'debugger', 'deployments', 'extensions'].includes(panel) || !options?.silent) {
+      if (!['database', 'debugger', 'deployments', 'extensions', 'activity'].includes(panel) || !options?.silent) {
         setError(undefined);
       }
 
@@ -12568,7 +12568,7 @@ function ProjectIdeApiServicePanel({
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
           console.warn('IDE panel returned an error envelope', { panel, serverError: result.error });
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
-        } else if ((panel === 'database' || panel === 'extensions') && options?.silent) {
+        } else if ((panel === 'database' || panel === 'extensions' || panel === 'activity') && options?.silent) {
           setError(undefined);
         }
 
@@ -13096,8 +13096,10 @@ function ProjectIdeApiServicePanel({
             </div>
           </div>
         ) : null}
-        {/* Keep failed reads out of forms and the project extensions marketplace. */}
-        {((panel === 'database' || panel === 'collaborators' || (panel === 'extensions' && projectId)) &&
+        {/* A failed read must not look like an empty panel. */}
+        {((panel === 'database' ||
+          panel === 'collaborators' ||
+          ((panel === 'extensions' || panel === 'activity') && projectId)) &&
           (!payload || payload.status === 'error')) ||
         (busy && !payload) ? (
           <div className="flex flex-col gap-3">
@@ -17068,13 +17070,15 @@ function ProjectActivityPanel({
               onClick={() => setActorFilter((current) => (current === actor ? 'all' : actor))}
             />
           ))}
-          {actionFilter !== 'all' || actorFilter !== 'all' ? (
+          {actionFilter !== 'all' || actorFilter !== 'all' || periodFilter !== 'all' || query ? (
             <FilterChip
               icon="i-ph:x-circle"
               label={t('chat.copy.clearFilters_41222671')}
               onClick={() => {
                 setActionFilter('all');
                 setActorFilter('all');
+                setPeriodFilter('all');
+                setQuery('');
               }}
             />
           ) : null}

@@ -82,6 +82,10 @@ const compiled = ts.transpileModule(
       'shouldRetryProjectPanelFetch',
       'shouldRetryProjectPanelNetworkError',
       'ProjectIdeApiServicePanel',
+      'ProjectActivityPanel',
+      'formatProjectActivityAction',
+      'activityDeepLink',
+      'classifyProjectActivity',
     ]),
     declarations('components/project-ide/PanelPrimitives.tsx', [
       'PANEL_BUTTON_VARIANT_CLASSES',
@@ -89,6 +93,9 @@ const compiled = ts.transpileModule(
       'IdePanelHeader',
     ]),
     declarations('components/ui/PanelBoundary.tsx', ['PanelLoading']),
+    `function ProjectIdePanelContent(props) {
+      return props.panel === 'activity' ? <ProjectActivityPanel {...props} /> : <OtherContent {...props} />;
+    }`,
     `const extractedFetch = ${fetchCallback};`,
     'return { Panel: ProjectIdeApiServicePanel, extractedFetch, slowLoadMs: PROJECT_PANEL_SLOW_LOAD_MS };',
   ].join('\n'),
@@ -158,13 +165,14 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
     panelIcon: () => '',
     isPanelAuthError: () => false,
     PanelErrorBoundary: ({ children }: React.PropsWithChildren) => <>{children}</>,
-    ProjectIdePanelContent: ({
-      data,
-      busy,
-    }: {
-      data: { attempt?: string; realtime?: { status: string } };
-      busy: boolean;
-    }) => (
+    useMemo: React.useMemo,
+    resolvedBaseChatLanguage: () => 'en',
+    formatBaseChatAstDateTime: translate,
+    formatBaseChatAstTime: translate,
+    FilterChip: ({ label, onClick }: { label: string; onClick: () => void }) => (
+      <button onClick={onClick}>{label}</button>
+    ),
+    OtherContent: ({ data, busy }: { data: { attempt?: string; realtime?: { status: string } }; busy: boolean }) => (
       <div
         data-panel-content
         data-realtime={data.realtime?.status}
@@ -1058,4 +1066,87 @@ describe('Extensions panel availability', () => {
     expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
+});
+
+describe('project activity', () => {
+  it('clears every filter, refreshes without duplicates and isolates keyed projects', async () => {
+    const event = (id: string, actorUserId: string, minutes: number) => ({
+      id,
+      actorUserId,
+      action: `project.${id}`,
+      createdAt: new Date(Date.now() - minutes * 60000).toISOString(),
+      metadata: { note: `fixture-${id}` },
+    });
+    const activity = [event('git.commit', 'alpha', 5), event('comment', 'beta', 40), event('export', 'alpha', 150)];
+    const fetcher = vi.fn(async (url: RequestInfo | URL) =>
+      Response.json({ status: 'ok', data: { activity: String(url).includes('/second/') ? [activity[1]] : activity } }),
+    );
+    const { Panel } = wrapper(fetcher);
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    const mount = (id: string) => act(async () => renderInRouter(<Panel key={id} projectId={id} panel="activity" />));
+    const rows = () => document.querySelectorAll('[role="listitem"]');
+    const clear = () =>
+      [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('clearFilters'));
+    await mount('first');
+    await until(() => rows().length === 3);
+    const [action, actor, period] = document.querySelectorAll('select');
+    const select = (field: HTMLSelectElement, value: string) =>
+      act(() => {
+        field.value = value;
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    select(actor, 'alpha');
+    expect(rows()).toHaveLength(2);
+    select(action, 'project.export');
+    expect(rows()).toHaveLength(1);
+    act(() => rows()[0].querySelector('button')!.click());
+    expect(document.querySelector('pre')?.textContent).toContain('fixture-export');
+    select(period, '1h');
+    expect(rows()).toHaveLength(0);
+    const input = document.querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'fixture-comment');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => clear()!.click());
+    expect([action.value, actor.value, period.value, input.value]).toEqual(['all', 'all', 'all', '']);
+    expect(rows()).toHaveLength(3);
+    select(period, '15m');
+    expect(rows()).toHaveLength(1);
+    select(period, '1h');
+    expect(rows()).toHaveLength(2);
+    select(period, '24h');
+    expect(rows()).toHaveLength(3);
+    act(() => clear()!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.bolt-project-activity-hero button')!.click());
+    await until(() => fetcher.mock.calls.length === 2 && rows().length === 3);
+    select(actor, 'alpha');
+    await mount('second');
+    await until(() => rows().length === 1);
+    expect(rows()[0].textContent).toContain('beta');
+    expect(document.querySelector('pre')).toBeNull();
+  });
+
+  it.each([200, 404])(
+    'distinguishes a failed activity read (HTTP %i) from a successful empty response',
+    async (status) => {
+      const fetcher = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ status: 'error', error: { code: 'FIXTURE', retryable: true } }, { status }),
+        )
+        .mockResolvedValueOnce(Response.json({ status: 'empty', data: { activity: [] } }));
+      const { Panel } = wrapper(fetcher);
+      root = createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () => renderInRouter(<Panel projectId="empty" panel="activity" />));
+      await until(() => Boolean(document.querySelector('[role="alert"]')));
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        status === 200 ? 'FIXTURE' : 'loadFailedHttp',
+      );
+      expect(document.querySelector('[data-empty], .bolt-project-activity-panel')).toBeNull();
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+      await until(() => Boolean(document.querySelector('[data-empty]')));
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+    },
+  );
 });
