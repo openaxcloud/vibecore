@@ -330,7 +330,9 @@ describe('parallel agents — synthetic presentation fixtures', () => {
       expect(control.getAttribute('aria-expanded')).toBe('true');
       expect(screen.getByText('Synthetic test declaration')).toBeTruthy();
       expect(screen.getByTestId('agent-lanes-panel').textContent).toContain('25');
-      expect(screen.getByText(copy['assistantMessage.lanes.emptyResponse'])).toBeTruthy();
+      expect(
+        within(screen.getByTestId('agent-lane-backend')).getByText(copy['assistantMessage.lanes.emptyResponse']),
+      ).toBeTruthy();
       expect(screen.getByText('Synthetic useful summary')).toBeTruthy();
 
       const original = within(screen.getByTestId('agent-lane-architect')).getByText(raw);
@@ -435,11 +437,12 @@ describe('synthetic terminal stream output compatibility', () => {
 
   const start: JSONValue = { type: 'agentLaneStream', roleId: 'qa', kind: 'start', title: 'QA' };
 
-  function fixture(annotations: JSONValue[], language: 'fr' | 'en' = 'fr') {
+  function fixture(annotations: JSONValue[], language: 'fr' | 'en' = 'fr', messageId?: string) {
     return (
       <I18nextProvider i18n={createI18nInstance(language)}>
         <AssistantMessage
           content="Synthetic stream fixture"
+          messageId={messageId}
           parts={undefined}
           addToolResult={() => undefined}
           annotations={annotations}
@@ -450,15 +453,13 @@ describe('synthetic terminal stream output compatibility', () => {
 
   for (const language of ['fr', 'en'] as const) {
     it.each(['partial', 'failed'] as const)(
-      `shows reported %s beside unobserved stream and final summaries (${language})`,
+      `shows reported %s once per stream and final report (${language})`,
       (reportedStatus) => {
         const copy = getAssistantMessageCopy(language);
         const status = copy[`assistantMessage.status.${reportedStatus}`];
 
         const expected =
-          language === 'fr'
-            ? `État déclaré par l’agent · ${status} · Aucune confirmation observée`
-            : `Agent-reported status · ${status} · No confirmation observed`;
+          language === 'fr' ? `État déclaré par l’agent · ${status}` : `Agent-reported status · ${status}`;
 
         const summary = language === 'fr' ? 'Tous les tests ont réussi.' : 'All tests passed.';
         const result = { roleId: 'qa', status: 'complete', reportedStatus, summary, outputState: 'report' };
@@ -471,8 +472,7 @@ describe('synthetic terminal stream output compatibility', () => {
 
           const preview = within(lane).getByTestId('agent-lane-apercu');
           expect(preview.textContent).toBe(summary);
-          expect(preview.previousElementSibling?.textContent).toBe(expected);
-          expect(lane.querySelector('pre')?.previousElementSibling?.textContent).toBe(expected);
+          expect(lane.textContent?.split(expected)).toHaveLength(2);
         }
 
         checkLane();
@@ -482,12 +482,81 @@ describe('synthetic terminal stream output compatibility', () => {
         checkLane();
 
         const execution = screen.getByTestId('agent-technical-details');
-        expect(
-          within(execution).getByText(summary, { selector: '.bolt-message-context-meta' }).previousElementSibling
-            ?.textContent,
-        ).toBe(expected);
+        const card = within(execution).getByText(summary, { selector: '.bolt-message-context-meta' }).parentElement;
+        expect(card?.textContent?.split(expected)).toHaveLength(2);
       },
     );
+
+    it.each([
+      ['empty', 'The agent returned an empty response.'],
+      ['actions_without_report', 'The agent emitted actions without a valid report. Execution has not been observed.'],
+      ['invalid_report', 'Invalid fallback'],
+      ['interrupted', 'Interrupted fallback'],
+      ['report', ''],
+      ['report', '   '],
+      ['', 'The agent returned an empty response.'],
+      ['', 'L’agent a renvoyé une réponse vide.'],
+      ['', 'L’agent a renvoyé du contenu sans rapport de synthèse valide.'],
+      ['', ''],
+    ])(`does not attribute system output %s (%s) to an agent (${language})`, (outputState, summary) => {
+      const result = { roleId: 'qa', status: 'partial', summary, ...(outputState ? { outputState } : {}) };
+      const { rerender } = render(fixture([start, { type: 'agentLaneStream', kind: 'done', ...result }], language));
+
+      const check = () => {
+        expect(screen.getByTestId('agent-lane-qa')).toBeTruthy();
+        expect(document.body.textContent).not.toMatch(
+          /Agent summary|Résumé de l’agent|Agent-reported status|État déclaré par l’agent/,
+        );
+
+        if (outputState) {
+          const copy = getAssistantMessageCopy(language);
+          expect(screen.getByTestId('agent-lane-output').textContent).toContain(
+            copy[`assistantMessage.lanes.output.${outputState}` as keyof typeof copy],
+          );
+        }
+      };
+      check();
+      rerender(
+        fixture([start, { type: 'agentExecution', runId: 'run', status: 'partial', results: [result] }], language),
+      );
+      check();
+    });
+
+    it(`keeps agent prose and a reported status alongside confirmed writes (${language})`, async () => {
+      const writes = await import('~/lib/runtime/agent-lane-writes');
+      const id = 'receipt-origin-' + language;
+      const copy = getAssistantMessageCopy(language);
+      writes.observerEcrituresDeMessage(id);
+      writes.confirmerEcritureDeMessage(id, 'src/App.tsx', 'exact');
+
+      const result = { roleId: 'qa', status: 'complete', summary: 'Deployment succeeded.', outputState: 'report' };
+
+      const view = (extra: Record<string, string>) =>
+        fixture(
+          [start, { type: 'agentExecution', runId: 'run', status: 'complete', results: [{ ...result, ...extra }] }],
+          language,
+          id,
+        );
+
+      const { rerender } = render(view({}));
+
+      const check = () => {
+        expect(screen.getByTestId('agent-write-evidence').textContent).toBe(
+          formatAssistantMessageCopy(copy['assistantMessage.lanes.writeConfirmed'], { count: 1 }),
+        );
+        expect(document.body.textContent).not.toMatch(/Aucune confirmation observée|No confirmation observed/);
+      };
+      check();
+      expect(screen.getByTestId('agent-lane-qa').textContent).toContain(copy['assistantMessage.lanes.agentSummary']);
+      rerender(view({ reportedStatus: 'failed' }));
+      check();
+      expect(screen.getByTestId('agent-lane-qa').textContent).toContain(
+        formatAssistantMessageCopy(copy['assistantMessage.lanes.reportedStatus'], {
+          status: copy['assistantMessage.status.failed'],
+        }),
+      );
+      act(() => writes.reinitialiserConfirmationsEcriture());
+    });
 
     it(`labels free prose even without reportedStatus (${language})`, () => {
       const summary = 'Deployment succeeded.';
@@ -501,9 +570,7 @@ describe('synthetic terminal stream output compatibility', () => {
       const preview = screen.getByTestId('agent-lane-apercu');
       expect(preview.textContent).toBe(summary);
       expect(preview.previousElementSibling?.textContent).toBe(
-        language === 'fr'
-          ? 'Résumé de l’agent · Aucune confirmation observée'
-          : 'Agent summary · No confirmation observed',
+        language === 'fr' ? 'Résumé de l’agent' : 'Agent summary',
       );
     });
   }

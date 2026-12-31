@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { toast } from 'react-toastify';
 import { AgentLaneList } from './AgentLaneList';
-import { AgentLaneSummary, AgentReportLabel, AgentVerificationClaims, getAgentOutputLabel } from './AgentLaneSummary';
+import { AgentLaneSummary, reportPresentation, AgentVerificationClaims, getAgentOutputLabel } from './AgentLaneSummary';
 import { Markdown } from './Markdown';
 import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu';
 import { MessagePatchReview } from './MessagePatchReview';
@@ -744,16 +744,22 @@ export const AssistantMessage = memo(
                         </p>
                       </div>
                       <div className="grid gap-2">
-                        {agentExecution.results.map((result) => (
-                          <div key={result.roleId} className="bolt-message-context-item">
-                            <div className="text-xs font-medium text-bolt-elements-textPrimary">
-                              {localizeAssistantEnum(copy, 'role', result.roleId)} ·{' '}
-                              {localizeAssistantEnum(copy, 'status', displayLaneStatus(result.status, result))}
+                        {agentExecution.results.map((result) => {
+                          const report = reportPresentation(result, result.summary ?? '', copy);
+                          return (
+                            <div key={result.roleId} className="bolt-message-context-item">
+                              <div className="text-xs font-medium text-bolt-elements-textPrimary">
+                                {localizeAssistantEnum(copy, 'role', result.roleId)} ·{' '}
+                                {report.reportedStatus ??
+                                  localizeAssistantEnum(copy, 'status', displayLaneStatus(result.status, result))}
+                              </div>
+                              {report.label && (
+                                <p className="text-[11px] text-bolt-elements-textSecondary">{report.label}</p>
+                              )}
+                              <div className="bolt-message-context-meta">{report.summary}</div>
                             </div>
-                            <AgentReportLabel result={result} copy={copy} />
-                            <div className="bolt-message-context-meta">{result.summary}</div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                       {agentExecution.consensus && (
                         <div className="agent-consensus mt-3 pt-3 border-t border-bolt-elements-borderColor">
@@ -1027,6 +1033,8 @@ export const AssistantMessage = memo(
                   const outputLabel = getAgentOutputLabel(output, copy);
                   const summary = result?.summary ?? stream?.summary ?? extractLaneStreamSummary(stream?.text);
 
+                  const { reportedStatus } = reportPresentation(output, summary ?? '', copy);
+
                   const interrupted =
                     output &&
                     typeof output === 'object' &&
@@ -1068,17 +1076,18 @@ export const AssistantMessage = memo(
                           className="bolt-agent-lane-status text-bolt-elements-textSecondary"
                           data-streaming={state === 'running'}
                         >
-                          {state === 'complete'
-                            ? copy['assistantMessage.lanes.taskFinished']
-                            : !agentExecution && !isStreaming && (!stream || stream.status === 'running')
-                              ? copy['assistantMessage.lanes.stopped']
-                              : localizeAssistantEnum(copy, 'status', state)}
+                          {reportedStatus ??
+                            (state === 'complete'
+                              ? copy['assistantMessage.lanes.taskFinished']
+                              : !agentExecution && !isStreaming && (!stream || stream.status === 'running')
+                                ? copy['assistantMessage.lanes.stopped']
+                                : localizeAssistantEnum(copy, 'status', state))}
                         </div>
                       )}
                       <AgentLaneSummary
                         status={
                           outputLabel && state !== 'complete' && !interrupted
-                            ? `${localizeAssistantEnum(copy, 'status', state)} · ${outputLabel}`
+                            ? (reportedStatus ?? `${localizeAssistantEnum(copy, 'status', state)} · ${outputLabel}`)
                             : outputLabel
                         }
                         streaming={state === 'running'}
