@@ -231,7 +231,8 @@ export async function action({ request }: EnterpriseActionArgs) {
     const mustEnrollMfa =
       readEnv('ADMIN_MFA_REQUIRED') !== 'false' && result.user?.platformAdmin && !result.user.mfaEnabled;
 
-    const redirectTo = mustEnrollMfa ? '/mfa-setup' : (returnToParam ?? '/dashboard');
+    const setupPath = returnToParam ? `/mfa-setup?returnTo=${encodeURIComponent(returnToParam)}` : '/mfa-setup';
+    const redirectTo = mustEnrollMfa ? setupPath : (returnToParam ?? '/dashboard');
 
     return redirect(redirectTo, {
       headers: {

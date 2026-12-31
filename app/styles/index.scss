@@ -13828,7 +13828,7 @@ body :where(.lucide, svg[data-lucide]) {
   display: grid;
   align-items: start;
   gap: 8px;
-  grid-template-columns: 78px max-content minmax(64px, 130px) minmax(0, 1fr);
+  grid-template-columns: 78px 52px minmax(64px, 130px) minmax(0, 1fr);
   border-bottom: 1px solid color-mix(in srgb, var(--vc-ide-border-subtle), transparent 45%);
   padding: 5px 0;
 }

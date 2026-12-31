@@ -10,6 +10,7 @@ import {
   apiRequest,
   formObject,
   json,
+  safeReturnTo,
   type EnterpriseActionArgs,
   type EnterpriseLoaderArgs,
 } from '~/lib/enterprise-api.server';
@@ -66,10 +67,16 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
   }
 }
 
-type MfaActionData = { error?: string; enabled?: boolean; codes?: string[]; message?: string };
+type MfaActionData = { error?: string; enabled?: boolean; codes?: string[]; message?: string; returnTo?: string };
 
 export async function action({ request }: EnterpriseActionArgs) {
   const copy = getMfaSetupCopy(resolveRequestLocale(request).language);
+
+  // Recheck the setup URL on each POST, including direct visits and password confirmation.
+  const candidate = safeReturnTo(new URL(request.url).searchParams.get('returnTo'));
+
+  // Browsers strip these characters before interpreting a URL.
+  const returnTo = candidate && !/[\t\r\n]/.test(candidate) ? candidate : undefined;
   const body = formObject(await request.formData()) as { intent?: string; password?: string; code?: string };
 
   /*
@@ -91,7 +98,7 @@ export async function action({ request }: EnterpriseActionArgs) {
       throw error;
     }
 
-    return redirect('/mfa-setup');
+    return redirect(returnTo ? `/mfa-setup?returnTo=${encodeURIComponent(returnTo)}` : '/mfa-setup');
   }
 
   // Verify the 6-digit code → enable MFA → mint recovery codes.
@@ -117,7 +124,7 @@ export async function action({ request }: EnterpriseActionArgs) {
   try {
     const recovery = await apiRequest<{ codes: string[] }>(request, '/auth/recovery-codes', { method: 'POST' });
 
-    return json<MfaActionData>({ enabled: true, codes: recovery.codes });
+    return json<MfaActionData>({ enabled: true, codes: recovery.codes, returnTo });
   } catch (error) {
     /*
      * The recovery-codes call uses the default redirectOn401:true, so an expired
@@ -131,6 +138,7 @@ export async function action({ request }: EnterpriseActionArgs) {
 
     return json<MfaActionData>({
       enabled: true,
+      returnTo,
       message: copy['mfaSetup.errors.recoveryCodes'],
     });
   }
@@ -240,7 +248,7 @@ export default function MfaSetupPage() {
           )}
           <div className="flex flex-wrap gap-3">
             <Link
-              to="/dashboard"
+              to={actionData.returnTo ?? '/dashboard'}
               className="inline-flex min-h-[44px] items-center justify-center whitespace-normal rounded-md bg-bolt-elements-button-primary-background px-4 py-2 text-center text-sm font-medium text-bolt-elements-button-primary-text hover:opacity-90"
             >
               {copy['mfaSetup.complete.done']}

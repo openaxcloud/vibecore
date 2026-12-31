@@ -248,9 +248,52 @@ it('does not claim legacy scheduled responses as persisted thumbnails', async ()
   expect(unknown).toHaveBeenCalledTimes(1);
 });
 
-it('does not retry an access denial', async () => {
+it.each([200, 404])('stops silently on explicit disablement (HTTP %i)', async (status) => {
+  const onFailure = vi.fn();
+  const onUnconfirmed = vi.fn();
+  const body = JSON.stringify({ ok: status === 200, enabled: false });
+  const fetchMock = vi.fn().mockImplementation(async () => new Response(body, { status }));
+  vi.stubGlobal('fetch', fetchMock);
+
+  const { result, rerender } = renderHook((props) => useAutomaticThumbnail({ ...props, onFailure, onUnconfirmed }), {
+    initialProps: input,
+  });
+  await flush();
+  rerender({ ...input, ready: false });
+  rerender(input);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(result.current).toMatchObject({ status: 'skipped', reason: 'disabled', attempts: 1 });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(onUnconfirmed).not.toHaveBeenCalled();
+});
+
+it.each([
+  [404, '{"ok":false}'],
+  [404, 'not JSON'],
+  [503, '{"ok":false,"enabled":false}'],
+  [202, '{"status":"pending","reason":"deadline"}'],
+] as const)('keeps HTTP %i with %s unconfirmed', async (status, body) => {
+  const onFailure = vi.fn();
+  const onUnconfirmed = vi.fn();
+  const fetchMock = vi.fn().mockImplementation(async () => new Response(body, { status }));
+  vi.stubGlobal('fetch', fetchMock);
+
+  const { result } = renderHook(() => useAutomaticThumbnail({ ...input, onFailure, onUnconfirmed }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(result.current).toMatchObject({ status: 'unknown', attempts: 3 });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(onUnconfirmed).toHaveBeenCalledTimes(1);
+  expect(onFailure).not.toHaveBeenCalled();
+});
+
+it.each([401, 403])('does not retry an access denial (HTTP %i)', async (status) => {
   const failed = vi.fn();
-  const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));
+  const fetchMock = vi.fn().mockResolvedValue(new Response('{"ok":false,"enabled":false}', { status }));
   vi.stubGlobal('fetch', fetchMock);
   renderHook(() => useAutomaticThumbnail({ ...input, onFailure: failed }));
   await flush();

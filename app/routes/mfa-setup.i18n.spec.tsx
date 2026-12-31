@@ -152,6 +152,14 @@ describe('MFA setup i18n', () => {
     expect(screen.getByRole('link', { name: 'Terminer' }).getAttribute('href')).toBe('/dashboard');
   });
 
+  it('shows recovery codes alongside the explicit return link', () => {
+    const returnTo = '/projects/new?template=a&lang=fr#preview';
+    renderPage({ status: 'enabled', language: 'fr' }, { enabled: true, codes: ['aaaa-bbbb'], returnTo });
+
+    expect(screen.getByText('aaaa-bbbb')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Terminer' }).getAttribute('href')).toBe(returnTo);
+  });
+
   it('masks raw verification errors in French', async () => {
     vi.stubGlobal(
       'fetch',

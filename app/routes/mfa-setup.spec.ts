@@ -9,8 +9,8 @@ import { toResponse } from '~/lib/test/rr7-data';
 
 const ENV_KEYS = ['SAAS_API_URL', 'API_BASE_URL'] as const;
 
-function buildFormRequest(body: Record<string, string>): Request {
-  return new Request('http://localhost/mfa-setup', {
+function buildFormRequest(body: Record<string, string>, search = ''): Request {
+  return new Request(`http://localhost/mfa-setup${search}`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(body).toString(),
@@ -130,6 +130,40 @@ describe('mfa-setup route', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps enrollment mandatory across password confirmation', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 200 })));
+
+    const search = '?returnTo=%2Fprojects%2Fnew';
+    const response = toResponse(await action(args(buildFormRequest({ intent: 'reauth', password: 'pw' }, search))));
+
+    expect(response.headers.get('location')).toBe(`/mfa-setup${search}`);
+  });
+
+  it.each([
+    ['', undefined],
+    ['?returnTo=relative', undefined],
+    ['?returnTo=%2F%2Fexample.invalid', undefined],
+    ['?returnTo=%2F%09%2Fexample.invalid', undefined],
+    ['?returnTo=%2Fmfa-setup', undefined],
+    ['?returnTo=%2Fprojects%2Fnew%3Fa%3D1%26b%3D2%23preview', '/projects/new?a=1&b=2#preview'],
+  ] as const)('filters the completion destination for %s', async (search, expected) => {
+    const headers = { 'content-type': 'application/json' };
+
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"enabled":true}', { headers }))
+      .mockResolvedValueOnce(new Response('{"codes":["fixture"]}', { headers }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const response = toResponse(await action(args(buildFormRequest({ code: '123456' }, search))));
+    const payload = (await response.json()) as { codes: string[]; returnTo?: string };
+
+    expect(response.status).toBe(200);
+    expect(payload.codes).toEqual(['fixture']);
+    expect(payload.returnTo).toBe(expected);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
   it('action verifies the code and mints recovery codes so the user leaves with backup access', async () => {
     const fetchSpy = vi.fn(async (url: string | URL | Request) => {
       const href = typeof url === 'string' ? url : url.toString();
@@ -218,10 +252,14 @@ describe('mfa-setup route', () => {
     });
     vi.stubGlobal('fetch', fetchSpy);
 
-    const response = toResponse(await action(args(buildFormRequest({ code: '000000' }))));
+    const request = buildFormRequest({ code: '000000' }, '?returnTo=%2Fprojects%2Fnew');
+    const response = toResponse(await action(args(request)));
+    expect(response.headers.get('location')).toBeNull();
     expect(response.status).toBe(401);
 
     const payload = (await response.json()) as { error: string };
+    expect(payload).not.toHaveProperty('returnTo');
+    expect(payload).not.toHaveProperty('enabled');
     expect(payload.error).toBe('That code did not match. Check your authenticator app and try again.');
     expect(payload.error).not.toContain('Invalid MFA code');
 

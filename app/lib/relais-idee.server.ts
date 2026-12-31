@@ -36,6 +36,10 @@ export function effacerLeJetonDuRelais(request: Request): string {
   return `${COOKIE_RELAIS_IDEE}=; Max-Age=0; ${attributs(request)}`;
 }
 
+export function jetonDeRelaisValide(valeur: unknown): valeur is string {
+  return typeof valeur === 'string' && /^[A-Za-z0-9_-]{32}$/.test(valeur);
+}
+
 export function lireLeJetonDuRelais(request: Request): string | null {
   for (const paire of (request.headers.get('cookie') ?? '').split(';')) {
     const egal = paire.indexOf('=');
@@ -43,7 +47,7 @@ export function lireLeJetonDuRelais(request: Request): string | null {
     if (egal > 0 && paire.slice(0, egal).trim() === COOKIE_RELAIS_IDEE) {
       const valeur = decodeURIComponent(paire.slice(egal + 1).trim());
 
-      return /^[A-Za-z0-9_-]{32}$/.test(valeur) ? valeur : null;
+      return jetonDeRelaisValide(valeur) ? valeur : null;
     }
   }
 
