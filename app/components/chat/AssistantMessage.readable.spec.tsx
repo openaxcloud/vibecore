@@ -595,6 +595,8 @@ it.each(['fr', 'en'] as const)('renders stream and queue transitions in %s', (la
           }),
         ];
 
+    const messages = [{ role: 'assistant' as const, id: 'm', content, annotations }];
+
     return (
       <MemoryRouter>
         <I18nextProvider i18n={createI18nInstance(language)}>
@@ -606,9 +608,16 @@ it.each(['fr', 'en'] as const)('renders stream and queue transitions in %s', (la
               isStreaming={running}
               writeIssues={replyWriteIssues(proposals)}
               refusedReplies={refusedReplyIds(proposals)}
-              messages={[{ role: 'assistant', id: 'm', content, annotations }]}
+              messages={messages}
             />
-            {block && <AgentPatchReviewQueue conversation proposals={proposals} />}
+            {block && (
+              <AgentPatchReviewQueue
+                conversation
+                proposals={proposals}
+                isStreaming={running}
+                buildMessages={messages}
+              />
+            )}
           </PatchEvidenceProvider>
         </I18nextProvider>
       </MemoryRouter>
@@ -634,6 +643,10 @@ it.each(['fr', 'en'] as const)('renders stream and queue transitions in %s', (la
   rerender(ui(true, 'Testing', '', 'old'));
   check([]);
   expect(screen.getByText('Testing')).toBeTruthy();
+  rerender(ui(false, 'Testing', 'stop', 'old'));
+  expect(screen.getByTestId('agent-change-status').querySelector('[role="status"]')?.textContent).toBe(
+    fr ? 'Certaines modifications restent à vérifier.' : 'Some changes need review.',
+  );
   rerender(ui(false, 'Testing', 'length'));
   check([fr ? 'La réponse est incomplète.' : 'The reply is incomplete.']);
   rerender(ui(false, 'Testing', 'stop'));

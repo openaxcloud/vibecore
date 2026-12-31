@@ -164,11 +164,22 @@ for (const [width, height, language] of [
     const draftLabel = fr ? 'Brouillon local' : 'Local draft';
     const draftButton = page.locator('button').filter({ hasText: fr ? /^Brouillon local$/ : /^Local draft$/ });
 
-    const expectCompactStatus = async () => {
+    const expectCompactStatus = async (streaming: boolean) => {
       await expect(dialog).toHaveCount(0);
       await expect(page.getByRole('button', { name: draftLabel, exact: true })).toBeVisible({ timeout: 20000 });
       await expect(log.locator('.bolt-project-agent-patch-review, .bolt-project-agent-patch-card')).toHaveCount(0);
-      await expect(queue.getByRole('status')).toHaveCount(0);
+
+      const review = queue.getByRole('status');
+
+      if (streaming) {
+        await expect(review).toHaveCount(0);
+      } else {
+        await expect(review).toBeVisible();
+        await expect(review).toHaveText(
+          fr ? 'Certaines modifications restent à vérifier.' : 'Some changes need review.',
+        );
+      }
+
       await expect(summary).toBeVisible();
     };
 
@@ -283,12 +294,12 @@ for (const [width, height, language] of [
     await page.goto('/projects/' + project.id + '/ide?lang=' + language, { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('agent-mode-advanced')).toBeVisible({ timeout: 30000 });
     await expect(summary).toBeVisible({ timeout: 12000 });
-    await expectCompactStatus();
+    await expectCompactStatus(false);
     await box.fill('QA https://example.test/menu');
     await page.getByRole('button', { name: fr ? 'Envoyer le message' : 'Send message', exact: true }).click();
     await expect(log.getByText('QA response', { exact: true })).toBeVisible({ timeout: 20000 });
     await expect(summary).toBeVisible({ timeout: 12000 });
-    await expectCompactStatus();
+    await expectCompactStatus(true);
 
     const closed = await measure('stream');
     await inspect();
@@ -300,17 +311,18 @@ for (const [width, height, language] of [
     await measure('diff');
     await page.keyboard.press('Escape');
     await expect(summary).toBeFocused();
-    await expectCompactStatus();
+    await expectCompactStatus(true);
     await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
     await expect(
       page.getByRole('button', { name: fr ? 'Arrêter la génération' : 'Stop generation', exact: true }),
     ).toBeHidden({ timeout: 15000 });
+    await expectCompactStatus(false);
     await measure('terminal');
     count = 40;
     await persistFailures(1);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(summary).toBeVisible({ timeout: 30000 });
-    await expectCompactStatus();
+    await expectCompactStatus(false);
 
     const restored = await measure('restored');
     expect(restored.queue).toBeLessThanOrEqual(64);
@@ -325,7 +337,7 @@ for (const [width, height, language] of [
     await expect(cards.last().locator('pre')).toBeInViewport();
     await measure('last');
     await dialog.getByRole('button', { name: fr ? 'Fermer' : 'Close', exact: true }).click();
-    await expectCompactStatus();
+    await expectCompactStatus(false);
 
     /*
      * Introduce the preview only after restoring the 40 failed writes. Replaying a
@@ -343,7 +355,7 @@ for (const [width, height, language] of [
     await expect(log.locator('.bolt-action-row[data-status="pending"]')).toHaveCount(1);
     await inspect();
     await page.keyboard.press('Escape');
-    await expectCompactStatus();
+    await expectCompactStatus(true);
     await measure('file');
     await page.evaluate(() => window.dispatchEvent(new Event('qa-finish')));
     await expect(

@@ -1,19 +1,25 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import type { Message } from 'ai';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PatchEvidenceTarget } from './PatchEvidence';
 import { scheduleAppliedFilesToast } from './schedule-applied-files-toast';
+import { decoderLane } from '~/lib/runtime/agent-lane-writes';
 import { workbenchStore, type AgentPatchProposal } from '~/lib/stores/workbench';
 import { canRetryAgentPatchAutomatically, propositionsAMontrer } from '~/utils/agent-auto-apply';
 
 export function AgentPatchReviewQueue({
   proposals,
   conversation = false,
+  isStreaming = false,
+  buildMessages,
   expanded = false,
 }: {
   proposals: AgentPatchProposal[];
   autoApplyEnabled?: boolean;
   conversation?: boolean;
+  isStreaming?: boolean;
+  buildMessages?: readonly Message[];
   expanded?: boolean;
 }) {
   const { t } = useTranslation();
@@ -29,6 +35,26 @@ export function AgentPatchReviewQueue({
   const retryable = visibleProposals.filter(canRetryAgentPatchAutomatically);
 
   if (conversation) {
+    // Only visible build replies with a failed proposal carry their own verdict.
+    const replies = new Set(
+      (isStreaming ? undefined : buildMessages)
+        ?.filter(
+          ({ role, annotations }) =>
+            role === 'assistant' &&
+            !annotations?.includes('hidden') &&
+            !annotations?.some(
+              (item) => item && typeof item === 'object' && 'type' in item && item.type === 'consigneSansFichier',
+            ),
+        )
+        .map(({ id }) => id),
+    );
+    const needsReview =
+      !isStreaming &&
+      visibleProposals.some(
+        ({ status, messageId }) =>
+          status !== 'failed' || !messageId || !replies.has(decoderLane(messageId)?.messageId ?? messageId),
+      );
+
     const safeRetry =
       retryable.length === visibleProposals.length && !visibleProposals.some((row) => row.missingImport);
 
@@ -40,7 +66,12 @@ export function AgentPatchReviewQueue({
           data-testid="agent-change-status"
           className="flex items-center gap-2 text-sm text-bolt-elements-textPrimary"
         >
-          <Dialog.Trigger className="min-h-[44px] min-w-[44px] shrink-0 underline px-1">
+          {needsReview && (
+            <span role="status" className="min-w-0 flex-1">
+              {t('baseChatAst.patch.startFresh')}
+            </span>
+          )}
+          <Dialog.Trigger className="min-h-[44px] min-w-[44px] flex-1 underline px-1">
             {t(safeRetry ? 'baseChatAst.patch.detailsAndRetry' : 'baseChatAst.patch.detailsOnly')}
           </Dialog.Trigger>
         </div>

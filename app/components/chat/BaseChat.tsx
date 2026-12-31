@@ -8519,6 +8519,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       <div className="w-full max-w-chat mx-auto px-0 pb-4">
                         <AgentPatchReviewQueue
                           conversation
+                          isStreaming={isStreaming}
+                          buildMessages={chatMode === 'build' ? messages : undefined}
                           proposals={pendingAgentPatchProposals}
                           autoApplyEnabled={projectAutoApply}
                         />
