@@ -19,7 +19,6 @@ import {
   Search,
   Settings,
   Share2,
-  Square,
   Trash2,
   User,
   UserPlus,
@@ -49,6 +48,7 @@ import { ComposerToolsProvider } from '~/components/chat/ComposerToolsState';
 import { IdePaletteProvider } from '~/components/chat/IdePaletteState';
 import { MobileOverlayFocusProvider } from '~/components/chat/MobileOverlayFocus';
 import { PendingComposerShell } from '~/components/chat/PendingComposerShell';
+import { DesktopPreviewRunButton } from '~/components/project-ide/DesktopPreviewRunButton';
 import { ProjectBreadcrumbSeparator } from '~/components/project-ide/ProjectBreadcrumbSeparator';
 import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
@@ -63,7 +63,6 @@ import { friendlyLabel, pickFriendlyLabel } from '~/lib/labels/friendly-id';
 import { loadProjectIdeData, type ProjectLoaderData } from '~/lib/project-ide-loader.server';
 import { CurrentWorkspaceProvider } from '~/lib/runtime/CurrentWorkspaceContext';
 import { ProjectWorkspaceProvider } from '~/lib/runtime/ProjectWorkspaceProvider';
-import { resolveCompactPreviewRunState, isCompactPreviewRunActive } from '~/lib/runtime/preview-run-state';
 import { isWorkspaceReallyRunning, workspaceUiState } from '~/lib/runtime/workspace-status';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { projectIdePath, withProjectSearch } from '~/utils/project-url';
@@ -324,16 +323,6 @@ function IdeProjectTopBar({
   }, [displayProjectName]);
 
   const isReallyRunning = isWorkspaceReallyRunning(effectiveWorkspace, previews);
-  const previewStoppedByUser = useStore(workbenchStore.previewStoppedByUser);
-  const previewServerState = useStore(workbenchStore.previewServerState);
-
-  const previewRunState = resolveCompactPreviewRunState({
-    previewStoppedByUser,
-    previewServerStatus: previewServerState.status,
-    runtimeRunning: isReallyRunning,
-  });
-
-  const previewRunning = isCompactPreviewRunActive(previewRunState);
   const workspaceState = workspaceUiState(effectiveWorkspace, { ports: previews, loading, error });
 
   const state =
@@ -885,39 +874,7 @@ function IdeProjectTopBar({
               <span>{copy['projectIde.restart.label']}</span>
             </button>
           ) : (
-            <button
-              type="button"
-              data-testid="button-run-stop"
-              aria-label={previewRunning ? copy['projectIde.stopPreview'] : undefined}
-              title={previewRunning ? copy['projectIde.stopPreview'] : undefined}
-              disabled={previewRunState === 'stopping'}
-              data-preview-state={previewRunState}
-              className={previewRunning ? 'bolt-project-run-button is-running' : 'bolt-project-run-button'}
-              onClick={() => {
-                if (previewRunning) {
-                  void workbenchStore.stopPreviewServer({ raison: 'utilisateur' }).catch(() => undefined);
-
-                  return;
-                }
-
-                window.dispatchEvent(
-                  new CustomEvent('vibecore:open-project-ide-panel', { detail: { panel: 'preview' } }),
-                );
-                void workbenchStore.startPreviewServer({ intent: 'user' }).catch(() => undefined);
-              }}
-            >
-              {previewRunning ? (
-                <>
-                  <Square className="h-3 w-3 fill-current" aria-hidden />
-                  <span>{copy['projectIde.stop']}</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3 w-3 fill-current" aria-hidden />
-                  <span>{copy['projectIde.run']}</span>
-                </>
-              )}
-            </button>
+            <DesktopPreviewRunButton language={language} runtimeRunning={isReallyRunning} />
           )}
           {/* The primary publish entry shares the IDE deployment workflow. */}
           <Link
