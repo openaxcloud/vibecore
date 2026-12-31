@@ -426,7 +426,8 @@ export function resolvePreviewBootProgress(input: {
   }
 
   if (input.isStartingPreview || status.includes('build') || status.includes('running')) {
-    return { activeStep: 'build' as PreviewBootStepId, progress: 52 };
+    // A start request can still be detecting a command. Keep the step for stall tracking only.
+    return { activeStep: 'build' as PreviewBootStepId, progress: null };
   }
 
   if (
@@ -3418,7 +3419,11 @@ export const Preview = memo(
                         : t('idePanels.preview.loadingWebview'))
                     }
                     logs={recentPreviewLogs}
-                    progress={Math.min(previewBootProgress.progress, activePreview?.ready === false ? 84 : 92)}
+                    progress={
+                      previewBootProgress.progress === null
+                        ? null
+                        : Math.min(previewBootProgress.progress, activePreview?.ready === false ? 84 : 92)
+                    }
                     steps={previewBootSteps}
                     onViewLogs={openPreviewLogs}
                   />
@@ -3516,7 +3521,11 @@ export const Preview = memo(
                             : t('idePanels.preview.startingWorkspace'))
                         }
                         logs={recentPreviewLogs}
-                        progress={Math.min(previewBootProgress.progress, 84)}
+                        progress={
+                          previewBootProgress.progress === null
+                            ? null
+                            : Math.min(previewBootProgress.progress, 84)
+                        }
                         steps={previewBootSteps}
                         onViewLogs={openPreviewLogs}
                         bloque={demarrageEstBloque}
@@ -3894,7 +3903,7 @@ export function PreviewSplashSequence({
   logs?: string[];
   onRelancer?: () => void;
   onViewLogs?: MouseEventHandler<HTMLButtonElement>;
-  progress: number;
+  progress: number | null;
   steps: Array<{ id: PreviewBootStepId; label: string; description: string }>;
 }) {
   const { t } = useTranslation();
@@ -3953,9 +3962,13 @@ export function PreviewSplashSequence({
             <strong>
               {bloque
                 ? t('idePanels.preview.stalledTitle')
-                : (steps.find((step) => step.id === activeStep)?.label ?? t('idePanels.preview.preparing'))}
+                : progress === null
+                  ? `${t('idePanels.preview.preparing')}…`
+                  : (steps.find((step) => step.id === activeStep)?.label ?? t('idePanels.preview.preparing'))}
             </strong>
-            <small>{bloque ? t('idePanels.preview.stalledBody') : currentTask}</small>
+            {bloque || progress !== null ? (
+              <small>{bloque ? t('idePanels.preview.stalledBody') : currentTask}</small>
+            ) : null}
           </span>
           {onViewLogs ? (
             <button type="button" onClick={onViewLogs}>
@@ -3968,30 +3981,34 @@ export function PreviewSplashSequence({
             </button>
           ) : null}
         </div>
-        <div
-          className="bolt-preview-splash-progress"
-          role="progressbar"
-          aria-label={t('idePanels.preview.startupProgress')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progress)}
-        >
-          <span style={{ backgroundColor: slide.color, width: `${Math.max(8, Math.min(progress, 100))}%` }} />
-        </div>
-        <div className="bolt-preview-splash-steps" aria-label={t('idePanels.preview.startupSteps')}>
-          {steps.map((step) => {
-            const stepIndex = steps.findIndex((item) => item.id === step.id);
-            const activeIndex = steps.findIndex((item) => item.id === activeStep);
-            const state = stepIndex === activeIndex ? 'active' : 'pending';
+        {progress !== null ? (
+          <>
+            <div
+              className="bolt-preview-splash-progress"
+              role="progressbar"
+              aria-label={t('idePanels.preview.startupProgress')}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progress)}
+            >
+              <span style={{ backgroundColor: slide.color, width: `${Math.max(8, Math.min(progress, 100))}%` }} />
+            </div>
+            <div className="bolt-preview-splash-steps" aria-label={t('idePanels.preview.startupSteps')}>
+              {steps.map((step) => {
+                const stepIndex = steps.findIndex((item) => item.id === step.id);
+                const activeIndex = steps.findIndex((item) => item.id === activeStep);
+                const state = stepIndex === activeIndex ? 'active' : 'pending';
 
-            return (
-              <div key={step.id} data-state={state} title={step.description}>
-                <span aria-hidden>{stepIndex + 1}</span>
-                <strong>{step.label}</strong>
-              </div>
-            );
-          })}
-        </div>
+                return (
+                  <div key={step.id} data-state={state} title={step.description}>
+                    <span aria-hidden>{stepIndex + 1}</span>
+                    <strong>{step.label}</strong>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
         <div className="bolt-preview-splash-footer">
           <div className="bolt-preview-splash-dots" aria-label={t('idePanels.preview.preparationSlides')}>
             {previewSplashSlides.map((item, index) => (
@@ -4056,11 +4073,14 @@ export function PreviewLoadingOverlay({
   logs: string[];
   onRelancer?: () => void;
   onViewLogs?: MouseEventHandler<HTMLButtonElement>;
-  progress: number;
+  progress: number | null;
   steps: Array<{ id: PreviewBootStepId; label: string; description: string }>;
 }) {
   const { t } = useTranslation();
-  const activeLabel = steps.find((step) => step.id === activeStep)?.label ?? t('idePanels.preview.preparing');
+  const activeLabel =
+    progress === null
+      ? `${t('idePanels.preview.preparing')}…`
+      : (steps.find((step) => step.id === activeStep)?.label ?? t('idePanels.preview.preparing'));
 
   return (
     <div
@@ -4083,32 +4103,36 @@ export function PreviewLoadingOverlay({
         <div className="bolt-preview-loading-copy">
           <span>{t('idePanels.preview.webviewStartup')}</span>
           <h3 data-testid="preview-loading-current-step">{activeLabel}</h3>
-          <p>{currentTask}</p>
+          {progress !== null ? <p>{currentTask}</p> : null}
         </div>
-        <div
-          className="bolt-preview-loading-progress"
-          role="progressbar"
-          aria-label={t('idePanels.preview.webviewProgress')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progress)}
-        >
-          <span style={{ width: `${Math.max(8, Math.min(progress, 100))}%` }} />
-        </div>
-        <ol className="bolt-preview-loading-steps" aria-label={t('idePanels.preview.webviewSteps')}>
-          {steps.map((step) => {
-            const stepIndex = steps.findIndex((item) => item.id === step.id);
-            const activeIndex = steps.findIndex((item) => item.id === activeStep);
-            const state = stepIndex === activeIndex ? 'active' : 'pending';
+        {progress !== null ? (
+          <>
+            <div
+              className="bolt-preview-loading-progress"
+              role="progressbar"
+              aria-label={t('idePanels.preview.webviewProgress')}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progress)}
+            >
+              <span style={{ width: `${Math.max(8, Math.min(progress, 100))}%` }} />
+            </div>
+            <ol className="bolt-preview-loading-steps" aria-label={t('idePanels.preview.webviewSteps')}>
+              {steps.map((step) => {
+                const stepIndex = steps.findIndex((item) => item.id === step.id);
+                const activeIndex = steps.findIndex((item) => item.id === activeStep);
+                const state = stepIndex === activeIndex ? 'active' : 'pending';
 
-            return (
-              <li key={step.id} data-state={state}>
-                <span aria-hidden>{stepIndex + 1}</span>
-                <strong>{step.label}</strong>
-              </li>
-            );
-          })}
-        </ol>
+                return (
+                  <li key={step.id} data-state={state}>
+                    <span aria-hidden>{stepIndex + 1}</span>
+                    <strong>{step.label}</strong>
+                  </li>
+                );
+              })}
+            </ol>
+          </>
+        ) : null}
         {bloque ? (
           <p className="bolt-preview-demarrage-bloque" data-testid="preview-demarrage-bloque" role="alert">
             {t('idePanels.preview.stalledBody')}
