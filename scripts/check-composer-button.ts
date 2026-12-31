@@ -112,7 +112,9 @@ try {
     [320, 700],
     [390, 844],
     [768, 1024],
+    [820, 1024],
     [1280, 860],
+    [1440, 860],
   ]) {
     const counts: Record<string, number> = {};
 
@@ -130,6 +132,8 @@ try {
         );
         await page.locator('#send button').waitFor({ state: 'detached', timeout: 2000 });
 
+        const toolbar = page.locator('.bolt-chatbox-toolbar');
+        const emptyHeight = await toolbar.evaluate((el) => el.clientHeight);
         const baseline = await page.locator('.bolt-project-chatbox').evaluate((el) => el.clientWidth);
 
         for (const long of [false, true]) {
@@ -217,6 +221,10 @@ try {
               },
               { stop, label, baseline },
             );
+            if ((await toolbar.evaluate((el) => el.clientHeight)) !== emptyHeight) {
+              result.errors.push('toolbar-height');
+            }
+
             total++;
 
             if (result.errors.length) {
@@ -234,7 +242,7 @@ try {
   }
   console.log({ failures, total });
 
-  if (failures || total !== 96) {
+  if (failures || total !== 144) {
     process.exitCode = 1;
   }
 } finally {

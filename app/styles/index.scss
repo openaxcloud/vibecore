@@ -32466,6 +32466,13 @@ body:has(.bolt-project-statusbar)
   }
 }
 
+@media (min-width: 1200px) {
+  // Reserve the desktop Send/Stop height while the draft is empty.
+  .bolt-project-chatbox .bolt-chatbox-toolbar-secondary {
+    min-height: 38px;
+  }
+}
+
 // Marketing (public chrome) focus & selection — branded orange, scoped so the
 // app/IDE keep their own focus treatment (blue action accent, Replit parity).
 [data-ecode-public-chrome] :is(a, button, input, select, textarea):focus-visible {
