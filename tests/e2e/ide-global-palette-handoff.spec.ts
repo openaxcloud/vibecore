@@ -127,6 +127,29 @@ for (const width of [1280, 1440, 1024]) {
         await expect(page).toHaveURL(/panel=preview/);
         await expect(search).toBeHidden();
 
+        if (width !== 1280) {
+          await page.goForward({ waitUntil: 'domcontentloaded' });
+          await expect(page.getByRole('heading', { name: 'All databases', exact: true })).toBeVisible();
+
+          if (width === 1440) {
+            await trigger.click();
+          } else {
+            await trigger.focus();
+            await page.keyboard.press('Control+Shift+P');
+          }
+
+          await expect(search).toBeFocused();
+          await search.fill('Logs');
+          await page.goBack({ waitUntil: 'domcontentloaded' });
+          await expect(page).toHaveURL(/panel=preview/);
+          await expect(page.getByRole('heading', { name: 'All databases', exact: true })).toBeHidden();
+          await expect(search).toHaveValue('Logs');
+          await expect(search).toBeFocused();
+          await page.keyboard.press('Escape');
+          await expect(search).toBeHidden();
+          await expect(trigger).toBeFocused();
+        }
+
         const otherProjectId = await seedProject(page, auth, 'dark');
         await trigger.focus();
         await page.keyboard.press('Control+Shift+P');
