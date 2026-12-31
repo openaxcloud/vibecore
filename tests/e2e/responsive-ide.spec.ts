@@ -1455,7 +1455,7 @@ createServer((request, response) => {
     const loadingOverlay = page.getByTestId('preview-loading-overlay');
     await expect(loadingOverlay).toBeVisible({ timeout: 180_000 });
     await expect(loadingOverlay.getByTestId('preview-loading-current-step')).toContainText(
-      /Building|Starting dev server|Ready/,
+      /Preparing preview…|Starting dev server|Ready/,
     );
     await expect(loadingOverlay).toContainText(/Webview startup|Loading the webview|Waiting for the preview port/);
     await expect(page.getByTestId('preview-iframe')).toBeVisible({ timeout: 15_000 });
