@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  PreviewLoadingOverlay,
+  PreviewNotRunningState,
+  PreviewSplashSequence,
+  resolvePreviewBootProgress,
+} from './Preview';
 import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
-import { PreviewLoadingOverlay, PreviewSplashSequence, resolvePreviewBootProgress } from './Preview';
 
 let catalog: Record<string, string> = idePanelsEn;
 
@@ -22,12 +27,13 @@ describe.each<[string, Record<string, string>, string]>([
   ['fr', idePanelsFr, 'Préparation de l’aperçu…'],
   ['en', idePanelsEn, 'Preparing preview…'],
 ])('Preview startup %s', (_language, messages, preparing) => {
-  function render(state: ReturnType<typeof resolvePreviewBootProgress>, bloque = false) {
+  function render(state: ReturnType<typeof resolvePreviewBootProgress>, bloque = false, startupNotice?: string) {
     catalog = messages;
 
     const props = {
       ...state,
       bloque,
+      startupNotice,
       currentTask: 'npm run dev',
       logs: ['diagnostic-127'],
       steps: [
@@ -56,6 +62,36 @@ describe.each<[string, Record<string, string>, string]>([
         expect(html).toContain('diagnostic-127');
       }
     }
+  });
+
+  it('keeps the failed attempt visible during preparation without inventing progress', () => {
+    const failure = messages['idePanels.preview.startFailed'];
+    const state = resolvePreviewBootProgress({ ...input, previewStatus: failure });
+
+    expect(state.progress).toBeNull();
+
+    for (const html of render(state, false, failure)) {
+      expect(html).toContain(preparing);
+      expect(html).toContain(failure);
+      expect(html).toContain('diagnostic-127');
+      expect(html).not.toContain('aria-valuenow');
+      expect(html).not.toContain('npm run dev');
+      expect(html).not.toContain(messages['idePanels.preview.bootReady']);
+    }
+  });
+
+  it('keeps terminal errors outside preparation', () => {
+    catalog = messages;
+
+    const detail = messages['idePanels.preview.startFailed'];
+
+    const html = renderToStaticMarkup(
+      <PreviewNotRunningState detail={detail} isRunning={false} logs={[]} onRun={() => undefined} />,
+    );
+
+    expect(html).toContain(detail);
+    expect(html).not.toContain(preparing);
+    expect(html).not.toContain('aria-valuenow');
   });
 
   it('preserves stalled warnings and confirmed readiness', () => {
