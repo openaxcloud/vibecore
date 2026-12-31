@@ -305,7 +305,7 @@ async function chatAction(
    */
   const chronoFlux = {
     debut: Date.now(),
-    premierContenuA: 0,
+    premierContenuA: null as number | null,
     dernierChunkA: 0,
     octets: 0,
     chunks: 0,
@@ -2833,7 +2833,7 @@ async function chatAction(
             mode: agentSelection?.mode,
             octets: chronoFlux.octets,
             chunks: chronoFlux.chunks,
-            premierContenuMs: chronoFlux.premierContenuA,
+            premierContenuMs: chronoFlux.premierContenuA ?? 0,
             dernierChunkMs: chronoFlux.dernierChunkA,
             executeRenduMs: chronoFlux.executeRenduA,
             premierDebutMs: suiviDeChaine.premierDebutMs(),
@@ -3004,11 +3004,11 @@ async function chatAction(
         transform: (chunk, controller) => {
           /*
            * Preserve SDK frame types: only text frames may contribute bytes to file actions.
-           * SDK merge writes complete protocol records (including batched records).
+           * SDK merge batches complete records. Only LF delimits them, even when JSON contains U+2028 or U+2029.
            */
           const str = (typeof chunk === 'string' ? chunk : JSON.stringify(chunk)).replace(
-            /^[gij]:[^\n]*(?:\n|$)/gm,
-            '',
+            /(^|\n)(?:[gij]:[^\n]*(?:\n|$))+/g,
+            '$1',
           );
 
           if (!str) {
@@ -3026,7 +3026,7 @@ async function chatAction(
           chronoFlux.octets += octets.length;
           chronoFlux.dernierChunkA = Date.now() - chronoFlux.debut;
 
-          if (!chronoFlux.premierContenuA && str.startsWith('0:')) {
+          if (chronoFlux.premierContenuA === null && (str.startsWith('0:') || str.includes('\n0:'))) {
             chronoFlux.premierContenuA = chronoFlux.dernierChunkA;
           }
 
@@ -3048,7 +3048,7 @@ async function chatAction(
               finishReason: terminalFinishReason ?? null,
               octets: chronoFlux.octets,
               chunks: chronoFlux.chunks,
-              premierContenuMs: chronoFlux.premierContenuA,
+              premierContenuMs: chronoFlux.premierContenuA ?? 0,
               dernierChunkMs: chronoFlux.dernierChunkA,
               executeRenduMs: chronoFlux.executeRenduA,
               dureeMs: Date.now() - chronoFlux.debut,

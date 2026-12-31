@@ -316,11 +316,13 @@ describe('login route action', () => {
     }
   });
 
-  function stubLoginOk() {
+  function stubLoginOk(platformAdmin = false) {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
-        return new Response(JSON.stringify({ token: 'tok_123', user: { email: 'a@b.c' } }), {
+        const user = { email: 'a@b.c', platformAdmin, mfaEnabled: false };
+
+        return new Response(JSON.stringify({ token: 'tok_123', user }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         });
@@ -340,6 +342,27 @@ describe('login route action', () => {
       body,
     });
   }
+
+  it('keeps the internal destination behind mandatory enrollment', async () => {
+    stubLoginOk(true);
+    vi.stubEnv('ADMIN_MFA_REQUIRED', 'true');
+
+    try {
+      const query = new URLSearchParams({ returnTo: '/projects/new?template=a&lang=fr#preview' });
+
+      const response = toResponse(
+        await action({
+          request: buildActionRequest(`http://localhost/login?${query}`, { email: 'a@example.test', password: 'pw' }),
+          params: {},
+          context: {} as never,
+        }),
+      );
+
+      expect(response.headers.get('location')).toBe(`/mfa-setup?${query}`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('redirects to the safe returnTo from the URL after a successful sign-in', async () => {
     stubLoginOk();

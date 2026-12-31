@@ -12766,13 +12766,18 @@ function ProjectIdeApiServicePanel({
       formData.delete('editorWorkspaceId');
     }
 
+    const isCollaboratorInvite = panel === 'collaborators' && intent === 'default';
+
     let savingForPublication = false;
 
     try {
       const sendRequest = () => {
         savingForPublication = false;
 
-        return fetchPanel(`/api/projects/${projectId}/ide-panel/${panel}`, {
+        // An invitation must not be replayed by fetchPanel's automatic 429 retry.
+        const send = isCollaboratorInvite ? fetch : fetchPanel;
+
+        return send(`/api/projects/${projectId}/ide-panel/${panel}`, {
           method: 'POST',
           body: formData,
         });
@@ -12804,7 +12809,7 @@ function ProjectIdeApiServicePanel({
       };
 
       // Require a receipt even if the HTTP status arrived before a truncated body.
-      const needsReceipt = ['secrets', 'env', 'database', 'deployments'].includes(panel);
+      const needsReceipt = isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments'].includes(panel);
       const workflowUnconfirmed = panel === 'workflows' && response.ok && result?.ok !== true && result?.ok !== false;
 
       if (workflowUnconfirmed || !response.ok || result?.ok === false) {

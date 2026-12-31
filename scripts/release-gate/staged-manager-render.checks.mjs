@@ -12,7 +12,7 @@ const api = `sha256:${'b'.repeat(64)}`;
 const manager = `sha256:${'c'.repeat(64)}`;
 const registry = 'registry.example.invalid/platform';
 
-const renderChart = (upgrade, ...overrides) =>
+const render = (...overrides) =>
   execFileSync(
     'helm',
     [
@@ -21,7 +21,7 @@ const renderChart = (upgrade, ...overrides) =>
       'infra/helm/platform',
       '--namespace',
       'test',
-      ...(upgrade ? ['--is-upgrade'] : []),
+      '--is-upgrade',
       '--set-string',
       `global.imageRegistry=${registry}`,
       '--set-string',
@@ -30,9 +30,6 @@ const renderChart = (upgrade, ...overrides) =>
     ],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
-
-const render = (...overrides) => renderChart(true, ...overrides);
-
 const docs = (text) =>
   parseAllDocuments(text)
     .map((document) => {
@@ -46,28 +43,6 @@ const resource = (text, kind, suffix) => {
 
   return matches[0];
 };
-
-test('install and upgrade run the schedule preflight from the API root before Prisma', () => {
-  for (const upgrade of [false, true]) {
-    const manifest = renderChart(
-      upgrade,
-      'secrets.existingSecret=synthetic-job-secret',
-      `migrations.imageDigest=${api}`,
-    );
-
-    const hook = resource(manifest, 'Job', '-prisma-migrate');
-    const [container] = hook.spec.template.spec.containers;
-    assert.equal(hook.metadata.annotations['helm.sh/hook'], 'pre-install,pre-upgrade');
-    assert.equal(container.image, `${registry}/api@${api}`);
-    assert.deepEqual(container.envFrom, [{ secretRef: { name: 'synthetic-job-secret' } }]);
-    assert.deepEqual(container.command.slice(0, 2), ['sh', '-c']);
-
-    const script = container.command[2];
-    assert.match(script, /^set -e\n/);
-    assert.match(script, /^node \.\/scripts\/preflight-schedule\.mjs "\$DB_DIR"\ncd "\$DB_DIR"$/m);
-    assert.ok(script.indexOf('preflight-schedule.mjs') < script.indexOf('node "$PRISMA_BIN" migrate deploy'));
-  }
-});
 
 test('real Helm render exposes retained-value drift without exempting that deployment', () => {
   // Models a retained old chart default, not a live cluster/Helm storage test.

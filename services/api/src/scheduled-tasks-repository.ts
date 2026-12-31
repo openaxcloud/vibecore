@@ -91,7 +91,6 @@ export interface CreateScheduledTaskInput {
   notifyOnFailure: boolean;
   nextRunAt: Date | null;
   createdByUserId?: string;
-  expectedWorkflowState?: string | null;
 }
 
 export interface UpdateScheduledTaskInput {
@@ -255,17 +254,11 @@ export class PostgresScheduledTaskRepository implements ScheduledTaskRepository 
          id, "organizationId", "projectId", kind, name, command, "workflowId", cron, timezone,
          "machineSize", enabled, "timeoutSeconds", concurrency, "maxRetries", "notifyOnFailure",
          "nextRunAt", "createdByUserId", "createdAt", "updatedAt"
-       ) SELECT
+       ) VALUES (
          $1, $2, $3, $4::"ScheduledTaskKind", $5, $6, $7, $8, $9,
          $10, $11, $12, $13, $14, $15,
          $16, $17, NOW(), NOW()
-       WHERE NOT $18::boolean OR EXISTS (
-         SELECT 1 FROM "ProjectEnvVar"
-         WHERE "projectId" = $3 AND key = 'VIBECORE_WORKFLOWS_STATE' AND scope = 'production'
-           AND value = $19
-         FOR UPDATE
        )
-       ON CONFLICT ("projectId", kind, "workflowId") DO NOTHING
        RETURNING ${TASK_COLUMNS}`,
       id,
       input.organizationId,
@@ -284,14 +277,7 @@ export class PostgresScheduledTaskRepository implements ScheduledTaskRepository 
       input.notifyOnFailure,
       input.nextRunAt,
       input.createdByUserId ?? null,
-      input.kind === 'WORKFLOW' && input.expectedWorkflowState !== undefined,
-      input.expectedWorkflowState ?? null,
     );
-
-    // A panel deletion holds the same state row until its schedule cleanup commits.
-    if (!row) {
-      throw Object.assign(new Error(), { statusCode: 409, code: 'WORKFLOW_STATE_CONFLICT' });
-    }
 
     return row;
   }

@@ -143461,7 +143461,7 @@ export namespace Prisma {
     readonly kind: FieldRef<"ScheduledTask", 'ScheduledTaskKind'>
     readonly name: FieldRef<"ScheduledTask", 'String'>
     readonly command: FieldRef<"ScheduledTask", 'String'>
-    readonly workflowId: FieldRef<"ScheduledTask", 'Float'>
+    readonly workflowId: FieldRef<"ScheduledTask", 'Int'>
     readonly cron: FieldRef<"ScheduledTask", 'String'>
     readonly timezone: FieldRef<"ScheduledTask", 'String'>
     readonly machineSize: FieldRef<"ScheduledTask", 'String'>
@@ -176706,7 +176706,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFilter<"ScheduledTask"> | $Enums.ScheduledTaskKind
     name?: StringFilter<"ScheduledTask"> | string
     command?: StringFilter<"ScheduledTask"> | string
-    workflowId?: FloatNullableFilter<"ScheduledTask"> | number | null
+    workflowId?: IntNullableFilter<"ScheduledTask"> | number | null
     cron?: StringFilter<"ScheduledTask"> | string
     timezone?: StringFilter<"ScheduledTask"> | string
     machineSize?: StringFilter<"ScheduledTask"> | string
@@ -176760,7 +176760,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFilter<"ScheduledTask"> | $Enums.ScheduledTaskKind
     name?: StringFilter<"ScheduledTask"> | string
     command?: StringFilter<"ScheduledTask"> | string
-    workflowId?: FloatNullableFilter<"ScheduledTask"> | number | null
+    workflowId?: IntNullableFilter<"ScheduledTask"> | number | null
     cron?: StringFilter<"ScheduledTask"> | string
     timezone?: StringFilter<"ScheduledTask"> | string
     machineSize?: StringFilter<"ScheduledTask"> | string
@@ -176817,7 +176817,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindWithAggregatesFilter<"ScheduledTask"> | $Enums.ScheduledTaskKind
     name?: StringWithAggregatesFilter<"ScheduledTask"> | string
     command?: StringWithAggregatesFilter<"ScheduledTask"> | string
-    workflowId?: FloatNullableWithAggregatesFilter<"ScheduledTask"> | number | null
+    workflowId?: IntNullableWithAggregatesFilter<"ScheduledTask"> | number | null
     cron?: StringWithAggregatesFilter<"ScheduledTask"> | string
     timezone?: StringWithAggregatesFilter<"ScheduledTask"> | string
     machineSize?: StringWithAggregatesFilter<"ScheduledTask"> | string
@@ -188416,7 +188416,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFieldUpdateOperationsInput | $Enums.ScheduledTaskKind
     name?: StringFieldUpdateOperationsInput | string
     command?: StringFieldUpdateOperationsInput | string
-    workflowId?: NullableFloatFieldUpdateOperationsInput | number | null
+    workflowId?: NullableIntFieldUpdateOperationsInput | number | null
     cron?: StringFieldUpdateOperationsInput | string
     timezone?: StringFieldUpdateOperationsInput | string
     machineSize?: StringFieldUpdateOperationsInput | string
@@ -188441,7 +188441,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFieldUpdateOperationsInput | $Enums.ScheduledTaskKind
     name?: StringFieldUpdateOperationsInput | string
     command?: StringFieldUpdateOperationsInput | string
-    workflowId?: NullableFloatFieldUpdateOperationsInput | number | null
+    workflowId?: NullableIntFieldUpdateOperationsInput | number | null
     cron?: StringFieldUpdateOperationsInput | string
     timezone?: StringFieldUpdateOperationsInput | string
     machineSize?: StringFieldUpdateOperationsInput | string
@@ -188490,7 +188490,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFieldUpdateOperationsInput | $Enums.ScheduledTaskKind
     name?: StringFieldUpdateOperationsInput | string
     command?: StringFieldUpdateOperationsInput | string
-    workflowId?: NullableFloatFieldUpdateOperationsInput | number | null
+    workflowId?: NullableIntFieldUpdateOperationsInput | number | null
     cron?: StringFieldUpdateOperationsInput | string
     timezone?: StringFieldUpdateOperationsInput | string
     machineSize?: StringFieldUpdateOperationsInput | string
@@ -188514,7 +188514,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFieldUpdateOperationsInput | $Enums.ScheduledTaskKind
     name?: StringFieldUpdateOperationsInput | string
     command?: StringFieldUpdateOperationsInput | string
-    workflowId?: NullableFloatFieldUpdateOperationsInput | number | null
+    workflowId?: NullableIntFieldUpdateOperationsInput | number | null
     cron?: StringFieldUpdateOperationsInput | string
     timezone?: StringFieldUpdateOperationsInput | string
     machineSize?: StringFieldUpdateOperationsInput | string
@@ -196562,17 +196562,6 @@ export namespace Prisma {
     not?: NestedEnumScheduledTaskKindFilter<$PrismaModel> | $Enums.ScheduledTaskKind
   }
 
-  export type FloatNullableFilter<$PrismaModel = never> = {
-    equals?: number | FloatFieldRefInput<$PrismaModel> | null
-    in?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
-    notIn?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
-    lt?: number | FloatFieldRefInput<$PrismaModel>
-    lte?: number | FloatFieldRefInput<$PrismaModel>
-    gt?: number | FloatFieldRefInput<$PrismaModel>
-    gte?: number | FloatFieldRefInput<$PrismaModel>
-    not?: NestedFloatNullableFilter<$PrismaModel> | number | null
-  }
-
   export type ScheduledTaskRunListRelationFilter = {
     every?: ScheduledTaskRunWhereInput
     some?: ScheduledTaskRunWhereInput
@@ -196683,7 +196672,14 @@ export namespace Prisma {
     _max?: NestedEnumScheduledTaskKindFilter<$PrismaModel>
   }
 
-  export type FloatNullableWithAggregatesFilter<$PrismaModel = never> = {
+  export type EnumScheduledTaskRunStatusFilter<$PrismaModel = never> = {
+    equals?: $Enums.ScheduledTaskRunStatus | EnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
+    in?: $Enums.ScheduledTaskRunStatus[] | ListEnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
+    notIn?: $Enums.ScheduledTaskRunStatus[] | ListEnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
+    not?: NestedEnumScheduledTaskRunStatusFilter<$PrismaModel> | $Enums.ScheduledTaskRunStatus
+  }
+
+  export type FloatNullableFilter<$PrismaModel = never> = {
     equals?: number | FloatFieldRefInput<$PrismaModel> | null
     in?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
     notIn?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
@@ -196691,19 +196687,7 @@ export namespace Prisma {
     lte?: number | FloatFieldRefInput<$PrismaModel>
     gt?: number | FloatFieldRefInput<$PrismaModel>
     gte?: number | FloatFieldRefInput<$PrismaModel>
-    not?: NestedFloatNullableWithAggregatesFilter<$PrismaModel> | number | null
-    _count?: NestedIntNullableFilter<$PrismaModel>
-    _avg?: NestedFloatNullableFilter<$PrismaModel>
-    _sum?: NestedFloatNullableFilter<$PrismaModel>
-    _min?: NestedFloatNullableFilter<$PrismaModel>
-    _max?: NestedFloatNullableFilter<$PrismaModel>
-  }
-
-  export type EnumScheduledTaskRunStatusFilter<$PrismaModel = never> = {
-    equals?: $Enums.ScheduledTaskRunStatus | EnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
-    in?: $Enums.ScheduledTaskRunStatus[] | ListEnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
-    notIn?: $Enums.ScheduledTaskRunStatus[] | ListEnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
-    not?: NestedEnumScheduledTaskRunStatusFilter<$PrismaModel> | $Enums.ScheduledTaskRunStatus
+    not?: NestedFloatNullableFilter<$PrismaModel> | number | null
   }
 
   export type ScheduledTaskScalarRelationFilter = {
@@ -196798,6 +196782,22 @@ export namespace Prisma {
     _count?: NestedIntFilter<$PrismaModel>
     _min?: NestedEnumScheduledTaskRunStatusFilter<$PrismaModel>
     _max?: NestedEnumScheduledTaskRunStatusFilter<$PrismaModel>
+  }
+
+  export type FloatNullableWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: number | FloatFieldRefInput<$PrismaModel> | null
+    in?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
+    notIn?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
+    lt?: number | FloatFieldRefInput<$PrismaModel>
+    lte?: number | FloatFieldRefInput<$PrismaModel>
+    gt?: number | FloatFieldRefInput<$PrismaModel>
+    gte?: number | FloatFieldRefInput<$PrismaModel>
+    not?: NestedFloatNullableWithAggregatesFilter<$PrismaModel> | number | null
+    _count?: NestedIntNullableFilter<$PrismaModel>
+    _avg?: NestedFloatNullableFilter<$PrismaModel>
+    _sum?: NestedFloatNullableFilter<$PrismaModel>
+    _min?: NestedFloatNullableFilter<$PrismaModel>
+    _max?: NestedFloatNullableFilter<$PrismaModel>
   }
 
   export type AgentRoutingCardCountOrderByAggregateInput = {
@@ -204814,14 +204814,6 @@ export namespace Prisma {
     set?: $Enums.ScheduledTaskKind
   }
 
-  export type NullableFloatFieldUpdateOperationsInput = {
-    set?: number | null
-    increment?: number
-    decrement?: number
-    multiply?: number
-    divide?: number
-  }
-
   export type ScheduledTaskRunUpdateManyWithoutTaskNestedInput = {
     create?: XOR<ScheduledTaskRunCreateWithoutTaskInput, ScheduledTaskRunUncheckedCreateWithoutTaskInput> | ScheduledTaskRunCreateWithoutTaskInput[] | ScheduledTaskRunUncheckedCreateWithoutTaskInput[]
     connectOrCreate?: ScheduledTaskRunCreateOrConnectWithoutTaskInput | ScheduledTaskRunCreateOrConnectWithoutTaskInput[]
@@ -204858,6 +204850,14 @@ export namespace Prisma {
 
   export type EnumScheduledTaskRunStatusFieldUpdateOperationsInput = {
     set?: $Enums.ScheduledTaskRunStatus
+  }
+
+  export type NullableFloatFieldUpdateOperationsInput = {
+    set?: number | null
+    increment?: number
+    decrement?: number
+    multiply?: number
+    divide?: number
   }
 
   export type ScheduledTaskUpdateOneRequiredWithoutRunsNestedInput = {
@@ -205777,22 +205777,6 @@ export namespace Prisma {
     _max?: NestedEnumScheduledTaskKindFilter<$PrismaModel>
   }
 
-  export type NestedFloatNullableWithAggregatesFilter<$PrismaModel = never> = {
-    equals?: number | FloatFieldRefInput<$PrismaModel> | null
-    in?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
-    notIn?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
-    lt?: number | FloatFieldRefInput<$PrismaModel>
-    lte?: number | FloatFieldRefInput<$PrismaModel>
-    gt?: number | FloatFieldRefInput<$PrismaModel>
-    gte?: number | FloatFieldRefInput<$PrismaModel>
-    not?: NestedFloatNullableWithAggregatesFilter<$PrismaModel> | number | null
-    _count?: NestedIntNullableFilter<$PrismaModel>
-    _avg?: NestedFloatNullableFilter<$PrismaModel>
-    _sum?: NestedFloatNullableFilter<$PrismaModel>
-    _min?: NestedFloatNullableFilter<$PrismaModel>
-    _max?: NestedFloatNullableFilter<$PrismaModel>
-  }
-
   export type NestedEnumScheduledTaskRunStatusFilter<$PrismaModel = never> = {
     equals?: $Enums.ScheduledTaskRunStatus | EnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
     in?: $Enums.ScheduledTaskRunStatus[] | ListEnumScheduledTaskRunStatusFieldRefInput<$PrismaModel>
@@ -205808,6 +205792,22 @@ export namespace Prisma {
     _count?: NestedIntFilter<$PrismaModel>
     _min?: NestedEnumScheduledTaskRunStatusFilter<$PrismaModel>
     _max?: NestedEnumScheduledTaskRunStatusFilter<$PrismaModel>
+  }
+
+  export type NestedFloatNullableWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: number | FloatFieldRefInput<$PrismaModel> | null
+    in?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
+    notIn?: number[] | ListFloatFieldRefInput<$PrismaModel> | null
+    lt?: number | FloatFieldRefInput<$PrismaModel>
+    lte?: number | FloatFieldRefInput<$PrismaModel>
+    gt?: number | FloatFieldRefInput<$PrismaModel>
+    gte?: number | FloatFieldRefInput<$PrismaModel>
+    not?: NestedFloatNullableWithAggregatesFilter<$PrismaModel> | number | null
+    _count?: NestedIntNullableFilter<$PrismaModel>
+    _avg?: NestedFloatNullableFilter<$PrismaModel>
+    _sum?: NestedFloatNullableFilter<$PrismaModel>
+    _min?: NestedFloatNullableFilter<$PrismaModel>
+    _max?: NestedFloatNullableFilter<$PrismaModel>
   }
 
   export type NestedEnumLedgerAccountTypeFilter<$PrismaModel = never> = {
@@ -233100,7 +233100,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFieldUpdateOperationsInput | $Enums.ScheduledTaskKind
     name?: StringFieldUpdateOperationsInput | string
     command?: StringFieldUpdateOperationsInput | string
-    workflowId?: NullableFloatFieldUpdateOperationsInput | number | null
+    workflowId?: NullableIntFieldUpdateOperationsInput | number | null
     cron?: StringFieldUpdateOperationsInput | string
     timezone?: StringFieldUpdateOperationsInput | string
     machineSize?: StringFieldUpdateOperationsInput | string
@@ -233124,7 +233124,7 @@ export namespace Prisma {
     kind?: EnumScheduledTaskKindFieldUpdateOperationsInput | $Enums.ScheduledTaskKind
     name?: StringFieldUpdateOperationsInput | string
     command?: StringFieldUpdateOperationsInput | string
-    workflowId?: NullableFloatFieldUpdateOperationsInput | number | null
+    workflowId?: NullableIntFieldUpdateOperationsInput | number | null
     cron?: StringFieldUpdateOperationsInput | string
     timezone?: StringFieldUpdateOperationsInput | string
     machineSize?: StringFieldUpdateOperationsInput | string

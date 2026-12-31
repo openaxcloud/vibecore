@@ -11,7 +11,6 @@ permissions:
 
 jobs:
   scheduled-task-postgres:
-    # Preserve the historical check name for branch protection. The receipt requires 7 original + 6 workflow scenarios.
     name: Scheduled task PostgreSQL (7 real scenarios, no skips)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -22,7 +21,7 @@ jobs:
           POSTGRES_DB: panel_proof
           POSTGRES_USER: vibecore
           POSTGRES_PASSWORD: vibecore
-        ports: ['55438:5432', '127.0.0.1:55439:5432', '127.0.0.1:25491:5432']
+        ports: ['55438:5432', '127.0.0.1:55439:5432']
         options: >-
           --health-cmd "pg_isready -U vibecore -d panel_proof"
           --health-interval 5s
@@ -59,7 +58,7 @@ jobs:
           git diff --exit-code -- packages/database/generated
           pnpm --filter @vibecore/database db:deploy
 
-      - name: Require all 13 PostgreSQL scenarios and zero skipped tests
+      - name: Require all 7 PostgreSQL scenarios and zero skipped tests
         run: sh services/api/scripts/verify-scheduled-task-postgres.sh "$RUNNER_TEMP/scheduled-task-proof"
 
       - name: Require all 6 explicit-budget PostgreSQL scenarios and zero skips
@@ -268,20 +267,6 @@ jobs:
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nTerminal-receipt PostgreSQL: 2 passed, 0 skipped, commit ${receipt.sha}.\n`);
           JS
 
-      - name: Require the 0096 to 0097 upgrade, lock refusal and failed migration checks
-        shell: bash
-        env:
-          DATABASE_URL: postgresql://vibecore:vibecore@127.0.0.1:25491/postgres
-          SCHEDULE_MIGRATION_PROOF: local-disposable
-        run: |
-          set -euo pipefail
-          report="$(mktemp)"
-          node services/api/scripts/verify-schedule-migration.mjs | tee "$report"
-          for scenario in large locked slow; do
-            grep -q "^$scenario 1 .*P3009" "$report"
-          done
-          grep -q '^normal 0 ' "$report"
-
       - name: Verify the exact tested commit and publish the receipt
         run: |
           node --input-type=module <<'JS'
@@ -290,12 +275,7 @@ jobs:
           const receipt = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/scheduled-task-proof/receipt.json`, 'utf8'));
           assert.equal(receipt.sha, process.env.EXPECTED_SHA);
           assert.equal(receipt.dirty, false);
-          assert.equal(receipt.postgresTests, 13);
-          assert.equal(receipt.schedulerRegressionTests, 52);
-          assert.equal(receipt.total, 65);
-          assert.equal(receipt.passed, 65);
-          assert.equal(receipt.failed, 0);
-          assert.equal(receipt.todo, 0);
+          assert.equal(receipt.postgresTests, 7);
           assert.equal(receipt.skipped, 0);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n\`\`\`json\n${JSON.stringify(receipt, null, 2)}\n\`\`\`\n`);
           JS

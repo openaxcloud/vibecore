@@ -125,11 +125,23 @@ export function useAutomaticThumbnail({
               return { status: 'failed', reason: ACCESS_DENIED };
             }
 
-            if (!response.ok) {
+            if (!response.ok && response.status !== 404) {
               return { status: 'unknown' };
             }
 
-            const body = (await response.json()) as { status?: string; reason?: string; enabled?: boolean };
+            const body = (await response.json()) as {
+              ok?: boolean;
+              status?: string;
+              reason?: string;
+              enabled?: boolean;
+            };
+
+            // The proxy reserves this legacy 404 envelope for explicit feature unavailability.
+            if (response.status === 404) {
+              return body.ok === false && body.enabled === false
+                ? { status: 'skipped', reason: DISABLED }
+                : { status: 'unknown' };
+            }
 
             if (body.enabled === false) {
               return { status: 'skipped', reason: DISABLED };

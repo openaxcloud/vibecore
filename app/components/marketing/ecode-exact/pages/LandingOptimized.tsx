@@ -68,6 +68,7 @@ export default function LandingOptimized() {
   }, []);
 
   function editDraft(value: string) {
+    setRelayFailed(false);
     setAppDescription(value);
 
     try {
@@ -85,6 +86,8 @@ export default function LandingOptimized() {
 
   const [buildModeDialogOpen, setBuildModeDialogOpen] = useState(false);
   const [pendingBuildPrompt, setPendingBuildPrompt] = useState('');
+  const buildInFlight = useRef(false);
+  const [relayFailed, setRelayFailed] = useState(false);
   const [isBuilding, setIsBuilding] = useState(false);
 
   const { data: templates = [], isLoading: templatesLoading } = useStaticTemplatesQuery<any[]>();
@@ -125,11 +128,13 @@ export default function LandingOptimized() {
       return;
     }
 
-    // Prevent duplicate builds
-    if (isBuilding) {
+    // React state alone cannot guard two selections in the same event.
+    if (buildInFlight.current) {
       return;
     }
 
+    buildInFlight.current = true;
+    setRelayFailed(false);
     setIsBuilding(true);
 
     /*
@@ -151,6 +156,51 @@ export default function LandingOptimized() {
      * flow consumes.
      */
     const prompt = buildPromptForMode(mode, pendingBuildPrompt);
+
+    /*
+     * BUG-QA0928-IDEE-PERDUE-INSCRIPTION, seconde moitié — sur la vitrine
+     * (`e-code.ai`), la connexion et l'inscription vivent sur une AUTRE origine
+     * (`app.e-code.ai`) où ce `sessionStorage` ne suit pas : mesuré en
+     * production le 2026-09-30, l'idée y arrivait vide. Elle part donc au
+     * serveur, qui ne rend au navigateur qu'un jeton opaque (cookie de domaine),
+     * puis le visiteur va directement sur l'application. Jamais l'idée dans une
+     * adresse. Sur l'application elle-même, rien ne change.
+     */
+    const origineApplication = origineDeLApplication(window.location.host, window.location.protocol);
+
+    if (origineApplication) {
+      // Preserve both the editable draft and any previous handoff until acknowledged.
+      let accepted = false;
+
+      try {
+        const response = await fetch('/api/relais-idee', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ idea: prompt, mode }),
+        });
+
+        if (response.ok) {
+          const payload: unknown = await response.json();
+
+          accepted =
+            typeof payload === 'object' &&
+            payload !== null &&
+            !Array.isArray(payload) &&
+            'ok' in payload &&
+            payload.ok === true;
+        }
+      } catch {
+        // Network errors and unreadable responses leave the handoff unconfirmed.
+      }
+
+      if (!accepted) {
+        buildInFlight.current = false;
+        setIsBuilding(false);
+        setRelayFailed(true);
+
+        return;
+      }
+    }
 
     /*
      * Hand the prompt off via sessionStorage (NOT the URL) so the user's app
@@ -203,28 +253,7 @@ export default function LandingOptimized() {
       description: handoffStored ? setupDescription : copy.toast.storageWarningDescription,
     });
 
-    /*
-     * BUG-QA0928-IDEE-PERDUE-INSCRIPTION, seconde moitié — sur la vitrine
-     * (`e-code.ai`), la connexion et l'inscription vivent sur une AUTRE origine
-     * (`app.e-code.ai`) où ce `sessionStorage` ne suit pas : mesuré en
-     * production le 2026-09-30, l'idée y arrivait vide. Elle part donc au
-     * serveur, qui ne rend au navigateur qu'un jeton opaque (cookie de domaine),
-     * puis le visiteur va directement sur l'application. Jamais l'idée dans une
-     * adresse. Sur l'application elle-même, rien ne change.
-     */
-    const origineApplication = origineDeLApplication(window.location.host, window.location.protocol);
-
     if (origineApplication) {
-      try {
-        await fetch('/api/relais-idee', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ idea: prompt, mode }),
-        });
-      } catch {
-        // Le visiteur continue quand même : l'inscription ne doit jamais dépendre du relais.
-      }
-
       try {
         oublierLeRelais(sessionStorage);
       } catch {
@@ -336,6 +365,7 @@ export default function LandingOptimized() {
                         placeholder={copy.hero.placeholder}
                         aria-label={copy.hero.placeholder}
                         className="block w-full resize-y rounded-xl bg-transparent border-none outline-none focus-visible:ring-2 focus-visible:ring-ecode-accent text-base sm:text-[15px] placeholder:text-[var(--ecode-text-muted)] text-[var(--ecode-text)] px-4 sm:px-6 py-3 sm:py-4"
+                        readOnly={isBuilding}
                         value={appDescription}
                         onChange={(e) => editDraft(e.target.value)}
                         onKeyDown={(e) => {
@@ -359,6 +389,11 @@ export default function LandingOptimized() {
                       {isBuilding ? copy.hero.building : copy.hero.buildNow}
                     </Button>
                   </div>
+                  {relayFailed && (
+                    <p role="alert" className="px-4 py-2 text-sm">
+                      {copy.toast.relayFailed}
+                    </p>
+                  )}
                   {tooLong && (
                     <p id="idea-length-error" role="alert" className="px-4 py-2 text-sm">
                       <strong>{copy.toast.tooLongTitle}</strong>{' '}

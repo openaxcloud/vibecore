@@ -35,6 +35,7 @@ interface MarketingExactLandingForumCopy {
       setupFullDescription: string;
       storageWarningTitle: string;
       storageWarningDescription: string;
+      relayFailed: string;
       tooLongTitle: string;
       tooLongDescription: string;
     };
@@ -94,6 +95,7 @@ export const marketingExactLandingForumEn = {
       storageWarningTitle: 'Project handoff is unavailable',
       storageWarningDescription:
         'The builder will still open, but your browser requires you to enter the app description again.',
+      relayFailed: 'We couldn’t confirm the transfer. Your idea is still here. Please try again.',
       tooLongTitle: 'Your description is too long',
       tooLongDescription:
         'It has {characters} characters; the limit is {maximum}. Shorten it so nothing gets cut off, then try again.',
@@ -313,6 +315,7 @@ export const marketingExactLandingForumFr = {
       storageWarningTitle: 'Le transfert du projet est indisponible',
       storageWarningDescription:
         'L’outil de création va tout de même s’ouvrir, mais votre navigateur vous demandera de saisir à nouveau la description de l’application.',
+      relayFailed: 'Transfert non confirmé. Votre idée est toujours ici. Réessayez.',
       tooLongTitle: 'Votre description est trop longue',
       tooLongDescription:
         'Elle fait {characters} caractères, pour une limite de {maximum}. Raccourcissez-la pour que rien ne soit coupé, puis réessayez.',
