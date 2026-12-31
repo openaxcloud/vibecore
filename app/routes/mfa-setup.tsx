@@ -71,8 +71,10 @@ type MfaActionData = { error?: string; enabled?: boolean; codes?: string[]; mess
 
 export async function action({ request }: EnterpriseActionArgs) {
   const copy = getMfaSetupCopy(resolveRequestLocale(request).language);
+
   // Recheck the setup URL on each POST, including direct visits and password confirmation.
   const candidate = safeReturnTo(new URL(request.url).searchParams.get('returnTo'));
+
   // Browsers strip these characters before interpreting a URL.
   const returnTo = candidate && !/[\t\r\n]/.test(candidate) ? candidate : undefined;
   const body = formObject(await request.formData()) as { intent?: string; password?: string; code?: string };

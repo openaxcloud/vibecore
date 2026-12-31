@@ -349,6 +349,7 @@ describe('login route action', () => {
 
     try {
       const query = new URLSearchParams({ returnTo: '/projects/new?template=a&lang=fr#preview' });
+
       const response = toResponse(
         await action({
           request: buildActionRequest(`http://localhost/login?${query}`, { email: 'a@example.test', password: 'pw' }),

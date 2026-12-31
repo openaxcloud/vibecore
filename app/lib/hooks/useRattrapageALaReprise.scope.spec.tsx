@@ -16,6 +16,7 @@ afterEach(() => {
 describe('bounded transcript recovery scope', () => {
   it('starts B on visibility after Stop A and keeps B locked when A settles', async () => {
     const pending: Array<(response: Response) => void> = [];
+
     const fetchFixture = vi.fn(
       () =>
         new Promise<Response>((resolve) => {
@@ -27,6 +28,7 @@ describe('bounded transcript recovery scope', () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     const apply = vi.fn();
     const messages: Message[] = [{ id: 'aimsg_user_A', role: 'user', content: 'A' }];
+
     const hook = renderHook(() =>
       useRattrapageALaReprise({
         enabled: true,

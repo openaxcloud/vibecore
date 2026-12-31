@@ -148,6 +148,7 @@ describe('mfa-setup route', () => {
     ['?returnTo=%2Fprojects%2Fnew%3Fa%3D1%26b%3D2%23preview', '/projects/new?a=1&b=2#preview'],
   ] as const)('filters the completion destination for %s', async (search, expected) => {
     const headers = { 'content-type': 'application/json' };
+
     const fetchSpy = vi
       .fn()
       .mockResolvedValueOnce(new Response('{"enabled":true}', { headers }))
