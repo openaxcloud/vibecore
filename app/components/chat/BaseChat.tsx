@@ -24669,13 +24669,15 @@ function ProjectDebuggerPanel({
                         {platformStateLabel(t, session.status)}
                       </span>
                     </div>
-                    <p className="mt-2 text-sm text-bolt-elements-textSecondary">
-                      {t(
-                        session.adapter === 'node-inspector'
-                          ? 'chat.debugger.connected'
-                          : 'chat.copy.steppingIsEnabledWhenADebug_d6ee4bd3',
-                      )}
-                    </p>
+                    {(session.adapter !== 'node-inspector' || session.status === 'running') && (
+                      <p className="mt-2 text-sm text-bolt-elements-textSecondary">
+                        {t(
+                          session.adapter === 'node-inspector'
+                            ? 'chat.debugger.connected'
+                            : 'chat.copy.steppingIsEnabledWhenADebug_d6ee4bd3',
+                        )}
+                      </p>
+                    )}
                     {session.expiresAt && (
                       <p className="mt-2 text-sm text-bolt-elements-textSecondary">
                         {t('chat.debugger.sessionDeadline', {
