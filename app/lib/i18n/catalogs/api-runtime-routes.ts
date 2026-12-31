@@ -74,6 +74,8 @@ export const apiRuntimeRoutesEn = {
     'Files were restored, but agent memory could not be restored. Review the project before continuing.',
   'apiRuntime.panel.loadFailed': 'The panel data could not be loaded. Please try again.',
   'apiRuntime.panel.authenticationRequired': 'Sign in again to load this panel.',
+  'apiRuntime.panel.collaboratorAddFailed':
+    'Unable to add the collaborator. Check the email address or ID and try again.',
   'apiRuntime.panel.forbidden': 'You do not have permission to load this panel.',
   'apiRuntime.panel.notFound': 'The requested panel data was not found.',
   'apiRuntime.panel.backendUnavailable': 'The panel service is temporarily unavailable. Please try again.',
@@ -272,6 +274,8 @@ export const apiRuntimeRoutesFr: ApiRuntimeRoutesCopy = {
     'Les fichiers ont été restaurés, mais la mémoire de l’agent n’a pas pu être restaurée. Vérifiez le projet avant de continuer.',
   'apiRuntime.panel.loadFailed': 'Les données du panneau n’ont pas pu être chargées. Veuillez réessayer.',
   'apiRuntime.panel.authenticationRequired': 'Reconnectez-vous pour charger ce panneau.',
+  'apiRuntime.panel.collaboratorAddFailed':
+    'Impossible d’ajouter le collaborateur. Vérifiez l’adresse e-mail ou l’identifiant, puis réessayez.',
   'apiRuntime.panel.forbidden': 'Vous n’avez pas l’autorisation de charger ce panneau.',
   'apiRuntime.panel.notFound': 'Les données demandées pour ce panneau sont introuvables.',
   'apiRuntime.panel.backendUnavailable': 'Le service du panneau est temporairement indisponible. Veuillez réessayer.',
