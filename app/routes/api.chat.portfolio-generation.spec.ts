@@ -105,6 +105,7 @@ beforeEach(() => {
             }
             await input.options.onFinish({
               text: modelParts
+                .flatMap((chunk) => chunk.split('\n'))
                 .filter((part) => part.startsWith('0:'))
                 .map((part) => JSON.parse(part.slice(2)))
                 .join(''),
@@ -373,6 +374,69 @@ test.each([false, true])('preserves file text across SDK channels (interleaved=%
       .map((part) => JSON.parse(part.slice(2)))
       .join(''),
   );
+});
+
+test.each([
+  { batched: false, toolMs: 5, firstMs: 17, lastMs: 41 },
+  { batched: false, toolMs: 0, firstMs: 0, lastMs: 41 },
+  { batched: true, toolMs: 17, firstMs: 17, lastMs: 17 },
+])('times first text after a tool (batched=$batched, first=$firstMs ms)', async (timing) => {
+  const { batched, toolMs, firstMs, lastMs } = timing;
+  const tool = formatDataStreamPart('tool_call', { toolCallId: 'public-tool', toolName: 'test', args: {} });
+  const first = formatDataStreamPart('text', 'first');
+  const last = formatDataStreamPart('text', 'second\u2028g:literal\u2029i:literal');
+  const records = [
+    tool,
+    formatDataStreamPart('reasoning', 'SYNTHETIC_PRIVATE'),
+    formatDataStreamPart('reasoning_signature', { signature: 'SYNTHETIC_PRIVATE' }),
+    first,
+    formatDataStreamPart('redacted_reasoning', { data: 'SYNTHETIC_PRIVATE' }),
+    last,
+  ];
+  modelParts = batched ? [records.join('')] : records;
+
+  const start = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+  // The mock enqueues synchronously. Advance time when the route encodes each public chunk.
+  const times = batched
+    ? new Map([[tool + first + last, firstMs]])
+    : new Map([
+        [tool, toolMs],
+        [first, firstMs],
+        [last, lastMs],
+      ]);
+  const observed: number[] = [];
+  const encode = TextEncoder.prototype.encode;
+  const encoder = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation(function (this: TextEncoder, input) {
+    const elapsed = times.get(input ?? '');
+
+    if (elapsed !== undefined) {
+      observed.push(elapsed);
+      clock.mockReturnValue(start + elapsed);
+    }
+
+    return encode.call(this, input);
+  });
+
+  try {
+    const { stream } = await invoke('Create a synthetic example');
+    const publicRecords = stream.split('\n').filter((line) => /^(?:9|0):/.test(line));
+    expect(publicRecords).toEqual([tool.trimEnd(), first.trimEnd(), last.trimEnd()]);
+    expect(stream).not.toContain('SYNTHETIC_PRIVATE');
+
+    const closed = log.mock.calls
+      .flat()
+      .find((value) => typeof value === 'string' && value.includes('"chat.stream.closed"'));
+
+    expect(observed).toEqual(batched ? [firstMs] : [toolMs, firstMs, lastMs]);
+    expect(JSON.parse(closed)).toMatchObject({ premierContenuMs: firstMs });
+  } finally {
+    encoder.mockRestore();
+    clock.mockRestore();
+    log.mockRestore();
+  }
 });
 
 test('keeps provider failure diagnostics out of English wire and handler logs', async () => {
