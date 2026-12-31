@@ -168,7 +168,7 @@ describe('points de restauration', () => {
     expect(pointDeRestaurationDuMessage(instantanes, 'zzz')).toBeNull();
   });
 
-  it('retrouve le point par la conversation et le rang du tour quand l’identifiant du message a changé au relu', () => {
+  it('refuse le rang du tour quand l’identifiant du message a changé au relu', () => {
     const relus = [
       {
         id: 's9',
@@ -188,7 +188,7 @@ describe('points de restauration', () => {
 
     const points = pointsDeRestaurationParMessage(relus, { messages, conversationId: 'conv' });
 
-    expect(points.get('aimsg_a2')?.commitMessage).toBe('Deuxième tour');
+    expect(points.get('aimsg_a2')).toBeUndefined();
     expect(points.get('aimsg_a1')).toBeUndefined();
     expect(
       pointsDeRestaurationParMessage(relus, { messages, conversationId: 'autre' }).get('aimsg_a2'),

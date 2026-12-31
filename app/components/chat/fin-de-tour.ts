@@ -63,6 +63,7 @@ type InstantaneMinimal = {
   id: string;
   kind?: string;
   createdAt?: string;
+  conversationId?: string | null;
   manifest?: unknown;
 };
 
@@ -242,7 +243,11 @@ function manifesteDePoint(instantane: InstantaneMinimal): ManifesteDePoint | nul
 
   const brut = point as Partial<ManifesteDePoint>;
 
-  if (typeof brut.messageId !== 'string' || !brut.messageId) {
+  if (
+    typeof brut.messageId !== 'string' ||
+    !brut.messageId.trim() ||
+    (brut.conversationId != null && typeof brut.conversationId !== 'string')
+  ) {
     return null;
   }
 
@@ -266,114 +271,95 @@ function manifesteDePoint(instantane: InstantaneMinimal): ManifesteDePoint | nul
 }
 
 /**
- * Les points de restauration, par identifiant de message : le plus récent
- * gagne.
- *
- * Deux clés, parce que l'identifiant d'un message NE SURVIT PAS au
- * rechargement : le client nomme ses messages à sa façon, le serveur les
- * renomme `aimsg_<empreinte(conversation, identifiant client)>` au relu
- * (mesuré le 08/09 : `a1` en écriture, `aimsg_ef8b…` en lecture). Le point
- * garde donc AUSSI la conversation et l'ordinal du tour de l'agent, stables ;
- * avec les messages affichés et la conversation courante, on retrouve le
- * message par son rang.
+ * Le rang change quand la persistance omet une réponse vide. Dans le fil,
+ * seul un identifiant direct et unique peut ouvrir une restauration. Sans
+ * contexte, la consultation des statistiques conserve le point le plus récent.
  */
 export function pointsDeRestaurationParMessage(
   instantanes: ReadonlyArray<InstantaneMinimal>,
-  contexte?: {
-    messages?: ReadonlyArray<{ id?: string; role?: string }>;
-    conversationId?: string;
-    // Live metadata can veto a conflicting direct match, never authorize a rank.
-    activeConversationId?: string;
-  },
+  contexte?: { messages?: ReadonlyArray<{ id?: string; role?: string }>; conversationId?: string },
 ): Map<string, PointDeRestauration> {
-  const parIdentifiant = new Map<string, PointDeRestauration>();
-  const parTour = new Map<string, PointDeRestauration>();
-  const ambigus = new Set<string>();
-  const toursAmbigus = new Set<string>();
-  const conversation = contexte?.conversationId ?? contexte?.activeConversationId;
+  const points = new Map<string, PointDeRestauration>();
+  const assistants = new Set<string>();
   const vus = new Set<string>();
+  const ambigus = new Set<string>();
+  const instantanesVus = new Set<string>();
+  const instantanesAmbigus = new Set<string>();
+  const messagesAvecConversation = new Set<string>();
 
   for (const message of contexte?.messages ?? []) {
-    if (message.id) {
-      if (vus.has(message.id)) {
-        ambigus.add(message.id);
-      }
+    if (!message.id?.trim()) {
+      continue;
+    }
 
-      vus.add(message.id);
+    if (vus.has(message.id)) {
+      ambigus.add(message.id);
+    }
+
+    vus.add(message.id);
+
+    if (message.role === 'assistant') {
+      assistants.add(message.id);
     }
   }
-
-  const plusRecent = (candidat: PointDeRestauration, existant: PointDeRestauration | undefined) =>
-    !existant || Date.parse(candidat.createdAt ?? '') >= Date.parse(existant.createdAt ?? '');
 
   for (const instantane of instantanes) {
+    if (instantanesVus.has(instantane.id)) {
+      instantanesAmbigus.add(instantane.id);
+    }
+
+    instantanesVus.add(instantane.id);
+
     const manifeste = manifesteDePoint(instantane);
 
-    if (!manifeste) {
+    if (!manifeste || typeof instantane.id !== 'string' || !instantane.id.trim()) {
       continue;
     }
 
-    const candidat: PointDeRestauration = {
-      snapshotId: instantane.id,
-      messageId: manifeste.messageId,
-      conversationId: manifeste.conversationId,
-      turnIndex: manifeste.turnIndex,
-      commitSha: manifeste.commitSha,
-      commitMessage: manifeste.commitMessage,
-      createdAt: instantane.createdAt,
-      statistiques: manifeste.statistiques,
-    };
+    const { messageId } = manifeste;
+    const precedent = points.get(messageId);
 
-    if (conversation && candidat.conversationId && candidat.conversationId !== conversation) {
-      continue;
-    }
-
-    const precedent = parIdentifiant.get(manifeste.messageId);
-
-    if (contexte && precedent && precedent.conversationId !== candidat.conversationId) {
-      ambigus.add(manifeste.messageId);
-    }
-
-    if (plusRecent(candidat, precedent)) {
-      parIdentifiant.set(manifeste.messageId, candidat);
-    }
-
-    if (manifeste.conversationId && typeof manifeste.turnIndex === 'number') {
-      const cle = `${manifeste.conversationId}:${manifeste.turnIndex}`;
-
-      const autre = parTour.get(cle);
-
-      if (autre && autre.messageId !== candidat.messageId) {
-        toursAmbigus.add(cle);
-      }
-
-      if (plusRecent(candidat, autre)) {
-        parTour.set(cle, candidat);
-      }
-    }
-  }
-
-  const points = new Map(parIdentifiant);
-
-  for (const id of ambigus) {
-    points.delete(id);
-  }
-
-  if (contexte?.conversationId && contexte.messages?.length) {
-    let ordinal = 0;
-
-    for (const message of contexte.messages) {
-      if (message.role !== 'assistant') {
+    if (contexte) {
+      if (!assistants.has(messageId) || ambigus.has(messageId)) {
         continue;
       }
 
-      const cle = `${contexte.conversationId}:${ordinal}`;
-      const point = toursAmbigus.has(cle) ? undefined : parTour.get(cle);
+      // Un ancien point sans conversation reste utilisable par lien direct.
+      const conversation = manifeste.conversationId ?? instantane.conversationId;
 
-      ordinal += 1;
+      if (conversation != null) {
+        messagesAvecConversation.add(messageId);
+      }
 
-      if (message.id && point && !ambigus.has(message.id) && !points.has(message.id)) {
-        points.set(message.id, point);
+      if (
+        (conversation != null &&
+          (typeof conversation !== 'string' || !conversation.trim() || conversation !== contexte.conversationId)) ||
+        (instantane.conversationId != null && instantane.conversationId !== conversation)
+      ) {
+        continue;
+      }
+
+      if (precedent && precedent.snapshotId !== instantane.id) {
+        ambigus.add(messageId);
+        points.delete(messageId);
+        continue;
+      }
+    } else if (precedent && !(Date.parse(instantane.createdAt ?? '') >= Date.parse(precedent.createdAt ?? ''))) {
+      continue;
+    }
+
+    points.set(messageId, {
+      ...manifeste,
+      conversationId: manifeste.conversationId ?? instantane.conversationId ?? undefined,
+      snapshotId: instantane.id,
+      createdAt: instantane.createdAt,
+    });
+  }
+
+  if (contexte) {
+    for (const [id, point] of points) {
+      if (instantanesAmbigus.has(point.snapshotId) || (!point.conversationId && messagesAvecConversation.has(id))) {
+        points.delete(id);
       }
     }
   }

@@ -1,112 +1,124 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import type { Message } from 'ai';
 import React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FinDeTour } from './FinDeTour';
 import { pointsDeRestaurationParMessage } from './fin-de-tour';
-import { checkpointConversationId, projectAiMessagesToChatMessages } from './projectAiTranscript';
+import { projectAiTranscriptMessages } from './project-ai-transcript-messages';
+import { projectAiMessagesToChatMessages } from './projectAiTranscript';
 
 afterEach(cleanup);
 
-function transcript(id: string) {
-  return projectAiMessagesToChatMessages([{ id: 'read-' + id, role: 'assistant' }], id);
+function snapshot(id: string, messageId: string, conversationId?: string, turnIndex?: number) {
+  return { id, manifest: { checkpoint: { messageId, conversationId, turnIndex, commitMessage: id } } };
 }
 
-function snapshot(id: string, conversationId?: string, messageId = 'client-' + id) {
-  return {
-    id,
-    createdAt: '2026-09-01T10:00:00Z',
-    manifest: { checkpoint: { messageId, conversationId, turnIndex: 0, commitMessage: id } },
-  };
+function assistant(id: string, content = id): Message {
+  return { id, role: 'assistant', content };
 }
 
-it('keeps the displayed checkpoint through clear, late A events, B and reopening A', () => {
-  const a = transcript('A');
-  const b = transcript('B');
+it.each(['fr', 'en'])('never shifts a checkpoint after persistence omits an empty reply (%s)', (language) => {
+  const original: Message[] = [
+    { id: 'u1', role: 'user', content: '1' },
+    assistant('empty', ''),
+    assistant('c1'),
+    { id: 'u2', role: 'user', content: '2' },
+    assistant('c2'),
+  ];
+  const wire = projectAiTranscriptMessages(original);
+  expect(wire.map((item) => item.clientId)).toEqual(['u1', 'c1', 'u2', 'c2']);
+
+  const reloaded = projectAiMessagesToChatMessages(wire.map((item) => ({ ...item, id: 'srv-' + item.clientId })));
   const rollback = vi.fn();
-  const snapshots = [snapshot('a', 'A'), snapshot('b', 'B')];
 
-  function row(source: typeof a | null, messages: typeof a, activeId?: string) {
-    const conversationId = checkpointConversationId(source, messages, activeId);
-    const points = pointsDeRestaurationParMessage(snapshots, {
-      messages,
-      conversationId,
-      activeConversationId: activeId,
-    });
-    const messageId = messages[0]?.id;
+  function rows(messages: Message[], snapshots: ReturnType<typeof snapshot>[], conversationId?: string) {
+    const points = pointsDeRestaurationParMessage(snapshots, { messages, conversationId });
 
-    return messageId ? (
-      <FinDeTour
-        messageId={messageId}
-        statistiques={{ actions: 0, lignesLues: 0 }}
-        point={points.get(messageId) ?? null}
-        language="en"
-        onRollback={rollback}
-      />
-    ) : null;
+    return (
+      <>
+        {messages
+          .filter((message) => message.role === 'assistant')
+          .map(({ id }) => (
+            <FinDeTour
+              key={id}
+              messageId={id}
+              language={language}
+              point={points.get(id) ?? null}
+              statistiques={{ actions: 0, lignesLues: 0 }}
+              onRollback={rollback}
+            />
+          ))}
+      </>
+    );
   }
 
-  const ui = render(row(a, a, 'A'));
-  const clickCheckpoint = (id: string) => {
-    fireEvent.click(ui.getByTestId('fin-de-tour-point'));
-    fireEvent.click(ui.getByTestId('fin-de-tour-rollback'));
-    expect(rollback).toHaveBeenLastCalledWith(expect.objectContaining({ snapshotId: id }));
-    fireEvent.click(ui.getByTestId('fin-de-tour-point'));
+  const a = snapshot('Sc1', 'c1', 'A', 1);
+  const b = snapshot('Sc2', 'c2', 'A', 2);
+  const ui = render(rows(reloaded, [a, b], 'A'));
+  const noButton = () => expect(ui.queryByTestId('fin-de-tour-point')).toBeNull();
+  const click = (messageId: string, snapshotId: string) => {
+    expect(ui.getAllByTestId('fin-de-tour-point')).toHaveLength(1);
+    const row = within(ui.getByTestId('fin-de-tour-' + messageId));
+    fireEvent.click(row.getByTestId('fin-de-tour-point'));
+    fireEvent.click(row.getByTestId('fin-de-tour-rollback'));
+    expect(rollback).toHaveBeenLastCalledWith(expect.objectContaining({ snapshotId, messageId }));
+    fireEvent.click(row.getByTestId('fin-de-tour-point'));
   };
 
-  clickCheckpoint('a');
-  ui.rerender(row(null, []));
-  expect(ui.queryByTestId('fin-de-tour-point')).toBeNull();
-  snapshots.push(snapshot('late-a', 'A', b[0].id));
-  ui.rerender(row(null, b, 'B'));
-  expect(ui.queryByTestId('fin-de-tour-point')).toBeNull();
-  ui.rerender(row(b, [...b], 'B'));
-  clickCheckpoint('b');
-  snapshots.pop();
-  ui.rerender(row(a, b, 'A'));
-  expect(ui.queryByTestId('fin-de-tour-point')).toBeNull();
-  ui.rerender(row(a, a, 'A'));
-  clickCheckpoint('a');
+  noButton();
+  const mixed = [assistant('c1'), assistant('srv-c2')];
+  ui.rerender(rows(mixed, [a, b], 'A'));
+  click('c1', 'Sc1');
+  ui.rerender(rows([], [a]));
+  noButton();
+  ui.rerender(rows(mixed, [a], 'B'));
+  noButton();
+  const other = snapshot('SB', 'c1', 'B', 1);
+  ui.rerender(rows(mixed, [other, a], 'B'));
+  click('c1', 'SB');
+  ui.rerender(rows(mixed, [other, a]));
+  noButton();
+  ui.rerender(rows(mixed, [other, a], 'A'));
+  click('c1', 'Sc1');
+  ui.rerender(rows(mixed, [snapshot('legacy', 'srv-c2')]));
+  click('srv-c2', 'legacy');
+  expect(rollback).toHaveBeenCalledTimes(4);
 });
 
-it('does not trust unowned, incomplete, reordered or ambiguous transcripts', () => {
-  const a = transcript('A');
+it('rejects missing, conflicting and ambiguous direct associations', () => {
+  const a = snapshot('S', 'c1', 'A');
+  const legacy = snapshot('old', 'c1');
+  const messages = [assistant('c1')];
+  const select = (snapshots: (typeof a)[], conversationId?: string) =>
+    pointsDeRestaurationParMessage(snapshots, { messages, conversationId });
 
-  expect(checkpointConversationId(a, a)).toBeUndefined();
-  expect(checkpointConversationId(a, a, 'B')).toBeUndefined();
-  expect(checkpointConversationId([...a], a, 'A')).toBeUndefined();
-
-  for (const items of [[{ role: 'assistant' }], [{ role: 'tool', id: 'tool' }], [a[0], a[0]]]) {
-    const messages = projectAiMessagesToChatMessages(items, 'A');
-
-    expect(checkpointConversationId(messages, messages, 'A')).toBeUndefined();
-  }
-
-  const pair = projectAiMessagesToChatMessages([...a, ...transcript('B')], 'A');
-
-  expect(checkpointConversationId(pair, [...pair].reverse(), 'A')).toBeUndefined();
-
-  pair.reverse();
-  expect(checkpointConversationId(pair, pair, 'A')).toBeUndefined();
-
-  const id = a[0].id;
-  const legacy = snapshot('old', undefined, id);
-  const sameRank = [snapshot('x', 'A'), snapshot('y', 'A')];
-
-  expect(pointsDeRestaurationParMessage(sameRank, { messages: a, conversationId: 'A' }).has(id)).toBe(false);
-
-  const conflict = [snapshot('x', 'A', id), snapshot('y', 'B', id)];
-
-  expect(pointsDeRestaurationParMessage([legacy], { messages: a }).get(id)?.snapshotId).toBe('old');
-  expect(pointsDeRestaurationParMessage(conflict, { messages: a }).has(id)).toBe(false);
-  expect(pointsDeRestaurationParMessage([legacy], { messages: [...a, ...a] }).has(id)).toBe(false);
+  expect(select([a]).size).toBe(0);
+  expect(select([a], 'B').size).toBe(0);
+  expect(select([a, legacy], 'A').size).toBe(0);
+  expect(select([legacy, a], 'B').size).toBe(0);
+  expect(select([legacy, a]).size).toBe(0);
+  expect(select([a, snapshot('S', 'c2', 'A')], 'A').size).toBe(0);
+  expect(pointsDeRestaurationParMessage([{ ...a, conversationId: 'B' }], { messages, conversationId: 'A' }).size).toBe(
+    0,
+  );
+  expect(select([a, snapshot('different', 'c1', 'A')], 'A').size).toBe(0);
+  expect(select([snapshot('', 'c1')]).size).toBe(0);
+  expect(select([snapshot('other', 'unseen')]).size).toBe(0);
+  expect(select([legacy]).get('c1')?.snapshotId).toBe('old');
+  messages.push(assistant('c1'));
+  expect(select([legacy]).size).toBe(0);
 });
 
-it('wires the live transcript to BaseChat independently of the asynchronous archive read', () => {
+it('keeps history navigation independent of ordinal pairing and archive metadata', () => {
   const source = (file: string) => readFileSync(new URL(file, import.meta.url).pathname, 'utf8');
+  const base = source('./BaseChat.tsx');
 
-  expect(source('./Chat.client.tsx')).toContain('currentAiConversationId={checkpointConversationId(');
-  expect(source('./Chat.client.tsx')).toContain('setCheckpointSource(null)');
-  expect(source('./BaseChat.tsx')).not.toContain('setCurrentAiConversationId');
+  expect(source('./Chat.client.tsx')).toContain(
+    'currentAiConversationId={projectIdeMode ? metadataAiConversationId : undefined}',
+  );
+  expect(base).not.toContain('setCurrentAiConversationId');
+  expect(base).not.toContain('pairCheckpointsToSnapshots');
+  expect(base).toContain('viewProjectCheckpoint(checkpoint)');
 });

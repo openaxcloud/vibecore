@@ -176,7 +176,6 @@ import { editableUserText } from './UserMessage';
 import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { formatRailBadgeValue } from '~/lib/labels/rail-badge';
-import { pairCheckpointsToSnapshots, type CheckpointTurn } from '~/lib/chat/checkpoint-snapshots';
 import { useAutoApplyEnabled } from '~/lib/hooks/useAutoApplyEnabled';
 import { autoApplyAttemptKey, propositionsAMontrer, shouldAutoApplyPatch } from '~/utils/agent-auto-apply';
 import GitCloneButton from './GitCloneButton';
@@ -2317,7 +2316,6 @@ interface BaseChatProps {
   preparingFirstRequest?: boolean;
   onStreamingChange?: (streaming: boolean) => void;
   messages?: Message[];
-  activeConversationId?: string;
   currentAiConversationId?: string;
   description?: string;
   enhancingPrompt?: boolean;
@@ -2403,7 +2401,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       imageDataList = [],
       setImageDataList,
       messages,
-      activeConversationId,
       currentAiConversationId,
       description,
       actionAlert,
@@ -4806,43 +4803,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         },
       ].filter((conversation) => conversation.messages.length);
 
-      /*
-       * Pair each assistant turn to the snapshot representing the state BEFORE the
-       * turn ran, using the persisted (conversationId, turnIndex) association — NOT
-       * by ordinal array position. One agent turn can take several before-ai-change
-       * snapshots (one per mutating tool call), so the old `snapshots[N - 1]` index
-       * pointed at an unrelated snapshot and "Rollback here" silently restored the
-       * wrong files. See app/lib/chat/checkpoint-snapshots.ts.
-       */
-      const checkpointTurns: CheckpointTurn[] = [];
-      const turnOrdinalByConversation = new Map<string, number>();
-
-      const turnKeyFor = (conversationId: string, messageId: string | undefined, index: number) =>
-        `${conversationId}:${messageId ?? index}`;
-
-      conversationSources.forEach((conversation) => {
-        conversation.messages.forEach((message, index) => {
-          if (message.role !== 'assistant') {
-            return;
-          }
-
-          const ordinal = turnOrdinalByConversation.get(conversation.id) ?? 0;
-          turnOrdinalByConversation.set(conversation.id, ordinal + 1);
-
-          checkpointTurns.push({
-            key: turnKeyFor(conversation.id, message.id, index),
-            backendConversationId: conversation.backendConversationId,
-            turnOrdinal: ordinal,
-          });
-        });
-      });
-
-      const snapshotPairings = pairCheckpointsToSnapshots<ProjectSnapshot>(checkpointTurns, projectSnapshots);
-
-      /*
-       * Manual and legacy snapshots remain available in Snapshots. Their position
-       * in the list is not evidence that they belong to a particular chat turn.
-       */
+      // History remains navigable. Before-change snapshots have no stable
+      // message link, and persistence can omit assistant rows and shift every rank.
       const checkpoints: ProjectConversationCheckpoint[] = [];
 
       let checkpointNumber = 0;
@@ -4866,8 +4828,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
           const createdAt = messageCreatedAt(message) ?? messageCreatedAt(lastUserMessage) ?? conversation.updatedAt;
 
-          const snapshot = snapshotPairings.get(turnKeyFor(conversation.id, message.id, index))?.snapshot;
-
           const title = shortContent(
             lastUserMessage?.content,
             t('baseChatAst.snapshot.checkpoint', { count: checkpointNumber }),
@@ -4884,9 +4844,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             conversationId: conversation.id,
             conversationTitle: conversation.title,
             createdAt,
-            ageLabel: timeAgo(t, language, createdAt ?? snapshot?.createdAt ?? conversation.createdAt),
-            commitSha: snapshot?.id?.slice(0, 8),
-            snapshot,
+            ageLabel: timeAgo(t, language, createdAt ?? conversation.createdAt),
             messages: conversation.messages.slice(0, index + 1),
             backendConversationId: conversation.backendConversationId,
           });
@@ -4947,7 +4905,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       messages,
       projectId,
       projectIdeMode,
-      projectSnapshots,
       language,
       t,
     ]);
@@ -5318,9 +5275,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         pointsDeRestaurationParMessage(projectSnapshots, {
           messages: messages ?? [],
           conversationId: currentAiConversationId,
-          activeConversationId,
         }),
-      [activeConversationId, currentAiConversationId, messages, projectSnapshots],
+      [currentAiConversationId, messages, projectSnapshots],
     );
 
     const revenirAuPointDeRestauration = useCallback(
@@ -8286,6 +8242,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       </button>
                       <button
                         type="button"
+                        hidden={!rollbackAvailable}
                         disabled={!rollbackAvailable}
                         aria-label={t('chat.copy.rollbackToCheckpointValue0_2131e13b', { value0: checkpoint.title })}
                         onClick={() => {
@@ -10392,6 +10349,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                                 </button>
                                 <button
                                   type="button"
+                                  hidden={!rollbackAvailable}
                                   disabled={!rollbackAvailable}
                                   aria-label={t('chat.copy.rollbackToCheckpointValue0_2131e13b', {
                                     value0: checkpoint.title,
