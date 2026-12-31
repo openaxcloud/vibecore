@@ -9,15 +9,17 @@ export const assistantMessageEn = {
   'assistantMessage.project.failed': 'A step failed. Ask the agent to fix it before publishing.',
   'assistantMessage.project.stopped': 'Work stopped. Ask the agent to continue when you’re ready.',
   'assistantMessage.project.details': 'Project details',
-  'assistantMessage.project.error': 'An error interrupted the reply. Ask the agent to try again.',
+  'assistantMessage.project.error': 'An error interrupted the reply.',
   'assistantMessage.project.noFiles':
     'No app files were provided in this reply. You can review your request before sending it again.',
-  'assistantMessage.project.incomplete': 'The reply stopped early. Ask the agent to continue.',
+  'assistantMessage.project.incomplete': 'The reply is incomplete.',
   'assistantMessage.activity.sourceIncomplete': 'The received technical content is incomplete. Review the changes.',
   'assistantMessage.activity.files': 'File and command details',
   'assistantMessage.activity.incomplete': 'This source is incomplete. No successful write is confirmed here.',
   'assistantMessage.activity.source': 'Source proposed by the assistant. This is not a write or test confirmation.',
-  'assistantMessage.project.writeRefused': 'Changes were refused. The preview does not include them.',
+  'assistantMessage.project.writeRefused': 'Some changes failed validation.',
+  'assistantMessage.project.saveFailed': 'Some changes could not be saved.',
+  'assistantMessage.project.unconfirmed': 'Some changes could not be confirmed.',
   'assistantMessage.activity.simulatedContact':
     'The agent describes a simulated contact form. Real message delivery is unconfirmed. The form still needs a verified connection to a recipient.',
   'assistantMessage.activity.unconfirmedReply': 'Agent reply · result not confirmed',
@@ -183,17 +185,19 @@ export const assistantMessageFr: AssistantMessageCopy = {
   'assistantMessage.project.failed': 'Une étape a échoué. Demandez à l’agent de la corriger avant de publier.',
   'assistantMessage.project.stopped': 'Travail interrompu. Demandez à l’agent de reprendre quand vous le souhaitez.',
   'assistantMessage.project.details': 'Détails du projet',
-  'assistantMessage.project.error': 'Une erreur a interrompu la réponse. Demandez à l’agent de réessayer.',
+  'assistantMessage.project.error': 'Une erreur a interrompu la réponse.',
   'assistantMessage.project.noFiles':
     'Aucun fichier d’application dans cette réponse. Vous pouvez relire votre demande avant de la renvoyer.',
-  'assistantMessage.project.incomplete': 'La réponse s’est interrompue. Demandez à l’agent de reprendre.',
+  'assistantMessage.project.incomplete': 'La réponse est incomplète.',
   'assistantMessage.activity.sourceIncomplete': 'Le contenu technique reçu est incomplet. Vérifiez les changements.',
   'assistantMessage.activity.files': 'Détails des fichiers et commandes',
   'assistantMessage.activity.incomplete':
     'Cette source est incomplète. Aucun enregistrement réussi n’est confirmé ici.',
   'assistantMessage.activity.source':
     'Source proposée par l’assistant. Cela ne confirme ni un enregistrement ni des tests.',
-  'assistantMessage.project.writeRefused': 'Des modifications ont été refusées. L’aperçu ne les inclut pas.',
+  'assistantMessage.project.writeRefused': 'Des modifications ont été refusées lors de la validation.',
+  'assistantMessage.project.saveFailed': 'Certaines modifications n’ont pas pu être enregistrées.',
+  'assistantMessage.project.unconfirmed': 'Certaines modifications n’ont pas pu être confirmées.',
   'assistantMessage.activity.simulatedContact':
     'L’agent décrit une simulation du formulaire de contact. Aucun envoi réel n’est confirmé. La connexion au destinataire reste à vérifier.',
   'assistantMessage.activity.unconfirmedReply': 'Réponse de l’agent · résultat non confirmé',

@@ -42,7 +42,7 @@ function proposal(overrides: Partial<AgentPatchProposal> = {}): AgentPatchPropos
   };
 }
 
-function renderQueue(proposals: AgentPatchProposal[], autoApplyEnabled = true, language = 'en') {
+function renderQueue(proposals: AgentPatchProposal[], autoApplyEnabled = true, language: 'en' | 'fr' = 'en') {
   return render(
     <I18nextProvider i18n={createI18nInstance(language)}>
       <AgentPatchReviewQueue proposals={proposals} autoApplyEnabled={autoApplyEnabled} />
@@ -59,7 +59,7 @@ describe('AI patch review presentation', () => {
       'Détails et nouvelle tentative',
       'Réessayer cette modification',
     ],
-  ])(
+  ] as const)(
     'keeps a failed change visible with collapsed details and an explicit retry in %s',
     async (language, summary, details, retry) => {
       const change = proposal();
@@ -136,7 +136,7 @@ describe('AI patch review presentation', () => {
 it.each([
   ['fr', 'Réessayer cette modification', 'Demandez à l’agent de repartir des fichiers actuels.'],
   ['en', 'Retry this change', 'Ask the agent to regenerate them from your current files.'],
-])(
+] as const)(
   'updates open Retry controls after Stop and leaves only new live changes actionable in %s',
   async (language, retry, guidance) => {
     const old = proposal();
@@ -193,7 +193,10 @@ describe('conversation status', () => {
     );
     expect(container.querySelectorAll('article,details,pre')).toHaveLength(0);
     expect(container.textContent).not.toMatch(/70|Overview|Missing import/);
-    expect(screen.getByRole('status').textContent).toMatch(restored ? /fichiers actuels/ : /try again/i);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('button').textContent).toMatch(
+      restored ? /Détails des modifications/ : /Details and retry/i,
+    );
 
     const trigger = screen.getByRole('button');
     fireEvent.click(trigger);

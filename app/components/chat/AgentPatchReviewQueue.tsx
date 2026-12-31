@@ -40,11 +40,8 @@ export function AgentPatchReviewQueue({
           data-testid="agent-change-status"
           className="flex items-center gap-2 text-sm text-bolt-elements-textPrimary"
         >
-          <span role="status" className="min-w-0 flex-1">
-            {status}
-          </span>
           <Dialog.Trigger className="min-h-[44px] min-w-[44px] shrink-0 underline px-1">
-            {t('baseChatAst.patch.inspect')}
+            {t(safeRetry ? 'baseChatAst.patch.detailsAndRetry' : 'baseChatAst.patch.detailsOnly')}
           </Dialog.Trigger>
         </div>
         <Dialog.Portal>

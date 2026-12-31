@@ -150,7 +150,12 @@ for (const [width, height, language] of [
 
     const log = page.getByRole('log');
     const queue = log.getByTestId('agent-change-status');
-    const summary = queue.getByRole('button', { name: fr ? 'Détails' : 'Details', exact: true });
+
+    const summary = queue.getByRole('button', {
+      name: fr ? 'Détails des modifications' : 'Change details',
+      exact: true,
+    });
+
     const dialog = page.getByRole('dialog', { name: fr ? 'Détails des modifications' : 'Change details' });
     const cards = dialog.locator('article');
     const box = page.locator('.bolt-project-chatbox textarea');
@@ -163,11 +168,8 @@ for (const [width, height, language] of [
       await expect(dialog).toHaveCount(0);
       await expect(page.getByRole('button', { name: draftLabel, exact: true })).toBeVisible({ timeout: 20000 });
       await expect(log.locator('.bolt-project-agent-patch-review, .bolt-project-agent-patch-card')).toHaveCount(0);
-      await expect(queue.getByRole('status')).toHaveText(
-        fr
-          ? 'Je n’ai pas pu terminer. Demandez-moi de repartir des fichiers actuels.'
-          : 'I couldn’t finish. Ask me to continue from your current files.',
-      );
+      await expect(queue.getByRole('status')).toHaveCount(0);
+      await expect(summary).toBeVisible();
     };
 
     const inspect = async () => {

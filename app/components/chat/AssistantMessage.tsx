@@ -33,7 +33,7 @@ import { ReconnectionRequiredBanner } from './connector-cards/ReconnectionRequir
 import { SecretRequestCard } from './connector-cards/SecretRequestCard';
 import { corpsDuMessage as lireCorpsDuMessage } from './corps-du-message';
 import { emptyBuildReceipt } from './project-reply';
-import { readAgentLanes, unfinishedSteps } from './project-reply';
+import { readAgentLanes, unfinishedSteps, type WriteIssue } from './project-reply';
 import Popover from '~/components/ui/Popover';
 import { extractAndStripPlanChecklist } from '~/lib/chat/plan-checklist';
 import {
@@ -87,6 +87,7 @@ export interface AssistantMessageProps {
    */
   masquerLesPuces?: boolean;
   projectIdeMode?: boolean;
+  writeIssue?: WriteIssue;
   writeRefused?: boolean;
 
   /** Streaming belongs to this response, not every message in the transcript. */
@@ -134,6 +135,7 @@ export const AssistantMessage = memo(
     parts,
     addToolResult,
     projectIdeMode = false,
+    writeIssue,
     writeRefused = false,
     masquerLesPuces = false,
     isStreaming: messageIsStreaming,
@@ -357,7 +359,7 @@ export const AssistantMessage = memo(
      */
     const aQuelqueChoseAMontrer =
       corpsDuMessage.trim().length > 0 ||
-      (!isStreaming && sourceIncomplete) ||
+      (!isStreaming && (sourceIncomplete || (projectBuild && writeRefused))) ||
       (toolInvocations?.length ?? 0) > 0 ||
       connectorAnnotations.length > 0 ||
       Boolean(codeContext || chatSummary || agentOrchestration || agentExecution || agentMemory || agentRules) ||
@@ -1266,7 +1268,11 @@ export const AssistantMessage = memo(
             {
               copy[
                 projectBuild && writeRefused
-                  ? 'assistantMessage.project.writeRefused'
+                  ? writeIssue === 'save'
+                    ? 'assistantMessage.project.saveFailed'
+                    : writeIssue === 'unconfirmed'
+                      ? 'assistantMessage.project.unconfirmed'
+                      : 'assistantMessage.project.writeRefused'
                   : !projectBuild && !isStreaming && sourceIncomplete
                     ? 'assistantMessage.activity.sourceIncomplete'
                     : 'assistantMessage.activity.attention'
@@ -1279,7 +1285,7 @@ export const AssistantMessage = memo(
             {copy['assistantMessage.activity.fallback']}
           </p>
         ) : null}
-        {!streamTerminal && observedModel && !isStreaming ? (
+        {!streamTerminal && observedModel && !isStreaming && !(projectBuild && needsAttention) ? (
           <p className="my-2 text-xs">{copy['assistantMessage.activity.unknown']}</p>
         ) : null}
         {projectBuild && writeRefused ? (
