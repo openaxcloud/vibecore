@@ -42,7 +42,7 @@ function proposal(overrides: Partial<AgentPatchProposal> = {}): AgentPatchPropos
   };
 }
 
-function renderQueue(proposals: AgentPatchProposal[], autoApplyEnabled = true, language = 'en') {
+function renderQueue(proposals: AgentPatchProposal[], autoApplyEnabled = true, language: 'en' | 'fr' = 'en') {
   return render(
     <I18nextProvider i18n={createI18nInstance(language)}>
       <AgentPatchReviewQueue proposals={proposals} autoApplyEnabled={autoApplyEnabled} />
@@ -59,7 +59,7 @@ describe('AI patch review presentation', () => {
       'Détails et nouvelle tentative',
       'Réessayer cette modification',
     ],
-  ])(
+  ] as const)(
     'keeps a failed change visible with collapsed details and an explicit retry in %s',
     async (language, summary, details, retry) => {
       const change = proposal();
@@ -136,7 +136,7 @@ describe('AI patch review presentation', () => {
 it.each([
   ['fr', 'Réessayer cette modification', 'Demandez à l’agent de repartir des fichiers actuels.'],
   ['en', 'Retry this change', 'Ask the agent to regenerate them from your current files.'],
-])(
+] as const)(
   'updates open Retry controls after Stop and leaves only new live changes actionable in %s',
   async (language, retry, guidance) => {
     const old = proposal();
@@ -174,6 +174,52 @@ it.each([
 );
 
 describe('conversation status', () => {
+  it('keeps the review signal for a hidden reply alongside a visible failed reply', () => {
+    const visible = proposal();
+    const hidden = proposal({ id: 'hidden', messageId: 'prior', relueDeLaBase: true });
+
+    const { rerender } = render(
+      <I18nextProvider i18n={createI18nInstance('en')}>
+        <AgentPatchReviewQueue
+          conversation
+          proposals={[visible, hidden]}
+          buildMessages={[
+            { id: visible.messageId, role: 'assistant', content: 'Current' },
+            { id: hidden.messageId, role: 'assistant', content: 'Earlier', annotations: ['hidden'] },
+          ]}
+        />
+      </I18nextProvider>,
+    );
+    expect(screen.getByRole('status').textContent).toBe('Some changes need review.');
+    rerender(
+      <I18nextProvider i18n={createI18nInstance('en')}>
+        <AgentPatchReviewQueue
+          conversation
+          proposals={[visible]}
+          buildMessages={[{ id: visible.messageId, role: 'assistant', content: 'Current' }]}
+        />
+      </I18nextProvider>,
+    );
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it.each(['fr', 'en'] as const)('signals restored pending review even with a matching reply in %s', (language) => {
+    const pending = proposal({ relueDeLaBase: true, status: 'pending' });
+    render(
+      <I18nextProvider i18n={createI18nInstance(language)}>
+        <AgentPatchReviewQueue
+          conversation
+          proposals={[pending]}
+          buildMessages={[{ id: pending.messageId, role: 'assistant', content: 'Draft' }]}
+        />
+      </I18nextProvider>,
+    );
+    expect(screen.getByRole('status').textContent).toBe(
+      language === 'fr' ? 'Certaines modifications restent à vérifier.' : 'Some changes need review.',
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it.each([
     ['en', false],
     ['fr', true],
@@ -193,7 +239,12 @@ describe('conversation status', () => {
     );
     expect(container.querySelectorAll('article,details,pre')).toHaveLength(0);
     expect(container.textContent).not.toMatch(/70|Overview|Missing import/);
-    expect(screen.getByRole('status').textContent).toMatch(restored ? /fichiers actuels/ : /try again/i);
+    expect(screen.getByRole('status').textContent).toBe(
+      restored ? 'Certaines modifications restent à vérifier.' : 'Some changes need review.',
+    );
+    expect(screen.getByRole('button').textContent).toMatch(
+      restored ? /Détails des modifications/ : /Details and retry/i,
+    );
 
     const trigger = screen.getByRole('button');
     fireEvent.click(trigger);

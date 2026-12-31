@@ -16,6 +16,7 @@ import {
   statistiquesDuTour,
   type PointDeRestauration,
 } from './fin-de-tour';
+import type { WriteIssue } from './project-reply';
 import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { getChatResidualsCopy } from '~/lib/i18n/catalogs/chat-residuals';
 import { forkChat } from '~/lib/persistence/db';
@@ -36,6 +37,7 @@ interface MessagesProps {
   model?: string;
   provider?: ProviderInfo;
   projectIdeMode?: boolean;
+  writeIssues?: ReadonlyMap<string, WriteIssue>;
   refusedReplies?: ReadonlySet<string>;
 
   /*
@@ -185,6 +187,7 @@ export const Messages = forwardRef<HTMLDivElement, MessagesProps>(
                         contentIsParsed={message.contentIsParsed}
                         originalSource={message.originalSource}
                         writeRefused={props.refusedReplies?.has(messageId)}
+                        writeIssue={props.writeIssues?.get(messageId)}
                         annotations={message.annotations}
                         messageId={messageId}
                         onRewind={handleRewind}
