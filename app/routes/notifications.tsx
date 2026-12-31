@@ -203,10 +203,12 @@ type NotificationMutationResponse = {
 const EMPTY_NOTIFICATION_FEED: NotificationFeed = { notifications: [], unreadCount: 0 };
 
 function useRecoverableNotificationPost({
+  feed,
   endpoint,
   failureMessage,
   onSuccess,
 }: {
+  feed: NotificationFeed;
   endpoint: string;
   failureMessage: string;
   onSuccess?: (response: NotificationMutationResponse) => void | Promise<void>;
@@ -220,12 +222,15 @@ function useRecoverableNotificationPost({
     onSuccessRef.current = onSuccess;
   }, [onSuccess]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setPending(false);
+    setError(null);
+
+    return () => {
       controllerRef.current?.abort();
-    },
-    [],
-  );
+      controllerRef.current = null;
+    };
+  }, [feed]);
 
   const run = useCallback(async () => {
     controllerRef.current?.abort();
@@ -245,6 +250,10 @@ function useRecoverableNotificationPost({
 
       const payload = (await response.json().catch(() => null)) as NotificationMutationResponse | null;
 
+      if (controller.signal.aborted) {
+        return;
+      }
+
       if (!response.ok || payload?.ok !== true) {
         throw new Error();
       }
@@ -255,7 +264,7 @@ function useRecoverableNotificationPost({
         window.dispatchEvent(new Event(NOTIFICATION_FEED_CHANGED));
       }
     } catch (requestError) {
-      if (requestError instanceof DOMException && requestError.name === 'AbortError') {
+      if (controller.signal.aborted || (requestError instanceof DOMException && requestError.name === 'AbortError')) {
         return;
       }
 
@@ -641,6 +650,7 @@ export function NotificationFeedSection({ feed, unavailable }: { feed: Notificat
   const retrying = revalidator.state !== 'idle';
 
   const markAll = useRecoverableNotificationPost({
+    feed,
     endpoint: '/api/notifications/read-all',
     failureMessage: t('notifications.feed.markAllFailure'),
     onSuccess: (response) => {
@@ -751,7 +761,12 @@ export function NotificationFeedSection({ feed, unavailable }: { feed: Notificat
       ) : (
         <ul className="divide-y divide-bolt-elements-borderColor">
           {notifications.map((notification) => (
-            <NotificationRow key={notification.id} notification={notification} onRead={confirmNotificationRead} />
+            <NotificationRow
+              key={notification.id}
+              feed={feed}
+              notification={notification}
+              onRead={confirmNotificationRead}
+            />
           ))}
         </ul>
       )}
@@ -760,31 +775,26 @@ export function NotificationFeedSection({ feed, unavailable }: { feed: Notificat
 }
 
 function NotificationRow({
+  feed,
   notification,
   onRead,
 }: {
+  feed: NotificationFeed;
   notification: FeedNotification;
   onRead: (notificationId: string, unreadCount?: number) => void;
 }) {
   const { i18n, t } = useTranslation();
-  const [confirmedRead, setConfirmedRead] = useState(notification.read);
+  const isRead = notification.read;
   const tone = categoryToneFor(notification.category);
 
   const markRead = useRecoverableNotificationPost({
+    feed,
     endpoint: `/api/notifications/${encodeURIComponent(notification.id)}/read`,
     failureMessage: t('notifications.feed.markReadFailure'),
     onSuccess: (response) => {
-      setConfirmedRead(true);
       onRead(notification.id, response.unreadCount);
     },
   });
-
-  useEffect(() => {
-    setConfirmedRead(notification.read);
-  }, [notification.read]);
-
-  // Optimistically reflect an in-flight mark-read so the row updates instantly.
-  const isRead = confirmedRead || markRead.pending;
 
   return (
     <li

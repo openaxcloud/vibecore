@@ -180,6 +180,57 @@ describe('notification async action recovery', () => {
   });
 });
 
+it.each(['Mark read', 'Mark all as read'])('keeps unread state until confirmation and ignores stale %s', async (action) => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.stubGlobal('fetch', vi.fn(() => pending));
+
+  function makeFeed(title: string) {
+    return {
+      unreadCount: 1,
+      notifications: [
+        {
+          id: 'same-id',
+          title,
+          category: 'system',
+          body: null,
+          linkUrl: null,
+          createdAt: '2026-07-14T12:00:00.000Z',
+          readAt: null,
+          read: false,
+        },
+      ],
+    };
+  }
+
+  let replaceFeed!: () => void;
+
+  function Inbox() {
+    const [feed, setFeed] = useState(() => makeFeed('First feed'));
+    replaceFeed = () => setFeed(makeFeed('Next feed'));
+
+    return <NotificationFeedSection unavailable={false} feed={feed} />;
+  }
+
+  renderDataRoute(<Inbox />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  expect(screen.getByLabelText('Unread')).toBeTruthy();
+  expect(screen.getByText('1')).toBeTruthy();
+
+  act(() => replaceFeed());
+  await screen.findByText('Next feed');
+  await act(async () => {
+    finish(Response.json({ ok: true, unreadCount: 0 }));
+    await pending;
+  });
+
+  expect(screen.getByLabelText('Unread')).toBeTruthy();
+  expect(screen.getByText('1')).toBeTruthy();
+  expect((screen.getByRole('button', { name: action }) as HTMLButtonElement).disabled).toBe(false);
+});
+
 it('refreshes the bell immediately after individual and bulk inbox reads', async () => {
   let unreadCount = 2;
 
