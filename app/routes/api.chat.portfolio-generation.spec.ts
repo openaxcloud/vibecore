@@ -376,7 +376,12 @@ test.each([false, true])('preserves file text across SDK channels (interleaved=%
   );
 });
 
-test.each([false, true])('times the first public text after a tool call (batched=%s)', async (batched) => {
+test.each([
+  { batched: false, toolMs: 5, firstMs: 17, lastMs: 41 },
+  { batched: false, toolMs: 0, firstMs: 0, lastMs: 41 },
+  { batched: true, toolMs: 17, firstMs: 17, lastMs: 17 },
+])('times first text after a tool (batched=$batched, first=$firstMs ms)', async (timing) => {
+  const { batched, toolMs, firstMs, lastMs } = timing;
   const tool = formatDataStreamPart('tool_call', { toolCallId: 'public-tool', toolName: 'test', args: {} });
   const first = formatDataStreamPart('text', 'first');
   const last = formatDataStreamPart('text', 'second\u2028g:literal\u2029i:literal');
@@ -394,9 +399,28 @@ test.each([false, true])('times the first public text after a tool call (batched
   const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
-  try {
-    boundary.streamStartup.mockImplementationOnce(() => clock.mockReturnValue(start + 17));
+  // The mock enqueues synchronously. Advance time when the route encodes each public chunk.
+  const times = batched
+    ? new Map([[tool + first + last, firstMs]])
+    : new Map([
+        [tool, toolMs],
+        [first, firstMs],
+        [last, lastMs],
+      ]);
+  const observed: number[] = [];
+  const encode = TextEncoder.prototype.encode;
+  const encoder = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation(function (this: TextEncoder, input) {
+    const elapsed = times.get(input ?? '');
 
+    if (elapsed !== undefined) {
+      observed.push(elapsed);
+      clock.mockReturnValue(start + elapsed);
+    }
+
+    return encode.call(this, input);
+  });
+
+  try {
     const { stream } = await invoke('Create a synthetic example');
     const publicRecords = stream.split('\n').filter((line) => /^(?:9|0):/.test(line));
     expect(publicRecords).toEqual([tool.trimEnd(), first.trimEnd(), last.trimEnd()]);
@@ -406,8 +430,10 @@ test.each([false, true])('times the first public text after a tool call (batched
       .flat()
       .find((value) => typeof value === 'string' && value.includes('"chat.stream.closed"'));
 
-    expect(JSON.parse(closed)).toMatchObject({ premierContenuMs: 17 });
+    expect(observed).toEqual(batched ? [firstMs] : [toolMs, firstMs, lastMs]);
+    expect(JSON.parse(closed)).toMatchObject({ premierContenuMs: firstMs });
   } finally {
+    encoder.mockRestore();
     clock.mockRestore();
     log.mockRestore();
   }

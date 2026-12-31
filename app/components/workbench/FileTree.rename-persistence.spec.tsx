@@ -110,8 +110,9 @@ it.each(['POST', 'DELETE'])('keeps the draft and warns once when rename returns 
   }
 
   expect(requests).toEqual(expected);
-  expect(JSON.parse(transport.mock.calls[0][1]?.body as string)).toMatchObject({ path: 'next.txt' });
+  expect(JSON.parse(transport.mock.calls[0][1]?.body as string)).toMatchObject({ path: 'next.txt', content: 'saved' });
 
+  // This rebuilds the open editor from memory. A real reload needs a new store and a persisted workspace.
   store.setDocuments(store.files.get());
   expect(store.unsavedFiles.get().has(source)).toBe(true);
   expect(store.documents.get()[source]?.value).toBe('latest draft');
