@@ -204,7 +204,7 @@ export function revisionCourte(deploiement: Deploiement | undefined): string | n
   return typeof sha === 'string' && sha.trim().length > 0 ? sha.trim().slice(0, 9) : null;
 }
 
-/** Les domaines réellement joignables — jamais une URL inventée. */
+/** Adresses HTTP(S) valides des reçus READY, sans présumer de leur disponibilité. */
 export function domainesConnectes(deploiements: readonly Deploiement[] | undefined): string[] {
   const vus = new Set<string>();
 
@@ -213,10 +213,20 @@ export function domainesConnectes(deploiements: readonly Deploiement[] | undefin
       continue;
     }
 
-    const url = deploiement.url;
+    const url = typeof deploiement.url === 'string' ? deploiement.url.trim() : '';
 
-    if (typeof url === 'string' && /^https?:\/\//u.test(url.trim())) {
-      vus.add(url.trim());
+    if (!/^https?:\/\/[^/?#\\\s]/iu.test(url) || /[\\\s]/u.test(url)) {
+      continue;
+    }
+
+    try {
+      const parsed = new URL(url);
+
+      if (parsed.hostname && !parsed.username && !parsed.password) {
+        vus.add(url);
+      }
+    } catch {
+      // Un reçu reste consultable même si son adresse est invalide.
     }
   }
 
