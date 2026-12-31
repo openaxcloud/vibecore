@@ -33267,6 +33267,39 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   grid-column: 1 / -1;
 }
 
+/* Keep the applied count and both actions in one row. Warnings and the
+ * global fallback retain the full notice layout. */
+.bolt-agent-applied-notice-dock .Toastify__toast--success {
+  flex-shrink: 0;
+  padding: 0 4px;
+  background: transparent;
+  box-shadow: none;
+
+  .bolt-agent-applied-toast {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 4px;
+  }
+
+  .bolt-agent-applied-toast-head {
+    grid-column: 1 / 3;
+  }
+
+  &:has(details:not([open])) .bolt-agent-applied-toast-head {
+    grid-column: 1;
+  }
+
+  summary {
+    line-height: 1.15;
+  }
+
+  .bolt-agent-applied-toast-actions {
+    grid-column: 3;
+    grid-row: 1;
+    gap: 0;
+  }
+}
+
 /* Automatic recovery has one retry action, not the former two review decisions. */
 .bolt-project-agent-patch-review.bolt-project-agent-patch-review--automatic {
   max-height: none;
