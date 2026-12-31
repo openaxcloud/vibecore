@@ -213,6 +213,36 @@ describe('<TerminalTabs />', () => {
     expect(screen.getByTestId('terminal_1')).toBeTruthy();
   });
 
+  it.each([
+    {
+      language: 'en' as const,
+      sessions: /Open shell sessions/i,
+      create: 'New Shell',
+      more: 'More Shell actions',
+      stop: 'Kill Shell',
+      notice: 'Stop requested. Use Restart Shell to open a new shell.',
+    },
+    {
+      language: 'fr' as const,
+      sessions: /Ouvrir les sessions shell/i,
+      create: 'Nouveau shell',
+      more: 'Plus d’actions du shell',
+      stop: 'Arrêter le shell',
+      notice: 'Arrêt demandé. Utilisez « Redémarrer le shell » pour ouvrir un nouveau shell.',
+    },
+  ])('reports only a stop request for a secondary shell ($language)', (labels) => {
+    renderTabs(<TerminalTabs panelDefaultSize={100} />, labels.language);
+
+    fireEvent.click(screen.getByRole('button', { name: labels.sessions }));
+    fireEvent.click(screen.getByRole('menuitem', { name: labels.create }));
+    fireEvent.click(screen.getByRole('button', { name: labels.more }));
+    terminalHarness.xterm.write.mockClear();
+    fireEvent.click(screen.getByRole('menuitem', { name: labels.stop }));
+
+    expect(workbenchMocks.detachTerminal).toHaveBeenCalledWith(terminalHarness.xterm);
+    expect(terminalHarness.xterm.write.mock.calls).toEqual([[`\r\n${labels.notice}\r\n`]]);
+  });
+
   it('keeps destructive and recovery actions in the Shell menu', () => {
     renderTabs(<TerminalTabs panelDefaultSize={100} />);
 

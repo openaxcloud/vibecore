@@ -419,9 +419,9 @@ export const TerminalTabs = memo((props: TerminalTabsProps) => {
       terminal.write('\r\n^C\r\n');
     } else {
       void workbenchStore.detachTerminal(terminal);
-      terminal.write('\r\nProcess killed. Use Restart to open a new shell.\r\n');
+      terminal.write(`\r\n${t('terminalTabs.stopRequested')}\r\n`);
     }
-  }, [activeTerminal]);
+  }, [activeTerminal, t]);
 
   const clearActiveTerminal = useCallback(() => {
     terminalRefs.current.get(activeTerminal)?.clear();
