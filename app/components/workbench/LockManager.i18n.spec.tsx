@@ -302,3 +302,28 @@ it('preserves repeated spaces in the displayed path and its source folder', () =
   expect(container.firstElementChild?.textContent).toContain('Locked by folder src  test');
   expect(getComputedStyle(container.firstElementChild!).whiteSpace).toBe('pre-wrap');
 });
+
+it.each(['row', 'selection'])('refreshes inherited locks immediately after a folder unlock via %s', (scope) => {
+  const folder = '/home/project/demo';
+  const keep = { '/home/project/keep.ts': { type: 'file', isLocked: true } };
+  mocks.filesGet.mockReturnValue({
+    ...keep,
+    [folder]: { type: 'folder', isLocked: true },
+    [folder + '/a.ts']: { type: 'file', isLocked: true, lockedByFolder: folder },
+  });
+  render(withLocale('en', <LockManager />));
+  expect(screen.getByText('demo/a.ts')).toBeTruthy();
+  mocks.filesGet.mockReturnValue(keep);
+
+  if (scope === 'selection') {
+    fireEvent.click(screen.getByRole('checkbox', { name: 'demo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock selection' }));
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock demo' }));
+  }
+
+  expect(mocks.unlockFolder).toHaveBeenCalledWith(folder);
+  expect(mocks.unlockFile).not.toHaveBeenCalled();
+  expect(screen.queryByText('demo/a.ts')).toBeNull();
+  expect(screen.getByText('keep.ts')).toBeTruthy();
+});

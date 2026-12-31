@@ -129,6 +129,35 @@ describe('<ProjectOverviewPanel /> i18n', () => {
     expect(screen.getByRole('group', { name: /Branch.*main/ })).toBeTruthy();
   });
 
+  it('distinguishes missing totals from measured zero after a refresh and project switch', () => {
+    language = 'en';
+
+    const partial = {
+      ...enrichedOverview,
+      summary: { ...enrichedOverview.summary, scriptCount: undefined, activeMemberCount: undefined },
+    } as unknown as ProjectOverviewInsights;
+
+    const { rerender } = render(<ProjectOverviewPanel project={{ id: 'a' }} data={{ overview: partial }} />);
+
+    expect(screen.getByText('dev:user-owned-script')).toBeTruthy();
+    expect(screen.getAllByText('Unknown')).toHaveLength(2);
+    expect(screen.queryByText('0 scripts')).toBeNull();
+    expect(screen.queryByText('0 active members')).toBeNull();
+
+    rerender(<ProjectOverviewPanel project={{ id: 'a' }} data={{ overview: enrichedOverview }} />);
+    expect(screen.getByText('2 scripts')).toBeTruthy();
+    expect(screen.getByText('1 active member')).toBeTruthy();
+
+    rerender(<ProjectOverviewPanel project={{ id: 'b' }} data={{ collaborators: [{ userId: 'fixture-member' }] }} />);
+    expect(screen.queryByText('0 scripts')).toBeNull();
+    expect(screen.queryByText('1 active member')).toBeNull();
+
+    rerender(<ProjectOverviewPanel project={{ id: 'b' }} data={{ files: [], collaborators: [] }} />);
+    expect(screen.getByText('0 scripts')).toBeTruthy();
+    expect(screen.getByText('0 active members')).toBeTruthy();
+    expect(screen.queryByText('dev:user-owned-script')).toBeNull();
+  });
+
   it('lets readers inspect all received scripts and members independently', () => {
     language = 'en';
 
