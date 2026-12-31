@@ -73,7 +73,16 @@ it('shows a transient failure inline until a successful retry replaces it withou
   expect(toast.info).not.toHaveBeenCalled();
   expect(view.container.textContent).toContain('idePanels.preview.startFailed');
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2500);
+    await vi.advanceTimersByTimeAsync(2499);
+  });
+
+  const overlay = view.getByTestId('preview-loading-overlay');
+  expect(overlay.textContent).toContain('idePanels.preview.preparing…');
+  expect(overlay.textContent).toContain('idePanels.preview.startFailed');
+  expect(overlay.querySelector('[aria-valuenow]')).toBeNull();
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
   });
   expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
   expect(toast.info).not.toHaveBeenCalled();

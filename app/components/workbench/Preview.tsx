@@ -884,7 +884,11 @@ export const Preview = memo(
     const [isExpoQrModalOpen, setIsExpoQrModalOpen] = useState(false);
     const [isRefreshingPorts, setIsRefreshingPorts] = useState(false);
     const [isStartingPreview, setIsStartingPreview] = useState(false);
-    const [previewStatus, setPreviewStatus] = useState<string | undefined>();
+
+    // Keep the outcome of an actual start attempt distinct from speculative task labels.
+    const [status, setPreviewStatus] = useState<string | { notice: string }>();
+    const startupNotice = typeof status === 'object' ? status.notice : undefined;
+    const previewStatus = typeof status === 'string' ? status : startupNotice;
     const [hasAppliedChanges, setHasAppliedChanges] = useState(false);
     const lastContentAt = useRef<Date>();
     const previewDocumentErrorRef = useRef<string | undefined>();
@@ -1628,11 +1632,11 @@ export const Preview = memo(
         const runningCommand = workbenchStore.previewServerState.get()?.command;
 
         // Une phrase de statut n'est pas une commande : voir preview-start-status.ts.
-        setPreviewStatus(
-          previewStartStatus(label, runningCommand, (command) =>
-            t('idePanels.preview.startingCommand', { label: command }),
-          ),
+        const startStatus = previewStartStatus(label, runningCommand, (command) =>
+          t('idePanels.preview.startingCommand', { label: command }),
         );
+
+        setPreviewStatus(label === runningCommand ? { notice: startStatus } : startStatus);
 
         window.setTimeout(() => setIsStartingPreview(false), 2500);
       } catch (error) {
@@ -1641,7 +1645,7 @@ export const Preview = memo(
         }
 
         const message = error instanceof Error ? error.message : 'Failed to start preview server';
-        setPreviewStatus(t('idePanels.preview.startFailed'));
+        setPreviewStatus({ notice: t('idePanels.preview.startFailed') });
 
         /*
          * This wrapper is EXCLUSIVELY the auto boot-loop kick (the manual Run
@@ -3412,6 +3416,7 @@ export const Preview = memo(
                 ) : previewLoadingOverlayMode === 'rebuild' ? (
                   <PreviewLoadingOverlay
                     activeStep={previewBootProgress.activeStep}
+                    startupNotice={startupNotice}
                     currentTask={
                       previewStatus ??
                       (activePreview?.ready === false
@@ -3496,6 +3501,7 @@ export const Preview = memo(
                       <PreviewSplashSequence
                         appName={projectId ? t('idePanels.preview.projectPreview') : undefined}
                         activeStep={previewBootProgress.activeStep}
+                        startupNotice={startupNotice}
                         currentTask={
                           previewStatus ??
                           (workspaceReady
@@ -3514,6 +3520,7 @@ export const Preview = memo(
                     {shouldShowPreviewStartupOverlay ? (
                       <PreviewLoadingOverlay
                         activeStep={previewBootProgress.activeStep}
+                        startupNotice={startupNotice}
                         currentTask={
                           previewStatus ??
                           (workspaceReady
@@ -3522,9 +3529,7 @@ export const Preview = memo(
                         }
                         logs={recentPreviewLogs}
                         progress={
-                          previewBootProgress.progress === null
-                            ? null
-                            : Math.min(previewBootProgress.progress, 84)
+                          previewBootProgress.progress === null ? null : Math.min(previewBootProgress.progress, 84)
                         }
                         steps={previewBootSteps}
                         onViewLogs={openPreviewLogs}
@@ -3888,6 +3893,7 @@ export function PreviewSplashSequence({
   activeStep,
   bloque,
   currentTask,
+  startupNotice,
   isBusy,
   logs,
   onRelancer,
@@ -3899,6 +3905,7 @@ export function PreviewSplashSequence({
   activeStep: PreviewBootStepId;
   bloque?: boolean;
   currentTask: string;
+  startupNotice?: string;
   isBusy: boolean;
   logs?: string[];
   onRelancer?: () => void;
@@ -3907,6 +3914,7 @@ export function PreviewSplashSequence({
   steps: Array<{ id: PreviewBootStepId; label: string; description: string }>;
 }) {
   const { t } = useTranslation();
+  const task = progress === null ? startupNotice : currentTask;
   const [activeSlide, setActiveSlide] = useState(0);
   const [paused, setPaused] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -3966,9 +3974,7 @@ export function PreviewSplashSequence({
                   ? `${t('idePanels.preview.preparing')}…`
                   : (steps.find((step) => step.id === activeStep)?.label ?? t('idePanels.preview.preparing'))}
             </strong>
-            {bloque || progress !== null ? (
-              <small>{bloque ? t('idePanels.preview.stalledBody') : currentTask}</small>
-            ) : null}
+            {bloque || task ? <small>{bloque ? t('idePanels.preview.stalledBody') : task}</small> : null}
           </span>
           {onViewLogs ? (
             <button type="button" onClick={onViewLogs}>
@@ -4061,6 +4067,7 @@ export function PreviewLoadingOverlay({
   activeStep,
   bloque,
   currentTask,
+  startupNotice,
   logs,
   onRelancer,
   onViewLogs,
@@ -4070,6 +4077,7 @@ export function PreviewLoadingOverlay({
   activeStep: PreviewBootStepId;
   bloque?: boolean;
   currentTask: string;
+  startupNotice?: string;
   logs: string[];
   onRelancer?: () => void;
   onViewLogs?: MouseEventHandler<HTMLButtonElement>;
@@ -4077,6 +4085,8 @@ export function PreviewLoadingOverlay({
   steps: Array<{ id: PreviewBootStepId; label: string; description: string }>;
 }) {
   const { t } = useTranslation();
+  const task = progress === null ? startupNotice : currentTask;
+
   const activeLabel =
     progress === null
       ? `${t('idePanels.preview.preparing')}…`
@@ -4103,7 +4113,7 @@ export function PreviewLoadingOverlay({
         <div className="bolt-preview-loading-copy">
           <span>{t('idePanels.preview.webviewStartup')}</span>
           <h3 data-testid="preview-loading-current-step">{activeLabel}</h3>
-          {progress !== null ? <p>{currentTask}</p> : null}
+          {task ? <p>{task}</p> : null}
         </div>
         {progress !== null ? (
           <>
