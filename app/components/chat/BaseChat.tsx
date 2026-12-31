@@ -171,7 +171,7 @@ import {
   partitionMonitoringEvents as partitionMonitoringEventsHelper,
 } from './projectMonitoring';
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
-import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest } from './project-reply';
+import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest, replyWriteIssues } from './project-reply';
 import { editableUserText } from './UserMessage';
 import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
@@ -5005,6 +5005,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const refusedReplies = useMemo(() => refusedReplyIds(pendingAgentPatchProposals), [pendingAgentPatchProposals]);
 
+    const writeIssues = useMemo(() => replyWriteIssues(pendingAgentPatchProposals), [pendingAgentPatchProposals]);
+
     const requestToEdit =
       projectIdeMode && chatMode === 'build' && !isAgentRunning ? refusedRequest(messages, refusedReplies) : undefined;
     const recoverReply =
@@ -8491,6 +8493,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   <PatchEvidenceProvider enabled={shouldRenderAgentPatchReviewQueue}>
                     <Messages
                       refusedReplies={refusedReplies}
+                      writeIssues={writeIssues}
                       className={classNames(
                         'flex flex-col w-full max-w-chat mx-auto z-1',
                         !projectIdeMode && 'flex-1 pb-4',
@@ -8516,6 +8519,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       <div className="w-full max-w-chat mx-auto px-0 pb-4">
                         <AgentPatchReviewQueue
                           conversation
+                          isStreaming={isStreaming}
+                          buildMessages={chatMode === 'build' ? messages : undefined}
                           proposals={pendingAgentPatchProposals}
                           autoApplyEnabled={projectAutoApply}
                         />
@@ -12516,7 +12521,9 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' || options?.afterWrite ? { cache: 'no-store' as const } : {}),
+              ...(panel === 'deployments' || panel === 'extensions' || options?.afterWrite
+                ? { cache: 'no-store' as const }
+                : {}),
               signal,
             },
           );
@@ -12951,7 +12958,8 @@ function ProjectIdeApiServicePanel({
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
 
       if (!checkWrite) {
-        void loadPanel({ silent: true });
+        // A cached Extensions panel can accept a write before its opening GET settles.
+        void loadPanel(panel === 'extensions' ? { silent: true, afterWrite: true } : { silent: true });
       }
 
       return true;
@@ -24669,13 +24677,15 @@ function ProjectDebuggerPanel({
                         {platformStateLabel(t, session.status)}
                       </span>
                     </div>
-                    <p className="mt-2 text-sm text-bolt-elements-textSecondary">
-                      {t(
-                        session.adapter === 'node-inspector'
-                          ? 'chat.debugger.connected'
-                          : 'chat.copy.steppingIsEnabledWhenADebug_d6ee4bd3',
-                      )}
-                    </p>
+                    {(session.adapter !== 'node-inspector' || session.status === 'running') && (
+                      <p className="mt-2 text-sm text-bolt-elements-textSecondary">
+                        {t(
+                          session.adapter === 'node-inspector'
+                            ? 'chat.debugger.connected'
+                            : 'chat.copy.steppingIsEnabledWhenADebug_d6ee4bd3',
+                        )}
+                      </p>
+                    )}
                     {session.expiresAt && (
                       <p className="mt-2 text-sm text-bolt-elements-textSecondary">
                         {t('chat.debugger.sessionDeadline', {

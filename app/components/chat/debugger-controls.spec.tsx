@@ -90,6 +90,19 @@ function mount(status: string, adapter = 'node-inspector', reload?: (options?: {
 }
 
 describe('Actual debugger panel with controlled data', () => {
+  it.each(['starting', 'unknown', 'paused', 'stopped', 'exited', 'failed', 'timeout'])(
+    'does not prompt users to pause a %s Node session',
+    (status) => {
+      mount(status);
+      expect(screen.queryByText('chat.debugger.connected')).toBeNull();
+    },
+  );
+
+  it('keeps the connected prompt while Node is running', () => {
+    mount('running');
+    expect(screen.getByText('chat.debugger.connected')).toBeTruthy();
+  });
+
   it('labels the selected Node program as debugging and command configurations as ordinary processes', () => {
     render(
       <Panel
