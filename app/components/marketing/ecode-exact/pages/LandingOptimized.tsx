@@ -179,7 +179,16 @@ export default function LandingOptimized() {
           body: JSON.stringify({ idea: prompt, mode }),
         });
 
-        accepted = response.ok && (await response.json())?.ok === true;
+        if (response.ok) {
+          const payload: unknown = await response.json();
+
+          accepted =
+            typeof payload === 'object' &&
+            payload !== null &&
+            !Array.isArray(payload) &&
+            'ok' in payload &&
+            payload.ok === true;
+        }
       } catch {
         // Network errors and unreadable responses leave the handoff unconfirmed.
       }

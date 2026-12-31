@@ -67,9 +67,15 @@ export async function action({ request, params }: EnterpriseActionArgs) {
 
     if (status === 404 && error instanceof Response) {
       // Only an explicit feature code distinguishes legacy disabled storage from a missing project.
-      const payload = await error.json().catch(() => null);
+      const payload: unknown = await error.json().catch(() => null);
 
-      if (payload?.code === 'FEATURE_NOT_ENABLED') {
+      if (
+        typeof payload === 'object' &&
+        payload !== null &&
+        !Array.isArray(payload) &&
+        'code' in payload &&
+        payload.code === 'FEATURE_NOT_ENABLED'
+      ) {
         return json({ ok: false, enabled: false }, { status: 404 });
       }
     }
