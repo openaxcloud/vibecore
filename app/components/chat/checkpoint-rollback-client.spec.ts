@@ -69,6 +69,8 @@ function harness(snapshot: unknown, rollbackDatabase: boolean) {
     currentWorkspaceId: 'qa-workspace',
     rollbackTarget,
     rollbackDatabase,
+    rollbackInFlight: { current: false },
+    rollbackIsCurrent: { current: (target: unknown) => target === rollbackTarget },
     language: 'fr',
     t: (key: string) => key,
     setRollbackBusy: vi.fn(),

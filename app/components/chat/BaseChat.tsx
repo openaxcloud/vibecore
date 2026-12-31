@@ -714,6 +714,8 @@ type ProjectConversationCheckpoint = {
   ageLabel: string;
   commitSha?: string;
   snapshot?: ProjectSnapshot;
+  workspaceId?: string;
+  snapshotConversationId?: string;
   messages: Message[];
   backendConversationId?: string;
 };
@@ -5279,28 +5281,98 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [currentAiConversationId, messages, projectSnapshots],
     );
 
+    // A queued click may still hold a callback from an earlier render. Check
+    // against the last committed dialog, including after an asynchronous restore.
+    const rollbackIsCurrent = useRef<((target: ProjectConversationCheckpoint) => boolean) | null>(null);
+    const rollbackInFlight = useRef(false);
+
+    useLayoutEffect(() => {
+      if (!rollbackTarget) {
+        return;
+      }
+
+      const matches = (target: ProjectConversationCheckpoint) => {
+        if (
+          target !== rollbackTarget ||
+          !projectIdeMode ||
+          !projectId ||
+          target.conversationId !== `project:${projectId}` ||
+          target.workspaceId !== currentWorkspaceId ||
+          target.backendConversationId !== currentAiConversationId ||
+          !target.messageId ||
+          !target.snapshot?.id ||
+          target.id !== `point:${target.snapshot.id}` ||
+          !messages ||
+          messages[target.messageIndex]?.id !== target.messageId ||
+          !target.messages.every((item, index) => {
+            const current = messages[index];
+
+            return current && current.id === item.id && current.role === item.role && current.content === item.content;
+          })
+        ) {
+          return false;
+        }
+
+        const point = pointsDeRestaurationParMessage(projectSnapshots, {
+          messages,
+          conversationId: currentAiConversationId,
+        }).get(target.messageId);
+
+        return (
+          point?.snapshotId === target.snapshot.id &&
+          point.conversationId === target.snapshotConversationId &&
+          point.createdAt === target.createdAt
+        );
+      };
+
+      if (!matches(rollbackTarget)) {
+        setRollbackTarget(null);
+        return;
+      }
+
+      rollbackIsCurrent.current = matches;
+
+      return () => {
+        rollbackIsCurrent.current = null;
+      };
+    }, [
+      rollbackTarget,
+      projectIdeMode,
+      projectId,
+      currentWorkspaceId,
+      currentAiConversationId,
+      messages,
+      projectSnapshots,
+    ]);
+
     const revenirAuPointDeRestauration = useCallback(
       (point: PointDeRestauration) => {
         const source = messages ?? [];
         const index = source.findIndex((message) => message.id === point.messageId);
 
+        if (index < 0 || !projectId) {
+          return;
+        }
+
         setRollbackTarget({
+          workspaceId: currentWorkspaceId,
+          snapshotConversationId: point.conversationId,
           id: `point:${point.snapshotId}`,
           title: point.commitMessage || t('baseChatAst.conversation.checkpoint'),
           description: formaterLaDateDuPoint(point.createdAt, language),
           messageId: point.messageId,
-          messageIndex: index >= 0 ? index : source.length - 1,
+          messageIndex: index,
           conversationId: `project:${projectId}`,
           conversationTitle: t('chat.copy.currentProjectConversation_1df5a771'),
           createdAt: point.createdAt,
           ageLabel: ilYA(point.createdAt, language),
           commitSha: point.commitSha?.slice(0, 8),
           snapshot: projectSnapshots.find((snapshot) => snapshot.id === point.snapshotId),
-          messages: index >= 0 ? source.slice(0, index + 1) : source,
+          messages: source.slice(0, index + 1),
           backendConversationId: currentAiConversationId,
         });
       },
-      [currentAiConversationId, language, messages, projectId, projectSnapshots, t],
+      [currentAiConversationId, currentWorkspaceId, language, messages, projectId, projectSnapshots, t],
     );
 
     const ouvrirLesChangementsDuPoint = useCallback((point: PointDeRestauration) => {
@@ -7945,6 +8017,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         return;
       }
 
+      if (rollbackInFlight.current || !rollbackIsCurrent.current) {
+        return;
+      }
+
+      if (!rollbackIsCurrent.current(rollbackTarget)) {
+        setRollbackTarget((current) => (current === rollbackTarget ? null : current));
+        return;
+      }
+
+      rollbackInFlight.current = true;
       setRollbackBusy(true);
 
       try {
@@ -7979,6 +8061,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           }
         }
 
+        if (!rollbackIsCurrent.current?.(rollbackTarget)) {
+          return;
+        }
+
         await saveProjectIdeMemory(
           projectId,
           {
@@ -8000,11 +8086,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           currentWorkspaceId,
         );
 
-        window.location.reload();
+        if (rollbackIsCurrent.current?.(rollbackTarget)) {
+          window.location.reload();
+        }
       } catch (error) {
         console.error('Failed to rollback project checkpoint', error);
         toast.error(describeSnapshotRestoreFailure(0, undefined, language));
       } finally {
+        rollbackInFlight.current = false;
         setRollbackBusy(false);
       }
     }, [projectId, currentWorkspaceId, language, rollbackDatabase, rollbackTarget, t]);
