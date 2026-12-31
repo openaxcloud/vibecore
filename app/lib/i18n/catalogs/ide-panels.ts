@@ -349,6 +349,10 @@ export const idePanelsEn = {
   'idePanels.preview.reopening': 'Reopening workspace — restarting the dev server…',
   'idePanels.preview.startingServer': 'Starting dev server and detecting runtime ports…',
   'idePanels.preview.reinstallingServer': 'Reinstalling dependencies and restarting the dev server…',
+  'idePanels.preview.userStopped': 'You stopped the preview. Run it again when you are ready.',
+  'idePanels.preview.stopping': 'Stopping the preview.',
+  'idePanels.preview.startPending':
+    'Startup is still pending. No preview port has responded yet. You can check the server logs.',
   'idePanels.preview.noPort': 'No running preview port was detected.',
   'idePanels.preview.resizeWidth': 'Drag to resize width',
   'idePanels.preview.popupBlocked': 'Could not open the preview window — check if your browser is blocking pop-ups.',
@@ -874,6 +878,10 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.startingServer':
     'Démarrage du serveur de développement et détection des ports de l’environnement d’exécution…',
   'idePanels.preview.reinstallingServer': 'Réinstallation des dépendances et redémarrage du serveur de développement…',
+  'idePanels.preview.userStopped': 'Vous avez arrêté l’aperçu. Vous pouvez le relancer à tout moment.',
+  'idePanels.preview.stopping': 'Arrêt de l’aperçu en cours.',
+  'idePanels.preview.startPending':
+    'Le démarrage reste en attente. Aucun port d’aperçu n’a encore répondu. Vous pouvez consulter les journaux du serveur.',
   'idePanels.preview.noPort': 'Aucun port d’aperçu actif détecté.',
   'idePanels.preview.resizeWidth': 'Faire glisser pour redimensionner la largeur',
   'idePanels.preview.popupBlocked':

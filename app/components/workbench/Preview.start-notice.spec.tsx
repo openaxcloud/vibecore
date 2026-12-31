@@ -145,7 +145,7 @@ it('keeps an intentional stop idle across automatic recovery timers and requires
   });
   expect(workbenchStore.startPreviewServer).not.toHaveBeenCalled();
   expect(workbenchStore.reinstallDependencies).not.toHaveBeenCalled();
-  expect(view.getByTestId('preview-not-running-state')).toBeTruthy();
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('idePanels.preview.userStopped');
   expect(view.queryByTestId('preview-iframe')).toBeNull();
   fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.runPreview' }));
   expect(workbenchStore.restartPreviewServer).toHaveBeenCalledWith({ intent: 'user' });
@@ -270,4 +270,66 @@ it('shows a toolbar Run failure and clears the error when the runtime retries', 
     workbenchStore.previewServerState.set({ status: 'starting' });
   });
   expect(view.container.textContent).not.toContain('Workspace startup failed');
+});
+
+it('stops after a refusal, including the running workspace reopen path, and allows one explicit retry', async () => {
+  workbenchStore.workspaceStatus.set({ id: 'fixture', status: 'running' } as never);
+  vi.mocked(workbenchStore.startPreviewServer).mockRejectedValue(new Error('Start denied'));
+  vi.mocked(workbenchStore.restartPreviewServer).mockRejectedValueOnce(new Error('Start denied'));
+
+  const view = render(<Preview projectId="fixture" setSelectedElement={() => undefined} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(310000);
+  });
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('idePanels.preview.startFailed');
+  fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.runPreview' }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(310000);
+  });
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  expect(workbenchStore.restartPreviewServer).toHaveBeenCalledTimes(1);
+  expect(workbenchStore.reinstallDependencies).not.toHaveBeenCalled();
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('idePanels.preview.restartFailed');
+});
+
+it('keeps a pending start singular past five minutes, including when the store flag is still false', async () => {
+  let finish!: (label: string) => void;
+  vi.mocked(workbenchStore.startPreviewServer).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+
+  const view = render(<Preview setSelectedElement={() => undefined} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(365000);
+  });
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  expect(workbenchStore.reinstallDependencies).not.toHaveBeenCalled();
+  expect(view.container.textContent).toContain('idePanels.preview.startPending');
+  expect(view.queryByTestId('preview-demarrage-relancer')).toBeNull();
+  await act(async () => {
+    finish('npm run dev');
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('idePanels.preview.noPort');
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+});
+
+it('halts the boot timer when the command fails after its start promise resolved', async () => {
+  const view = render(<Preview setSelectedElement={() => undefined} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  act(() => workbenchStore.previewServerState.set({ status: 'error', error: 'Start denied' }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(310000);
+  });
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('Start denied');
+  expect((view.getByRole('button', { name: 'idePanels.preview.runPreview' }) as HTMLButtonElement).disabled).toBe(
+    false,
+  );
 });
