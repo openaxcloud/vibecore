@@ -1599,13 +1599,12 @@ export const Preview = memo(
       }
     }, [activePreview, activePreview?.ready, reloadPreview, previewFrameLoaded, loadedPreviewUrl, iframeUrl]);
 
+    // Background capture is optional. Only the explicit camera action should notify the user.
     useAutomaticThumbnail({
       projectId,
       baseUrl: activePreview?.baseUrl,
       ready: activePreview?.ready === true,
       frameRendered: previewFrameLoaded && loadedPreviewUrl === iframeUrl,
-      onFailure: () => toast.error(t('idePanels.preview.thumbnailFailed')),
-      onUnconfirmed: () => toast.info(t('idePanels.preview.thumbnailUnconfirmed')),
     });
 
     const startPreviewServer = useCallback(async () => {
