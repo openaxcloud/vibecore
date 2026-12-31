@@ -34,6 +34,7 @@ import { MobileToolMenuMode, ToolMenuModeButton, useToolMenuMode } from './ToolM
 import { groupToolRows, useToolGroup } from './ide-tool-groups';
 import { useMobileModalFocus } from './useMobileModalFocus';
 import { useHydrated } from 'remix-utils/use-hydrated';
+import { initialIdeaPreview, previewWaitingState } from './initial-idea-preview';
 import { hasStandaloneBody, useProjectPreviewEntry } from './useProjectPreviewEntry';
 import { useSecurityScanSession } from './SecurityScanSession';
 import { IntegrationGithubVerification } from './IntegrationGithubVerification';
@@ -2518,6 +2519,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      * for legacy projects that don't have a workspace assigned yet.
      */
     const currentWorkspaceId = useCurrentWorkspaceId();
+    const { primaryWorkspaceId } = useCurrentWorkspace();
 
     /*
      * Header presence — subscribe to the project collaboration channel
@@ -4308,6 +4310,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const gardeDeRestauration = useRef(creerGardeDeRestauration());
     const pendingProjectSelectedFile = useRef<string | undefined>(undefined);
     const freshProjectLayout = useRef<string>();
+    const initialIdeaLayout = useRef<{ scope: string; ui: ProjectIdeMemory['ui'] }>();
+    const [initialIdeaScope, setInitialIdeaScope] = useState<string>();
     const restoredProjectSelectionScope = useRef<{ projectId: string; workspaceId?: string } | undefined>(undefined);
     const scrollUpdateFrame = useRef<number | null>(null);
     const agentComposerRef = useRef<HTMLDivElement | null>(null);
@@ -5502,6 +5506,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               ? projectId
               : undefined;
 
+          // Retain the restored preferences before the first local layout save.
+          initialIdeaLayout.current =
+            freshProjectLayout.current === projectId ? { scope: porteeDeLaDisposition, ui } : undefined;
+
           if (typeof ui?.rightPanelOpen === 'boolean') {
             setRightPanelOpen(ui.rightPanelOpen);
           }
@@ -6309,11 +6317,59 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         /(?:^|\/)README\.md$/i.test(selectedFile) ||
         (standalone && selectedFile === projectFilePaths[0]));
 
-    const awaitingFiles = Boolean(
-      requestToEdit && promptDeSecours && !hasWebEntry && isUngeneratedProject(projectFiles),
-    );
+    // The idea is queued on the project, while the layout may belong to its primary workspace.
+    // Wait for both existing reads and never apply the default to a secondary workspace.
+    useEffect(() => {
+      if (
+        !projectId ||
+        !promptDeSecours ||
+        !pristineEditor ||
+        projectLayoutReadyFor !== projectId ||
+        initialIdeaScope === porteeDeLaDisposition ||
+        (currentWorkspaceId && currentWorkspaceId !== primaryWorkspaceId)
+      ) {
+        return;
+      }
 
-    const showPreviewLanding = projectIdeMode && !explicitPanel && pristineEditor && (hasWebEntry || awaitingFiles);
+      const chat = getProjectIdeMemorySync(projectId)?.chat;
+      const restored = initialIdeaLayout.current;
+
+      if (
+        initialIdeaPreview(
+          { chat, ui: restored?.ui },
+          restored?.scope === porteeDeLaDisposition,
+          useMobileIde,
+          explicitPanel,
+        )
+      ) {
+        setInitialIdeaScope(porteeDeLaDisposition);
+        setRightPanelOpen(false);
+      }
+    }, [
+      currentWorkspaceId,
+      explicitPanel,
+      initialIdeaScope,
+      porteeDeLaDisposition,
+      primaryWorkspaceId,
+      pristineEditor,
+      projectId,
+      projectLayoutReadyFor,
+      promptDeSecours,
+      useMobileIde,
+    ]);
+
+    const initialIdea = initialIdeaScope === porteeDeLaDisposition && projectLayoutReadyFor === projectId;
+    const recovery = Boolean(requestToEdit && promptDeSecours);
+    const awaitingFiles = previewWaitingState({
+      initialIdea,
+      recovery,
+      hasWebEntry,
+      empty: !projectFilePaths.length,
+      scaffold: !hasWebEntry && (initialIdea || recovery) && isUngeneratedProject(projectFiles),
+    });
+
+    const showPreviewLanding =
+      projectIdeMode && !explicitPanel && pristineEditor && (hasWebEntry || Boolean(awaitingFiles));
 
     // The default README is a fallback. Respect saved splits, code tabs and explicit URLs.
     useProjectPreviewEntry(
