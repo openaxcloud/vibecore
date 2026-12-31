@@ -9,6 +9,7 @@ import { IdePaletteProvider } from './IdePaletteState';
 import { ProjectSecretsPanel } from './ProjectSecretsPanel';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
 import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
+import { revelerUnSecret } from '~/lib/reveler-un-secret';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -22,7 +23,9 @@ vi.mock('~/lib/i18n/catalogs/secrets-panel', () => ({
   formatSecretsPanelCopy: (text: string) => text,
 }));
 vi.mock('~/lib/i18n/catalogs/base-chat-ast', () => ({ formatBaseChatAstDateTime: () => '' }));
-vi.mock('~/lib/reveler-un-secret', () => ({ revelerUnSecret: async () => 'synthetic-revealed-existing' }));
+vi.mock('~/lib/reveler-un-secret', () => ({
+  revelerUnSecret: vi.fn(async () => 'synthetic-revealed-existing'),
+}));
 vi.mock('~/components/workbench/recherche-demandee', () => ({ rechercheDemandee: { set: () => undefined } }));
 vi.mock('~/utils/classNames', () => ({
   classNames: (...names: unknown[]) => names.filter((name) => typeof name === 'string').join(' '),
@@ -165,6 +168,75 @@ function deferred() {
 
   return { promise, resolve };
 }
+
+const rowEye = '[data-testid=secret-row-SYNTHETIC_KEY] .bolt-secrets-eye';
+const rowCopy = '[data-testid=secret-row-SYNTHETIC_KEY] .bolt-secrets-chip-copy';
+
+it('masks on rotation, deletion and recreation, and project changes without replacing the shell', async () => {
+  const view = await mount({ existingSecret: true, local: true });
+  const read = vi.mocked(revelerUnSecret);
+  const masked = () => {
+    assert.equal(view.get(rowEye).getAttribute('aria-pressed'), 'false');
+    assert.equal(view.get(rowCopy).textContent, '••••••••');
+  };
+
+  masked();
+  read.mockResolvedValueOnce('synthetic-before');
+  await view.click(rowEye);
+  assert.equal(view.get(rowCopy).textContent, 'synthetic-before');
+  await view.render({});
+  masked();
+  read.mockResolvedValueOnce('synthetic-after');
+  await view.click(rowEye);
+  assert.equal(view.get(rowCopy).textContent, 'synthetic-after');
+  await view.render({ existingSecret: false });
+  assert.equal(view.query(rowEye), null);
+  await view.render({ existingSecret: true });
+  masked();
+  await view.click(rowEye);
+  await view.render({ project: 'p2', pane: 'pane-other' });
+  masked();
+  read.mockResolvedValueOnce(undefined);
+  await view.click(rowEye);
+  masked();
+  assert.deepEqual(read.mock.calls.at(-1), ['p2', 'SYNTHETIC_KEY']);
+  read.mockRejectedValueOnce(new Error('synthetic failure'));
+  await view.click(rowEye);
+  masked();
+});
+
+it('discards late reveal and copy results after a silent refresh', async () => {
+  const view = await mount({ existingSecret: true, local: true });
+  const pending = deferred();
+  const writeText = vi.fn();
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+
+  try {
+    const delayed = () => pending.promise.then(() => 'synthetic-late');
+    vi.mocked(revelerUnSecret).mockImplementationOnce(delayed).mockImplementationOnce(delayed);
+    await view.click(rowEye);
+    await view.click(rowCopy);
+    await view.render({});
+    await act(async () => {
+      pending.resolve(true);
+      await pending.promise;
+    });
+    assert.equal(view.get(rowCopy).textContent, '••••••••');
+    assert.equal(writeText.mock.calls.length, 0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('masks on a delete submission even before new data arrives', async () => {
+  const view = await mount({ existingSecret: true, local: true });
+  await view.click(rowEye);
+  assert.equal(view.get(rowEye).getAttribute('aria-pressed'), 'true');
+  await act(async () => {
+    view.get('.bolt-secrets-hidden-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  assert.equal(view.get(rowCopy).textContent, '••••••••');
+});
 
 it('preserves the actual just-opened form across immediate warm shell replacement', async () => {
   const view = await mount();
@@ -664,3 +736,4 @@ it('actual terminal prop chain retains the scoped Secrets draft after shell repl
   await view.render({ pane: 'pane-main' });
   assert.equal(view.get<HTMLInputElement>(value).value, 'synthetic-unsaved-value');
 });
+
