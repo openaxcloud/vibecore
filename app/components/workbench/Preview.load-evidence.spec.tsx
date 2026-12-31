@@ -36,6 +36,7 @@ vi.mock('~/lib/stores/workbench', () => ({
     reinstallDependencies: vi.fn().mockResolvedValue('npm run dev'),
   },
 }));
+
 const translations = vi.hoisted(() => ({ language: 'en', catalog: {} as Record<string, string> }));
 vi.mock('~/lib/thumbnail-capture', () => ({ captureAndUploadThumbnail: vi.fn() }));
 vi.mock('react-toastify', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
@@ -508,6 +509,7 @@ it.each([
   const catalog = language === 'fr' ? idePanelsFr : idePanelsEn;
   translations.language = language;
   translations.catalog = catalog;
+
   const refresh = vi.fn(async () => Response.json({ status, reason: 'internal-capture-detail' }));
   vi.stubGlobal('fetch', refresh);
   workbenchStore.previews.set([{ port: 5173, ready: true, serving: true, baseUrl: 'https://fixture.invalid' }]);
