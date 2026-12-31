@@ -66,7 +66,7 @@ for (const [language, width] of [
 
     const buttons = page.locator('.bolt-project-agent-suggestions button:visible');
     await expect(buttons).toHaveCount(1);
-    await expect(buttons).toHaveText(french ? 'Reprendre' : 'Resume');
+    await expect(buttons).toHaveText(french ? 'Modifier la demande' : 'Edit request');
     await buttons.click();
 
     const composer = page.locator('.bolt-project-chatbox textarea:visible');

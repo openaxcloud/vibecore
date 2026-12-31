@@ -1,6 +1,6 @@
 import type { Message } from 'ai';
 import { describe, expect, it } from 'vitest';
-import { latestReplyNeedsRecovery, refusedRequest, refusedReplyIds } from './project-reply';
+import { latestReplyNeedsRecovery, refusedRequest, refusedReplyIds, replyWriteIssues } from './project-reply';
 import { identifiantDeLane } from '~/lib/runtime/agent-lane-writes';
 
 describe('recovery for the current conversation', () => {
@@ -85,5 +85,29 @@ it('recovers the whole original request only for a matching no-files build recei
 
   for (const mismatch of [{ messageId: 'old' }, { fileActions: 1 }, { reason: 'output-limit' }, { status: 'error' }]) {
     expect(refusedRequest([ask, { ...reply, annotations: [{ ...receipt, ...mismatch }] }], new Set())).toBeUndefined();
+  }
+});
+
+it('does not attribute a mixed write failure to a single stage or another reply', () => {
+  const save = {
+    messageId: identifiantDeLane('m', 'frontend'),
+    status: 'failed',
+    validationDiagnostic: {
+      scope: 'file',
+      stageKey: 'workbenchRuntime.patch.stage.save',
+      reasonKey: 'workbenchRuntime.patch.reason.unknown',
+    },
+  } as const;
+
+  const other = { messageId: 'm', status: 'failed' } as const;
+  expect(replyWriteIssues([save]).get('m')).toBe('save');
+
+  for (const rows of [
+    [save, other],
+    [other, save],
+  ]) {
+    expect([...replyWriteIssues([...rows, { ...save, messageId: 'other', status: 'accepted' }])]).toEqual([
+      ['m', 'unconfirmed'],
+    ]);
   }
 });

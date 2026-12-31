@@ -60,10 +60,17 @@ vi.mock('./Artifact', () => ({
   Artifact: () => <div data-testid="parsed-artifact" />,
   openArtifactInWorkbench: vi.fn(),
 }));
+import { AgentPatchReviewQueue } from './AgentPatchReviewQueue';
+
 import { AssistantMessage, type AssistantMessageProps } from './AssistantMessage';
 import { Messages } from './Messages.client';
 import { PatchEvidenceProvider, PatchEvidenceTarget } from './PatchEvidence';
+import { refusedReplyIds, replyWriteIssues } from './project-reply';
 import { createI18nInstance } from '~/lib/i18n/runtime';
+import { createStreamTerminal } from '~/lib/runtime/stream-terminal';
+import type { AgentPatchProposal } from '~/lib/stores/workbench';
+
+vi.mock('./schedule-applied-files-toast', () => ({ scheduleAppliedFilesToast: vi.fn() }));
 
 const rawFile =
   '<boltArtifact id="aster" title="Site Aster"><boltAction type="file" filePath="src/App.tsx">import React from "react";\n' +
@@ -186,7 +193,7 @@ describe('assistant readable conversation with real Markdown (synthetic Aster fi
     expect(screen.getByText('Je dois encore vérifier le résultat.').closest('details')).toBeNull();
   });
   it.each(['fr', 'en'] as const)('keeps partial specialist updates provisional (%s)', (locale) => {
-    const message = {
+    const message: Partial<AssistantMessageProps> = {
       content: 'Aulne',
       annotations: [
         { type: 'agentLaneStream', kind: 'start', roleId: 'architect', title: 'Architect' },
@@ -541,4 +548,122 @@ it('moves the refused reply evidence into the report only for the lifetime of it
   expect(screen.getByTestId('thread').textContent).not.toContain(claim);
   rerender(report(false));
   expect(screen.queryByText(claim)).toBeNull();
+});
+it.each(['fr', 'en'] as const)('renders stream and queue transitions in %s', (language) => {
+  const ui = (running: boolean, content: string, reason: string, block?: 'save' | 'validation' | 'old' | 'unknown') => {
+    const proposals: AgentPatchProposal[] = block
+      ? [
+          {
+            id: 'fixture',
+            artifactId: 'fixture',
+            actionId: 'file',
+            messageId: block === 'old' ? 'earlier' : 'm',
+            filePath: '/workspace/a.ts',
+            relativePath: 'a.ts',
+            originalContent: '',
+            proposedContent: 'a',
+            createdAt: '',
+            updatedAt: '',
+            hunks: [],
+            status: 'failed',
+            conflit: block === 'old',
+            validationDiagnostic:
+              block === 'validation' || block === 'save'
+                ? {
+                    scope: 'file',
+                    stageKey:
+                      block === 'validation'
+                        ? 'workbenchRuntime.patch.stage.validation'
+                        : 'workbenchRuntime.patch.stage.save',
+                    reasonKey: 'workbenchRuntime.patch.reason.unknown',
+                  }
+                : undefined,
+          },
+        ]
+      : [];
+    const annotations = running
+      ? []
+      : [
+          createStreamTerminal({
+            finishReason: reason,
+            content,
+            modeConstruction: true,
+            fichiersRefuses: false,
+            segments: 1,
+            fileActions: reason === 'stop' && !block ? 0 : 1,
+            messageId: 'm',
+          }),
+        ];
+
+    const messages = [{ role: 'assistant' as const, id: 'm', content, annotations }];
+
+    return (
+      <MemoryRouter>
+        <I18nextProvider i18n={createI18nInstance(language)}>
+          <PatchEvidenceProvider enabled={!!block}>
+            <Messages
+              projectIdeMode
+              chatMode="build"
+              addToolResult={vi.fn()}
+              isStreaming={running}
+              writeIssues={replyWriteIssues(proposals)}
+              refusedReplies={refusedReplyIds(proposals)}
+              messages={messages}
+            />
+            {block && (
+              <AgentPatchReviewQueue
+                conversation
+                proposals={proposals}
+                isStreaming={running}
+                buildMessages={messages}
+              />
+            )}
+          </PatchEvidenceProvider>
+        </I18nextProvider>
+      </MemoryRouter>
+    );
+  };
+
+  const { container, rerender } = render(ui(true, '', '', 'old'));
+
+  const check = (expected: string[]) => {
+    const lines = [
+      ...container.querySelectorAll(
+        '.bolt-agent-typing,[data-testid="agent-attention"],[data-testid="agent-stream-terminal"],[data-testid="agent-change-status"] [role="status"]',
+      ),
+    ].map((e) => e.textContent);
+
+    expect(lines).toEqual(expected);
+  };
+
+  const fr = language === 'fr';
+  const error = fr ? 'Une erreur a interrompu la réponse.' : 'An error interrupted the reply.';
+  check([fr ? 'L’agent répond…' : 'The agent is responding…']);
+  expect(screen.getByRole('button', { name: fr ? 'Détails des modifications' : 'Change details' })).toBeTruthy();
+  rerender(ui(true, 'Testing', '', 'old'));
+  check([]);
+  expect(screen.getByText('Testing')).toBeTruthy();
+  rerender(ui(false, 'Testing', 'stop', 'old'));
+  expect(screen.getByTestId('agent-change-status').querySelector('[role="status"]')?.textContent).toBe(
+    fr ? 'Certaines modifications restent à vérifier.' : 'Some changes need review.',
+  );
+  rerender(ui(false, 'Testing', 'length'));
+  check([fr ? 'La réponse est incomplète.' : 'The reply is incomplete.']);
+  rerender(ui(false, 'Testing', 'stop'));
+  check([
+    fr
+      ? 'Aucun fichier d’application dans cette réponse. Vous pouvez relire votre demande avant de la renvoyer.'
+      : 'No app files were provided in this reply. You can review your request before sending it again.',
+  ]);
+  rerender(ui(false, 'Testing', 'stop', 'save'));
+  check([fr ? 'Certaines modifications n’ont pas pu être enregistrées.' : 'Some changes could not be saved.']);
+  expect(screen.getByRole('button', { name: fr ? 'Détails et nouvelle tentative' : 'Details and retry' })).toBeTruthy();
+  rerender(ui(false, 'Testing', 'stop', 'validation'));
+  check([fr ? 'Des modifications ont été refusées lors de la validation.' : 'Some changes failed validation.']);
+  rerender(ui(false, 'Testing', 'stop', 'unknown'));
+  check([fr ? 'Certaines modifications n’ont pas pu être confirmées.' : 'Some changes could not be confirmed.']);
+  rerender(ui(false, 'Testing', 'error', 'validation'));
+  check([error]);
+  rerender(ui(false, 'Testing', 'error'));
+  check([error]);
 });
