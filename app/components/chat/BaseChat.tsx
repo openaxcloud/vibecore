@@ -171,7 +171,7 @@ import {
   partitionMonitoringEvents as partitionMonitoringEventsHelper,
 } from './projectMonitoring';
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
-import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest } from './project-reply';
+import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest, replyWriteIssues } from './project-reply';
 import { editableUserText } from './UserMessage';
 import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
@@ -5005,6 +5005,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const refusedReplies = useMemo(() => refusedReplyIds(pendingAgentPatchProposals), [pendingAgentPatchProposals]);
 
+    const writeIssues = useMemo(() => replyWriteIssues(pendingAgentPatchProposals), [pendingAgentPatchProposals]);
+
     const requestToEdit =
       projectIdeMode && chatMode === 'build' && !isAgentRunning ? refusedRequest(messages, refusedReplies) : undefined;
     const recoverReply =
@@ -8491,6 +8493,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   <PatchEvidenceProvider enabled={shouldRenderAgentPatchReviewQueue}>
                     <Messages
                       refusedReplies={refusedReplies}
+                      writeIssues={writeIssues}
                       className={classNames(
                         'flex flex-col w-full max-w-chat mx-auto z-1',
                         !projectIdeMode && 'flex-1 pb-4',
@@ -8516,6 +8519,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       <div className="w-full max-w-chat mx-auto px-0 pb-4">
                         <AgentPatchReviewQueue
                           conversation
+                          isStreaming={isStreaming}
+                          buildMessages={chatMode === 'build' ? messages : undefined}
                           proposals={pendingAgentPatchProposals}
                           autoApplyEnabled={projectAutoApply}
                         />

@@ -1,6 +1,7 @@
 import type { JSONValue, Message } from 'ai';
 import { decoderLane } from '~/lib/runtime/agent-lane-writes';
 import { latestStreamTerminal } from '~/lib/runtime/stream-terminal';
+import type { AgentPatchProposal } from '~/lib/stores/workbench';
 import type { ContextAnnotation } from '~/types/context';
 
 export function readAgentLanes(annotations?: JSONValue[]) {
@@ -108,4 +109,34 @@ export function refusedRequest<T extends Message>(messages: T[] | undefined, ref
 
 export function emptyBuildReceipt(terminal: ReturnType<typeof latestStreamTerminal>) {
   return terminal?.status === 'incomplete' && terminal.reason === 'no-files' && terminal.fileActions === 0;
+}
+
+export type WriteIssue = 'validation' | 'save' | 'unconfirmed';
+
+/** A failed proposal alone cannot establish that validation refused it. */
+export function replyWriteIssues(
+  proposals: readonly Pick<AgentPatchProposal, 'messageId' | 'status' | 'validationDiagnostic'>[],
+) {
+  const issues = new Map<string, WriteIssue>();
+
+  for (const proposal of proposals) {
+    if (proposal.status !== 'failed' || !proposal.messageId) {
+      continue;
+    }
+
+    const id = decoderLane(proposal.messageId)?.messageId ?? proposal.messageId;
+    const stage = proposal.validationDiagnostic?.stageKey;
+
+    const issue: WriteIssue =
+      stage === 'workbenchRuntime.patch.stage.validation'
+        ? 'validation'
+        : stage === 'workbenchRuntime.patch.stage.save'
+          ? 'save'
+          : 'unconfirmed';
+
+    const previous = issues.get(id);
+    issues.set(id, previous && previous !== issue ? 'unconfirmed' : issue);
+  }
+
+  return issues;
 }
