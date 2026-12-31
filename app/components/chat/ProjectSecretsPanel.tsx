@@ -76,7 +76,23 @@ export function ProjectSecretsPanel({
   const { values: filterValues, setField } = useIdeSettingsFormDraft(projectId ?? '', paneId, { 'secrets.filter': '' });
   const filtre = filterValues['secrets.filter'] ?? '';
   const setFiltre = (value: string) => setField('secrets.filter', value);
-  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [revealed, setRevealed] = useState(() => new Map<string, string>());
+  const generation = useRef(0);
+
+  function masquerLesValeurs() {
+    generation.current++;
+    setRevealed((current) => (current.size ? new Map<string, string>() : current));
+  }
+
+  // Une relecture silencieuse peut remplacer les données sans démonter le panneau.
+  useLayoutEffect(() => {
+    masquerLesValeurs();
+
+    return () => {
+      generation.current++;
+    };
+  }, [projectId, paneId, data]);
+
   const [message, setMessage] = useState('');
 
   // Le formulaire en ligne : fermé, ou ouvert en ajout (clé vide) / en modification.
@@ -120,6 +136,16 @@ export function ProjectSecretsPanel({
     setValeurVisible(false);
   }
 
+  async function enregistrer(event: React.FormEvent<HTMLFormElement>) {
+    masquerLesValeurs();
+
+    try {
+      return await onSubmit(event);
+    } finally {
+      masquerLesValeurs();
+    }
+  }
+
   async function soumettre(event: React.FormEvent<HTMLFormElement>) {
     if (!peutAjouter(cle, valeur)) {
       event.preventDefault();
@@ -134,7 +160,7 @@ export function ProjectSecretsPanel({
     }
 
     try {
-      const saved = await onSubmit(event);
+      const saved = await enregistrer(event);
       finish(saved !== false);
     } catch {
       finish(false);
@@ -143,14 +169,14 @@ export function ProjectSecretsPanel({
   }
 
   async function lireLaValeur(key: string): Promise<string | undefined> {
-    return revelerUnSecret(projectId, key);
+    return revelerUnSecret(projectId, key).catch(() => undefined);
   }
 
   async function basculerLaRevelation(key: string) {
-    if (revealed[key] !== undefined) {
+    if (revealed.has(key)) {
       setRevealed((current) => {
-        const next = { ...current };
-        delete next[key];
+        const next = new Map(current);
+        next.delete(key);
 
         return next;
       });
@@ -158,10 +184,15 @@ export function ProjectSecretsPanel({
       return;
     }
 
+    const depart = generation.current;
     const value = await lireLaValeur(key);
 
+    if (depart !== generation.current) {
+      return;
+    }
+
     if (typeof value === 'string') {
-      setRevealed((current) => ({ ...current, [key]: value }));
+      setRevealed((current) => new Map(current).set(key, value));
       setMessage(t('baseChatAst.secrets.revealed', { key }));
     } else {
       setMessage(t('baseChatAst.secrets.revealFailed', { key }));
@@ -183,7 +214,12 @@ export function ProjectSecretsPanel({
   }
 
   async function copierLaValeur(key: string) {
-    const value = revealed[key] ?? (await lireLaValeur(key));
+    const depart = generation.current;
+    const value = revealed.get(key) ?? (await lireLaValeur(key));
+
+    if (depart !== generation.current) {
+      return;
+    }
 
     if (typeof value !== 'string') {
       setMessage(t('baseChatAst.secrets.revealFailed', { key }));
@@ -266,6 +302,7 @@ export function ProjectSecretsPanel({
       return;
     }
 
+    masquerLesValeurs();
     setApplication({ done: 0, total: entries.length });
 
     const echecs: string[] = [];
@@ -309,6 +346,7 @@ export function ProjectSecretsPanel({
 
       await reload?.();
     } finally {
+      masquerLesValeurs();
       setApplication(null);
     }
   }
@@ -466,7 +504,7 @@ export function ProjectSecretsPanel({
         <ul className="bolt-secrets-list" data-testid="secrets-list">
           {visibles.map((secret) => {
             const key = secret.key;
-            const revele = revealed[key];
+            const revele = revealed.get(key);
 
             return (
               <li key={key} className="bolt-secrets-row" data-testid={`secret-row-${key}`}>
@@ -525,7 +563,7 @@ export function ProjectSecretsPanel({
                     formulairesSuppressionRef.current[key] = element;
                   }}
                   className="bolt-secrets-hidden-form"
-                  onSubmit={(event) => void onSubmit(event)}
+                  onSubmit={(event) => void enregistrer(event)}
                 >
                   <input name="intent" value="delete" type="hidden" />
                   <input name="key" value={key} type="hidden" />

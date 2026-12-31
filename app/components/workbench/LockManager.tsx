@@ -199,6 +199,12 @@ export function LockManager() {
           other: copy['lockManager.toast.selected_other'],
         }),
       );
+
+      // A folder unlock can also release inherited locks outside the visible selection.
+      if (selectedVisible.some((item) => item.type === 'folder' && confirmed.has(item.path))) {
+        loadLockedItems();
+      }
+
       setLockedItems((prev) => removeLockedPaths(prev, confirmed));
       setSelectedItems((prev) => new Set([...prev].filter((path) => !confirmed.has(path))));
     }
@@ -386,6 +392,10 @@ export function LockManager() {
                         if (!unlock(item)) {
                           toast.error(copy['lockManager.toast.failed']);
                           return;
+                        }
+
+                        if (item.type === 'folder') {
+                          loadLockedItems();
                         }
 
                         setLockedItems((prev) => removeLockedPaths(prev, item.path));
