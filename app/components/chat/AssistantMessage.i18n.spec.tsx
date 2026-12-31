@@ -448,6 +448,66 @@ describe('synthetic terminal stream output compatibility', () => {
     );
   }
 
+  for (const language of ['fr', 'en'] as const) {
+    it.each(['partial', 'failed'] as const)(
+      `shows reported %s beside unobserved stream and final summaries (${language})`,
+      (reportedStatus) => {
+        const copy = getAssistantMessageCopy(language);
+        const status = copy[`assistantMessage.status.${reportedStatus}`];
+
+        const expected =
+          language === 'fr'
+            ? `État déclaré par l’agent · ${status} · Aucune confirmation observée`
+            : `Agent-reported status · ${status} · No confirmation observed`;
+
+        const summary = language === 'fr' ? 'Tous les tests ont réussi.' : 'All tests passed.';
+        const result = { roleId: 'qa', status: 'complete', reportedStatus, summary, outputState: 'report' };
+        const done = { type: 'agentLaneStream', kind: 'done', ...result };
+        const { rerender } = render(fixture([start, done], language));
+
+        function checkLane() {
+          const lane = screen.getByTestId('agent-lane-qa');
+          expect(lane.getAttribute('data-state')).toBe(reportedStatus);
+
+          const preview = within(lane).getByTestId('agent-lane-apercu');
+          expect(preview.textContent).toBe(summary);
+          expect(preview.previousElementSibling?.textContent).toBe(expected);
+          expect(lane.querySelector('pre')?.previousElementSibling?.textContent).toBe(expected);
+        }
+
+        checkLane();
+        rerender(
+          fixture([start, { type: 'agentExecution', runId: 'run', status: 'complete', results: [result] }], language),
+        );
+        checkLane();
+
+        const execution = screen.getByTestId('agent-technical-details');
+        expect(
+          within(execution).getByText(summary, { selector: '.bolt-message-context-meta' }).previousElementSibling
+            ?.textContent,
+        ).toBe(expected);
+      },
+    );
+
+    it(`labels free prose even without reportedStatus (${language})`, () => {
+      const summary = 'Deployment succeeded.';
+      render(
+        fixture(
+          [start, { type: 'agentLaneStream', roleId: 'qa', kind: 'done', status: 'complete', summary }],
+          language,
+        ),
+      );
+
+      const preview = screen.getByTestId('agent-lane-apercu');
+      expect(preview.textContent).toBe(summary);
+      expect(preview.previousElementSibling?.textContent).toBe(
+        language === 'fr'
+          ? 'Résumé de l’agent · Aucune confirmation observée'
+          : 'Agent summary · No confirmation observed',
+      );
+    });
+  }
+
   it.each(['fr', 'en'] as const)(
     'preserves done metadata and interruption without claiming applied files (%s)',
     (language) => {

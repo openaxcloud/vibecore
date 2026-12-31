@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { toast } from 'react-toastify';
 import { AgentLaneList } from './AgentLaneList';
-import { AgentLaneSummary, AgentVerificationClaims, getAgentOutputLabel } from './AgentLaneSummary';
+import { AgentLaneSummary, AgentReportLabel, AgentVerificationClaims, getAgentOutputLabel } from './AgentLaneSummary';
 import { Markdown } from './Markdown';
 import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu';
 import { MessagePatchReview } from './MessagePatchReview';
@@ -750,6 +750,7 @@ export const AssistantMessage = memo(
                               {localizeAssistantEnum(copy, 'role', result.roleId)} ·{' '}
                               {localizeAssistantEnum(copy, 'status', displayLaneStatus(result.status, result))}
                             </div>
+                            <AgentReportLabel result={result} copy={copy} />
                             <div className="bolt-message-context-meta">{result.summary}</div>
                           </div>
                         ))}
@@ -1024,6 +1025,7 @@ export const AssistantMessage = memo(
                   const output = agentExecution ? result : stream?.terminalOutput;
 
                   const outputLabel = getAgentOutputLabel(output, copy);
+                  const summary = result?.summary ?? stream?.summary ?? extractLaneStreamSummary(stream?.text);
 
                   const interrupted =
                     output &&
@@ -1082,12 +1084,8 @@ export const AssistantMessage = memo(
                         streaming={state === 'running'}
                         copy={copy}
                         result={output}
-                        value={
-                          result?.summary ??
-                          stream?.summary ??
-                          extractLaneStreamSummary(stream?.text) ??
-                          role.responsibility
-                        }
+                        isReport={summary != null}
+                        value={summary ?? role.responsibility}
                       />
                     </div>
                   );

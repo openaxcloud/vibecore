@@ -1,17 +1,34 @@
 import { formatAssistantMessageCopy, type AssistantMessageCopy } from '~/lib/i18n/catalogs/assistant-message';
 
+export function AgentReportLabel({ result, copy }: { result: unknown; copy: AssistantMessageCopy }) {
+  const reportedStatus =
+    result && typeof result === 'object' && 'reportedStatus' in result ? result.reportedStatus : undefined;
+
+  return (
+    <p className="text-[11px] text-bolt-elements-textSecondary">
+      {reportedStatus === 'partial' || reportedStatus === 'failed'
+        ? formatAssistantMessageCopy(copy['assistantMessage.lanes.reportedStatus'], {
+            status: copy[`assistantMessage.status.${reportedStatus}`],
+          })
+        : copy['assistantMessage.lanes.agentSummary']}
+    </p>
+  );
+}
+
 /** Presentation only: retain the original report without treating it as validation. */
 export function AgentLaneSummary({
   value,
   copy,
   result,
   streaming = false,
+  isReport = true,
   status,
 }: {
   value: string;
   copy: AssistantMessageCopy;
   result?: unknown;
   streaming?: boolean;
+  isReport?: boolean;
   status?: string;
 }) {
   const outputLabel = status ?? getAgentOutputLabel(result, copy);
@@ -52,12 +69,15 @@ export function AgentLaneSummary({
     summary = copy['assistantMessage.lanes.actionsWithoutReport'];
   }
 
+  const reportLabel = isReport && <AgentReportLabel result={result} copy={copy} />;
+
   return (
     <div className="bolt-agent-lane-summary" data-streaming={streaming}>
       <div data-testid="agent-lane-output" className="bolt-agent-lane-output text-bolt-elements-textSecondary">
         {outputLabel && <div className="break-words">{outputLabel}</div>}
         {emissionLabel && <div className="break-words">{emissionLabel}</div>}
       </div>
+      {reportLabel}
       <div
         data-testid="agent-lane-apercu"
         className="bolt-agent-lane-preview mt-1 overflow-hidden line-clamp-3 text-bolt-elements-textSecondary"
@@ -77,6 +97,7 @@ export function AgentLaneSummary({
             ))}
           </ul>
         )}
+        {reportLabel}
         <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
           {value}
         </pre>
