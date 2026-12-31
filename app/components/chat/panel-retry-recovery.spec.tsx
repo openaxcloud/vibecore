@@ -82,6 +82,7 @@ const compiled = ts.transpileModule(
       'shouldRetryProjectPanelFetch',
       'shouldRetryProjectPanelNetworkError',
       'ProjectIdeApiServicePanel',
+      'formatProjectPanelActionNotice',
     ]),
     declarations('components/project-ide/PanelPrimitives.tsx', [
       'PANEL_BUTTON_VARIANT_CLASSES',
@@ -159,9 +160,13 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
     isPanelAuthError: () => false,
     PanelErrorBoundary: ({ children }: React.PropsWithChildren) => <>{children}</>,
     ProjectIdePanelContent: ({
+      panel,
+      onSubmit,
       data,
       busy,
     }: {
+      panel: string;
+      onSubmit: (body: FormData) => Promise<boolean>;
       data: { attempt?: string; realtime?: { status: string } };
       busy: boolean;
     }) => (
@@ -170,7 +175,20 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
         data-realtime={data.realtime?.status}
         data-attempt={data.attempt}
         data-busy={String(busy)}
-      />
+      >
+        {panel === 'extensions' && (
+          <button
+            data-test-install
+            disabled={busy}
+            onClick={() => {
+              const body = new FormData();
+              body.set('extensionAction', 'install');
+              body.set('extension', 'alpha');
+              void onSubmit(body);
+            }}
+          />
+        )}
+      </div>
     ),
     PanelEmptyState: () => <div data-empty />,
     fetch: fetcher,
@@ -1057,5 +1075,39 @@ describe('Extensions panel availability', () => {
     await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
     expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe('Extensions readback', () => {
+  it('replaces a pending opening GET after install and ignores its late response', async () => {
+    const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt } });
+    let finishOpening!: (response: Response) => void;
+    const opening = new Promise<Response>((resolve) => {
+      finishOpening = resolve;
+    });
+    const transport = vi.fn<typeof fetch>()
+      .mockReturnValueOnce(opening)
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(reply('installed'));
+    const { Panel } = wrapper(transport);
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById('root')!);
+    await act(async () => {
+      renderInRouter(
+        <Panel projectId="demo" panel="extensions" initialPayload={{ status: 'ok', data: { attempt: 'old' } }} />,
+      );
+    });
+    await until(() => transport.mock.calls.length === 1);
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-test-install]')!.click();
+    });
+    await act(async () => {
+      finishOpening(reply('stale'));
+    });
+    expect(transport).toHaveBeenCalledTimes(3);
+    expect(transport.mock.calls[1][1]?.method).toBe('POST');
+    expect(transport.mock.calls[2][1]?.cache).toBe('no-store');
+    await until(() => Boolean(document.querySelector('[data-attempt="installed"]')));
+    expect(readProjectPanelCache('demo:extensions')?.payload).toMatchObject({ data: { attempt: 'installed' } });
   });
 });

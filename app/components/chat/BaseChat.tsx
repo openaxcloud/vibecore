@@ -12516,7 +12516,9 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' || options?.afterWrite ? { cache: 'no-store' as const } : {}),
+              ...(panel === 'deployments' || panel === 'extensions' || options?.afterWrite
+                ? { cache: 'no-store' as const }
+                : {}),
               signal,
             },
           );
@@ -12951,7 +12953,8 @@ function ProjectIdeApiServicePanel({
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
 
       if (!checkWrite) {
-        void loadPanel({ silent: true });
+        // A cached Extensions panel can accept a write before its opening GET settles.
+        void loadPanel({ silent: true, afterWrite: panel === 'extensions' });
       }
 
       return true;
