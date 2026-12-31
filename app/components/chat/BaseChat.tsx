@@ -168,7 +168,7 @@ import ChatAlert from './ChatAlert';
 import {
   bucketEventsByTime as bucketEventsByTimeHelper,
   deploymentStatusColor,
-  partitionMonitoringEvents as partitionMonitoringEventsHelper,
+  monitoringWindow,
 } from './projectMonitoring';
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
 import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest } from './project-reply';
@@ -21652,23 +21652,12 @@ function ProjectMonitoringPanel({
   const { t, i18n } = useTranslation();
   const language = resolvedBaseChatLanguage(i18n);
   const [windowSize, setWindowSize] = useState<'15m' | '1h' | '24h'>('1h');
-  const deployments: any[] = Array.isArray(data.deployments) ? data.deployments : [];
-  const allActivity: any[] = Array.isArray(data.recentActivity) ? data.recentActivity : [];
-
+  const deployments: any[] | undefined = Array.isArray(data.deployments) ? data.deployments : undefined;
+  const unavailable = t('baseChatAst.status.notAvailable');
+  const now = Date.now();
   const windowMs = windowSize === '15m' ? 15 * 60_000 : windowSize === '1h' ? 60 * 60_000 : 24 * 60 * 60_000;
-  const cutoff = Date.now() - windowMs;
-
-  const windowed = allActivity.filter((event) => {
-    if (!event?.createdAt) {
-      return true;
-    }
-
-    const ts = new Date(event.createdAt).getTime();
-
-    return Number.isFinite(ts) && ts >= cutoff;
-  });
-
-  const { userFacingEvents, hiddenRoutineCount } = partitionMonitoringEventsHelper(windowed);
+  const activity = monitoringWindow(data.recentActivity, windowMs, now);
+  const { userFacingEvents = [], hiddenRoutineCount = 0, unplaced = [] } = activity ?? {};
 
   const runtimePorts = runtimePortsFromPayload(data.runtimePorts);
   const workspace = runtimeWorkspaceFromPanelData(data);
@@ -21680,7 +21669,7 @@ function ProjectMonitoringPanel({
     workspaceError: workspace?.error,
   });
 
-  const lastDeployment = deployments[0];
+  const lastDeployment = deployments?.[0];
 
   const lastDeploymentDetail = lastDeployment
     ? `${platformStateLabel(t, lastDeployment.status ?? 'unknown')}${
@@ -21696,17 +21685,17 @@ function ProjectMonitoringPanel({
     ],
     [
       t('baseChatAst.monitoring.deployments'),
-      formatBaseChatAstNumber(language, deployments.length),
-      lastDeploymentDetail,
+      deployments ? formatBaseChatAstNumber(language, deployments.length) : unavailable,
+      deployments ? lastDeploymentDetail : '',
     ],
     [
       t('baseChatAst.monitoring.userEvents'),
-      formatBaseChatAstNumber(language, userFacingEvents.length),
-      t('baseChatAst.runtime.routineHidden', { count: hiddenRoutineCount, window: windowSize }),
+      activity ? formatBaseChatAstNumber(language, userFacingEvents.length) : unavailable,
+      activity ? t('baseChatAst.runtime.routineHidden', { count: hiddenRoutineCount, window: windowSize }) : '',
     ],
     [
       t('baseChatAst.monitoring.trackedFiles'),
-      formatBaseChatAstNumber(language, data.files?.length ?? 0),
+      Array.isArray(data.files) ? formatBaseChatAstNumber(language, data.files.length) : unavailable,
       t('baseChatAst.monitoring.window', { window: windowSize }),
     ],
   ] as const;
@@ -21731,23 +21720,39 @@ function ProjectMonitoringPanel({
           </article>
         ))}
       </div>
-      <ProjectMonitoringDeploymentTimeline deployments={deployments} />
-      <ProjectMonitoringActivitySparkline
-        events={userFacingEvents}
-        windowMs={windowMs}
-        emptyLabel={t('baseChatAst.runtime.noEventsWindow')}
-      />
-      <PanelRows
-        rows={userFacingEvents
-          .slice(0, 12)
-          .map((event: any) => [
-            formatProjectActivityAction(t, event.action ?? 'project.activity'),
-            event.createdAt
-              ? (formatBaseChatAstDateTime(language, event.createdAt) ?? t('baseChatAst.runtime.recordedByApi'))
-              : t('baseChatAst.runtime.recordedByApi'),
-          ])}
-        empty={t('baseChatAst.runtime.noEvents')}
-      />
+      {deployments && <ProjectMonitoringDeploymentTimeline deployments={deployments} />}
+      {activity && (
+        <>
+          <ProjectMonitoringActivitySparkline
+            now={now}
+            events={userFacingEvents}
+            windowMs={windowMs}
+            emptyLabel={t('baseChatAst.runtime.noEventsWindow')}
+          />
+          <PanelRows
+            rows={userFacingEvents
+              .slice(0, 12)
+              .map((event: any) => [
+                formatProjectActivityAction(t, event.action ?? 'project.activity'),
+                event.createdAt
+                  ? (formatBaseChatAstDateTime(language, event.createdAt) ?? t('baseChatAst.runtime.recordedByApi'))
+                  : t('baseChatAst.runtime.recordedByApi'),
+              ])}
+            empty={t('baseChatAst.runtime.noEvents')}
+          />
+        </>
+      )}
+      {unplaced.length > 0 && (
+        <section>
+          <strong>{t('baseChatAst.monitoring.unplaced')}</strong>
+          <PanelRows
+            rows={unplaced.map((event) => [
+              formatProjectActivityAction(t, event.action ?? 'project.activity'),
+              event.createdAt ? (formatBaseChatAstDateTime(language, event.createdAt) ?? unavailable) : unavailable,
+            ])}
+          />
+        </section>
+      )}
       {hiddenRoutineCount > 0 ? (
         <div className="bolt-project-monitoring-routine-note" role="note">
           {/*
@@ -21822,10 +21827,12 @@ function ProjectMonitoringDeploymentTimeline({ deployments }: { deployments: any
 }
 
 function ProjectMonitoringActivitySparkline({
+  now,
   events,
   windowMs,
   emptyLabel,
 }: {
+  now: number;
   events: any[];
   windowMs: number;
   emptyLabel: string;
@@ -21848,9 +21855,8 @@ function ProjectMonitoringActivitySparkline({
   const zoomFactor = zoomLevel === '4x' ? 4 : zoomLevel === '2x' ? 2 : 1;
   const visibleWindowMs = Math.max(60_000, windowMs / zoomFactor);
   const buckets = 24;
-  const now = Date.now();
   const counts = bucketEventsByTimeHelper(events, visibleWindowMs, buckets, now);
-  const max = Math.max(1, ...counts);
+  const max = Math.max(...counts);
   const bucketSizeMs = visibleWindowMs / buckets;
 
   const visibleEvents = events.filter((event) => {
@@ -21929,7 +21935,7 @@ function ProjectMonitoringActivitySparkline({
       },
       y: {
         beginAtZero: true,
-        suggestedMax: max,
+        suggestedMax: Math.max(1, max),
         title: {
           display: true,
           text: t('chat.copy.count_66e12969'),

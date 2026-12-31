@@ -4,6 +4,7 @@ import {
   bucketEventsByTime,
   deploymentStatusColor,
   isRoutineProjectEvent,
+  monitoringWindow,
   partitionMonitoringEvents,
 } from './projectMonitoring';
 
@@ -115,5 +116,47 @@ describe('bucketEventsByTime', () => {
   it('returns an empty array for invalid arguments', () => {
     expect(bucketEventsByTime([], 60_000, 0)).toEqual([]);
     expect(bucketEventsByTime([], 0, 5)).toEqual([]);
+  });
+});
+
+describe('monitoringWindow', () => {
+  const now = Date.parse('2026-01-02T12:00:00Z');
+  const minute = 60_000;
+  const event = (age: number, action = 'project.file.created') => ({
+    action,
+    createdAt: new Date(now - age * minute).toISOString(),
+  });
+
+  it('distinguishes an unavailable feed from a measured zero', () => {
+    expect(monitoringWindow(undefined, minute, now)).toBeUndefined();
+    expect(monitoringWindow([], minute, now)?.userFacingEvents).toEqual([]);
+  });
+
+  it('recomputes each period after refresh and when switching projects', () => {
+    const feed = [event(30), event(720), event(1441), event(1, 'project.ide_state.save')];
+    expect(monitoringWindow(feed, 15 * minute, now)?.userFacingEvents).toHaveLength(0);
+    feed.unshift(event(0));
+
+    for (const [minutes, count] of [
+      [15, 1],
+      [60, 2],
+      [1440, 3],
+    ]) {
+      const result = monitoringWindow(feed, minutes * minute, now);
+      expect(result?.userFacingEvents).toHaveLength(count);
+      expect(result?.hiddenRoutineCount).toBe(1);
+    }
+
+    const other = [event(1, 'project.snapshot.taken')];
+    expect(monitoringWindow(other, minute, now)?.userFacingEvents).toEqual(other);
+  });
+
+  it('keeps unplaceable actions separate and agrees with the chart at both endpoints', () => {
+    const unplaced = [event(-1), { action: 'project.error' }, { action: 'project.failed', createdAt: 'bad' }];
+    const feed = [event(0), event(60), ...unplaced];
+    const result = monitoringWindow(feed, 60 * minute, now);
+    expect(result?.unplaced).toEqual(unplaced);
+    expect(result?.userFacingEvents).toEqual(feed.slice(0, 2));
+    expect(bucketEventsByTime(feed, 60 * minute, 24, now).reduce((a, b) => a + b)).toBe(2);
   });
 });

@@ -111,3 +111,27 @@ export function bucketEventsByTime(
 
   return counts;
 }
+
+/** A missing activity feed is distinct from a successful read with no events. */
+export function monitoringWindow(events: readonly MonitoringEvent[] | undefined, windowMs: number, now: number) {
+  if (!Array.isArray(events)) {
+    return undefined;
+  }
+
+  const windowed: MonitoringEvent[] = [];
+  const unplaced: MonitoringEvent[] = [];
+
+  for (const event of events) {
+    const timestamp = event?.createdAt ? new Date(event.createdAt).getTime() : NaN;
+
+    if (!Number.isFinite(timestamp) || timestamp > now) {
+      if (event?.action && !isRoutineProjectEvent(event.action)) {
+        unplaced.push(event);
+      }
+    } else if (timestamp >= now - windowMs) {
+      windowed.push(event);
+    }
+  }
+
+  return { ...partitionMonitoringEvents(windowed), unplaced };
+}
