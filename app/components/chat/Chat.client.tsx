@@ -77,7 +77,11 @@ import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
 import type { LlmErrorAlertType } from '~/types/actions';
 import { partagerLaCreation } from './creation-partagee';
 import { fautIlAdopterLaTranscriptionRestauree } from './late-stored-transcript';
-import { projectAiMessagesToChatMessages, type ProjectAiMessagesResponse } from './projectAiTranscript';
+import {
+  checkpointConversationId,
+  projectAiMessagesToChatMessages,
+  type ProjectAiMessagesResponse,
+} from './projectAiTranscript';
 import { PendingComposerShell } from './PendingComposerShell';
 import { useEditorCompositionHandoff } from './useEditorCompositionHandoff';
 import { useChatTerminalRecovery, type PendingChatGeneration } from './useChatTerminalRecovery';
@@ -1458,6 +1462,9 @@ export const ChatImpl = memo(
       });
     }, [model, projectId, projectIdeMode, provider.name]);
 
+    // undefined uses the opening transcript. A clear must detach it permanently.
+    const [checkpointSource, setCheckpointSource] = useState<Message[] | null>();
+
     useProjectAiTranscriptHydration({
       enabled: projectIdeMode,
       projectId,
@@ -1482,7 +1489,7 @@ export const ChatImpl = memo(
 
         const payload = (await response.json()) as ProjectAiMessagesResponse;
 
-        return projectAiMessagesToChatMessages(payload.messages);
+        return projectAiMessagesToChatMessages(payload.messages, conversationId);
       },
       applyTranscript: async (backendMessages, conversationId) => {
         /*
@@ -1494,6 +1501,7 @@ export const ChatImpl = memo(
          */
         workbenchStore.markHydratedMessages(backendMessages.map((message) => message.id));
         reprendreLeDernierTourSiInterrompu(backendMessages, conversationId);
+        setCheckpointSource(backendMessages);
         setMessages(backendMessages);
         latestMessagesRef.current = backendMessages;
         setChatStarted(true);
@@ -2798,6 +2806,12 @@ export const ChatImpl = memo(
         importChat={importChat}
         exportChat={exportChat}
         transcriptError={transcriptError}
+        activeConversationId={projectIdeMode ? metadataAiConversationId : undefined}
+        currentAiConversationId={checkpointConversationId(
+          checkpointSource === undefined ? initialMessages : checkpointSource,
+          messages,
+          projectIdeMode ? metadataAiConversationId : undefined,
+        )}
         messages={messages.map((message) => {
           if (message.role === 'user') {
             return message;
@@ -2893,6 +2907,7 @@ export const ChatImpl = memo(
           annulerRattrapage();
           terminalRecovery.cancel();
           generationDuFilRef.current += 1;
+          setCheckpointSource(null);
           setMessages([]);
           latestMessagesRef.current = [];
           backendAiConversationIdRef.current = undefined;

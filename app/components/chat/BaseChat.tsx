@@ -2317,6 +2317,8 @@ interface BaseChatProps {
   preparingFirstRequest?: boolean;
   onStreamingChange?: (streaming: boolean) => void;
   messages?: Message[];
+  activeConversationId?: string;
+  currentAiConversationId?: string;
   description?: string;
   enhancingPrompt?: boolean;
   promptEnhanced?: boolean;
@@ -2401,6 +2403,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       imageDataList = [],
       setImageDataList,
       messages,
+      activeConversationId,
+      currentAiConversationId,
       description,
       actionAlert,
       clearAlert,
@@ -4032,13 +4036,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [guidedTourStepIndex, setGuidedTourStepIndex] = useState(0);
     const [projectSnapshots, setProjectSnapshots] = useState<ProjectSnapshot[]>([]);
 
-    /*
-     * Backend AI conversation id of the *live* project conversation. The
-     * checkpoint↔snapshot pairing keys on this so before-ai-change snapshots
-     * (stamped server-side with their conversationId) can be matched to the
-     * current transcript's turns, not only to archived conversations.
-     */
-    const [currentAiConversationId, setCurrentAiConversationId] = useState<string | undefined>(undefined);
     const agentPatchProposals = useStore(workbenchStore.agentPatchProposals);
 
     const pendingAgentPatchProposals = useMemo(
@@ -5321,8 +5318,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         pointsDeRestaurationParMessage(projectSnapshots, {
           messages: messages ?? [],
           conversationId: currentAiConversationId,
+          activeConversationId,
         }),
-      [currentAiConversationId, messages, projectSnapshots],
+      [activeConversationId, currentAiConversationId, messages, projectSnapshots],
     );
 
     const revenirAuPointDeRestauration = useCallback(
@@ -5458,7 +5456,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             }
 
             setArchivedProjectConversations(Array.from(conversationsById.values()));
-            setCurrentAiConversationId(liveAiConversationId);
           }
         } catch (reason) {
           console.warn('Project conversation memory unavailable', reason);

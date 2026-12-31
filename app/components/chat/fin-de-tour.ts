@@ -279,10 +279,29 @@ function manifesteDePoint(instantane: InstantaneMinimal): ManifesteDePoint | nul
  */
 export function pointsDeRestaurationParMessage(
   instantanes: ReadonlyArray<InstantaneMinimal>,
-  contexte?: { messages?: ReadonlyArray<{ id?: string; role?: string }>; conversationId?: string },
+  contexte?: {
+    messages?: ReadonlyArray<{ id?: string; role?: string }>;
+    conversationId?: string;
+    // Live metadata can veto a conflicting direct match, never authorize a rank.
+    activeConversationId?: string;
+  },
 ): Map<string, PointDeRestauration> {
   const parIdentifiant = new Map<string, PointDeRestauration>();
   const parTour = new Map<string, PointDeRestauration>();
+  const ambigus = new Set<string>();
+  const toursAmbigus = new Set<string>();
+  const conversation = contexte?.conversationId ?? contexte?.activeConversationId;
+  const vus = new Set<string>();
+
+  for (const message of contexte?.messages ?? []) {
+    if (message.id) {
+      if (vus.has(message.id)) {
+        ambigus.add(message.id);
+      }
+
+      vus.add(message.id);
+    }
+  }
 
   const plusRecent = (candidat: PointDeRestauration, existant: PointDeRestauration | undefined) =>
     !existant || Date.parse(candidat.createdAt ?? '') >= Date.parse(existant.createdAt ?? '');
@@ -305,20 +324,40 @@ export function pointsDeRestaurationParMessage(
       statistiques: manifeste.statistiques,
     };
 
-    if (plusRecent(candidat, parIdentifiant.get(manifeste.messageId))) {
+    if (conversation && candidat.conversationId && candidat.conversationId !== conversation) {
+      continue;
+    }
+
+    const precedent = parIdentifiant.get(manifeste.messageId);
+
+    if (contexte && precedent && precedent.conversationId !== candidat.conversationId) {
+      ambigus.add(manifeste.messageId);
+    }
+
+    if (plusRecent(candidat, precedent)) {
       parIdentifiant.set(manifeste.messageId, candidat);
     }
 
     if (manifeste.conversationId && typeof manifeste.turnIndex === 'number') {
       const cle = `${manifeste.conversationId}:${manifeste.turnIndex}`;
 
-      if (plusRecent(candidat, parTour.get(cle))) {
+      const autre = parTour.get(cle);
+
+      if (autre && autre.messageId !== candidat.messageId) {
+        toursAmbigus.add(cle);
+      }
+
+      if (plusRecent(candidat, autre)) {
         parTour.set(cle, candidat);
       }
     }
   }
 
   const points = new Map(parIdentifiant);
+
+  for (const id of ambigus) {
+    points.delete(id);
+  }
 
   if (contexte?.conversationId && contexte.messages?.length) {
     let ordinal = 0;
@@ -328,11 +367,12 @@ export function pointsDeRestaurationParMessage(
         continue;
       }
 
-      const point = parTour.get(`${contexte.conversationId}:${ordinal}`);
+      const cle = `${contexte.conversationId}:${ordinal}`;
+      const point = toursAmbigus.has(cle) ? undefined : parTour.get(cle);
 
       ordinal += 1;
 
-      if (message.id && point && !points.has(message.id)) {
+      if (message.id && point && !ambigus.has(message.id) && !points.has(message.id)) {
         points.set(message.id, point);
       }
     }

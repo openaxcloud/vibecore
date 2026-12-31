@@ -50,8 +50,33 @@ function projectAiToolCallsToParts(
   });
 }
 
-export function projectAiMessagesToChatMessages(messages: ProjectAiMessageResponse[] = []): Message[] {
-  return messages
+// Keep provenance off the persisted messages and out of requests. Only a
+// transcript read for a specific conversation can establish assistant ordinals.
+const transcriptOwners = new WeakMap<Message[], { conversationId: string; rows: Pick<Message, 'id' | 'role'>[] }>();
+
+export function checkpointConversationId(
+  source: Message[] | null,
+  displayed: Message[],
+  activeId?: string,
+): string | undefined {
+  const owner = source && transcriptOwners.get(source);
+
+  if (!activeId?.trim() || owner?.conversationId !== activeId || !displayed.length) {
+    return undefined;
+  }
+
+  // The SDK may clone messages or reuse the same project cache after a clear.
+  return owner.rows.length === displayed.length &&
+    owner.rows.every((item, index) => item.id === displayed[index].id && item.role === displayed[index].role)
+    ? activeId
+    : undefined;
+}
+
+export function projectAiMessagesToChatMessages(
+  messages: ProjectAiMessageResponse[] = [],
+  conversationId?: string,
+): Message[] {
+  const transcript = messages
     .map((message, index) => {
       const role = String(message.role);
 
@@ -75,6 +100,19 @@ export function projectAiMessagesToChatMessages(messages: ProjectAiMessageRespon
       } as Message;
     })
     .filter((message): message is Message => Boolean(message));
+
+  // Missing IDs are synthesized above, and tool rows become assistants.
+  // Neither transformation is safe evidence for ordinal matching.
+  if (
+    conversationId &&
+    transcript.length === messages.length &&
+    messages.every((item) => item.id?.trim() && item.role !== 'tool') &&
+    new Set(transcript.map((item) => item.id)).size === transcript.length
+  ) {
+    transcriptOwners.set(transcript, { conversationId, rows: transcript.map(({ id, role }) => ({ id, role })) });
+  }
+
+  return transcript;
 }
 
 /**

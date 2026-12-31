@@ -80,7 +80,7 @@ export async function chargerFilDepuisServeur(projectId: string): Promise<FilSer
      * non réécrit : deux copies de la traduction « message d'API » →
      * « message de chat » divergeraient sur les appels d'outils.
      */
-    return { messages: projectAiMessagesToChatMessages(messages.messages), conversationId };
+    return { messages: projectAiMessagesToChatMessages(messages.messages, conversationId), conversationId };
   } catch (erreur) {
     /*
      * Un repli ne doit JAMAIS casser le chargement. Serveur lent, hors ligne,
