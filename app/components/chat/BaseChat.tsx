@@ -20,6 +20,7 @@
  * La directive reste une ligne `//` et non un bloc : en bloc, tsc l'ignore
  * silencieusement.
  */
+import { envEditAfterDelete } from '~/lib/ide/env-edit-after-delete';
 import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
 import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { keepComposerFocus } from './composer-pointer';
@@ -12809,7 +12810,11 @@ function ProjectIdeApiServicePanel({
       };
 
       // Require a receipt even if the HTTP status arrived before a truncated body.
-      const needsReceipt = isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments'].includes(panel);
+      const selectingPrimary = panel === 'ports' && intent === 'set-primary';
+
+      const needsReceipt =
+        selectingPrimary || isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments'].includes(panel);
+
       const workflowUnconfirmed = panel === 'workflows' && response.ok && result?.ok !== true && result?.ok !== false;
 
       if (workflowUnconfirmed || !response.ok || result?.ok === false) {
@@ -12851,7 +12856,9 @@ function ProjectIdeApiServicePanel({
       }
 
       const checkWrite =
+        selectingPrimary ||
         ((panel === 'secrets' || panel === 'env') && intent === 'upsert') ||
+        (panel === 'env' && intent === 'delete') ||
         (panel === 'database' && intent === 'upsert-secret') ||
         (panel === 'workflows' && intent === 'create-workflow') ||
         requestNumber !== undefined;
@@ -13781,7 +13788,9 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
         const result = (await response.json().catch(() => ({}))) as any;
 
-        if (panel !== 'ports' && response.ok && typeof result?.ok !== 'boolean') {
+        const selectingPrimary = panel === 'ports' && formData.get('intent') === 'set-primary';
+
+        if ((panel !== 'ports' || selectingPrimary) && response.ok && typeof result?.ok !== 'boolean') {
           setError(t('chatRenderers.artifact.status.unconfirmed'));
 
           return false;
@@ -13801,8 +13810,9 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         const readback = await loadPanel();
 
         if (
-          panel !== 'ports' &&
-          formData.get('intent') === 'upsert' &&
+          (selectingPrimary ||
+            (panel !== 'ports' && formData.get('intent') === 'upsert') ||
+            (panel === 'env' && formData.get('intent') === 'delete')) &&
           !confirmsPanelWrite(readback, projectId, 'terminal', panel, formData)
         ) {
           setError(t('chatRenderers.artifact.status.unconfirmed'));
@@ -13817,7 +13827,13 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
          * form stays populated and the next create re-submits the old key.
          */
         window.dispatchEvent(
-          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent: 'upsert', ok: true } }),
+          new CustomEvent('vibecore:ide-panel-action', {
+            detail: {
+              panel,
+              intent: selectingPrimary || panel === 'env' ? formData.get('intent') : 'upsert',
+              ok: true,
+            },
+          }),
         );
         setMessage(t('baseChatAst.terminal.actionApplied'));
 
@@ -14261,7 +14277,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
            */}
           {activeTab === 'environment' && (
             <section className="bolt-terminal-card" data-testid="card-env-vars">
-              <ProjectEnvPanel data={{ envVars }} onSubmit={submitToPanel('env')} busy={busy} />
+              <ProjectEnvPanel key={projectId} data={{ envVars }} onSubmit={submitToPanel('env')} busy={busy} />
               <ProjectSecretsPanel
                 projectId={projectId}
                 paneId={paneId}
@@ -16206,7 +16222,16 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'env') {
-    return <ProjectEnvPanel projectId={projectId} paneId={paneId} data={data} onSubmit={onSubmit} busy={busy} />;
+    return (
+      <ProjectEnvPanel
+        key={projectId}
+        projectId={projectId}
+        paneId={paneId}
+        data={data}
+        onSubmit={onSubmit}
+        busy={busy}
+      />
+    );
   }
 
   if (panel === 'secrets') {
@@ -23436,7 +23461,13 @@ function ProjectEnvPanel({
   const [activeScope, setActiveScope] = useState<EnvVarScope>('production');
   const [showDiff, setShowDiff] = useState(false);
   const [revealDiff, setRevealDiff] = useState(false);
-  const [editing, setEditing] = useState<{ key: string; value?: string; scope: EnvVarScope } | null>(null);
+
+  const [editing, setEditing] = useState<{
+    key: string;
+    value?: string;
+    scope: EnvVarScope;
+    fromRow?: boolean;
+  } | null>(null);
 
   /*
    * The key/value inputs are React-controlled via `editing`, so the shared
@@ -23524,7 +23555,7 @@ function ProjectEnvPanel({
             disabled={showDiff}
             onSelect={(scopeKey) => {
               setActiveScope(scopeKey);
-              setEditing((current) => (current ? { ...current, scope: scopeKey } : current));
+              setEditing((current) => (current ? { ...current, scope: scopeKey, fromRow: false } : current));
             }}
           />
           <PanelButton
@@ -23644,7 +23675,9 @@ function ProjectEnvPanel({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => setEditing({ key: item.key, value: item.value ?? '', scope: activeScope })}
+                    onClick={() =>
+                      setEditing({ key: item.key, value: item.value ?? '', scope: activeScope, fromRow: true })
+                    }
                   >
                     {t('chat.copy.edit_5301648d')}
                   </PanelButton>
@@ -23657,7 +23690,12 @@ function ProjectEnvPanel({
                     {t('chat.copy.copy_af74f7c5')}
                   </PanelButton>
                   <ConfirmSubmitForm
-                    onSubmit={onSubmit}
+                    onSubmit={async (event) => {
+                      // Both hosts return true only after a receipt and scoped readback.
+                      const confirmed = await onSubmit(event);
+
+                      setEditing((current) => envEditAfterDelete(current, editing, item.key, activeScope, confirmed));
+                    }}
                     title={t('chat.copy.deleteValue0FromValue1_9746c6b2', {
                       value0: item.key,
                       value1: activeScopeLabel,
