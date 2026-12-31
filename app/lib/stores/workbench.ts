@@ -380,6 +380,7 @@ export class WorkbenchStore {
   previewStoppedByUser = atom(false);
   stoppedWorkspace = atom<{ projectId: string; id: string } | undefined>(undefined);
   #workspaceStopKey = '';
+  #runtimeWorkspaceId: string | undefined;
   #workspaceResume?: () => Promise<void>;
   #previewStarting = false;
   #previewCommandRunning = false;
@@ -651,6 +652,8 @@ export class WorkbenchStore {
       this.#previewsStore.setObservationEnabled(false);
       this.#restorePreviewStopIntent(projectId);
     }
+
+    this.#runtimeWorkspaceId = workspaceId;
 
     const key = JSON.stringify([projectId, workspaceId]);
 
@@ -3034,6 +3037,7 @@ export class WorkbenchStore {
     input: TurnCheckpoint,
     current: () => boolean,
   ): Promise<CheckpointResult> {
+    const workspaceId = this.#runtimeWorkspaceId;
     const review = this.agentPatchReviewRequired.get();
 
     if (review && !(await this.#waitForCheckpoint(input.messageId))) {
@@ -3088,7 +3092,11 @@ export class WorkbenchStore {
     }
 
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('vibecore:snapshots-changed', { detail: { messageId: input.messageId } }));
+      window.dispatchEvent(
+        new CustomEvent('vibecore:snapshots-changed', {
+          detail: { projectId, workspaceId, messageId: input.messageId, snapshotId: payload.snapshot.id },
+        }),
+      );
     }
 
     return { ok: true, commitSha: payload.commitSha ?? undefined };

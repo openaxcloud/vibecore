@@ -13,6 +13,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
 import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { baseChatAstEn, baseChatAstFr, type BaseChatAstKey } from '~/lib/i18n/catalogs/base-chat-ast';
+import { chatEn, chatFr } from '~/lib/i18n/catalogs/chat';
 import {
   __resetProjectPanelCacheForTests,
   PROJECT_PANEL_CACHE_MAX,
@@ -82,6 +83,15 @@ const compiled = ts.transpileModule(
       'shouldRetryProjectPanelFetch',
       'shouldRetryProjectPanelNetworkError',
       'ProjectIdeApiServicePanel',
+      'pendingSnapshotReads',
+      'subscribeToSnapshotChanges',
+      'ProjectIdeServicePanel',
+      'ProjectSnapshotsServicePanel',
+      'snapshotFiles',
+      'snapshotDiffSummary',
+      'snapshotAuthor',
+      'formatBytes',
+      'timeAgo',
     ]),
     declarations('components/project-ide/PanelPrimitives.tsx', [
       'PANEL_BUTTON_VARIANT_CLASSES',
@@ -89,8 +99,13 @@ const compiled = ts.transpileModule(
       'IdePanelHeader',
     ]),
     declarations('components/ui/PanelBoundary.tsx', ['PanelLoading']),
+    declarations('components/chat/BaseChat.tsx', ['ProjectIdePanelContent']).replace(
+      'function ProjectIdePanelContent',
+      'function SnapshotContent',
+    ),
+    'const ProjectIdePanelContent = (props) => props.panel === "snapshots" ? <SnapshotContent {...props}/> : <OtherContent {...props}/>;',
     `const extractedFetch = ${fetchCallback};`,
-    'return { Panel: ProjectIdeApiServicePanel, extractedFetch, slowLoadMs: PROJECT_PANEL_SLOW_LOAD_MS };',
+    'return { Service: ProjectIdeServicePanel, Panel: ProjectIdeApiServicePanel, extractedFetch, slowLoadMs: PROJECT_PANEL_SLOW_LOAD_MS };',
   ].join('\n'),
   { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
@@ -113,12 +128,14 @@ vi.mock('react-i18next', () => ({
 }));
 
 const translate = (key: string) => key;
+const snapshotTranslate = (key: string) => (language === 'fr' ? chatFr : chatEn)[key as keyof typeof chatEn] ?? key;
 
 const databaseHeading = () =>
   [...document.querySelectorAll('h2')].find((node) =>
     ['All databases', 'Toutes les bases de données'].includes(node.textContent ?? ''),
   );
 type Extracted = {
+  Service: React.ComponentType<{ projectId: string; panel: string }>;
   Panel: React.ComponentType<{
     projectId?: string;
     panel: string;
@@ -129,7 +146,7 @@ type Extracted = {
   slowLoadMs: number;
 };
 
-function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracted {
+function wrapper(fetcher: typeof fetch, snapshot?: { status: string }, t = translate): Extracted {
   const bindings = {
     React,
     DatabaseHeading,
@@ -147,7 +164,14 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
     projectPanelRefreshIntervalMs,
     classNames,
     t: translate,
-    useTranslation: () => ({ t: translate, i18n: { resolvedLanguage: 'en' } }),
+    useTranslation: () => ({
+      t,
+      i18n: { resolvedLanguage: language },
+    }),
+    useCurrentWorkspace: () => ({ currentWorkspaceId: 'ws/a' }),
+    resolvedBaseChatLanguage: () => language,
+    formatBaseChatAstRelativeTime: () => 'now',
+    CheckpointCreateForm: () => null,
     useStore: () => undefined,
     workbenchStore: { selectedFile: undefined },
     useProjectCollaboration: () => ({ snapshot }),
@@ -158,13 +182,7 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
     panelIcon: () => '',
     isPanelAuthError: () => false,
     PanelErrorBoundary: ({ children }: React.PropsWithChildren) => <>{children}</>,
-    ProjectIdePanelContent: ({
-      data,
-      busy,
-    }: {
-      data: { attempt?: string; realtime?: { status: string } };
-      busy: boolean;
-    }) => (
+    OtherContent: ({ data, busy }: { data: { attempt?: string; realtime?: { status: string } }; busy: boolean }) => (
       <div
         data-panel-content
         data-realtime={data.realtime?.status}
@@ -172,7 +190,7 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
         data-busy={String(busy)}
       />
     ),
-    PanelEmptyState: () => <div data-empty />,
+    PanelEmptyState: ({ title }: { title: string }) => <div data-empty>{title}</div>,
     fetch: fetcher,
   };
   return new Function(...Object.keys(bindings), compiled)(...Object.values(bindings)) as Extracted;
@@ -588,6 +606,111 @@ describe('panel cache arriving between render and effect', () => {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
+
+  function receipt(overrides: Record<string, unknown> = {}) {
+    window.dispatchEvent(
+      new CustomEvent('vibecore:snapshots-changed', {
+        detail: { projectId: 'fixture', workspaceId: 'ws/a', messageId: 'turn', snapshotId: 's1', ...overrides },
+      }),
+    );
+  }
+
+  function snapshots(rows: string[]) {
+    return Response.json({
+      panel: 'snapshots',
+      project: { id: 'fixture' },
+      status: rows.length ? 'ok' : 'empty',
+      data: { snapshots: rows.map((id) => ({ id, label: 'Server ' + id, kind: 'automatic' })) },
+    });
+  }
+
+  it.each([
+    ['fr', 'Pas encore de points de contrôle'],
+    ['en', 'No checkpoints yet'],
+  ])('refreshes the mounted %s snapshot timeline only from a scoped GET', async (locale, empty) => {
+    language = locale;
+    vi.useFakeTimers();
+
+    const read = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(snapshots([]))
+      .mockResolvedValueOnce(snapshots(['s2']));
+
+    const { Service } = wrapper(read, undefined, snapshotTranslate);
+    await mount(<Service projectId="fixture" panel="snapshots" />);
+    expect(document.body.textContent).toContain(empty);
+    receipt({ projectId: 'other' });
+    receipt({ workspaceId: 'other' });
+    receipt({ snapshotId: ' ' });
+    receipt({ snapshotId: undefined });
+    receipt({ messageId: null });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(read).toHaveBeenCalledTimes(1);
+
+    receipt();
+    receipt({ snapshotId: 's2' });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(read).toHaveBeenCalledTimes(2);
+
+    for (const [url, init] of read.mock.calls) {
+      expect(url).toBe('/api/projects/fixture/ide-panel/snapshots?workspaceId=ws%2Fa');
+      expect(init?.method ?? 'GET').toBe('GET');
+    }
+    expect(document.querySelectorAll('.bolt-project-snapshot-card')).toHaveLength(1);
+    expect(document.querySelector('.bolt-project-snapshot-card strong')?.textContent).toBe('Server s2');
+    receipt({ snapshotId: 's2' });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    receipt({ snapshotId: 's3' });
+    await act(async () => renderInRouter(<></>));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one refresh between two mounted snapshot panels', async () => {
+    vi.useFakeTimers();
+
+    const read = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(snapshots([]))
+      .mockResolvedValueOnce(snapshots(['s1']));
+
+    const { Service } = wrapper(read);
+
+    await mount(
+      <>
+        <Service projectId="fixture" panel="snapshots" />
+        <Service projectId="fixture" panel="snapshots" />
+      </>,
+    );
+    receipt();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(document.querySelectorAll('.bolt-project-snapshot-card')).toHaveLength(2);
+  });
+
+  it('replaces a stale initial read and never renders a receipt on forbidden refresh', async () => {
+    vi.useFakeTimers();
+
+    const stale = deferredResponse();
+
+    const read = vi
+      .fn<typeof fetch>()
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(snapshots(['existing']))
+      .mockResolvedValueOnce(Response.json({ error: 'forbidden' }, { status: 403 }));
+
+    const { Service } = wrapper(read);
+    await mount(<Service projectId="fixture" panel="snapshots" />);
+    receipt();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(read.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await act(async () => stale.resolve(snapshots([])));
+    receipt({ snapshotId: 's2' });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(document.body.textContent).toContain('baseChatAst.panel.loadFailedHttp');
+    expect(document.querySelector('.bolt-project-snapshot-card strong')?.textContent).toBe('Server existing');
+  });
 
   it('does not expose transient settings controls to Tab before the first response', async () => {
     const response = deferredResponse();

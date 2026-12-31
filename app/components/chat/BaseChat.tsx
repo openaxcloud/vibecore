@@ -5298,17 +5298,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
        * tour (workbench) : la liste se recharge, le bloc « Checkpoint made … »
        * apparaît sous la réponse sans recharger la page.
        */
-      const handleSnapshotsChanged = () => {
-        void loadProjectSnapshots();
-      };
-
-      window.addEventListener('vibecore:snapshots-changed', handleSnapshotsChanged);
+      const unsubscribe = subscribeToSnapshotChanges(safeProjectId, currentWorkspaceId, loadProjectSnapshots);
 
       return () => {
         cancelled = true;
-        window.removeEventListener('vibecore:snapshots-changed', handleSnapshotsChanged);
+        unsubscribe();
       };
-    }, [projectIdeMode, projectId]);
+    }, [projectIdeMode, projectId, currentWorkspaceId]);
 
     /*
      * RP-CKPT-02/03 — les points de restauration de fin de tour, par message
@@ -12210,6 +12206,65 @@ const PROJECT_PANEL_FETCH_BASE_RETRY_MS = 650;
  */
 const panneauEnVol = createPanelRequest<{ status: number; ok: boolean; corps: unknown }>();
 
+const pendingSnapshotReads = new Map<string, { timer: number; reads: Set<() => void> }>();
+
+// The receipt only invalidates a read. Never synthesize rows or replay the checkpoint POST.
+function subscribeToSnapshotChanges(projectId: string, workspaceId: string | undefined, refresh: () => void) {
+  const key = JSON.stringify([projectId, workspaceId]);
+
+  let lastReceipt: string | undefined;
+
+  const handleSnapshotsChanged = (event: Event) => {
+    const detail = event instanceof CustomEvent ? event.detail : undefined;
+
+    if (
+      detail?.projectId !== projectId ||
+      detail.workspaceId !== workspaceId ||
+      typeof detail.messageId !== 'string' ||
+      !detail.messageId.trim() ||
+      typeof detail.snapshotId !== 'string' ||
+      !detail.snapshotId.trim() ||
+      detail.snapshotId === lastReceipt
+    ) {
+      return;
+    }
+
+    lastReceipt = detail.snapshotId;
+
+    const pending = pendingSnapshotReads.get(key);
+
+    if (pending) {
+      pending.reads.add(refresh);
+      return;
+    }
+
+    // Fixed window. Wake all mounted consumers together so they share the same GET.
+    const reads = new Set([refresh]);
+
+    const timer = window.setTimeout(() => {
+      pendingSnapshotReads.delete(key);
+
+      for (const read of reads) {
+        read();
+      }
+    }, 32);
+    pendingSnapshotReads.set(key, { timer, reads });
+  };
+
+  window.addEventListener('vibecore:snapshots-changed', handleSnapshotsChanged);
+
+  return () => {
+    window.removeEventListener('vibecore:snapshots-changed', handleSnapshotsChanged);
+
+    const pending = pendingSnapshotReads.get(key);
+
+    if (pending?.reads.delete(refresh) && !pending.reads.size) {
+      window.clearTimeout(pending.timer);
+      pendingSnapshotReads.delete(key);
+    }
+  };
+}
+
 const PROJECT_PANEL_SLOW_LOAD_MS = 7000;
 
 function projectPanelFetchMethod(init?: RequestInit) {
@@ -12516,7 +12571,9 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' || options?.afterWrite ? { cache: 'no-store' as const } : {}),
+              ...(panel === 'deployments' || panel === 'snapshots' || options?.afterWrite
+                ? { cache: 'no-store' as const }
+                : {}),
               signal,
             },
           );
@@ -12647,6 +12704,17 @@ function ProjectIdeApiServicePanel({
 
     return () => window.clearTimeout(timer);
   }, [busy, payload]);
+
+  useEffect(() => {
+    if (panel !== 'snapshots' || !projectId) {
+      return undefined;
+    }
+
+    return subscribeToSnapshotChanges(projectId, requestedWorkspaceId, () => {
+      // Replace a pre-receipt poll while keeping its existing consumers.
+      void loadPanel({ silent: true, retry: true });
+    });
+  }, [loadPanel, panel, projectId, requestedWorkspaceId]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {

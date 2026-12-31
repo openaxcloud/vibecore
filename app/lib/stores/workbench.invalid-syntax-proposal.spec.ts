@@ -1080,6 +1080,36 @@ it.each(['command', 'directory', 'normal'])('coordinates batch Stop with build p
 
 const checkpointInput = (messageId: string) => ({ messageId, label: 'Dashboard', statistiques: { actions: 1 } });
 
+it('announces one scoped snapshot only after the checkpoint receipt', async () => {
+  const store = reviewedStore();
+  store.configureProject('fixture');
+
+  const input = checkpointInput('confirmed');
+  store.finishStreamingFileActions(input.messageId);
+
+  const changed = vi.fn();
+  window.addEventListener('vibecore:snapshots-changed', changed);
+
+  try {
+    vi.mocked(fetch).mockImplementation(async () => {
+      expect(changed).not.toHaveBeenCalled();
+      return Response.json({ snapshot: { id: 'server-id' } });
+    });
+    await store.creerLePointDeRestaurationDuTour(input);
+    await store.creerLePointDeRestaurationDuTour(input);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed.mock.calls[0][0].detail).toEqual({
+      projectId: 'fixture',
+      workspaceId: undefined,
+      messageId: 'confirmed',
+      snapshotId: 'server-id',
+    });
+  } finally {
+    window.removeEventListener('vibecore:snapshots-changed', changed);
+    store.configureProject(undefined);
+  }
+});
+
 it.each(['forbidden', 'lost', 'malformed', 'quota'])('surfaces %s without replaying a checkpoint', async (reason) => {
   const store = reviewedStore();
   store.configureProject('checkpoint-failure');
@@ -1110,9 +1140,18 @@ it.each(['forbidden', 'lost', 'malformed', 'quota'])('surfaces %s without replay
   const input = checkpointInput('failed');
   store.finishStreamingFileActions(input.messageId);
 
-  const task = store.creerLePointDeRestaurationDuTour(input);
-  expect(store.creerLePointDeRestaurationDuTour(input)).toBe(task);
-  await expect(task).rejects.toThrow();
+  const changed = vi.fn();
+  window.addEventListener('vibecore:snapshots-changed', changed);
+
+  try {
+    const task = store.creerLePointDeRestaurationDuTour(input);
+    expect(store.creerLePointDeRestaurationDuTour(input)).toBe(task);
+    await expect(task).rejects.toThrow();
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('vibecore:snapshots-changed', changed);
+  }
+
   await expect(store.creerLePointDeRestaurationDuTour(input)).rejects.toThrow();
   expect(store.actionAlert.get()).toMatchObject({
     type: 'warning',
