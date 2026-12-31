@@ -23937,8 +23937,14 @@ function ProjectSecurityPanel({
 
   const latestScan = scans[0];
   const previousScan = scans[1];
-  const latestCounts = latestScan?.counts ?? securityCountsFromVulnerabilities(activeVulnerabilities);
-  const previousCounts = previousScan?.counts ?? {};
+  const latestCounts =
+    latestScan?.counts ??
+    (activeVulnerabilities.length ? securityCountsFromVulnerabilities(activeVulnerabilities) : {});
+  const completeCoverage = (coverage: unknown) =>
+    Array.isArray(coverage) && coverage.length > 0 && coverage.every((entry) => entry?.completeness === 'complete');
+  const canCompare = completeCoverage(latestScan?.coverage) && completeCoverage(previousScan?.coverage);
+  const isCount = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
   const schedule = settings.schedule ?? {};
   const githubSecurityUrl = githubSecurityHref(project);
 
@@ -24221,19 +24227,30 @@ function ProjectSecurityPanel({
               </div>
               <div className="bolt-project-security-comparison-grid">
                 {['critical', 'high', 'moderate', 'low', 'info'].map((severity) => {
-                  const current = Number(latestCounts?.[severity] ?? 0);
-                  const previous = Number(previousCounts?.[severity] ?? 0);
-                  const delta = current - previous;
+                  const current = latestCounts[severity];
+                  const previous = previousScan?.counts?.[severity];
+                  const delta =
+                    canCompare && isCount(latestScan?.counts?.[severity]) && isCount(previous)
+                      ? current - previous
+                      : null;
 
                   return (
                     <article key={severity}>
                       <span>{platformStateLabel(t, severity)}</span>
-                      <strong>{formatBaseChatAstNumber(language, current)}</strong>
-                      <small data-delta={delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'}>
-                        {t('baseChatAst.phrases.deltaVsPrevious', {
-                          delta: `${delta > 0 ? '+' : ''}${formatBaseChatAstNumber(language, delta)}`,
-                        })}
-                      </small>
+                      <strong>
+                        {isCount(current)
+                          ? formatBaseChatAstNumber(language, current)
+                          : t('baseChatAst.status.notAvailable')}
+                      </strong>
+                      {delta === null ? (
+                        <small>{t('baseChatAst.status.notAvailable')}</small>
+                      ) : (
+                        <small data-delta={delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'}>
+                          {t('baseChatAst.phrases.deltaVsPrevious', {
+                            delta: `${delta > 0 ? '+' : ''}${formatBaseChatAstNumber(language, delta)}`,
+                          })}
+                        </small>
+                      )
                     </article>
                   );
                 })}
