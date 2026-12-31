@@ -2257,22 +2257,12 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
           body: JSON.stringify({ ...target, roleKey: body.roleKey ?? 'member' }),
         });
       } catch (error) {
-        // Keep both target failures indistinguishable in the message. Other denials use the standard panel handling.
+        // Never vary the message by upstream code or expose details about the target.
         if (error instanceof Response && (error.status === 403 || error.status === 404)) {
-          const failure = await error
-            .clone()
-            .json()
-            .catch(() => undefined);
-
-          if (
-            (error.status === 404 && failure?.code === 'USER_NOT_FOUND') ||
-            (error.status === 403 && failure?.code === 'COLLABORATOR_NOT_ORG_MEMBER')
-          ) {
-            throw json(
-              { error: copy['apiRuntime.panel.checkCollaboratorAccount'], code: 'PANEL_REQUEST_FAILED' },
-              { status: error.status },
-            );
-          }
+          throw json(
+            { error: copy['apiRuntime.panel.collaboratorAddFailed'], code: 'PANEL_REQUEST_FAILED' },
+            { status: error.status },
+          );
         }
 
         throw error;
