@@ -35,6 +35,11 @@ const COLON_LOCATION = new RegExp(`(${FILE_PATH}):(\\d+)(?::(\\d+))?`, 'i');
  */
 const PAREN_LOCATION = new RegExp(`(${FILE_PATH}):[^\\n(]*\\((\\d+):(\\d+)\\)`, 'i');
 
+// Workbench file keys omit the current-directory prefix emitted by some build tools.
+function workbenchPath(path: string) {
+  return path.replace(/^\.\//, '');
+}
+
 export function parseProblemLocation(text: string): ProblemLocation | null {
   /*
    * The parenthesised form is tried first: its own path also matches the colon
@@ -44,14 +49,18 @@ export function parseProblemLocation(text: string): ProblemLocation | null {
   const paren = PAREN_LOCATION.exec(text);
 
   if (paren) {
-    return { path: paren[1], line: Number.parseInt(paren[2], 10), column: Number.parseInt(paren[3], 10) };
+    return {
+      path: workbenchPath(paren[1]),
+      line: Number.parseInt(paren[2], 10),
+      column: Number.parseInt(paren[3], 10),
+    };
   }
 
   const colon = COLON_LOCATION.exec(text);
 
   if (colon) {
     return {
-      path: colon[1],
+      path: workbenchPath(colon[1]),
       line: Number.parseInt(colon[2], 10),
       column: colon[3] ? Number.parseInt(colon[3], 10) : undefined,
     };
