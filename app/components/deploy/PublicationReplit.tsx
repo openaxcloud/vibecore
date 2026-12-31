@@ -140,8 +140,14 @@ function Carte({ titre, action, children }: { titre: string; action?: React.Reac
   );
 }
 
-function sharingKey(deployments: readonly Deploiement[], url: string) {
-  const matching = deployments.filter((item) => item.url?.trim() === url);
+function sharingKey(deployments: readonly Deploiement[], url: string, selected?: Deploiement | null) {
+  const matching = deployments.filter((item) => typeof item.url === 'string' && item.url.trim() === url);
+
+  // The selected receipt may predate another configuration at this address.
+  if (selected && matching[0]?.id !== selected.id) {
+    return 'publication.sharingUnknown';
+  }
+
   const newest = matching[0]?.createdAt;
 
   /*
@@ -232,7 +238,12 @@ export const PublicationReplit = memo(
     const avis = useMemo(() => avisDuDeploiement(dernier), [dernier]);
     const echecs = useMemo(() => resumeDesEchecs(results), [results]);
     const domaines = useMemo(() => domainesConnectes(results), [results]);
-    const previousPublication = dernier?.status !== 'READY' || dernier.url?.trim() !== domaines[0];
+
+    const previousPublication =
+      dernier?.status !== 'READY' || typeof dernier.url !== 'string' || dernier.url.trim() !== domaines[0];
+
+    const missingLink = dernier?.status === 'READY' && previousPublication;
+    const unconfirmed = currentDeployment === null || missingLink;
     const gabarits = useMemo(() => gabaritsDisponibles(carteTarifaire), [carteTarifaire]);
 
     const retryButton = useRef<HTMLButtonElement>(null);
@@ -267,7 +278,7 @@ export const PublicationReplit = memo(
       onRepublier && onAction && !enCours && target.geste === 'redeploy' && target.deploymentId === dernier?.id,
     );
 
-    const pastille = etatDePastille(dernier);
+    const pastille = missingLink ? 'aucun' : etatDePastille(dernier);
 
     const cible = dernier?.environment;
     const currentLabel = pastille === 'live' && (cible === 'production' || cible === 'preview') ? cible : pastille;
@@ -689,18 +700,16 @@ export const PublicationReplit = memo(
               }
               action={
                 <span className="bolt-publication-pastille" data-etat={pastille} data-testid="publication-pastille">
-                  {currentDeployment === null
-                    ? copy['publication.unconfirmed']
-                    : copy[`publication.status.${currentLabel}` as const]}
+                  {unconfirmed ? copy['publication.unconfirmed'] : copy[`publication.status.${currentLabel}` as const]}
                 </span>
               }
             >
               {dernier?.status === 'FAILED' || dernier?.status === 'READY' ? (
                 <p className="bolt-publication-quand">{resumeDePublication(dernier)}</p>
               ) : null}
-              {!dernier && (
+              {(!dernier || (missingLink && !domaines.length)) && (
                 <p className="bolt-publication-quand" data-testid="publication-version">
-                  {copy[currentDeployment === null ? 'publication.noConfirmedLink' : 'publication.draft']}
+                  {copy[unconfirmed ? 'publication.noConfirmedLink' : 'publication.draft']}
                 </p>
               )}
             </Carte>
@@ -718,7 +727,7 @@ export const PublicationReplit = memo(
               {domaines.length > 0 ? (
                 <ul className="bolt-publication-domaines" data-testid="publication-domaines">
                   {domaines.map((domaine) => {
-                    const label = copy[sharingKey(results, domaine)];
+                    const label = copy[sharingKey(deployments, domaine, currentDeployment)];
 
                     return (
                       <li key={domaine}>

@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { I18nextProvider } from 'react-i18next';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PublicationReplit } from './PublicationReplit';
+import { createI18nInstance } from '~/lib/i18n/runtime';
 
 afterEach(cleanup);
 
@@ -146,4 +148,98 @@ it('identifies a draft, then labels the previous link after a failed attempt', (
   );
   expect(view.getByTestId('publication-version').textContent).toContain('earlier publication');
   expect(view.getByTestId('publication-pastille').textContent).toBe('Failed');
+});
+
+describe.each([
+  ['fr', 'Non confirmée', 'Accès à vérifier', 'Accès configuré par mot de passe'],
+  ['en', 'Unconfirmed', 'Check access', 'Password protection configured'],
+])('publication receipt (%s)', (language, unconfirmed, check, protectedLabel) => {
+  const props = { language, ilYA: () => '' };
+
+  const old = {
+    id: 'old',
+    environment: 'production',
+    status: 'READY',
+    provider: 'static',
+    createdAt: '2026-01-01',
+    url: 'https://app.invalid/',
+    metadata: { access: { mode: 'public' } },
+  };
+
+  it.each([null, 'http://', 'https://', 'https:///path', 'https://host:bad', 'https://bad host'])(
+    'keeps the receipt without offering an invalid address (%s)',
+    (url) => {
+      const row = { ...old, url };
+      const view = render(<PublicationReplit {...props} deployments={[row]} currentDeployment={row} />);
+      expect(view.getByTestId('publication-pastille').textContent).toBe(unconfirmed);
+      expect(view.getByTestId('publication-version').textContent).toMatch(
+        /Aucun lien confirmé|No link has been confirmed/,
+      );
+      expect(view.queryByTestId('publication-domaines')).toBeNull();
+      expect(view.container.querySelector('a[target="_blank"]')).toBeNull();
+      expect(view.getByRole('button', { name: /copyUrl|Copy URL|Copier l’URL/ }).hasAttribute('disabled')).toBe(true);
+    },
+  );
+
+  it('only opens and copies HTTPS production links while preserving HTTP previews', async () => {
+    const fr = language === 'fr';
+    const copy = fr ? 'Copier l’URL' : 'Copy URL';
+    const address = fr ? 'Copier cette adresse' : 'Copy this address';
+    const i18n = createI18nInstance(fr ? 'fr' : 'en');
+    const http = 'http://fixture.invalid/';
+    const https = 'https://fixture.invalid/';
+
+    const panel = (url: string, environment = 'production') => {
+      const row = { ...old, environment, url };
+      return (
+        <I18nextProvider i18n={i18n}>
+          <PublicationReplit {...props} deployments={[row]} currentDeployment={row} />
+        </I18nextProvider>
+      );
+    };
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+
+    try {
+      const view = render(panel(http));
+      const badge = () => view.getByTestId('publication-pastille').textContent;
+      expect(badge()).toBe(unconfirmed);
+      expect(view.getByTestId('publication-version').textContent).toBe(
+        fr ? 'Aucun lien confirmé pour cette version.' : 'No link has been confirmed for this version.',
+      );
+      expect(view.container.querySelector('a[target="_blank"]')).toBeNull();
+      expect(view.queryByRole('button', { name: address })).toBeNull();
+
+      const disabled = view.getByRole('button', { name: copy });
+      expect(disabled.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(disabled);
+      expect(writeText).not.toHaveBeenCalled();
+
+      view.rerender(panel(https));
+      expect(badge()).toBe('Production');
+      expect(view.getByRole('link', { name: https }).getAttribute('href')).toBe(https);
+      fireEvent.click(view.getByRole('button', { name: copy }));
+      fireEvent.click(view.getByRole('button', { name: address }));
+      expect(writeText.mock.calls).toEqual([[https], [https]]);
+      await view.findByRole('button', { name: fr ? 'URL copiée' : 'URL copied' });
+
+      view.rerender(panel(http, 'preview'));
+      expect(badge()).toBe(fr ? 'Aperçu' : 'Preview');
+      expect(view.getByRole('link', { name: http }).getAttribute('href')).toBe(http);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('rechecks the selected address after refreshing history without switching receipts', () => {
+    const latest = { ...old, id: 'latest', createdAt: '2026-01-02', metadata: { access: { mode: 'password' } } };
+    const view = render(<PublicationReplit {...props} deployments={[old]} currentDeployment={old} />);
+    const label = () => view.getByTestId('publication-domaines').querySelector('small')?.textContent;
+    expect(label()).toBe(language === 'fr' ? 'Accès public configuré' : 'Public access configured');
+    view.rerender(<PublicationReplit {...props} deployments={[latest, old]} currentDeployment={old} />);
+    expect(label()).toBe(check);
+    view.rerender(<PublicationReplit {...props} deployments={[latest, old]} currentDeployment={latest} />);
+    expect(label()).toBe(protectedLabel);
+  });
 });
