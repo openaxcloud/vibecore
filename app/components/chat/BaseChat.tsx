@@ -112,14 +112,8 @@ import { AppliedFilesNoticeDock } from './AppliedFilesNoticeDock';
 import { AvisEcrituresEnAttente } from '~/components/chat/AvisEcrituresEnAttente';
 import { getEcrituresEnAttenteCopy } from '~/lib/i18n/catalogs/ecritures-en-attente';
 import { demarrageRefusePourQuotaStore } from '~/lib/runtime/ecritures-en-attente';
-import {
-  MAX_IMAGE_ATTACHMENTS,
-  PNG_HEADER_SCAN_BYTES,
-  decideImageAttachment,
-  planImageReencode,
-  pngHasAlpha,
-  renderImageToCanvas,
-} from './image-attachments';
+import { PNG_HEADER_SCAN_BYTES, planImageReencode, pngHasAlpha, renderImageToCanvas } from './image-attachments';
+import { useImageReads } from './useImageReads';
 import { clearComposerDraft, composerDraftScope, createComposerDraftWriter, readComposerDraft } from './composer-draft';
 import {
   composerHandoffScope,
@@ -7671,7 +7665,19 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setPhaseDictee('repos');
     };
 
+    const imageReads = useImageReads(
+      JSON.stringify([projectId, viewerId]),
+      uploadedFiles.length,
+      language,
+      setUploadedFiles,
+      setImageDataList,
+    );
+
     const handleSendMessage = (event: React.UIEvent, messageInput?: string) => {
+      if (imageReads.blocksSend()) {
+        return;
+      }
+
       /*
        * BUG-QA0928-RUNTIME-ID-PROJET — démarrage refusé pour quota : l'agent ne
        * pourrait rien écrire. On retient l'envoi ICI, avant l'effacement du
@@ -7814,42 +7820,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      * and attaches the file.
      */
     const attachImageFile = (file: File, source: 'selected' | 'pasted') => {
-      const decision = decideImageAttachment({
-        fileSizeBytes: file.size,
-        fileType: file.type,
-        currentAttachmentCount: uploadedFiles.length,
-        language,
-      });
-
-      if (decision.action === 'reject') {
-        toast.error(decision.message);
-
-        return;
-      }
-
-      void optimizeImageFile(file).then((processedFile) => {
-        if (!processedFile) {
-          toast.error(t('baseChatAst.images.decodeFailed', { file: file.name }));
-
-          return;
-        }
-
-        const reader = new FileReader();
-
-        reader.onload = (event) => {
-          const base64Image = event.target?.result as string;
-          setUploadedFiles?.((files) => (files.length < MAX_IMAGE_ATTACHMENTS ? [...files, processedFile] : files));
-          setImageDataList?.((images) => (images.length < MAX_IMAGE_ATTACHMENTS ? [...images, base64Image] : images));
-        };
-
-        reader.onerror = () => {
-          console.error(`Failed to read ${source} file:`, processedFile.name, reader.error);
-          toast.error(
-            t(source === 'selected' ? 'baseChatAst.images.readSelectedFailed' : 'baseChatAst.images.readPastedFailed'),
-          );
-        };
-        reader.readAsDataURL(processedFile);
-      });
+      void imageReads.add(
+        file,
+        t(source === 'selected' ? 'baseChatAst.images.readSelectedFailed' : 'baseChatAst.images.readPastedFailed'),
+        optimizeImageFile,
+        t('baseChatAst.images.decodeFailed', { file: file.name }),
+      );
     };
 
     const handleFileUpload = () => {
@@ -8768,6 +8744,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 exportChat={exportChat}
                 qrModalOpen={qrModalOpen}
                 setQrModalOpen={setQrModalOpen}
+                imageReads={imageReads}
                 handleFileUpload={handleFileUpload}
                 chatMode={chatMode}
                 setChatMode={setChatMode}

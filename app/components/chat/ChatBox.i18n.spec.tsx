@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { renderHook, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import React, { type ReactNode } from 'react';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
@@ -58,6 +58,7 @@ vi.mock('~/components/workbench/ExpoQrModal', () => ({ ExpoQrModal: () => null }
 vi.mock('~/lib/stores/settings', () => ({ LOCAL_PROVIDERS: [] }));
 
 import { ChatBox } from './ChatBox';
+import { useImageReads } from './useImageReads';
 import {
   chatBoxEn,
   chatBoxFr,
@@ -92,6 +93,7 @@ const baseProps: ChatBoxProps = {
   chatStarted: true,
   qrModalOpen: false,
   setQrModalOpen: vi.fn(),
+  imageReads: { add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
   handleFileUpload: vi.fn(),
   setUploadedFiles: vi.fn(),
   setImageDataList: vi.fn(),
@@ -220,7 +222,7 @@ describe('ChatBox i18n', () => {
     expect(inspectedRow?.className).toContain('sm:flex-nowrap');
   });
 
-  it('never exposes a raw FileReader error in the localized toast', () => {
+  it('never exposes a raw FileReader error in the localized toast', async () => {
     const rawError = new Error('Raw English reader failure: /Users/private/customer-image.png');
 
     class FailingFileReader {
@@ -236,7 +238,9 @@ describe('ChatBox i18n', () => {
 
     vi.stubGlobal('FileReader', FailingFileReader);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    renderWithLanguage('fr');
+
+    const { result } = renderHook(() => useImageReads('test', 0, 'fr'));
+    renderWithLanguage('fr', { imageReads: result.current });
 
     fireEvent.drop(screen.getByRole('textbox', { name: 'Prompt de discussion' }), {
       dataTransfer: {
@@ -244,6 +248,7 @@ describe('ChatBox i18n', () => {
       },
     });
 
+    await vi.waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
     expect(mocks.toastError).toHaveBeenCalledWith('Impossible de lire l’image déposée. Réessayez.');
     expect(mocks.toastError).not.toHaveBeenCalledWith(expect.stringContaining('Raw English reader failure'));
     expect(document.body.textContent).not.toContain('Raw English reader failure');

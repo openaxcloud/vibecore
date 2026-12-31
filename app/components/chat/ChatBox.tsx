@@ -1,7 +1,7 @@
 /* eslint-disable import/order */
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from 'react-toastify';
+import type { useImageReads } from './useImageReads';
 import { ClientOnly } from 'remix-utils/client-only';
 import { AgentPowerControls, type AgentModeAvailability, type AgentPowerControlsValue } from './AgentPowerControls';
 import {
@@ -78,6 +78,7 @@ interface ChatBoxProps {
   exportChat?: () => void;
   qrModalOpen: boolean;
   setQrModalOpen: (open: boolean) => void;
+  imageReads: ReturnType<typeof useImageReads>;
   handleFileUpload: () => void;
   setProvider?: ((provider: ProviderInfo) => void) | undefined;
   model?: string | undefined;
@@ -150,7 +151,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
 
   const isSendButtonDisabled = props.isStreaming
     ? !props.handleStop
-    : !props.providerList?.length || !hasComposerPayload;
+    : props.imageReads.busy || !props.providerList?.length || !hasComposerPayload;
 
   const settingsToggleTitle = props.projectIdeMode
     ? props.isModelSettingsCollapsed
@@ -184,28 +185,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
     const files = Array.from(event.dataTransfer.files);
     files.forEach((file) => {
       if (file.type.startsWith('image/')) {
-        const reader = new FileReader();
-
-        reader.onload = (loadEvent) => {
-          const base64Image = loadEvent.target?.result as string;
-
-          /*
-           * Functional updaters: dropping several images at once spins up
-           * one FileReader per file, and each `onload` fires asynchronously.
-           * Spreading a render-time snapshot (`props.uploadedFiles`) would
-           * make every async callback start from the same stale array and
-           * clobber the others, so only the last image survived. Updating
-           * from the live `prev` accumulates all dropped images.
-           */
-          props.setUploadedFiles?.((prev) => [...prev, file]);
-          props.setImageDataList?.((prev) => [...prev, base64Image]);
-        };
-
-        reader.onerror = () => {
-          console.error('Failed to read dropped file:', file.name, reader.error);
-          toast.error(getChatBoxDroppedImageError(language, reader.error));
-        };
-        reader.readAsDataURL(file);
+        void props.imageReads.add(file, getChatBoxDroppedImageError(language));
       }
     });
   };
@@ -708,6 +688,14 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
        * discoverable. ClientOnly because the estimate + persisted state are
        * client-side.
        */}
+      {props.imageReads.busy && (
+        <div role="status" className="flex flex-wrap items-center gap-2 px-2 text-sm">
+          {copy['chatBox.attachments.preparing']}
+          <button type="button" className="underline" onClick={props.imageReads.cancel}>
+            {copy['chatBox.attachments.cancel']}
+          </button>
+        </div>
+      )}
       <FilePreview
         files={props.uploadedFiles}
         imageDataList={props.imageDataList}
@@ -821,7 +809,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                   return;
                 }
 
-                props.handleSendMessage?.(event);
+                if (!props.imageReads.blocksSend()) {
+                  props.handleSendMessage?.(event);
+                }
               }
             }}
             value={props.input}

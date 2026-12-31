@@ -16,12 +16,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { renderHook, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentPowerControls, type AgentPowerControlsValue } from './AgentPowerControls';
 import { ChatBox } from './ChatBox';
+import { useImageReads } from './useImageReads';
 
 vi.mock('remix-utils/client-only', () => ({
   ClientOnly: ({ children }: { children: () => React.ReactNode }) => <>{children()}</>,
@@ -81,6 +82,7 @@ const baseProps: ChatBoxTestProps = {
   chatStarted: true,
   qrModalOpen: false,
   setQrModalOpen: vi.fn(),
+  imageReads: { add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
   handleFileUpload: vi.fn(),
   setUploadedFiles: vi.fn(),
   setImageDataList: vi.fn(),
@@ -191,8 +193,15 @@ describe('UNIF-04 — drag & drop sur la coque (C4)', () => {
     const setUploadedFiles = vi.fn();
     const setImageDataList = vi.fn();
 
+    const { result } = renderHook(() => useImageReads('test', 0, 'fr', setUploadedFiles, setImageDataList));
+
     const { container } = render(
-      <ChatBox {...baseProps} setUploadedFiles={setUploadedFiles} setImageDataList={setImageDataList} />,
+      <ChatBox
+        {...baseProps}
+        imageReads={result.current}
+        setUploadedFiles={setUploadedFiles}
+        setImageDataList={setImageDataList}
+      />,
     );
 
     const shell = container.querySelector('.bolt-chatbox-input-shell') as HTMLElement;
@@ -202,10 +211,7 @@ describe('UNIF-04 — drag & drop sur la coque (C4)', () => {
 
     expect(shell.getAttribute('data-dragover')).toBeNull();
 
-    // FileReader.onload est asynchrone : on attend le tick suivant.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    expect(setUploadedFiles).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(setUploadedFiles).toHaveBeenCalledTimes(1));
     expect(setImageDataList).toHaveBeenCalledTimes(1);
   });
 });

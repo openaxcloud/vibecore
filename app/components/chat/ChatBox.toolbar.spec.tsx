@@ -77,6 +77,7 @@ const baseProps: ChatBoxTestProps = {
   chatStarted: true,
   qrModalOpen: false,
   setQrModalOpen: vi.fn(),
+  imageReads: { add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
   handleFileUpload: vi.fn(),
   setProvider: vi.fn(),
   model: 'gpt-5.5',
@@ -113,6 +114,32 @@ describe('<ChatBox /> toolbar', () => {
     cleanup();
     vi.clearAllMocks();
     window.localStorage.clear();
+  });
+
+  it('holds the draft and both send controls until a pending image is cancelled', () => {
+    const cancel = vi.fn();
+    const input = 'Keep my draft';
+
+    const { rerender } = renderChatBox({
+      input,
+      imageReads: { add: vi.fn(), busy: true, blocksSend: () => true, cancel },
+    });
+
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const send = screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement;
+
+    expect(send.disabled).toBe(true);
+    fireEvent.click(send);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(baseProps.handleSendMessage).not.toHaveBeenCalled();
+    expect(editor.value).toBe(input);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel pending images' }));
+    expect(cancel).toHaveBeenCalledOnce();
+    rerender(<ChatBox {...baseProps} input={input} />);
+    expect(editor.value).toBe(input);
+    expect(send.disabled).toBe(false);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(baseProps.handleSendMessage).toHaveBeenCalledOnce();
   });
 
   it('returns focus to the attachment picker when the focused preview is removed', () => {
