@@ -12767,6 +12767,7 @@ function ProjectIdeApiServicePanel({
     }
 
     const isCollaboratorInvite = panel === 'collaborators' && intent === 'default';
+
     let savingForPublication = false;
 
     try {

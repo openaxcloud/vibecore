@@ -203,12 +203,18 @@ describe('CollaborationDraftForm', () => {
       window: { dispatchEvent: vi.fn() },
       console: { warn: vi.fn(), error: vi.fn() },
     };
+
     const run = new Function(...Object.keys(transport), code)(...Object.values(transport));
     submit.mockImplementationOnce(run);
 
     const view = render(fields());
-    const address = view.getByLabelText<HTMLInputElement>(invite);
-    const role = view.getByLabelText<HTMLSelectElement>(`${invite}-role`);
+    const address = view.getByLabelText(invite);
+    const role = view.getByLabelText(`${invite}-role`);
+
+    if (!(address instanceof HTMLInputElement) || !(role instanceof HTMLSelectElement)) {
+      throw new Error('Expected an invitation address input and a role select');
+    }
+
     fireEvent.change(address, { target: { value: 'guest@example.test' } });
     fireEvent.change(role, { target: { value: 'viewer' } });
     await act(async () => {
