@@ -9,6 +9,7 @@ import { IdePaletteProvider } from './IdePaletteState';
 import { useIdeSettingsFormDraft } from './IdeSettingsDraftState';
 import { PanelInput } from '~/components/project-ide/PanelPrimitives';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
+import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -123,9 +124,13 @@ function fields(shell = 'desktop', project = 'p1', extra = false, onSubmit = sub
               >
                 {(bind) => (
                   <>
-                    <PanelInput aria-label={label} name={field} {...bind(field)} />
+                    <PanelInput
+                      aria-label={label}
+                      name={field === 'collaboration.invitee' ? 'userId' : field}
+                      {...bind(field)}
+                    />
                     {field === 'collaboration.invitee' ? (
-                      <select aria-label={`${label}-role`} {...bind('collaboration.inviteRole')}>
+                      <select name="roleKey" aria-label={`${label}-role`} {...bind('collaboration.inviteRole')}>
                         <option value="member">Member</option>
                         <option value="viewer">Viewer</option>
                       </select>
@@ -162,6 +167,71 @@ async function finish(request: PendingRequest, success: boolean) {
 }
 
 describe('CollaborationDraftForm', () => {
+  it.each([
+    [200, '{"ok":tr', 'chatRenderers.artifact.status.unconfirmed'],
+    [200, '{}', 'chatRenderers.artifact.status.unconfirmed'],
+    [200, '{"ok":"true"}', 'chatRenderers.artifact.status.unconfirmed'],
+    [200, '{"ok":false,"error":"Denied"}', 'Denied'],
+    [403, '{"error":"Denied"}', 'Denied'],
+    [429, '{"error":"Busy"}', 'Busy'],
+    [200, '{"ok":true}', undefined],
+  ] as const)('submits an invitation once and requires confirmation (%i %s)', async (status, body, error) => {
+    const panel = tree.statements.find(
+      (node): node is ts.FunctionDeclaration =>
+        ts.isFunctionDeclaration(node) && node.name?.text === 'ProjectIdeApiServicePanel',
+    )!;
+    const handler = panel.body!.statements.find(
+      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === 'submit',
+    )!;
+    const code = ts.transpileModule(`return (${handler.getText(tree)});`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const transport = {
+      projectId: 'p1',
+      panel: 'collaborators',
+      donneesDuFormulaire,
+      panelActionFailureMessage,
+      fetch: vi.fn(async (_url: string, _init: RequestInit) => new Response(body, { status })),
+      fetchPanel: vi.fn(),
+      setBusy: vi.fn(),
+      setError: vi.fn(),
+      setActionNotice: vi.fn(),
+      loadPanel: vi.fn(),
+      t: (key: string) => key,
+      shouldResetIdePanelFormAfterSubmit: () => true,
+      formatProjectPanelActionNotice: () => 'success',
+      window: { dispatchEvent: vi.fn() },
+      console: { warn: vi.fn(), error: vi.fn() },
+    };
+    const run = new Function(...Object.keys(transport), code)(...Object.values(transport));
+    submit.mockImplementationOnce(run);
+
+    const view = render(fields());
+    const address = view.getByLabelText<HTMLInputElement>(invite);
+    const role = view.getByLabelText<HTMLSelectElement>(`${invite}-role`);
+    fireEvent.change(address, { target: { value: 'guest@example.test' } });
+    fireEvent.change(role, { target: { value: 'viewer' } });
+    await act(async () => {
+      fireEvent.submit(address.form!);
+      await submit.mock.results[0].value;
+    });
+
+    expect(transport.fetch).toHaveBeenCalledTimes(1);
+    expect(transport.fetchPanel).not.toHaveBeenCalled();
+
+    const [url, init] = transport.fetch.mock.calls[0];
+    expect(url).toBe('/api/projects/p1/ide-panel/collaborators');
+    expect(init.method).toBe('POST');
+    expect((init.body as FormData).get('userId')).toBe('guest@example.test');
+    expect((init.body as FormData).get('roleKey')).toBe('viewer');
+    expect(transport.window.dispatchEvent).toHaveBeenCalledTimes(1);
+    expect(transport.window.dispatchEvent.mock.calls[0][0].detail.ok).toBe(!error);
+    expect(transport.setError).toHaveBeenLastCalledWith(error);
+    expect(transport.setActionNotice).toHaveBeenLastCalledWith(error ? undefined : 'success');
+    expect(address.value).toBe(error ? 'guest@example.test' : '');
+    expect(role.value).toBe(error ? 'viewer' : 'member');
+  });
+
   it.each(['invite', 'invite-viewer'])(
     'forwards the original event and submitter intent %s to the real data helper',
     async (intent) => {
