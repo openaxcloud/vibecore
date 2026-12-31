@@ -1,5 +1,5 @@
 import { apiRequest, json, type EnterpriseActionArgs } from '~/lib/enterprise-api.server';
-import { poserLeJetonDuRelais } from '~/lib/relais-idee.server';
+import { jetonDeRelaisValide, poserLeJetonDuRelais } from '~/lib/relais-idee.server';
 
 /*
  * L'accueil de `e-code.ai` dépose ici l'idée du visiteur AVANT de l'envoyer vers
@@ -26,6 +26,10 @@ export async function action({ request }: EnterpriseActionArgs) {
       redirectOn401: false,
       body: JSON.stringify(corps),
     });
+
+    if (!jetonDeRelaisValide(id)) {
+      return json({ ok: false }, { status: 502 });
+    }
 
     return json({ ok: true }, { headers: { 'set-cookie': poserLeJetonDuRelais(request, id) } });
   } catch (error) {
