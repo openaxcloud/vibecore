@@ -5252,42 +5252,50 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       };
     }, [projectIdeMode, projectId]);
 
-    /*
-     * Snapshots are project-scoped, so they must NOT re-fetch when the workspace
-     * id churns (PENDING→Starting→Running plus heartbeats during provisioning) —
-     * doing so fired the snapshots endpoint dozens of times during startup and
-     * tripped its rate limit (a 429 storm in the console). Keyed on projectId only.
-     */
+    // Follow the same project/workspace scope as the snapshots panel, independent of runtime status.
     useEffect(() => {
-      if (!projectIdeMode || !projectId) {
-        setProjectSnapshots([]);
+      setProjectSnapshots([]);
 
+      if (!projectIdeMode || !projectId) {
         return undefined;
       }
 
-      let cancelled = false;
-
       const safeProjectId = projectId;
+      const query = currentWorkspaceId ? `?workspaceId=${encodeURIComponent(currentWorkspaceId)}` : '';
+      const url = `/api/projects/${encodeURIComponent(safeProjectId)}/ide-panel/snapshots${query}`;
+
+      let activeRead: AbortController | undefined;
 
       async function loadProjectSnapshots() {
+        activeRead?.abort();
+        activeRead = new AbortController();
+
+        const { signal } = activeRead;
+
         try {
-          const response = await fetch(`/api/projects/${safeProjectId}/ide-panel/snapshots`, {
+          const response = await fetch(url, {
             headers: { accept: 'application/json' },
+            cache: 'no-store',
+            signal,
           });
 
-          if (!response.ok || cancelled) {
+          if (!response.ok || signal.aborted) {
             return;
           }
 
           const payload = (await response.json()) as {
+            status?: string;
             data?: { snapshots?: ProjectSnapshot[] };
           };
 
-          if (!cancelled) {
-            setProjectSnapshots([...(payload.data?.snapshots ?? [])].reverse());
+          // A superseded transport may still finish parsing after the new list is visible.
+          if (!signal.aborted && payload.status !== 'error' && Array.isArray(payload.data?.snapshots)) {
+            setProjectSnapshots([...payload.data.snapshots].reverse());
           }
         } catch (reason) {
-          console.warn('Project snapshots unavailable for conversation history', reason);
+          if (!signal.aborted) {
+            console.warn('Project snapshots unavailable for conversation history', reason);
+          }
         }
       }
 
@@ -5301,8 +5309,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       const unsubscribe = subscribeToSnapshotChanges(safeProjectId, currentWorkspaceId, loadProjectSnapshots);
 
       return () => {
-        cancelled = true;
         unsubscribe();
+        activeRead?.abort();
       };
     }, [projectIdeMode, projectId, currentWorkspaceId]);
 
