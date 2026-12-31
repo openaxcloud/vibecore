@@ -12809,7 +12809,9 @@ function ProjectIdeApiServicePanel({
       };
 
       // Require a receipt even if the HTTP status arrived before a truncated body.
-      const needsReceipt = isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments'].includes(panel);
+      const selectingPrimary = panel === 'ports' && intent === 'set-primary';
+      const needsReceipt =
+        selectingPrimary || isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments'].includes(panel);
       const workflowUnconfirmed = panel === 'workflows' && response.ok && result?.ok !== true && result?.ok !== false;
 
       if (workflowUnconfirmed || !response.ok || result?.ok === false) {
@@ -12851,6 +12853,7 @@ function ProjectIdeApiServicePanel({
       }
 
       const checkWrite =
+        selectingPrimary ||
         ((panel === 'secrets' || panel === 'env') && intent === 'upsert') ||
         (panel === 'database' && intent === 'upsert-secret') ||
         (panel === 'workflows' && intent === 'create-workflow') ||
@@ -13781,7 +13784,9 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
         const result = (await response.json().catch(() => ({}))) as any;
 
-        if (panel !== 'ports' && response.ok && typeof result?.ok !== 'boolean') {
+        const selectingPrimary = panel === 'ports' && formData.get('intent') === 'set-primary';
+
+        if ((panel !== 'ports' || selectingPrimary) && response.ok && typeof result?.ok !== 'boolean') {
           setError(t('chatRenderers.artifact.status.unconfirmed'));
 
           return false;
@@ -13801,8 +13806,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
         const readback = await loadPanel();
 
         if (
-          panel !== 'ports' &&
-          formData.get('intent') === 'upsert' &&
+          (selectingPrimary || (panel !== 'ports' && formData.get('intent') === 'upsert')) &&
           !confirmsPanelWrite(readback, projectId, 'terminal', panel, formData)
         ) {
           setError(t('chatRenderers.artifact.status.unconfirmed'));
@@ -13817,7 +13821,9 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
          * form stays populated and the next create re-submits the old key.
          */
         window.dispatchEvent(
-          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent: 'upsert', ok: true } }),
+          new CustomEvent('vibecore:ide-panel-action', {
+            detail: { panel, intent: selectingPrimary ? 'set-primary' : 'upsert', ok: true },
+          }),
         );
         setMessage(t('baseChatAst.terminal.actionApplied'));
 

@@ -59,3 +59,26 @@ it('requires a new deployment id in the selected workspace', () => {
   expect(confirm('w1', 'other')).toBe(false);
   expect(confirm('w1', 'release')).toBe(true);
 });
+
+it('confirms the selected primary port only after a matching Ports or Terminal read', () => {
+  const selection = new FormData();
+  selection.set('intent', 'set-primary');
+  selection.set('port', '4101');
+
+  for (const source of ['ports', 'terminal']) {
+    const result = { ...base, panel: source, data: { portsState: { primaryPort: 4101 } } };
+
+    expect(confirmsPanelWrite(result, 'p1', source, 'ports', selection)).toBe(true);
+
+    for (const read of [
+      undefined,
+      { ...result, status: 'error' },
+      { ...result, project: { id: 'p2' } },
+      { ...result, panel: 'env' },
+      { ...result, data: {} },
+      { ...result, data: { portsState: { primaryPort: 4102 } } },
+    ]) {
+      expect(confirmsPanelWrite(read, 'p1', source, 'ports', selection)).toBe(false);
+    }
+  }
+});

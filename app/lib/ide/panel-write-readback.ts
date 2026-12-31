@@ -8,6 +8,7 @@ type PanelSnapshot = {
     workflowsState?: { workflows?: { name: string; id: number }[] };
     deployments?: { id: string }[];
     selectedWorkspaceId?: string;
+    portsState?: { primaryPort?: number };
   };
 };
 
@@ -30,6 +31,17 @@ export function confirmsPanelWrite(
   const key = form.get('key');
 
   switch (panel) {
+    case 'ports': {
+      const port = form.get('port');
+
+      return (
+        form.get('intent') === 'set-primary' &&
+        typeof port === 'string' &&
+        /^[1-9]\d{0,4}$/.test(port) &&
+        Number(port) <= 65535 &&
+        data.portsState?.primaryPort === Number(port)
+      );
+    }
     case 'database':
     case 'secrets':
       return Boolean(key && data.secrets?.some((row) => row.key === key));
