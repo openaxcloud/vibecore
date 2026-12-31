@@ -82,8 +82,8 @@ export function useRattrapageALaReprise({
   messages,
   appliquer,
 }: Options) {
-  const enCours = useRef<{ debut: number } | null>(null);
-  const lectureEnCours = useRef(false);
+  // Chaque tour possède son verrou : le finally d'un ancien GET ne peut libérer le suivant.
+  const enCours = useRef<{ debut: number; lectureEnCours: boolean } | null>(null);
 
   const annuler = useCallback(() => {
     enCours.current = null;
@@ -95,7 +95,7 @@ export function useRattrapageALaReprise({
   const tenter = useCallback(async () => {
     const etat = enCours.current;
 
-    if (!etat || lectureEnCours.current || !projectId) {
+    if (!etat || etat.lectureEnCours || !projectId) {
       return;
     }
 
@@ -116,7 +116,7 @@ export function useRattrapageALaReprise({
       return;
     }
 
-    lectureEnCours.current = true;
+    etat.lectureEnCours = true;
 
     try {
       const reponse = await fetch(
@@ -172,7 +172,7 @@ export function useRattrapageALaReprise({
     } catch (erreur) {
       logger.warn('lecture de la conversation impossible, nouvel essai au prochain tour', (erreur as Error)?.message);
     } finally {
-      lectureEnCours.current = false;
+      etat.lectureEnCours = false;
     }
   }, [appliquer, conversationId, messages, projectId]);
 
@@ -181,7 +181,7 @@ export function useRattrapageALaReprise({
       return;
     }
 
-    enCours.current = { debut: Date.now() };
+    enCours.current = { debut: Date.now(), lectureEnCours: false };
     logger.info(JSON.stringify({ event: 'rattrapage.arme' }));
     void tenter();
   }, [enabled, projectId, tenter]);
