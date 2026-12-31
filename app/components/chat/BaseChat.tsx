@@ -12516,7 +12516,9 @@ function ProjectIdeApiServicePanel({
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' || options?.afterWrite ? { cache: 'no-store' as const } : {}),
+              ...(panel === 'deployments' || panel === 'extensions' || options?.afterWrite
+                ? { cache: 'no-store' as const }
+                : {}),
               signal,
             },
           );
@@ -12951,7 +12953,8 @@ function ProjectIdeApiServicePanel({
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
 
       if (!checkWrite) {
-        void loadPanel({ silent: true });
+        // A cached Extensions panel can accept a write before its opening GET settles.
+        void loadPanel(panel === 'extensions' ? { silent: true, afterWrite: true } : { silent: true });
       }
 
       return true;
@@ -24669,13 +24672,15 @@ function ProjectDebuggerPanel({
                         {platformStateLabel(t, session.status)}
                       </span>
                     </div>
-                    <p className="mt-2 text-sm text-bolt-elements-textSecondary">
-                      {t(
-                        session.adapter === 'node-inspector'
-                          ? 'chat.debugger.connected'
-                          : 'chat.copy.steppingIsEnabledWhenADebug_d6ee4bd3',
-                      )}
-                    </p>
+                    {(session.adapter !== 'node-inspector' || session.status === 'running') && (
+                      <p className="mt-2 text-sm text-bolt-elements-textSecondary">
+                        {t(
+                          session.adapter === 'node-inspector'
+                            ? 'chat.debugger.connected'
+                            : 'chat.copy.steppingIsEnabledWhenADebug_d6ee4bd3',
+                        )}
+                      </p>
+                    )}
                     {session.expiresAt && (
                       <p className="mt-2 text-sm text-bolt-elements-textSecondary">
                         {t('chat.debugger.sessionDeadline', {
