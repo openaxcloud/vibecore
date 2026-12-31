@@ -9,6 +9,7 @@ import { IdePaletteProvider } from './IdePaletteState';
 import { useIdeSettingsFormDraft } from './IdeSettingsDraftState';
 import { PanelInput } from '~/components/project-ide/PanelPrimitives';
 import { donneesDuFormulaire } from '~/lib/forms/donnees-du-formulaire';
+import { getApiRuntimeRoutesCopy } from '~/lib/i18n/catalogs/api-runtime-routes';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -167,7 +168,12 @@ async function finish(request: PendingRequest, success: boolean) {
 }
 
 describe('CollaborationDraftForm', () => {
+  const fr = getApiRuntimeRoutesCopy('fr')['apiRuntime.panel.collaboratorAddFailed'];
+  const en = getApiRuntimeRoutesCopy('en')['apiRuntime.panel.collaboratorAddFailed'];
+
   it.each([
+    [403, JSON.stringify({ error: fr, code: 'PANEL_REQUEST_FAILED' }), fr],
+    [404, JSON.stringify({ error: en, code: 'PANEL_REQUEST_FAILED' }), en],
     [200, '{"ok":tr', 'chatRenderers.artifact.status.unconfirmed'],
     [200, '{}', 'chatRenderers.artifact.status.unconfirmed'],
     [200, '{"ok":"true"}', 'chatRenderers.artifact.status.unconfirmed'],

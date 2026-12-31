@@ -2251,10 +2251,22 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
           ? { email: identity }
           : { userId: identity, email: body.email };
 
-      await apiRequest(request, `/projects/${projectId}/collaborators`, {
-        method: 'POST',
-        body: JSON.stringify({ ...target, roleKey: body.roleKey ?? 'member' }),
-      });
+      try {
+        await apiRequest(request, `/projects/${projectId}/collaborators`, {
+          method: 'POST',
+          body: JSON.stringify({ ...target, roleKey: body.roleKey ?? 'member' }),
+        });
+      } catch (error) {
+        // Never vary the message by upstream code or expose details about the target.
+        if (error instanceof Response && (error.status === 403 || error.status === 404)) {
+          throw json(
+            { error: copy['apiRuntime.panel.collaboratorAddFailed'], code: 'PANEL_REQUEST_FAILED' },
+            { status: error.status },
+          );
+        }
+
+        throw error;
+      }
     }
   } else if (panel === 'domains') {
     const project = await apiRequest<{ project: any }>(request, `/projects/${projectId}`).catch(() => ({
