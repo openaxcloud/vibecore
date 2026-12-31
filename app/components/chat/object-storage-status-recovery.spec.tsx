@@ -355,6 +355,38 @@ describe('Object Storage browsing with synthetic responses', () => {
     expect(fetch).toHaveBeenCalledTimes(ok ? 4 : 3);
   });
 
+  it.each([true, false])('opens a move destination only on request without claiming success (list ok=%s)', async (ok) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce(files)
+      .mockResolvedValueOnce(response({ enabled: true, ok: true, moved: true, key: 'a/b/note.txt' }))
+      .mockResolvedValueOnce(response({ enabled: true, objects: [], folders: ['a/'], nextPageToken: 'more' }))
+      .mockResolvedValueOnce(response({ enabled: true, objects: [{ key: 'a/b/note.txt' }], folders: [] }, ok));
+    vi.stubGlobal('fetch', fetch);
+    mount();
+    fireEvent.click(await screen.findByText('Rename / move'));
+
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'a/b/note.txt' } });
+    fireEvent.click(dialog.getByText('Move'));
+
+    await screen.findByText(baseChatAstEn['baseChatAst.storage.unconfirmed']);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    fireEvent.click(screen.getByRole('button', { name: /Open.*a\/b\// }));
+
+    if (ok) {
+      await screen.findByRole('group', { name: 'a/b/note.txt' });
+    } else {
+      await screen.findByRole('alert');
+      expect(screen.queryByRole('group', { name: 'a/b/note.txt' })).toBeNull();
+    }
+
+    expect(Object.fromEntries(fetch.mock.calls[4][1].body)).toEqual({ intent: 'list', prefix: 'a/b/' });
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(screen.queryByText(baseChatAstEn['baseChatAst.storage.objectMoved'])).toBeNull();
+  });
+
   it('does not claim an empty list after a failed refresh', async () => {
     const fetch = vi
       .fn()
