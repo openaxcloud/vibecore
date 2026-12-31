@@ -920,28 +920,6 @@ const INTEGRATION_CATEGORIES = [
  * consent is informed. Scoped by category because the connect flow authorizes a
  * pasted API token rather than a per-scope OAuth grant.
  */
-const INTEGRATION_PERMISSIONS: Record<string, string[]> = {
-  cicd: [
-    'chat.copy.readRepositoryAndPipelineMetadata_da9b7a67',
-    'chat.copy.triggerBuildsDeploysAndReadTheir_01110234',
-    'chat.copy.readBuildAndDeployLogs_d1752153',
-  ],
-  observability: [
-    'chat.copy.readMetricsDashboardsAndAlertStatus_c49abb55',
-    'chat.copy.readIncidentAndOnCallState_e09c9828',
-  ],
-  communication: ['chat.copy.postTheNotificationsYouAuthorizeTo_e3b91e04'],
-  project: ['chat.copy.readAndSyncTheIssuesTasks_4d625aa5'],
-  support: ['chat.copy.readAndCreateTheSupportTickets_edcf0535'],
-  data: ['chat.copy.readAndWriteDataInThe_07bdc6c0'],
-  payments: ['chat.copy.readPaymentSubscriptionAndWebhookEvents_584bbdef'],
-  automation: ['chat.copy.triggerAndReceiveTheAutomationWorkflows_7e21af4b'],
-};
-
-function integrationPermissions(category: string): string[] {
-  return INTEGRATION_PERMISSIONS[category] ?? ['chat.copy.accessTheDataAndActionsYou_90610671'];
-}
-
 const TERMINAL_SCRIPT_TEMPLATES = [
   [
     'start-dev',
@@ -22912,6 +22890,7 @@ function ProjectIntegrationsPanel({
 
   const selected = catalog.find((item) => item.id === selectedIntegrationId) ?? null;
   const secretKeys = new Set(secrets.map((secret: any) => secret.key));
+  const hasAccountLink = selected && ['github', 'gitlab', 'vercel'].includes(selected.id);
 
   function integrationCategoryLabel(categoryId?: string) {
     const categoryEntry = INTEGRATION_CATEGORIES.find(([id]) => id === categoryId);
@@ -23015,7 +22994,7 @@ function ProjectIntegrationsPanel({
                 <strong>{selected.name}</strong>
                 <small>{selected.description}</small>
               </div>
-              {['github', 'gitlab', 'vercel'].includes(selected.id) && (
+              {hasAccountLink && (
                 <div className="grid min-w-0 gap-1">
                   <a className="w-fit max-w-full font-medium underline" href="/settings/connections">
                     {t('baseChatAst.integrations.manageConnections')}
@@ -23034,23 +23013,10 @@ function ProjectIntegrationsPanel({
                     <strong>
                       {selected.configured
                         ? t('baseChatAst.integrations.syncUnverified')
-                        : t('chat.copy.beforeYouConnectValue0WillBe_513f1b91', { value0: selected.name })}
+                        : t('baseChatAst.common.configuration')}
                     </strong>
-                    {!selected.configured && (
-                      <ul>
-                        {integrationPermissions(selected.category).map((permission: string) => (
-                          <li key={permission}>
-                            <span className="i-ph:check-circle" aria-hidden />
-                            {t(permission)}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <small>
-                      {selected.configured
-                        ? t('baseChatAst.integrations.syncUnavailable')
-                        : t('chat.copy.youCanRevokeThisAccessAt_76f2b594')}
-                    </small>
+                    {!hasAccountLink && <small>{t('baseChatAst.integrations.accountConnection')}</small>}
+                    <small>{t('baseChatAst.integrations.syncUnavailable')}</small>
                   </div>
                   <form onSubmit={onSubmit}>
                     <input type="hidden" name="intent" value={selected.configured ? 'disconnect' : 'connect'} />
@@ -23117,7 +23083,7 @@ function ProjectIntegrationsPanel({
                   </div>
                   <footer>
                     <small>{integrationCategoryLabel(item.category)}</small>
-                    {/* UNIF-14 — Connect/Manage de carte sur le PanelButton commun (primary sm) ;
+                    {/* UNIF-14 — Configure/Manage de carte sur le PanelButton commun (primary sm) ;
                         c'était le dernier usage des tokens legacy button-primary du hub. */}
                     <PanelButton
                       type="button"
@@ -23125,7 +23091,11 @@ function ProjectIntegrationsPanel({
                       onClick={() => setSelectedIntegrationId(item.id)}
                       data-testid={`button-connect-${item.id}`}
                     >
-                      {item.configured ? t('chat.copy.manage_bf58d17e') : t('chat.copy.connect_b65463cb')}
+                      {item.configured
+                        ? t('chat.copy.manage_bf58d17e')
+                        : item.id === 'github'
+                          ? t('chat.copy.connect_b65463cb')
+                          : t('chat.copy.configure_792c81a4')}
                     </PanelButton>
                   </footer>
                 </article>

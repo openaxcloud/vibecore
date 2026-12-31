@@ -31,8 +31,6 @@ const names = [
   'resolvedBaseChatLanguage',
   'INTEGRATION_CATALOG',
   'INTEGRATION_CATEGORIES',
-  'INTEGRATION_PERMISSIONS',
-  'integrationPermissions',
 ];
 const nodes = tree.statements.filter(
   (node) =>
@@ -135,6 +133,20 @@ for (const language of ['en', 'fr'] as const) {
         expect(onSubmit).not.toHaveBeenCalled();
       });
     }
+    it('presents Jira as project configuration without claiming provider access', async () => {
+      const { container, onSubmit, t } = await mount(language, true);
+      const card = container.querySelector<HTMLButtonElement>('[data-testid="button-connect-jira"]')!;
+      expect(card.textContent).toBe(language === 'fr' ? 'Configurer' : 'Configure');
+      await act(async () => card.click());
+
+      const config = container.querySelector('[data-testid="dialog-integration-config"]')!;
+      expect(config.textContent).toContain(t('baseChatAst.integrations.accountConnection'));
+      expect(config.textContent).toContain(t('baseChatAst.status.notConnected'));
+      expect(config.querySelector('.bolt-project-integration-permissions ul')).toBeNull();
+      expect(config.querySelector('a')).toBeNull();
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     it('links only supported project cards to account connections without submitting a form', async () => {
       const { container, onSubmit, t } = await mount(language, true);
       const cards = container.querySelectorAll<HTMLButtonElement>('[data-testid^="button-connect-"]');
