@@ -6,9 +6,16 @@ import { getWorkbenchSurfaceCopy } from '~/lib/i18n/catalogs/workbench-surface';
 import { isCompactPreviewRunActive, resolveCompactPreviewRunState } from '~/lib/runtime/preview-run-state';
 import { workbenchStore, type PreviewServerState } from '~/lib/stores/workbench';
 
-type Failure = { snapshot: PreviewServerState; action: 'start' | 'stop' };
+type Attempt = { snapshot: PreviewServerState; action: 'start' | 'stop' };
 
-export function DesktopPreviewRunButton({ language, runtimeRunning }: { language: string; runtimeRunning: boolean }) {
+type ButtonProps = { language: string; runtimeRunning: boolean };
+
+export function DesktopPreviewRunButton({ projectId, ...props }: ButtonProps & { projectId: string }) {
+  // Different projects can share the same idle snapshot while the workspace binds.
+  return <ProjectPreviewButton key={projectId} {...props} />;
+}
+
+function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
   const copy = getProjectIdeCopy(language);
   const surface = getWorkbenchSurfaceCopy(language);
   const snapshot = useStore(workbenchStore.previewServerState);
@@ -20,35 +27,57 @@ export function DesktopPreviewRunButton({ language, runtimeRunning }: { language
     runtimeRunning,
   });
 
-  const active = isCompactPreviewRunActive(state);
   const busy = state === 'starting' || state === 'stopping';
   const statusId = useId();
-  const attempt = useRef(0);
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const pending = useRef<Attempt | null>(null);
+  const [failure, setFailure] = useState<Attempt | null>(null);
 
-  // A rejected command can precede any store update. Never carry its message into a later snapshot.
+  // A store error survives remounts. A rejection without a store update belongs only to its original snapshot.
   const failedAction = failure?.snapshot === snapshot ? failure.action : undefined;
-  const retry = state === 'error' || (failedAction === 'start' && state === 'idle');
+  const retryStop = failedAction === 'stop' || (state === 'error' && previewStoppedByUser);
+  const retryRun = !retryStop && (state === 'error' || (failedAction === 'start' && state === 'idle'));
+  const active = retryStop || isCompactPreviewRunActive(state);
 
-  const message =
-    failedAction === 'stop' || (!failedAction && state === 'error' && previewStoppedByUser)
-      ? surface['workbenchSurface.preview.stopFailed']
-      : retry
-        ? surface['workbenchSurface.preview.startFailed']
-        : undefined;
-  const label = retry
-    ? surface['workbenchSurface.run.retryAria']
-    : state === 'stopping'
-      ? surface['workbenchSurface.run.stoppingAria']
+  const message = retryStop
+    ? surface['workbenchSurface.preview.stopFailed']
+    : retryRun
+      ? surface['workbenchSurface.preview.startFailed']
+      : undefined;
+  const text = retryStop
+    ? copy['projectIde.retryStop']
+    : retryRun
+      ? surface['workbenchSurface.run.retry']
       : active
-        ? copy['projectIde.stopPreview']
+        ? copy['projectIde.stop']
         : copy['projectIde.run'];
+  const label = retryStop
+    ? text
+    : retryRun
+      ? surface['workbenchSurface.run.retryAria']
+      : state === 'stopping'
+        ? surface['workbenchSurface.run.stoppingAria']
+        : active
+          ? copy['projectIde.stopPreview']
+          : text;
 
   const Icon = active ? Square : Play;
 
   async function toggle() {
-    const current = ++attempt.current;
-    setFailure(null);
+    const action = active ? 'stop' : 'start';
+
+    if (
+      snapshot !== workbenchStore.previewServerState.get() ||
+      (pending.current?.snapshot === snapshot && pending.current.action === action)
+    ) {
+      return;
+    }
+
+    const current = { snapshot, action } satisfies Attempt;
+    pending.current = current;
+
+    if (!retryStop) {
+      setFailure(null);
+    }
 
     try {
       if (active) {
@@ -58,8 +87,12 @@ export function DesktopPreviewRunButton({ language, runtimeRunning }: { language
         await workbenchStore.startPreviewServer({ intent: 'user' });
       }
     } catch {
-      if (attempt.current === current) {
-        setFailure({ snapshot: workbenchStore.previewServerState.get(), action: active ? 'stop' : 'start' });
+      if (pending.current === current && workbenchStore.previewServerState.get() === snapshot) {
+        setFailure(current);
+      }
+    } finally {
+      if (pending.current === current) {
+        pending.current = null;
       }
     }
   }
@@ -80,9 +113,7 @@ export function DesktopPreviewRunButton({ language, runtimeRunning }: { language
         onClick={() => void toggle()}
       >
         <Icon className="h-3 w-3 fill-current" aria-hidden />
-        <span>
-          {retry ? surface['workbenchSurface.run.retry'] : active ? copy['projectIde.stop'] : copy['projectIde.run']}
-        </span>
+        <span>{text}</span>
       </button>
       <span id={statusId} role="status" className="sr-only">
         {message ?? (state === 'starting' ? surface['workbenchSurface.run.startingAria'] : busy ? label : undefined)}

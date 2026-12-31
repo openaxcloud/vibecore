@@ -874,7 +874,7 @@ function IdeProjectTopBar({
               <span>{copy['projectIde.restart.label']}</span>
             </button>
           ) : (
-            <DesktopPreviewRunButton language={language} runtimeRunning={isReallyRunning} />
+            <DesktopPreviewRunButton projectId={projectId} language={language} runtimeRunning={isReallyRunning} />
           )}
           {/* The primary publish entry shares the IDE deployment workflow. */}
           <Link
