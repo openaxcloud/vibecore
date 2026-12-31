@@ -172,7 +172,7 @@ import {
 } from './projectMonitoring';
 import { LanguageSetting } from '~/components/i18n/LanguageSetting';
 import { latestReplyNeedsRecovery, refusedReplyIds, refusedRequest } from './project-reply';
-import { editableUserText } from './UserMessage';
+import { displayedUserText, editableUserText } from './UserMessage';
 import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { formatRailBadgeValue } from '~/lib/labels/rail-badge';
@@ -1549,14 +1549,14 @@ function buildProjectAgentSuggestions(input: {
     .toLowerCase();
 
   /*
-   * Quote exactly what the bubble and editor show. A checkpoint summary would
+   * Quote exactly what the bubble shows. A checkpoint summary would
    * include generated instructions and truncate or strip the user's own markup.
    */
   const lastUser = [...messages]
     .reverse()
     .find((message) => message.role === 'user' && !message.annotations?.includes('hidden'));
 
-  const lastUserText = lastUser && editableUserText(lastUser.content, lastUser.id, lastUser.firstIdeaProvenance);
+  const lastUserText = lastUser && displayedUserText(lastUser.content, lastUser.id, lastUser.firstIdeaProvenance);
   const recentLogs = workspaceLogs.slice(-40).join('\n').toLowerCase();
 
   /*

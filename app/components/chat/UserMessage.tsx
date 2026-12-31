@@ -71,6 +71,61 @@ export function editableUserText(rawText: string, messageId?: string, firstIdeaP
     : rawText;
 }
 
+// Older transcript responses lack the composer's boundary. Recognize only a
+// complete leading IDE header for display and continuation. Never infer an
+// edit or conflict-recovery boundary from text.
+function legacyAgentText(raw: string) {
+  if (!raw.startsWith('<vibecore_agent_request>\n- Mode: ')) {
+    return raw;
+  }
+
+  const end = '\n</vibecore_agent_request>\n\n';
+  const boundary = raw.indexOf(end);
+
+  if (boundary < 0 || !raw.slice(boundary + end.length).trim()) {
+    return raw;
+  }
+
+  const [, mode, plan, review, ...context] = raw.slice(0, boundary).split('\n');
+
+  if (
+    !mode?.includes('. ') ||
+    (plan !==
+      '- Plan first is enabled: produce a concise, reviewable plan and wait for explicit approval before editing files, running shell commands, deploying, or applying destructive actions.' &&
+      plan !==
+        '- Plan first is disabled: proceed according to the selected mode, but keep changes scoped and verify them.') ||
+    (review !==
+      '- Diff review is enforced by the IDE: file edits are captured as patch proposals and must be accepted or rejected by the user before they are applied.' &&
+      review !==
+        '- No file patch should be produced in this mode unless the user explicitly switches to Edit or Agent.')
+  ) {
+    return raw;
+  }
+
+  if (
+    context[0] ===
+      '- Do not edit files, run shell commands, or trigger runtime tools unless the user explicitly switches mode.' ||
+    context[0] ===
+      '- Prioritize architecture, contracts, rollout sequence, risks, and acceptance criteria over code changes.'
+  ) {
+    context.shift();
+  }
+
+  if (context[0]?.startsWith('- User-selected file context: @')) {
+    context.shift();
+  }
+
+  if (context[0]?.startsWith('- User-selected symbol context: #')) {
+    context.shift();
+  }
+
+  return context.length ? raw : raw.slice(boundary + end.length);
+}
+
+export function displayedUserText(raw: string, id?: string, provenance?: FirstIdeaProvenance) {
+  return provenance === undefined ? legacyAgentText(raw) : editableUserText(raw, id, provenance);
+}
+
 export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProvenance }: UserMessageProps) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
@@ -92,6 +147,7 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
 
   const textContent = editableUserText(rawText, messageId, firstIdeaProvenance);
 
+  const visibleText = firstIdeaProvenance === undefined ? legacyAgentText(rawText) : textContent;
   const editable = Boolean(canEdit && messageId && textContent);
   const menuContextuel = useMenuContextuelDeMessage(messageId ? `user:${messageId}` : undefined, editable);
 
@@ -127,7 +183,7 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
           )}
         </div>
         <div className="group bolt-user-message-bubble flex flex-col gap-3 bg-[color-mix(in_srgb,var(--vc-action-primary)_10%,transparent)] backdrop-blur-sm px-3 py-2 w-auto rounded-lg [margin-inline-end:auto]">
-          {textContent && <Markdown>{textContent}</Markdown>}
+          {textContent && <Markdown>{visibleText}</Markdown>}
           {images.map((item, index) => (
             <img
               key={index}
@@ -193,7 +249,7 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
             ))}
           </div>
         ) : null}
-        <Markdown>{textContent}</Markdown>
+        <Markdown>{visibleText}</Markdown>
       </div>
       {/*
         « Modifier et renvoyer » occupait une rangée ENTIÈRE dans la bulle, et sur

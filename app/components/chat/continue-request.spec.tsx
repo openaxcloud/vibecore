@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { cleanup, render } from '@testing-library/react';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
-import { editableUserText, UserMessage } from './UserMessage';
+import { projectAiTranscriptMessages } from './project-ai-transcript-messages';
+import { projectAiMessagesToChatMessages } from './projectAiTranscript';
+import { displayedUserText, editableUserText, UserMessage } from './UserMessage';
 import { firstIdeaDigest } from '~/lib/chat/first-idea-provenance';
 import { consignePremierProjet } from '~/lib/common/prompts/premier-projet';
 
@@ -29,12 +31,12 @@ const code = tree.statements
   .map((node) => node.getText(tree))
   .join('\n');
 const { buildProjectAgentSuggestions, buildProjectAgentPrompt } = new Function(
-  'editableUserText',
+  'displayedUserText',
   'isWorkspaceReallyRunning',
   'PROJECT_AGENT_EXECUTION_MODES',
   ts.transpile(code, { target: ts.ScriptTarget.ES2022 }) +
     '\nreturn {buildProjectAgentSuggestions, buildProjectAgentPrompt};',
-)(editableUserText, () => true, [{ id: 'agent', label: 'Agent', description: 'Test' }]);
+)(displayedUserText, () => true, [{ id: 'agent', label: 'Agent', description: 'Test' }]);
 
 const t = (key: string, values?: { request?: string }) => (values?.request ? 'Continue: ' + values.request : key);
 
@@ -116,4 +118,29 @@ it('skips hidden template instructions and keeps an edited message when its dige
       { role: 'user', annotations: ['hidden'], content: 'Template' },
     ]),
   ).toBe('Continue: ' + content);
+});
+
+it('resumes an older server transcript without quoting the IDE header or rewriting stored text', () => {
+  const text = 'Corrige la barre de navigation.\nGarde le menu.';
+  const content = compose(text);
+  const [stored] = projectAiTranscriptMessages([{ id: 'a', role: 'user', content }]);
+  const messages = projectAiMessagesToChatMessages([{ id: 'server-a', role: stored.role, content: stored.content }]);
+  const view = render(<UserMessage content={messages[0].content} messageId="server-a" parts={undefined} canEdit />);
+  expect(view.container.querySelector('p')?.textContent).toBe(text);
+  expect(resume(messages)).toBe('Continue: ' + text);
+  expect(compose(resume(messages)).match(/<vibecore_agent_request>/g)).toHaveLength(1);
+  expect(editableUserText(content, 'server-a')).toBe(content);
+  expect(projectAiTranscriptMessages(messages)[0].content).toBe(content);
+});
+
+it('preserves partial, quoted, stale and explicitly bound literal headers', () => {
+  const literal = compose('Exemple');
+
+  for (const raw of [literal.replace('Diff review', 'Other'), 'Exemple: ' + literal, compose('')]) {
+    expect(displayedUserText(raw)).toBe(raw);
+  }
+
+  const bound = row('a', compose(literal), literal);
+  expect(displayedUserText(bound.content, 'a', bound.firstIdeaProvenance)).toBe(literal);
+  expect(displayedUserText(literal, 'a', bound.firstIdeaProvenance)).toBe(literal);
 });
