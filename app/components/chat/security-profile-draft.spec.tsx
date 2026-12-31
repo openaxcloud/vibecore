@@ -34,7 +34,11 @@ const bindings = {
   React,
   useState: React.useState,
   useIdeSettingsFormDraft,
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, options?: { delta?: string }) => options?.delta ?? key,
+    i18n: { language: 'en' },
+  }),
+  formatBaseChatAstNumber: (_language: string, value: number) => String(value),
   useSecurityScanSession: () => ({
     session: { run: runScan, cancel: vi.fn() },
     snapshot: { status: 'idle', progress: 0 },
@@ -136,6 +140,62 @@ describe('Security scanner profile draft', () => {
     fireEvent.change(profile, { target: { value: 'sast' } });
     view.rerender(tree('mobile', 'sca'));
     expect(settings(view).value).toBe('sast');
+    expect(runScan).not.toHaveBeenCalled();
+  });
+});
+
+describe('Security comparison', () => {
+  const coverage = [{ source: 'npm-audit', completeness: 'complete' }];
+  const current = { coverage, counts: { high: 1 } };
+  const previous = { coverage, counts: { high: 0 } };
+
+  function compare(scans: unknown[]) {
+    const view = render(
+      <Panel
+        projectId="fixture"
+        project={{}}
+        data={{ securityState: { scans, vulnerabilities: [] } }}
+        onSubmit={submit}
+        busy={false}
+      />,
+    );
+    fireEvent.click(view.getByRole('button', { name: 'baseChatAst.common.compare' }));
+
+    return view.getByText('high').closest('article')!;
+  }
+
+  it.each([
+    { reason: 'no previous result', scans: [current] },
+    { reason: 'missing reference count', scans: [current, { coverage, counts: {} }] },
+    { reason: 'null reference count', scans: [current, { coverage, counts: { high: null } }] },
+    { reason: 'missing coverage', scans: [current, { counts: previous.counts }] },
+    { reason: 'empty coverage', scans: [{ ...current, coverage: [] }, previous] },
+    { reason: 'unknown coverage', scans: [{ ...current, coverage: [{ completeness: 'unknown' }] }, previous] },
+    {
+      reason: 'partial failure',
+      scans: [current, { ...previous, coverage: [...coverage, { completeness: 'failed' }] }],
+    },
+  ])('keeps the count without a delta for $reason', ({ scans }) => {
+    const row = compare(scans);
+    expect(row.querySelector('strong')?.textContent).toBe('1');
+    expect(row.querySelector('small')?.textContent).toBe('baseChatAst.status.notAvailable');
+    expect(row.querySelector('[data-delta]')).toBeNull();
+  });
+
+  it('does not invent a current count', () => {
+    const row = compare([{ coverage, counts: {} }, previous]);
+    expect(row.querySelector('strong')?.textContent).toBe('baseChatAst.status.notAvailable');
+    expect(row.querySelector('[data-delta]')).toBeNull();
+  });
+
+  it.each([
+    { reference: 0, direction: 'up', value: '+1' },
+    { reference: 1, direction: 'flat', value: '0' },
+    { reference: 2, direction: 'down', value: '-1' },
+  ])('shows the measured $direction delta with complete coverage', ({ reference, direction, value }) => {
+    const row = compare([current, { coverage, counts: { high: reference } }]);
+    expect(row.querySelector('small')?.dataset.delta).toBe(direction);
+    expect(row.querySelector('small')?.textContent).toBe(value);
     expect(runScan).not.toHaveBeenCalled();
   });
 });
