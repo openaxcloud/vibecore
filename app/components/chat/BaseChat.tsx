@@ -20,6 +20,7 @@
  * La directive reste une ligne `//` et non un bloc : en bloc, tsc l'ignore
  * silencieusement.
  */
+import { envEditAfterDelete } from '~/lib/ide/env-edit-after-delete';
 import { confirmsPanelWrite } from '~/lib/ide/panel-write-readback';
 import { usePanelActionFocus } from '~/components/project-ide/usePanelActionFocus';
 import { keepComposerFocus } from './composer-pointer';
@@ -14264,7 +14265,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
            */}
           {activeTab === 'environment' && (
             <section className="bolt-terminal-card" data-testid="card-env-vars">
-              <ProjectEnvPanel data={{ envVars }} onSubmit={submitToPanel('env')} busy={busy} />
+              <ProjectEnvPanel key={projectId} data={{ envVars }} onSubmit={submitToPanel('env')} busy={busy} />
               <ProjectSecretsPanel
                 projectId={projectId}
                 paneId={paneId}
@@ -16209,7 +16210,16 @@ function ProjectIdePanelContent({
   }
 
   if (panel === 'env') {
-    return <ProjectEnvPanel projectId={projectId} paneId={paneId} data={data} onSubmit={onSubmit} busy={busy} />;
+    return (
+      <ProjectEnvPanel
+        key={projectId}
+        projectId={projectId}
+        paneId={paneId}
+        data={data}
+        onSubmit={onSubmit}
+        busy={busy}
+      />
+    );
   }
 
   if (panel === 'secrets') {
@@ -23439,7 +23449,12 @@ function ProjectEnvPanel({
   const [activeScope, setActiveScope] = useState<EnvVarScope>('production');
   const [showDiff, setShowDiff] = useState(false);
   const [revealDiff, setRevealDiff] = useState(false);
-  const [editing, setEditing] = useState<{ key: string; value?: string; scope: EnvVarScope } | null>(null);
+  const [editing, setEditing] = useState<{
+    key: string;
+    value?: string;
+    scope: EnvVarScope;
+    fromRow?: boolean;
+  } | null>(null);
 
   /*
    * The key/value inputs are React-controlled via `editing`, so the shared
@@ -23527,7 +23542,7 @@ function ProjectEnvPanel({
             disabled={showDiff}
             onSelect={(scopeKey) => {
               setActiveScope(scopeKey);
-              setEditing((current) => (current ? { ...current, scope: scopeKey } : current));
+              setEditing((current) => (current ? { ...current, scope: scopeKey, fromRow: false } : current));
             }}
           />
           <PanelButton
@@ -23647,7 +23662,9 @@ function ProjectEnvPanel({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => setEditing({ key: item.key, value: item.value ?? '', scope: activeScope })}
+                    onClick={() =>
+                      setEditing({ key: item.key, value: item.value ?? '', scope: activeScope, fromRow: true })
+                    }
                   >
                     {t('chat.copy.edit_5301648d')}
                   </PanelButton>
@@ -23660,7 +23677,12 @@ function ProjectEnvPanel({
                     {t('chat.copy.copy_af74f7c5')}
                   </PanelButton>
                   <ConfirmSubmitForm
-                    onSubmit={onSubmit}
+                    onSubmit={async (event) => {
+                      // Both hosts return true only after a receipt and scoped readback.
+                      const confirmed = await onSubmit(event);
+
+                      setEditing((current) => envEditAfterDelete(current, editing, item.key, activeScope, confirmed));
+                    }}
                     title={t('chat.copy.deleteValue0FromValue1_9746c6b2', {
                       value0: item.key,
                       value1: activeScopeLabel,
