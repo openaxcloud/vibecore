@@ -47,33 +47,84 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-it('keeps automatic retries and inline status but announces start only once per visit', async () => {
+it('shows the inline command on start and automatic retry without a toast', async () => {
   const view = render(<Preview setSelectedElement={() => undefined} />);
   await act(async () => {
     await Promise.resolve();
   });
   expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  expect(view.container.textContent).toContain('idePanels.preview.startingCommand');
+  expect(toast.info).not.toHaveBeenCalled();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2500);
   });
   expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
-  expect(toast.info).toHaveBeenCalledTimes(1);
+  expect(toast.info).not.toHaveBeenCalled();
   expect(view.container.textContent).toContain('idePanels.preview.startingCommand');
 });
-it('preserves a transient failure and allows the first subsequent successful start notice', async () => {
+it('shows a transient failure inline until a successful retry replaces it without a toast', async () => {
   vi.mocked(workbenchStore.startPreviewServer).mockRejectedValueOnce(new Error('Remote runtime request failed: 502'));
 
   const view = render(<Preview setSelectedElement={() => undefined} />);
   await act(async () => {
     await Promise.resolve();
   });
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
   expect(toast.info).not.toHaveBeenCalled();
   expect(view.container.textContent).toContain('idePanels.preview.startFailed');
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2500);
   });
   expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
-  expect(toast.info).toHaveBeenCalledTimes(1);
+  expect(toast.info).not.toHaveBeenCalled();
+  expect(view.container.textContent).toContain('idePanels.preview.startingCommand');
+  expect(view.container.textContent).not.toContain('idePanels.preview.startFailed');
+});
+
+it('keeps repeated transient failures visible on retry without a start toast', async () => {
+  vi.mocked(workbenchStore.startPreviewServer).mockRejectedValue(new Error('Remote runtime request failed: 502'));
+
+  const view = render(<Preview setSelectedElement={() => undefined} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2500);
+  });
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(2);
+  expect(view.container.textContent).toContain('idePanels.preview.startFailed');
+  expect(view.container.textContent).not.toContain('idePanels.preview.startingCommand');
+  expect(toast.info).not.toHaveBeenCalled();
+});
+
+it('does not announce a pending start after switching projects A → B → A', async () => {
+  let finish!: (label: string) => void;
+  vi.mocked(workbenchStore.startPreviewServer).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+
+  workbenchStore.workspaceStatus.set({ id: 'A', status: 'starting' } as never);
+
+  const preview = (id: string) => <Preview projectId={id} setSelectedElement={() => undefined} />;
+  const view = render(preview('A'));
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  view.rerender(preview('B'));
+  view.rerender(preview('A'));
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finish('npm run dev');
+  });
+  expect(toast.info).not.toHaveBeenCalled();
+});
+
+it('does not announce an automatic start that resolves after unmount', async () => {
+  const view = render(<Preview setSelectedElement={() => undefined} />);
+  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+  view.unmount();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(toast.info).not.toHaveBeenCalled();
 });
 
 it('keeps an intentional stop idle across automatic recovery timers and requires an explicit Run', async () => {
