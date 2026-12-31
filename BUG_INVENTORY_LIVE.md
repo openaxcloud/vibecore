@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-633 entrées.
+634 entrées.
 
 ## Sans section
 
@@ -905,6 +905,10 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 - [BUG-AGENT-IPHONE-WALL](docs/bugs/BUG-AGENT-IPHONE-WALL.md) — 📤 Dispatché : Recette iPhone de 09 h 36 à 09 h 37. Rapport dupliqué, brouillon sur le texte, arrêts ambigus, cartes et espac · 💻 Codé : Base 661b522f0. Le fil distingue les modifications dans l’éditeur des relectures pour une réponse. Le brouillo · ✅ Testé live : non renseigné
 - [BUG-COLLABORATORS-READ-PRESENCE](docs/bugs/BUG-COLLABORATORS-READ-PRESENCE.md) — Une lecture en erreur affiche une liste vide. Une réponse HTTP tardive peut effacer l’état de connexion du panneau Collaborateurs. — 📤 Dispatché : ☑ Reproduction locale sur 2806bd4f avec réponses synthétiques et client simulé. · 💻 Codé : ☐ Correctif local uniquement. Le panneau attend une lecture réussie et lit l’état de connexion directement sur · ✅ Testé live : ☐ Aucune connexion réelle. La cause de la capture reste inconnue.
 - [BUG-SKILLS-CATALOG-LOCALE](docs/bugs/BUG-SKILLS-CATALOG-LOCALE.md) — Dans Compétences, la catégorie Productivity apparaît en anglais dans la communauté française. La recherche ne reconnaît pas le libellé traduit. Le journal affic — 📤 Dispatché : ☑ Reproduit sur ef9d937e dans Chromium avec une base locale jetable et un projet fictif. · 💻 Codé : ☑ Correction locale des libellés FR/EN, de la recherche par catégorie et du champ de recherche. Les codes d’or · ✅ Testé live : ☐ Production non sollicitée. Test local dédié dans tests/e2e/skills-local.spec.ts avec SKILLS_LOCAL_PROOF=1 et
+
+## Preview et vignettes
+
+- [BUG-PREVIEW-THUMBNAIL-AUTO-001](docs/bugs/BUG-PREVIEW-THUMBNAIL-AUTO-001.md) — Une miniature automatique non confirmée ou en échec déclenche une alerte pendant l’utilisation de l’Agent. — 📤 Dispatché : ☑ Signalement d’Avi reproduit sur le composant Preview en français et en anglais. · 💻 Codé : ☐ Correctif testé localement sur la base de37826, sans intégration sur main. · ✅ Testé live : ☐ Vérification en production non effectuée.
 
 ## Résidus non tabulaires — reportés mot pour mot
 
