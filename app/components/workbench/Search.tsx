@@ -326,6 +326,7 @@ export function Search({ paneId }: { paneId?: string }) {
       return;
     }
 
+    const token = searchTokenRef.current;
     setIsReplacing(true);
 
     try {
@@ -415,11 +416,15 @@ export function Search({ paneId }: { paneId?: string }) {
         t('workbenchSearch.replaced', { count: replacementCount }) +
           (skippedNotes.length > 0 ? ` (${skippedNotes.join(', ')})` : ''),
       );
-      await handleSearch(searchQuery);
     } catch (error) {
       console.error(error);
       toast.error(t('workbenchSearch.errors.replace'));
     } finally {
+      // Earlier writes may have succeeded before a failure. Never revive a superseded query.
+      if (isLatestSearch(token, searchTokenRef.current)) {
+        await handleSearch(searchQuery);
+      }
+
       setIsReplacing(false);
     }
   }, [

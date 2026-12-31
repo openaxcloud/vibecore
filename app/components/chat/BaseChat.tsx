@@ -18605,6 +18605,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
   const [renameKey, setRenameKey] = useState<string | null>(null);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ key: string } | { prefix: string } | null>(null);
+  const [moveDestination, setMoveDestination] = useState<string | null>(null);
   const [listFailed, setListFailed] = useState(false);
   const [confirmDeleteBucket, setConfirmDeleteBucket] = useState(false);
 
@@ -18623,6 +18624,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
 
     actionPending.current = true;
     setWorking(true);
+    setMoveDestination(null);
     setStatus(null);
 
     return true;
@@ -18708,6 +18710,7 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
       const requestId = ++listRequest.current;
       setLoading(true);
       setListFailed(false);
+      setMoveDestination(null);
 
       if (!keepStatus) {
         setStatus(null);
@@ -18994,6 +18997,16 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
             !hasKey(fields.from) &&
             hasKey(fields.to) &&
             !objects.some((item) => item.key === fields.to);
+
+          /*
+           * A different folder can contain a pre-existing object with the same key.
+           * Offer a manual check without treating a destination listing as proof.
+           */
+          const destination = fields.to.slice(0, fields.to.lastIndexOf('/') + 1);
+
+          if (!confirmed && destination !== prefix) {
+            setMoveDestination(destination);
+          }
         } else if (fields.intent === 'delete-object') {
           confirmed =
             page.complete &&
@@ -19623,6 +19636,17 @@ function ProjectObjectStoragePanel({ projectId, busy }: { projectId?: string; bu
                 {status ?? t('baseChatAst.storage.working')}
               </p>
             ) : null}
+            {moveDestination !== null && (
+              <PanelButton
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || working || loading}
+                onClick={() => navigateTo(moveDestination)}
+              >
+                {t('chat.copy.open_6f4789b0')} <bdi>{moveDestination || t('baseChatAst.storage.bucketRoot')}</bdi>
+              </PanelButton>
+            )}
             {paginated ? (
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span>{t('baseChatAst.storage.pageSearch')}</span>
