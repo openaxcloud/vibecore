@@ -81,6 +81,7 @@ export interface AgentRunResult {
 
   /** Only an external execution receipt could establish observed verification. */
   verificationState?: 'not_observed';
+  reportedStatus?: 'partial' | 'failed';
 }
 
 export interface AgentRunResponse {
@@ -626,6 +627,8 @@ function normalizeAgentOutput(
     // Complete describes the report contract, not task completion or QA evidence.
     status: 'complete',
     outputState: 'report',
+    // A model may flag missing work. Keep this display hint separate from consensus and execution evidence.
+    ...(parsed.status === 'partial' || parsed.status === 'failed' ? { reportedStatus: parsed.status } : {}),
     summary: parsed.summary.trim().slice(0, LONGUEUR_MAX_RESUME),
     files: stringArray(parsed.files),
     risks: stringArray(parsed.risks),

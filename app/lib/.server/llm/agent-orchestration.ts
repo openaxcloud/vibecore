@@ -33,6 +33,7 @@ export type AgentExecutionResult = {
   outputState?: 'empty' | 'actions_without_report' | 'report' | 'invalid_report' | 'interrupted';
   emittedFiles?: string[];
   verificationState?: 'not_observed';
+  reportedStatus?: 'partial' | 'failed';
 };
 
 export type AgentConsensusOutput = {

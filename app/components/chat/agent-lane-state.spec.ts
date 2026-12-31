@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
+import { displayLaneStatus, displayRunStatus, extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
 
 describe('resolveLaneState', () => {
   it('uses the authoritative agentExecution result when present', () => {
@@ -94,5 +94,23 @@ describe('extractLaneStreamSummary', () => {
 
   it('falls back to text/message fields when summary is absent', () => {
     expect(extractLaneStreamSummary('{"message":"Ran the tests","ok":true}')).toBe('Ran the tests');
+  });
+});
+
+describe('reported lane status for display only', () => {
+  it('honors explicit negative reports and never upgrades other outcomes', () => {
+    for (const reportedStatus of ['partial', 'failed'] as const) {
+      const result = { status: 'complete', reportedStatus } as const;
+
+      expect(displayLaneStatus(result.status, result)).toBe(reportedStatus);
+      expect(displayRunStatus({ status: 'complete', results: [result] })).toBe(reportedStatus);
+      expect(displayRunStatus({ status: 'complete', results: [result, { status: 'complete' }] })).toBe('partial');
+      expect(result.status).toBe('complete');
+    }
+
+    expect(displayLaneStatus('complete', { summary: 'Target missing' })).toBe('complete');
+    expect(displayLaneStatus('partial', { reportedStatus: 'complete' })).toBe('partial');
+    expect(displayLaneStatus('failed', { reportedStatus: 'partial' })).toBe('failed');
+    expect(displayLaneStatus(undefined, { reportedStatus: 'failed' })).toBeUndefined();
   });
 });

@@ -24,7 +24,7 @@ import { PlanChecklistView } from './PlanChecklist';
 import { ProjectActivity } from './ProjectActivity';
 import VerificationDetails from './ThoughtBox';
 import { ToolInvocations } from './ToolInvocations';
-import { extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
+import { displayLaneStatus, displayRunStatus, extractLaneStreamSummary, resolveLaneState } from './agent-lane-state';
 import { assistantPresentation, simulatedContactReply } from './assistant-presentation';
 import { ConnectionFailedNote } from './connector-cards/ConnectionFailedNote';
 import { ConnectionRequestCard } from './connector-cards/ConnectionRequestCard';
@@ -393,8 +393,8 @@ export const AssistantMessage = memo(
             const stream = agentLaneStreams?.find((lane) => lane.roleId === roleId);
 
             return resolveLaneState({
-              resultStatus: result?.status,
-              streamStatus: stream?.status,
+              resultStatus: displayLaneStatus(result?.status, result),
+              streamStatus: displayLaneStatus(stream?.status, stream?.terminalOutput),
               hasExecution: Boolean(agentExecution),
               isStreaming,
             });
@@ -739,7 +739,7 @@ export const AssistantMessage = memo(
                         <p className="bolt-message-context-subtitle">
                           {text(copy['assistantMessage.context.executionFinished'], {
                             runId: agentExecution.runId,
-                            status: localizeAssistantEnum(copy, 'status', agentExecution.status),
+                            status: localizeAssistantEnum(copy, 'status', displayRunStatus(agentExecution)),
                           })}
                         </p>
                       </div>
@@ -748,7 +748,7 @@ export const AssistantMessage = memo(
                           <div key={result.roleId} className="bolt-message-context-item">
                             <div className="text-xs font-medium text-bolt-elements-textPrimary">
                               {localizeAssistantEnum(copy, 'role', result.roleId)} ·{' '}
-                              {localizeAssistantEnum(copy, 'status', result.status)}
+                              {localizeAssistantEnum(copy, 'status', displayLaneStatus(result.status, result))}
                             </div>
                             <div className="bolt-message-context-meta">{result.summary}</div>
                           </div>
@@ -967,7 +967,7 @@ export const AssistantMessage = memo(
               {!outcome && (
                 <div className="mb-1 text-xs text-bolt-elements-textSecondary">
                   {agentExecution
-                    ? localizeAssistantEnum(copy, 'status', agentExecution.status)
+                    ? localizeAssistantEnum(copy, 'status', displayRunStatus(agentExecution))
                     : !isStreaming
                       ? copy['assistantMessage.lanes.stopped']
                       : agentLaneStreams?.some((lane) => lane.status === 'running')
@@ -1034,8 +1034,8 @@ export const AssistantMessage = memo(
                   const state = interrupted
                     ? 'failed'
                     : resolveLaneState({
-                        resultStatus: result?.status,
-                        streamStatus: stream?.status,
+                        resultStatus: displayLaneStatus(result?.status, result),
+                        streamStatus: displayLaneStatus(stream?.status, stream?.terminalOutput),
                         hasExecution: Boolean(agentExecution),
                         isStreaming,
                       });

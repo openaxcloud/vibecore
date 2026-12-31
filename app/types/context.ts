@@ -53,6 +53,7 @@ export type ContextAnnotation =
         outputState?: 'empty' | 'actions_without_report' | 'report' | 'invalid_report' | 'interrupted';
         emittedFiles?: string[];
         verificationState?: 'not_observed';
+        reportedStatus?: 'partial' | 'failed';
       }>;
       consensus?: {
         algorithm: 'QUORUM' | 'BYZANTINE_PBFT' | 'WEIGHTED_PLURALITY';
@@ -156,6 +157,7 @@ export type ContextAnnotation =
       outputState?: 'empty' | 'actions_without_report' | 'report' | 'invalid_report' | 'interrupted';
       emittedFiles?: string[];
       verificationState?: 'not_observed';
+      reportedStatus?: 'partial' | 'failed';
     };
 
 export type ProgressAnnotation = {

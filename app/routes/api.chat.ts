@@ -1595,6 +1595,7 @@ async function chatAction(
                         kind: 'done',
                         roleId: event.roleId,
                         status: event.result.status,
+                        ...(event.result.reportedStatus ? { reportedStatus: event.result.reportedStatus } : {}),
                         summary: localizeApiChatAgentResultSummary(language, event.result.status, event.result.summary),
                         ...(event.result.outputState ? { outputState: event.result.outputState } : {}),
                         ...(event.result.emittedFiles ? { emittedFiles: event.result.emittedFiles } : {}),

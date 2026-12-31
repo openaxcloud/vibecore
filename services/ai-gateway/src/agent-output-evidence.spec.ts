@@ -218,3 +218,21 @@ for (const actionType of ['shell', 'start', 'diff', 'supabase']) {
     });
   });
 }
+
+for (const status of ['partial', 'failed', 'complete', 'unknown', undefined]) {
+  it(`keeps declared status ${status} separate from consensus and verification`, async () => {
+    const content = JSON.stringify({ status, summary: 'Target missing', verificationState: 'observed' });
+    const aggregate = await executeAgentRun({ gateway: fixture(content), request });
+    const { done } = await streamed(content);
+
+    for (const run of [aggregate, done]) {
+      expect(run.status).toBe('complete');
+      expect(run.results[0]).toMatchObject({
+        status: 'complete',
+        outputState: 'report',
+        verificationState: 'not_observed',
+      });
+      expect(run.results[0].reportedStatus).toBe(status === 'partial' || status === 'failed' ? status : undefined);
+    }
+  });
+}

@@ -166,3 +166,34 @@ export function extractLaneStreamSummary(text: string | undefined): string | und
 
   return trimmed;
 }
+
+/** Only downgrade the displayed state. Never feed a model declaration back into execution or consensus. */
+export function displayLaneStatus<T extends LaneDisplayState | undefined>(
+  status: T,
+  report: unknown,
+): T | 'partial' | 'failed' {
+  if (status !== 'complete' || !report || typeof report !== 'object' || !('reportedStatus' in report)) {
+    return status;
+  }
+
+  const hint = report.reportedStatus;
+
+  return hint === 'partial' || hint === 'failed' ? hint : status;
+}
+
+export function displayRunStatus(run: {
+  status: 'complete' | 'partial' | 'failed';
+  results: Array<{ status: 'complete' | 'partial' | 'failed'; reportedStatus?: 'partial' | 'failed' }>;
+}) {
+  if (run.status !== 'complete' || !run.results.length) {
+    return run.status;
+  }
+
+  const states = run.results.map((result) => displayLaneStatus(result.status, result));
+
+  if (states.every((state) => state === 'failed')) {
+    return 'failed';
+  }
+
+  return states.every((state) => state === 'complete') ? 'complete' : 'partial';
+}
