@@ -59,3 +59,28 @@ it('requires a new deployment id in the selected workspace', () => {
   expect(confirm('w1', 'other')).toBe(false);
   expect(confirm('w1', 'release')).toBe(true);
 });
+
+it('confirms Env deletion only after a scoped readback from the correct project and panel', () => {
+  const deletion = new FormData();
+  deletion.set('intent', 'delete');
+  deletion.set('key', 'FIXTURE');
+  deletion.set('scope', 'preview');
+  const row = { key: 'FIXTURE', scope: 'preview', value: 'sample' };
+
+  for (const source of ['env', 'terminal']) {
+    const read = { ...base, panel: source, data: { envVars: [row] } };
+    const confirm = (snapshot: Parameters<typeof confirmsPanelWrite>[0]) =>
+      confirmsPanelWrite(snapshot, 'p1', source, 'env', deletion);
+
+    expect(confirm(undefined)).toBe(false);
+    expect(confirm({ ...read, data: {} })).toBe(false);
+    expect(confirm({ ...read, project: { id: 'other' }, data: { envVars: [] } })).toBe(false);
+    expect(confirm({ ...read, panel: 'other', data: { envVars: [] } })).toBe(false);
+    expect(confirm(read)).toBe(false);
+    expect(confirm({ ...read, data: { envVars: [{ ...row, scope: 'production' }] } })).toBe(true);
+    expect(confirm({ ...read, data: { envVars: [] } })).toBe(true);
+    deletion.set('scope', 'production');
+    expect(confirm({ ...read, data: { envVars: [{ key: row.key, value: row.value }] } })).toBe(false);
+    deletion.set('scope', 'preview');
+  }
+});

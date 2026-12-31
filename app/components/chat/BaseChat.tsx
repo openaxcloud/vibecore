@@ -12852,6 +12852,7 @@ function ProjectIdeApiServicePanel({
 
       const checkWrite =
         ((panel === 'secrets' || panel === 'env') && intent === 'upsert') ||
+        (panel === 'env' && intent === 'delete') ||
         (panel === 'database' && intent === 'upsert-secret') ||
         (panel === 'workflows' && intent === 'create-workflow') ||
         requestNumber !== undefined;
@@ -13802,7 +13803,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
 
         if (
           panel !== 'ports' &&
-          formData.get('intent') === 'upsert' &&
+          (formData.get('intent') === 'upsert' || (panel === 'env' && formData.get('intent') === 'delete')) &&
           !confirmsPanelWrite(readback, projectId, 'terminal', panel, formData)
         ) {
           setError(t('chatRenderers.artifact.status.unconfirmed'));
@@ -13817,7 +13818,9 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
          * form stays populated and the next create re-submits the old key.
          */
         window.dispatchEvent(
-          new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent: 'upsert', ok: true } }),
+          new CustomEvent('vibecore:ide-panel-action', {
+            detail: { panel, intent: panel === 'env' ? formData.get('intent') : 'upsert', ok: true },
+          }),
         );
         setMessage(t('baseChatAst.terminal.actionApplied'));
 

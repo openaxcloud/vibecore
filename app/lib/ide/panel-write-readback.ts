@@ -34,6 +34,16 @@ export function confirmsPanelWrite(
     case 'secrets':
       return Boolean(key && data.secrets?.some((row) => row.key === key));
     case 'env':
+      if (form.get('intent') === 'delete') {
+        const scope = form.get('scope') || 'production';
+
+        return Boolean(
+          key &&
+            Array.isArray(data.envVars) &&
+            data.envVars.every((row) => row.key !== key || (row.scope ?? 'production') !== scope),
+        );
+      }
+
       return Boolean(
         key &&
           data.envVars?.some(
