@@ -669,7 +669,7 @@ export default function BillingPage() {
           ))}
         </dl>
         {!billingAccessLimited ? (
-          <div className="hidden sm:block">
+          <div className="vc-billing-overview hidden sm:block">
             <StatGrid stats={overviewStats} />
           </div>
         ) : null}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildApiApp } from './app.js';
 import type { EmailProvider } from './email.js';
-import { meterDatabaseStorage, meterObjectStorage } from './metering-service.js';
+import { meterDatabaseCompute, meterDatabaseStorage, meterDeployment, meterObjectStorage } from './metering-service.js';
 import { TestApiStore } from './tests/test-api-store.js';
 
 class QuietEmailProvider implements EmailProvider {
@@ -56,13 +56,6 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
       metadata: { gibMonths: 2 },
     });
 
-    // One deployment slice.
-    await store.recordUsageEvent({ organizationId: org.id, type: 'deployment.compute', quantity: 1 });
-
-    // One settled agent checkpoint at 42 cents.
-    const cp = await store.createAgentCheckpoint({ organizationId: org.id, buildTier: 'power' });
-    await store.completeAgentCheckpoint({ id: cp.id, status: 'COMPLETED', creditCents: 42 });
-
     const res = await app.inject({
       method: 'GET',
       url: `/orgs/${org.id}/usage/breakdown`,
@@ -74,8 +67,7 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
 
     const byKey = Object.fromEntries(body.categories.map((c: { key: string }) => [c.key, c]));
 
-    // Agent = real settled checkpoint cost.
-    expect(byKey.agent).toMatchObject({ quantity: 1, costCents: 42 });
+    expect(byKey.agent).toMatchObject({ quantity: 0, costCents: 0 });
 
     // Compute units are exact; 3600 CU × $3.20/M = 1.152¢ → ceil 2.
     expect(byKey.compute).toMatchObject({ quantity: 3600, costCents: 2 });
@@ -86,12 +78,13 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
     // DB storage 2 GiB-months × $0.03 = 6¢.
     expect(byKey.database).toMatchObject({ quantity: 2, costCents: 6 });
 
-    expect(body.totalCents).toBe(42 + 2 + 15 + 6);
-    expect(body.currency).toBeNull();
+    expect(body.totalCents).toBe(2 + 15 + 6);
+    expect(body.currency).toBe('USD');
     expect(byKey.agent.currency).toBeNull();
     expect(byKey.objectStorage.currency).toBe('USD');
     expect(typeof body.periodStart).toBe('string');
     expect(body.creditsEnabled).toBe(false);
+    await app.close();
   });
 
   it('reads the wallet currency only when a wallet exists', async () => {
@@ -117,13 +110,62 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
     await app.close();
   });
 
+  it.each(['database', 'deployment', 'object storage', 'database storage', 'pending', 'mixed currencies'])(
+    'withholds unreliable totals for %s without changing the meter records',
+    async (scenario) => {
+      const { app, store, org, token } = await setup();
+      const input = { organizationId: org.id, nowMs: Date.now(), shadow: true };
+
+      try {
+        if (scenario === 'database') {
+          const result = await meterDatabaseCompute(store, { ...input, hours: 0.5, cpuMillicores: 1000, ramMb: 1024 });
+          expect(result.costCents).toBe(12);
+        } else if (scenario === 'deployment') {
+          const result = await meterDeployment(store, { ...input, kind: 'static', egressGib: 1 });
+          expect(result.costCents).toBe(10);
+        } else if (scenario === 'object storage') {
+          await meterObjectStorage(store, { ...input, gibMonths: 1 / 30 });
+        } else if (scenario === 'database storage') {
+          await meterDatabaseStorage(store, { ...input, billableGib: 1, monthFraction: 1 / 30 });
+        } else {
+          const cp = await store.createAgentCheckpoint({ organizationId: org.id, buildTier: 'power' });
+
+          if (scenario === 'mixed currencies') {
+            await store.completeAgentCheckpoint({ id: cp.id, status: 'COMPLETED', creditCents: 42 });
+            await store.recordUsageEvent({
+              organizationId: org.id,
+              type: 'workspaces.runtimeMinutes',
+              quantity: 10,
+              metadata: { computeUnits: 3600 },
+            });
+          }
+        }
+
+        const response = await app.inject({
+          method: 'GET',
+          url: `/orgs/${org.id}/usage/breakdown`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({ partial: true, totalCents: null, currency: null, categories: [] });
+
+        for (const event of await store.listUsageEvents(org.id)) {
+          expect(event.metadata ?? {}).not.toHaveProperty('hours');
+          expect(event.metadata ?? {}).not.toHaveProperty('gibMonths');
+        }
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
   it('keeps forty daily fractions at four cents per storage category', async () => {
     const { app, store, org, token } = await setup();
-    const input = { organizationId: org.id, nowMs: Date.now(), shadow: true };
 
     for (let slice = 1; slice <= 41; slice++) {
-      await meterObjectStorage(store, { ...input, gibMonths: 1 / 30 });
-      await meterDatabaseStorage(store, { ...input, billableGib: 1, monthFraction: 1 / 30 });
+      for (const type of ['storage.objectGiBMonths', 'database.storageGiBMonths']) {
+        await store.recordUsageEvent({ organizationId: org.id, type, quantity: 1, metadata: { gibMonths: 1 / 30 } });
+      }
 
       if (slice < 39) {
         continue;
@@ -148,9 +190,22 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
 
   it('uses exact storage slices and rounds only their estimates, leaving quota quantities intact', async () => {
     const { app, store, org, token } = await setup();
-    const input = { organizationId: org.id, nowMs: Date.now(), shadow: true };
-    const object = await meterObjectStorage(store, { ...input, gibMonths: 1 / 30 });
-    const database = await meterDatabaseStorage(store, { ...input, billableGib: 1, monthFraction: 1 / 30 });
+
+    const recordObject = (gibMonths: number, classAOps = 0) =>
+      store.recordUsageEvent({
+        organizationId: org.id,
+        type: 'storage.objectGiBMonths',
+        quantity: Math.ceil(gibMonths),
+        metadata: { gibMonths, classAOps },
+      });
+
+    await recordObject(1 / 30);
+    await store.recordUsageEvent({
+      organizationId: org.id,
+      type: 'database.storageGiBMonths',
+      quantity: 1,
+      metadata: { gibMonths: 1 / 30 },
+    });
 
     const read = async () =>
       (
@@ -164,7 +219,6 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
     const body = await read();
 
     expect(body).toMatchObject({ partial: false, totalCents: 2 });
-    expect(body.totalCents).toBe(object.costCents + database.costCents);
     expect(body.categories.slice(-2)).toEqual([
       expect.objectContaining({ quantity: 1 / 30, costCents: 1 }),
       expect.objectContaining({ quantity: 1 / 30, costCents: 1 }),
@@ -172,9 +226,9 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
     expect((await store.listUsageEvents(org.id)).map((event) => event.quantity)).toEqual([1, 1]);
 
     // Two slices of the same resource still total less than a cent.
-    await meterObjectStorage(store, { ...input, gibMonths: 1 / 30 });
+    await recordObject(1 / 30);
     expect((await read()).totalCents).toBe(2);
-    await meterObjectStorage(store, { ...input, classAOps: 2000 });
+    await recordObject(0, 2000);
     expect((await read()).totalCents).toBe(3);
 
     await store.recordUsageEvent({ organizationId: org.id, type: 'database.storageGiBMonths', quantity: 1 });

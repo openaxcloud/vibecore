@@ -37362,12 +37362,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   /*
    * Replit-parity Usage breakdown: spend + metered quantity per resource category
    * (Agent effort, Workspace compute, Deployments, Object storage, Database) for
-   * the current billing period. Read-only aggregation over the metered usage
-   * events + agent checkpoints — no billing side effects, safe when the credit
-   * model is dormant (shows projected cost at the exact Replit rates). Agent cost
-   * is the real settled checkpoint cost; the metered quantities (compute units,
-   * GiB-months, minutes) are exact, so this is a faithful "what did each service
-   * cost me this period" view.
+   * the current billing period. Only show a total when the recorded
+   * measurements and currencies support it. Never infer a charge from a
+   * quota counter or an unfinished checkpoint.
    */
   app.get('/orgs/:orgId/usage/breakdown', async (request) => {
     const { orgId } = parse(orgParams, request.params);
@@ -37410,6 +37407,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const metaOf = (e: { metadata?: unknown }) =>
       e.metadata && typeof e.metadata === 'object' ? (e.metadata as Record<string, unknown>) : {};
 
+    if (checkpoints.some((checkpoint) => checkpoint.status !== 'COMPLETED')) {
+      partial = true;
+    }
+
     // Agent effort — the real settled per-checkpoint credit cost.
     const agentCents = checkpoints.reduce((a, c) => a + Math.max(0, num(c.creditCents)), 0);
 
@@ -37451,9 +37452,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           dbGiBMonths.add(num(metaOf(e).gibMonths));
           break;
         case 'database.activeHours':
+          // Hours alone omit the CPU and RAM used for database compute.
+          partial = true;
           dbActiveHours += num(e.quantity);
           break;
         case 'deployment.compute':
+          // A deployment marker does not contain all the pricing inputs.
+          partial = true;
           deployCount += 1;
           break;
         default:
@@ -37474,6 +37479,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     );
 
     const dbCents = estimateCents(databaseStorageCents(dbGiBMonths.value));
+    const usdCents = computeCents + objectCents + dbCents;
+
+    // A checkpoint carries no currency. Its amount cannot be added to USD.
+    if ((agentCents > 0 && usdCents > 0) || !Number.isSafeInteger(agentCents + usdCents)) {
+      partial = true;
+    }
+
     const locale = transactionalLocaleForRequest(request);
 
     const categories = [
@@ -37526,7 +37538,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       periodEnd: nowIso,
 
       // Only compute-pricing has a documented USD rate. Checkpoints carry no currency.
-      currency: !partial && agentCents === 0 && computeCents + objectCents + dbCents > 0 ? 'USD' : null,
+      currency: !partial && usdCents > 0 ? 'USD' : null,
       partial,
       categories: partial ? [] : categories,
       totalCents: partial ? null : categories.reduce((a, c) => a + c.costCents, 0),

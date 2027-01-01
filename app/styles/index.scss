@@ -4401,6 +4401,12 @@ body :where([data-radix-tooltip-arrow], .tooltip-arrow) {
   }
 }
 
+.vc-user-area-shell .vc-billing-overview h3 {
+  font-size: 1.5rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
 /*
  * Product surfaces use balanced neutral greys and the E-Code orange only for
  * primary actions/focus. These compatibility overrides are deliberately scoped

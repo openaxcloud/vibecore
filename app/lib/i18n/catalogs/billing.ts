@@ -17,7 +17,7 @@ export const billingEn = {
   'billing.label.activeHours': 'Database activity (hours)',
   'billing.history.rounded': '{value} (rounded up)',
   'usage.breakdown.partial':
-    'Partial data. The history is incomplete or exact measurements are missing. The organization total is unavailable.',
+    'Partial data. The available records do not support a reliable estimate for this organization. Total unavailable.',
   'billing.common.none': 'None',
   'billing.common.noLimit': 'No limit',
   'billing.common.dateUnavailable': 'Date unavailable',
@@ -367,7 +367,7 @@ export const billingFr = {
   'billing.label.activeHours': 'Activité de la base de données (heures)',
   'billing.history.rounded': '{value} (arrondi au supérieur)',
   'usage.breakdown.partial':
-    'Données partielles. L’historique est incomplet ou des mesures exactes manquent. Le total de l’organisation est indisponible.',
+    'Données partielles. Les relevés disponibles ne permettent pas une estimation fiable pour cette organisation. Total indisponible.',
   'billing.common.none': 'Aucun',
   'billing.common.noLimit': 'Aucune limite',
   'billing.common.dateUnavailable': 'Date indisponible',
