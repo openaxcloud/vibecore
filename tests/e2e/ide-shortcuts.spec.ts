@@ -47,9 +47,15 @@ const test = base.extend<Record<never, never>, { origin: string }>({
         diagnostics = (diagnostics + chunk).slice(-4096);
       });
 
+      // Reap a stalled child before Playwright abandons fixture setup at 60 s.
+      let startupTimer: NodeJS.Timeout | undefined;
+
       try {
         // Wait for our own server. Never reuse an unrelated listener on this port.
         await new Promise<void>((ready, reject) => {
+          startupTimer = setTimeout(() => {
+            reject(new Error(`Synthetic IDE startup timed out after 40 s\n${diagnostics}`));
+          }, 40_000);
           child.once('error', reject);
           child.once('exit', (code) =>
             reject(new Error(`Synthetic IDE exited before startup (${code})\n${diagnostics}`)),
@@ -59,12 +65,12 @@ const test = base.extend<Record<never, never>, { origin: string }>({
               ready();
             }
           });
-        });
+        }).finally(() => clearTimeout(startupTimer));
         await use(`http://127.0.0.1:${port}`);
       } finally {
         // Both listeners live in this child. React Router's SIGTERM only closes one.
         if (child.pid && child.exitCode === null && child.signalCode === null) {
-          const exited = once(child, 'exit');
+          const exited = once(child, 'exit', { signal: AbortSignal.timeout(5_000) });
           child.kill('SIGKILL');
           await exited;
         }
