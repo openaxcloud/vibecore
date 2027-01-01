@@ -5478,13 +5478,13 @@ export class WorkbenchStore {
 
     for (const [filePath, file] of Object.entries(this.#filesStore.files.get())) {
       if (file?.type === 'file' && !file.isBinary) {
-        files.set(this.#relativeWorkbenchPath(filePath), file.content);
+        files.set(this.#importValidationPath(filePath), file.content);
       }
     }
 
     for (const [filePath, document] of Object.entries(this.#editorStore.documents.get())) {
       if (!document.isBinary) {
-        files.set(this.#relativeWorkbenchPath(filePath), document.value);
+        files.set(this.#importValidationPath(filePath), document.value);
       }
     }
 
@@ -5493,6 +5493,11 @@ export class WorkbenchStore {
 
   #relativeWorkbenchPath(filePath: string) {
     return filePath.replaceAll('\\', '/').replace(this.#runtime.workdir, '').replace(/^\/+/, '');
+  }
+
+  // Match the graph's keys for ./src/... without changing write paths or diagnostic filenames.
+  #importValidationPath(filePath: string) {
+    return this.#relativeWorkbenchPath(filePath).replace(/^\.\//, '');
   }
 
   #agentPatchValidationFiles(artifactId: string, currentFile?: GeneratedFile) {
@@ -5507,11 +5512,11 @@ export class WorkbenchStore {
         continue;
       }
 
-      files.set(this.#relativeWorkbenchPath(proposal.relativePath), proposal.proposedContent);
+      files.set(this.#importValidationPath(proposal.relativePath), proposal.proposedContent);
     }
 
     if (currentFile) {
-      files.set(this.#relativeWorkbenchPath(currentFile.path), currentFile.content);
+      files.set(this.#importValidationPath(currentFile.path), currentFile.content);
     }
 
     return files;
@@ -5538,7 +5543,7 @@ export class WorkbenchStore {
     const validationFiles = this.#workspaceImportValidationFiles();
 
     for (const proposal of proposals) {
-      validationFiles.set(this.#relativeWorkbenchPath(proposal.relativePath), proposal.proposedContent);
+      validationFiles.set(this.#importValidationPath(proposal.relativePath), proposal.proposedContent);
     }
 
     const scopeIsCurrent = this.captureRuntimeScope();

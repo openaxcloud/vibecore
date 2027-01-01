@@ -1385,3 +1385,38 @@ it('manual Stop preserves a closed proposal for review while the next file is in
   expect(await store.applyAutomaticAgentPatchProposal(closed.id, true)).toBe('ignored');
   expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
 });
+
+describe('local React batch', () => {
+  it.each(['src', './src'])('validates and applies importers listed first under %s', async (root) => {
+    const store = reviewedStore();
+    const batch = chatBatch(store, 'mini');
+    batch.feed(
+      generated(`${root}/App.test.tsx`, "import App from './App'; export const view = <App />;") +
+        generated(`${root}/App.tsx`, "import Card from './Card'; export default function App() { return <Card />; }") +
+        generated(`${root}/Card.tsx`, 'export default function Card() { return <div />; }') +
+        '</boltArtifact>',
+    );
+    await store.attendreLaFinDesTaches();
+    expect(batch.rows().map((p) => p.status)).toEqual(['pending', 'pending', 'pending']);
+    await store.acceptAllAgentPatchProposals();
+    expect(batch.rows().map((p) => p.status)).toEqual(['accepted', 'accepted', 'accepted']);
+    expect([...runtimeFiles.keys()].filter((key) => key.endsWith('.tsx'))).toEqual([
+      `${root}/Card.tsx`,
+      `${root}/App.tsx`,
+      `${root}/App.test.tsx`,
+    ]);
+  });
+
+  it.each(['src', './src'])('rejects an absent component under %s at close and on retry', async (root) => {
+    const store = reviewedStore();
+    const batch = chatBatch(store, 'mini');
+    batch.feed(generated(`${root}/App.tsx`, "import Card from './Card'; export default Card;") + '</boltArtifact>');
+    await store.attendreLaFinDesTaches();
+
+    const [row] = batch.rows();
+    expect(row.status).toBe('failed');
+    expect(row.missingImport).toEqual({ filePath: `${root}/App.tsx`, importSpecifier: './Card' });
+    expect(await store.applyAutomaticAgentPatchProposal(row.id, true)).toBe('failed');
+    expect([...runtimeFiles.keys()].some((key) => key.endsWith('App.tsx'))).toBe(false);
+  });
+});
