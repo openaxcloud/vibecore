@@ -193,7 +193,9 @@ export function useChatHistory() {
            * the pre-conflict IndexedDB snapshot and the secondary transcript.
            */
           const emptyAfterConflict =
-            memory.chat?.messages?.length === 0 && readChatDraft(chatDraftKey(projectId, viewerId)) !== null;
+            memory.chat?.messages?.length === 0 &&
+            (readChatDraft(chatDraftKey(projectId, viewerId, memory.chat.metadata?.aiConversationId)) !== null ||
+              readChatDraft(chatDraftKey(projectId, viewerId)) !== null);
           const storedMessages = memory.chat?.messages?.length
             ? ({
                 id: projectChatId,
@@ -551,6 +553,8 @@ ${value.content}
       const projectChat = projectId ? getProjectIdeMemorySync(projectId)?.chat : undefined;
       const projectChatId = projectId ? (projectChat?.id ?? `project:${projectId}`) : undefined;
 
+      const origin = { viewerId, conversationId: chatMetadata.get()?.aiConversationId };
+
       const reportSaveFailure = (error: unknown) => {
         const message = safeError('chatHistory.error.persistProjectMemory', error);
         logSafeChatHistoryError(message);
@@ -615,7 +619,7 @@ ${value.content}
               clearMessages: true,
               archivedMessages,
             },
-          }).catch(reportSaveFailure);
+          }, undefined, origin).catch(reportSaveFailure);
         }
 
         return;
@@ -707,7 +711,7 @@ ${value.content}
             clearMessages: true,
             archivedMessages,
           },
-        }).catch(reportSaveFailure);
+        }, undefined, origin).catch(reportSaveFailure);
       }
     },
     duplicateCurrentChat: async (listItemId: string) => {

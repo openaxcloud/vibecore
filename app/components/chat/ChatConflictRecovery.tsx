@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { editableUserText } from './UserMessage';
@@ -16,25 +16,30 @@ export type PromptAck = {
   content: string;
 };
 
-export function ChatConflictRecovery({
-  ack,
-  host,
-  projectId,
-  viewerId,
-  input,
-}: {
+type RecoveryProps = {
+  conversationId?: string;
   ack?: PromptAck;
   host: HTMLDivElement | null;
   projectId: string;
   viewerId?: string;
   input: string;
-}) {
+};
+
+export function ChatConflictRecovery(props: RecoveryProps) {
+  const scope = JSON.stringify([props.projectId, props.viewerId, props.conversationId]);
+
+  return <ScopedRecovery key={scope} {...props} />;
+}
+
+function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId }: RecoveryProps) {
   const { i18n } = useTranslation();
   const copy = getPersistenceRuntimeCopy(i18n.resolvedLanguage ?? i18n.language);
-  const key = chatDraftKey(projectId, viewerId);
+  const key = chatDraftKey(projectId, viewerId, conversationId);
   const dialog = useRef<HTMLDialogElement>(null);
   const composer = useRef(input);
-  composer.current = input;
+  useLayoutEffect(() => {
+    composer.current = input;
+  }, [input]);
 
   const latestAck = useRef(ack);
   const reconcile = useRef<(receipt: PromptAck) => void>();
@@ -54,7 +59,7 @@ export function ChatConflictRecovery({
   const visibleDraft = useRef(draft);
   visibleDraft.current = draft;
 
-  useEffect(
+  useLayoutEffect(
     () =>
       observeChatConflict(projectId, (chat, confirmed) => {
         const text = (chat.messages ?? []).flatMap<{ text: string; id?: string; content?: string }>((message) => {
@@ -87,7 +92,7 @@ export function ChatConflictRecovery({
 
         // Keep the old string opaque. Never infer an identity for it or the composer.
         const inputAtConflict = composer.current;
-        const conversationId = chat.metadata?.aiConversationId;
+        const draftConversation = chat.metadata?.aiConversationId;
         const previous = visibleDraft.current;
         const format = (omit?: string) =>
           [previous, inputAtConflict, ...text.filter((part) => !omit || part.id !== omit).map((part) => part.text)]
@@ -123,6 +128,7 @@ export function ChatConflictRecovery({
           receipt.viewerId === viewerId &&
           receipt.projectId === projectId &&
           receipt.conversationId === conversationId &&
+          receipt.conversationId === draftConversation &&
           confirmed?.has(receipt.messageId) &&
           text.some((part) => part.id === receipt.messageId && part.content === receipt.content);
 
@@ -141,8 +147,8 @@ export function ChatConflictRecovery({
             save(format(receipt.messageId), written ? local : undefined);
           }
         };
-      }),
-    [projectId, key],
+      }, viewerId, conversationId),
+    [projectId, viewerId, conversationId, key],
   );
 
   useEffect(() => {

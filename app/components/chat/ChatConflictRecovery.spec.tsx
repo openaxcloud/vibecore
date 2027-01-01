@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatConflictRecovery } from './ChatConflictRecovery';
 import { chatDraftKey } from '~/lib/persistence/chat-conflict-draft';
@@ -67,9 +67,9 @@ it.each([
   expect((box as HTMLTextAreaElement).value).toBe(content);
 });
 
-const props = { host: null, projectId: 'p', viewerId: 'me', input: 'same' };
+const props = { host: null, conversationId: 'c', projectId: 'p', viewerId: 'me', input: 'same' };
 const ack = { projectId: 'p', viewerId: 'me', conversationId: 'c', messageId: 'u1', content: 'same' };
-const key = chatDraftKey('p', 'me')!;
+const key = chatDraftKey('p', 'me', 'c')!;
 const full = 'same\n\nsame\n\nsame\n\npartial';
 const remaining = 'same\n\nsame\n\npartial';
 
@@ -163,4 +163,56 @@ it('never overwrites a changed storage slot on a late ACK', () => {
   view.rerender(<ChatConflictRecovery {...props} ack={ack} />);
   expect(sessionStorage.getItem(key)).toBe('newer draft');
   expect(visibleText()).toBe(remaining);
+});
+
+it.each([{ viewerId: 'other' }, { conversationId: 'other' }])(
+  'keeps a delayed conflict in its original scope after %o',
+  (change) => {
+    const view = render(<ChatConflictRecovery {...props} input="original" />);
+    const receive = vi.mocked(observeChatConflict).mock.calls[0][1];
+
+    view.rerender(<ChatConflictRecovery {...props} {...change} input="later" />);
+    receive({
+      metadata: { aiConversationId: 'c' },
+      messages: [{ id: 'u1', role: 'user', content: 'same' }],
+    });
+    expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
+    expect(sessionStorage.getItem(key)).toBe('original\n\nsame');
+    expect(sessionStorage.length).toBe(1);
+    view.rerender(<ChatConflictRecovery {...props} input="later" ack={ack} />);
+    expect(visibleText()).toBe('original\n\nsame');
+  },
+);
+
+it('preserves the unscoped legacy copy separately', () => {
+  const legacy = chatDraftKey('p', 'me')!;
+  sessionStorage.setItem(legacy, 'legacy');
+  conflict();
+  const view = render(<ChatConflictRecovery {...props} ack={ack} />);
+  expect(visibleText()).toBe(remaining);
+  expect(sessionStorage.getItem(legacy)).toBe('legacy');
+  view.rerender(<ChatConflictRecovery {...props} conversationId={undefined} />);
+  expect(visibleText()).toBe('legacy');
+});
+
+it('keeps a later composer edit when the response and receipt arrive', () => {
+  HTMLDialogElement.prototype.showModal = vi.fn();
+  const view = render(<ChatConflictRecovery {...props} input="" />);
+  const receive = vi.mocked(observeChatConflict).mock.calls[0][1];
+  view.rerender(<ChatConflictRecovery {...props} input="same" />);
+  act(() => {
+    receive(
+      {
+        metadata: { aiConversationId: 'c' },
+        messages: [
+          { id: 'u1', role: 'user', content: 'same' },
+          { id: 'a', role: 'assistant', content: 'partial' },
+        ],
+      },
+      new Set(['u1']),
+    );
+  });
+  view.rerender(<ChatConflictRecovery {...props} ack={ack} />);
+  expect(visibleText()).toBe('same\n\npartial');
+  expect(sessionStorage.getItem(key)).toBe('same\n\npartial');
 });
