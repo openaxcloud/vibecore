@@ -420,3 +420,49 @@ describe('individual file download', () => {
     expect(click).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ['en', 'New File', 'createFile', 'Failed to create file'],
+  ['fr', 'Nouveau fichier', 'createFile', 'Impossible de créer le fichier'],
+  ['en', 'New Folder', 'createFolder', 'Failed to create folder'],
+  ['fr', 'Nouveau dossier', 'createFolder', 'Impossible de créer le dossier'],
+] as const)('reports a failed %s %s and allows retry', async (language, action, method, message) => {
+  fixture.language = language;
+  fixture[method].mockRejectedValueOnce(new Error('offline'));
+  selectAction(action);
+
+  const input = screen.getByRole('textbox');
+  fireEvent.change(input, { target: { value: 'notes' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+
+  await waitFor(() => expect(fixture.error).toHaveBeenCalledExactlyOnceWith(message));
+  expect(fixture.success).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox')).toBe(input);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(fixture.success).toHaveBeenCalledTimes(1));
+  expect(fixture[method]).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+it('warns without offering an immediate retry when file creation was applied but persistence is uncertain', async () => {
+  fixture.createFile.mockRejectedValueOnce(
+    new RuntimeError('unconfirmed', {
+      code: 'PROJECT_FILE_PERSISTENCE_FAILED',
+      status: 409,
+      details: JSON.stringify({ retryable: false, persistence: { runtime: 'applied', manifest: 'unconfirmed' } }),
+    }),
+  );
+  selectAction('New File');
+
+  const input = screen.getByRole('textbox');
+  fireEvent.change(input, { target: { value: 'notes.txt' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+
+  await waitFor(() =>
+    expect(fixture.error).toHaveBeenCalledExactlyOnceWith(
+      'The workspace changed, but saving is unconfirmed. Check the files before making another change.',
+    ),
+  );
+  expect(fixture.success).not.toHaveBeenCalled();
+  expect(screen.queryByRole('textbox')).toBeNull();
+});

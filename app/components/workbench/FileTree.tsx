@@ -974,68 +974,50 @@ function FileContextMenu({
     [copy.overwrite, fullPath, performDrop, targetPath],
   );
 
-  const handleCreateFile = async (fileName: string) => {
-    const newFilePath = path.join(targetPath, fileName);
+  const handleCreate = async (name: string, kind: 'file' | 'folder') => {
+    const newPath = path.join(targetPath, name);
+    const close = kind === 'file' ? setIsCreatingFile : setIsCreatingFolder;
+    const entityLower = kind === 'file' ? copy.entity.fileLower : copy.entity.folderLower;
 
-    /*
-     * Don't let "New File" clobber an existing file. createFile only refuses
-     * LOCKED targets, so without this an existing unlocked file at the typed name
-     * is silently truncated to empty — data loss with no confirm.
-     */
-    if (workbenchStore.files.get()[newFilePath]) {
-      toast.error(formatFileTreeCopy(copy.toast.alreadyExists, { name: fileName }));
-      setIsCreatingFile(false);
+    // createFile can overwrite an existing entry. Keep the collision check before either write.
+    if (workbenchStore.files.get()[newPath]) {
+      toast.error(formatFileTreeCopy(copy.toast.alreadyExists, { name }));
+      close(false);
 
       return;
     }
 
-    const success = await workbenchStore.createFile(newFilePath, '');
+    try {
+      const success =
+        kind === 'file' ? await workbenchStore.createFile(newPath, '') : await workbenchStore.createFolder(newPath);
 
-    if (success) {
-      toast.success(
-        formatFileTreeCopy(copy.toast.created, {
-          entityTitle: copy.entity.fileTitle,
-        }),
-      );
-    } else {
-      toast.error(
-        formatFileTreeCopy(copy.toast.createFailed, {
-          entityLower: copy.entity.fileLower,
-        }),
-      );
+      if (!inProject()) {
+        return;
+      }
+
+      if (success) {
+        const entityTitle = kind === 'file' ? copy.entity.fileTitle : copy.entity.folderTitle;
+        toast.success(formatFileTreeCopy(copy.toast.created, { entityTitle }));
+      } else {
+        toast.error(formatFileTreeCopy(copy.toast.createFailed, { entityLower }));
+      }
+
+      close(false);
+    } catch (error) {
+      if (!inProject()) {
+        return;
+      }
+
+      if (appliedChangeUnconfirmed(error)) {
+        toast.error(copy.toast.changeUnconfirmed);
+        close(false);
+      } else {
+        // Keep the typed name available for a retry after a failed write.
+        toast.error(formatFileTreeCopy(copy.toast.createFailed, { entityLower }));
+      }
+
+      logger.error(error);
     }
-
-    setIsCreatingFile(false);
-  };
-
-  const handleCreateFolder = async (folderName: string) => {
-    const newFolderPath = path.join(targetPath, folderName);
-
-    // Same collision guard as New File — don't clobber an existing entry.
-    if (workbenchStore.files.get()[newFolderPath]) {
-      toast.error(formatFileTreeCopy(copy.toast.alreadyExists, { name: folderName }));
-      setIsCreatingFolder(false);
-
-      return;
-    }
-
-    const success = await workbenchStore.createFolder(newFolderPath);
-
-    if (success) {
-      toast.success(
-        formatFileTreeCopy(copy.toast.created, {
-          entityTitle: copy.entity.folderTitle,
-        }),
-      );
-    } else {
-      toast.error(
-        formatFileTreeCopy(copy.toast.createFailed, {
-          entityLower: copy.entity.folderLower,
-        }),
-      );
-    }
-
-    setIsCreatingFolder(false);
   };
 
   const handleDelete = () => {
@@ -1558,7 +1540,7 @@ function FileContextMenu({
         <InlineInput
           depth={depth}
           placeholder={copy.placeholder.fileName}
-          onSubmit={handleCreateFile}
+          onSubmit={(name) => handleCreate(name, 'file')}
           onCancel={() => setIsCreatingFile(false)}
         />
       )}
@@ -1566,7 +1548,7 @@ function FileContextMenu({
         <InlineInput
           depth={depth}
           placeholder={copy.placeholder.folderName}
-          onSubmit={handleCreateFolder}
+          onSubmit={(name) => handleCreate(name, 'folder')}
           onCancel={() => setIsCreatingFolder(false)}
         />
       )}
