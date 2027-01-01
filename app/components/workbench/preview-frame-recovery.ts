@@ -158,20 +158,7 @@ export function shouldHoldPreviewLoadingOverlay(input: {
  */
 export const MAX_PREVIEW_BOOT_ATTEMPTS = 60;
 
-/*
- * Whether the preview auto-start / port-watch / reinstall loop should run.
- *
- * It bails immediately on a genuine WORKSPACE error (agent unreachable / pod
- * crashed) so a dead runtime surfaces the recovery UI instead of being hammered.
- *
- * It deliberately does NOT bail merely because `previewRunFailed` is set: when the
- * workspace is HEALTHY (workspaceReady) but no port is serving yet, a "failed"
- * preview means the DEV SERVER is absent/crashed — a 502 preview_upstream_unreachable
- * — which is exactly the condition this loop exists to fix by relaunching it. So it
- * keeps relaunching (bounded by MAX_PREVIEW_BOOT_ATTEMPTS) instead of stranding the
- * user on a dead preview after a single transient 502. Once the attempt budget is
- * spent the loop stops and the manual recovery UI takes over.
- */
+// Only latched failures stop automatic starts. Transient 502s never set this flag.
 export function shouldRunPreviewBootLoop(input: {
   autoStart: boolean;
   workspaceReady: boolean;
@@ -182,7 +169,7 @@ export function shouldRunPreviewBootLoop(input: {
   bootAttempts?: number;
 }): boolean {
   // A genuine workspace/agent error → bail (don't hammer a dead agent).
-  if (input.hasWorkspaceError) {
+  if (input.hasWorkspaceError || input.previewRunFailed) {
     return false;
   }
 
@@ -191,14 +178,7 @@ export function shouldRunPreviewBootLoop(input: {
     return false;
   }
 
-  return (
-    input.autoStart && input.workspaceReady && !input.hasStaticPreview && input.previewsLength === 0
-
-    /*
-     * NOTE: previewRunFailed is intentionally NOT a bail here — a dev-server-absent
-     * 502 on a healthy workspace must keep relaunching, bounded by bootAttempts.
-     */
-  );
+  return input.autoStart && input.workspaceReady && !input.hasStaticPreview && input.previewsLength === 0;
 }
 
 /**

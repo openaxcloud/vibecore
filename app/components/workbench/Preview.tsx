@@ -768,9 +768,55 @@ export const Preview = memo(
      * relaunching but never hammers forever (see shouldRunPreviewBootLoop).
      */
     const bootAttemptsRef = useRef(0);
+    const pendingStart = useRef<symbol>();
+
+    // Keep the attempt identifiable if its promise settles before the live probe.
+    const latestStart = useRef<symbol>();
+    const bootProject = useRef(projectId);
+    const reopenKickedSessionRef = useRef<string | null>(null);
+    const cancelBootTimers = useRef<() => void>();
+
+    // Keep the retry identity after its promise settles while waiting for a port.
+    const [manualAttempt, setManualAttempt] = useState<symbol>();
+    const manualStart = manualAttempt !== undefined;
+    const [startOverdue, setStartOverdue] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
     const previewReloadTimer = useRef<number | undefined>();
     const previewLoadRetryRef = useRef(0);
+    const upstreamTimer = useRef<number | undefined>();
+    const visibleFrame = useRef<HTMLIFrameElement>();
+
+    // Parent-side focus survives a return to the IDE, even for opaque documents.
+    const interactedFrame = useRef<HTMLIFrameElement>();
+
+    const protectFocusedFrame = useCallback(() => {
+      const frame = iframeRef.current;
+
+      if (frame && document.activeElement === frame) {
+        interactedFrame.current = frame;
+      }
+    }, []);
+    useEffect(() => {
+      const rememberFocus = () => {
+        protectFocusedFrame();
+
+        // Chromium can update activeElement after dispatching the parent blur.
+        queueMicrotask(protectFocusedFrame);
+      };
+      window.addEventListener('blur', rememberFocus);
+
+      return () => window.removeEventListener('blur', rememberFocus);
+    }, [protectFocusedFrame]);
+
+    const protectedFrame = useCallback(
+      (frame: HTMLIFrameElement) => {
+        protectFocusedFrame();
+        return interactedFrame.current === frame;
+      },
+      [protectFocusedFrame],
+    );
+
+    const recoveredFrame = useRef<HTMLIFrameElement>();
     const [activePreviewIndex, setActivePreviewIndex] = useState(0);
     const [isPortDropdownOpen, setIsPortDropdownOpen] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -801,7 +847,11 @@ export const Preview = memo(
 
     const [displayPath, setDisplayPath] = useState('/');
     const [addressInput, setAddressInput] = useState('/');
-    const [iframeUrl, setIframeUrl] = useState<string | undefined>();
+
+    // Resolve the port and URL together so a port switch never mounts the previous URL.
+    const endpoint = JSON.stringify([projectId, workspaceStatus?.id, activePreview?.port, activePreview?.baseUrl]);
+    const [navigation, setNavigation] = useState<{ endpoint: string; url: string }>();
+    const iframeUrl = navigation?.endpoint === endpoint ? navigation.url : activePreview?.baseUrl;
     const [isSelectionMode, setIsSelectionMode] = useState(false);
     const [isInspectorMode, setIsInspectorMode] = useState(false);
     const [isDeviceModeOn, setIsDeviceModeOn] = useState(false);
@@ -901,6 +951,10 @@ export const Preview = memo(
     const [previewRunFailed, setPreviewRunFailed] = useState(false);
     useEffect(() => {
       if (previewStoppedByUser) {
+        pendingStart.current = undefined;
+        latestStart.current = undefined;
+        setManualAttempt(undefined);
+        setStartOverdue(false);
         setIsStartingPreview(false);
         setPreviewStatus(undefined);
         setPreviewRunFailed(false);
@@ -914,7 +968,18 @@ export const Preview = memo(
     }, [previewStoppedByUser]);
 
     const [previewFrameLoaded, setPreviewFrameLoaded] = useState(false);
-    const [loadedPreviewUrl, setLoadedPreviewUrl] = useState<string | undefined>();
+
+    const [loadedPreview, setLoadedPreview] = useState<{
+      url: string;
+      port?: number;
+      workspaceId?: string;
+      attempt?: symbol;
+      frame: HTMLIFrameElement;
+      provisional: boolean;
+      gatewayFailure: boolean;
+    }>();
+
+    const loadedPreviewUrl = loadedPreview?.url;
     const previewLoadIdentityRef = useRef<string | undefined>();
 
     /*
@@ -1089,12 +1154,13 @@ export const Preview = memo(
       workspaceReady,
       previewStatus,
     });
+
+    const runtimeFrameKey = JSON.stringify([endpoint, iframeUrl]);
+
+    // Ignore timing entries from a previous visit to the same URL.
+    const frameTiming = useMemo(() => ({ key: runtimeFrameKey, since: performance.now() }), [runtimeFrameKey]);
     useEffect(() => {
-      const previewLoadIdentity = hasStaticPreview
-        ? staticDocumentKey
-        : iframeUrl
-          ? `${projectId ?? 'local'}:${iframeUrl}`
-          : undefined;
+      const previewLoadIdentity = hasStaticPreview ? staticDocumentKey : iframeUrl ? runtimeFrameKey : undefined;
 
       if (previewLoadIdentityRef.current === previewLoadIdentity) {
         return;
@@ -1102,17 +1168,19 @@ export const Preview = memo(
 
       setUpstreamFailed(false);
       previewLoadIdentityRef.current = previewLoadIdentity;
+      visibleFrame.current = undefined;
+      recoveredFrame.current = undefined;
       lastContentAt.current = undefined;
       previewDocumentErrorRef.current = undefined;
       setReportedPreviewError(undefined);
       previewLoadRetryRef.current = 0;
       setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
+      setLoadedPreview(undefined);
 
       if (previewLoadIdentity) {
         setPreviewStatus(t('idePanels.preview.loadingWebview'));
       }
-    }, [hasStaticPreview, staticDocumentKey, iframeUrl, projectId, t]);
+    }, [hasStaticPreview, staticDocumentKey, iframeUrl, runtimeFrameKey, t]);
 
     /*
      * BUG-IDE-006 — DIRE quand le démarrage n'avance plus.
@@ -1149,7 +1217,12 @@ export const Preview = memo(
       const battement = window.setInterval(() => setHorlogeDeDemarrage(Date.now()), BATTEMENT_DEMARRAGE_MS);
 
       return () => window.clearInterval(battement);
-    }, [etapeDeDemarrage, unEcranDeDemarrageEstVisible]);
+    }, [projectId, manualAttempt, etapeDeDemarrage, unEcranDeDemarrageEstVisible]);
+
+    const startPending =
+      Boolean(pendingStart.current) ||
+      startOverdue ||
+      (previewServerState.status === 'starting' && workbenchStore.isPreviewServerStarting());
 
     const demarrageEstBloque =
       unEcranDeDemarrageEstVisible &&
@@ -1160,22 +1233,99 @@ export const Preview = memo(
      * offert aussi quand le démarrage se tait (BUG-IDE-006). Deux copies du
      * même geste divergent ; une seule ne peut pas.
      */
-    const relancerLeDemarrage = useCallback(() => {
-      previewLoadRetryRef.current = 0;
-      setUpstreamFailed(false);
-      setIsStartingPreview(true);
-      setPreviewRunFailed(false);
-      setPreviewStatus(t('idePanels.preview.restartStatus'));
-      void workbenchStore
-        .restartPreviewServer({ intent: 'user' })
-        .catch(() => {
-          setPreviewStatus(t('idePanels.preview.restartFailed'));
-          setPreviewRunFailed(true);
-        })
-        .finally(() => {
-          window.setTimeout(() => setIsStartingPreview(false), 2500);
-        });
-    }, [t]);
+    // A new translation function must not restart the boot clock.
+    const bootTranslation = useRef(t);
+    bootTranslation.current = t;
+
+    // All entry points share the same in-flight guard, including effects in the same render.
+    const startPreviewServer = useCallback(
+      async (kind: 'auto' | 'reopen' | 'retry' | 'install' | 'autoInstall' = 'auto') => {
+        const translate = bootTranslation.current;
+        const manual = kind === 'retry' || kind === 'install';
+        const install = kind === 'install' || kind === 'autoInstall';
+
+        if (pendingStart.current || (!manual && workbenchStore.previewStoppedByUser.get())) {
+          return;
+        }
+
+        const attempt = Symbol();
+        pendingStart.current = attempt;
+        latestStart.current = attempt;
+
+        if (manual) {
+          previewLoadRetryRef.current = 0;
+          bootAttemptsRef.current = 0;
+          cancelBootTimers.current?.();
+          setManualAttempt(attempt);
+          setStartOverdue(false);
+          setUpstreamFailed(false);
+        }
+
+        setIsStartingPreview(true);
+        setPreviewRunFailed(false);
+        setPreviewStatus(
+          install
+            ? translate('idePanels.preview.reinstallStatus')
+            : manual
+              ? translate('idePanels.preview.restartStatus')
+              : kind === 'reopen'
+                ? translate('idePanels.preview.reopening')
+                : undefined,
+        );
+
+        if (kind === 'install') {
+          toast.info(translate('idePanels.preview.reinstalling'), { toastId: 'preview-reinstall-deps' });
+        }
+
+        try {
+          const label = await (install
+            ? workbenchStore.reinstallDependencies(manual ? { intent: 'user' } : undefined)
+            : manual
+              ? workbenchStore.restartPreviewServer({ intent: 'user' })
+              : workbenchStore.startPreviewServer());
+
+          if (pendingStart.current !== attempt || workbenchStore.previewStoppedByUser.get()) {
+            return;
+          }
+
+          const runningCommand = workbenchStore.previewServerState.get()?.command;
+
+          const startStatus = previewStartStatus(label, runningCommand, (command) =>
+            translate('idePanels.preview.startingCommand', { label: command }),
+          );
+          setPreviewStatus(label === runningCommand ? { notice: startStatus } : startStatus);
+        } catch (error) {
+          if (pendingStart.current !== attempt || workbenchStore.previewStoppedByUser.get()) {
+            return;
+          }
+
+          const message = error instanceof Error ? error.message : String(error);
+          setPreviewStatus({
+            notice: translate(
+              install
+                ? 'idePanels.preview.reinstallFailed'
+                : manual
+                  ? 'idePanels.preview.restartFailed'
+                  : 'idePanels.preview.startFailed',
+            ),
+          });
+
+          if (shouldLatchPreviewStartFailure({ manual, message })) {
+            // Cancel synchronously, before React commits the failure state.
+            cancelBootTimers.current?.();
+            setPreviewRunFailed(true);
+            setIsStartingPreview(false);
+          }
+        } finally {
+          if (pendingStart.current === attempt) {
+            pendingStart.current = undefined;
+          }
+        }
+      },
+      [],
+    );
+
+    const relancerLeDemarrage = useCallback(() => void startPreviewServer('retry'), [startPreviewServer]);
 
     const openPreviewLogs = useCallback<MouseEventHandler<HTMLButtonElement>>(
       (event) => {
@@ -1292,7 +1442,23 @@ export const Preview = memo(
     }, [onOpenSourceFile, resolveSourceFileForElement, selectedPreviewElement, t]);
 
     useEffect(() => {
+      /*
+       * A → B → A starts a fresh attempt each time. Replaying effects for
+       * the same project must keep its in-flight guard.
+       */
+      if (bootProject.current === projectId) {
+        return;
+      }
+
+      bootProject.current = projectId;
+      pendingStart.current = undefined;
+      latestStart.current = undefined;
+      reopenKickedSessionRef.current = null;
+      bootAttemptsRef.current = 0;
       setPreviewRunFailed(false);
+      setIsStartingPreview(false);
+      setManualAttempt(undefined);
+      setStartOverdue(false);
       setPreviewStatus(undefined);
     }, [projectId]);
 
@@ -1407,18 +1573,19 @@ export const Preview = memo(
 
     useEffect(() => {
       if (!activePreview) {
-        setIframeUrl(undefined);
+        setNavigation(undefined);
         setDisplayPath('/');
         setAddressInput('/');
 
         return;
       }
 
+      /*
+       * The URL/port effect resets load evidence on navigation. Polls may
+       * replace the port object without loading a new document.
+       */
       const { baseUrl } = activePreview;
-      setPreviewRunFailed(false);
-      setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
-      setIframeUrl(baseUrl);
+      setNavigation(undefined);
       setDisplayPath('/');
       setAddressInput(baseUrl);
       setPreviewNetworkEvents((events) =>
@@ -1495,6 +1662,10 @@ export const Preview = memo(
           return;
         }
 
+        if (reason !== 'manual' && protectedFrame(iframe)) {
+          return;
+        }
+
         const currentSrc = iframe.src;
         const target = iframeUrl ?? (currentSrc && currentSrc !== 'about:blank' ? currentSrc : undefined);
 
@@ -1503,23 +1674,26 @@ export const Preview = memo(
           return;
         }
 
-        /*
-         * BUG-A (live 23/08): a same-origin reload() of a frame parked on
-         * about:blank "succeeds" silently and leaves the Webview blank — the
-         * forced about:blank → target bounce is the only reload that always
-         * works. beginPreviewFrameReload keeps the same-origin fast path for a
-         * genuinely-loaded page and forces a real navigation everywhere else
-         * (cross-origin frame, blank frame, missing contentWindow).
-         */
-        previewDocumentErrorRef.current = undefined;
-        setReportedPreviewError(undefined);
+        if (reason === 'runtime:ready' || reason.startsWith('upstream-')) {
+          // Automatic transport retries must not read the child window or discard its diagnostics.
+          if (previewDocumentErrorRef.current || visibleFrame.current === iframe) {
+            return;
+          }
 
-        if (beginPreviewFrameReload(iframe) === 'force-navigation') {
-          window.setTimeout(() => {
-            if (!workbenchStore.previewStoppedByUser.get() && iframeRef.current === iframe) {
-              iframeRef.current.src = target;
-            }
-          }, 50);
+          iframe.src = target;
+        } else {
+          visibleFrame.current = undefined;
+          previewDocumentErrorRef.current = undefined;
+          setReportedPreviewError(undefined);
+
+          // A manual refresh may also have to rescue a frame parked on about:blank.
+          if (beginPreviewFrameReload(iframe) === 'force-navigation') {
+            window.setTimeout(() => {
+              if (!workbenchStore.previewStoppedByUser.get() && iframeRef.current === iframe) {
+                iframe.src = target;
+              }
+            }, 50);
+          }
         }
 
         setPreviewNetworkEvents((events) =>
@@ -1534,7 +1708,7 @@ export const Preview = memo(
           ].slice(0, 80),
         );
       },
-      [refreshPorts, iframeUrl],
+      [refreshPorts, iframeUrl, protectedFrame],
     );
 
     useEffect(() => {
@@ -1568,41 +1742,69 @@ export const Preview = memo(
     }, [reloadPreview, t]);
 
     /*
-     * Auto-reload when the dev server's port transitions not-ready → ready. The
-     * iframe is pointed at the preview URL as soon as a port is detected, so it
-     * frequently loads the upstream "dev server is starting / 502" page (or a
-     * transient error frame) before the server is actually serving. Without this
-     * the frame stays frozen on that error even after the server is healthy and
-     * the user must manually refresh. Watch activePreview.ready (mutated in place
-     * by the port watcher; activePreview?.ready in deps catches the flip) and
-     * reload once on the false → true edge.
+     * A cached serving=true may expose the frame before ready. Require a matching
+     * gateway failure or a pending upstream retry before navigating.
      */
     const wasPreviewReadyRef = useRef<PreviewReadyEdgeState>({ key: undefined, ready: undefined });
     useEffect(() => {
-      /*
-       * Track readiness per active preview identity (baseUrl). A single shared boolean
-       * leaks the false → true edge across unrelated ports: switching to a different,
-       * already-ready port whose previously-seen state was false would otherwise trigger
-       * a spurious full reload of the freshly-selected iframe.
-       */
       const { next, shouldReload } = evaluatePreviewReadyEdge(
         wasPreviewReadyRef.current,
-        activePreview?.baseUrl,
+        activePreview && iframeUrl ? runtimeFrameKey : undefined,
         activePreview?.ready,
       );
       wasPreviewReadyRef.current = next;
 
-      /*
-       * Suppress the reload once the iframe already shows the app for the current
-       * URL: a readiness re-probe blip (probePortReady flapping false→true while the
-       * dev server is up) must NOT reload a healthy frame — that is the flicker.
-       */
-      const frameRendered = previewFrameLoaded && loadedPreviewUrl === iframeUrl;
+      const frame = iframeRef.current;
+
+      if (
+        !frame ||
+        !iframeUrl ||
+        !activePreview ||
+        activePreview.serving === false ||
+        workbenchStore.previewStoppedByUser.get() ||
+        frame.getAttribute('src') !== iframeUrl ||
+        (iframeUrl !== activePreview.baseUrl && !iframeUrl.startsWith(`${activePreview.baseUrl}/`)) ||
+        visibleFrame.current === frame ||
+        previewDocumentErrorRef.current ||
+        previewServerState.status === 'error' ||
+        (loadedPreview && loadedPreview.attempt !== latestStart.current && latestStart.current !== undefined) ||
+        protectedFrame(frame) ||
+        recoveredFrame.current === frame
+      ) {
+        return;
+      }
+
+      const gatewayFailure =
+        loadedPreview?.frame === frame && loadedPreview.provisional && loadedPreview.gatewayFailure;
+
+      if (!gatewayFailure && previewLoadRetryRef.current === 0) {
+        return;
+      }
+
+      const frameRendered = previewFrameLoaded && loadedPreviewUrl === iframeUrl && !gatewayFailure;
 
       if (shouldReloadPreviewOnReadyEdge({ readyEdgeReload: shouldReload, frameRendered })) {
+        recoveredFrame.current = frame;
+        window.clearTimeout(upstreamTimer.current);
+        setPreviewFrameLoaded(false);
+        setLoadedPreview(undefined);
+        setPreviewStatus(bootTranslation.current('idePanels.preview.loadingWebview'));
+
         reloadPreview('runtime:ready');
       }
-    }, [activePreview, activePreview?.ready, reloadPreview, previewFrameLoaded, loadedPreviewUrl, iframeUrl]);
+    }, [
+      activePreview,
+      activePreview?.ready,
+      activePreview?.serving,
+      runtimeFrameKey,
+      protectedFrame,
+      reloadPreview,
+      previewServerState.status,
+      previewFrameLoaded,
+      loadedPreview,
+      loadedPreviewUrl,
+      iframeUrl,
+    ]);
 
     // Background capture is optional. Only the explicit camera action should notify the user.
     useAutomaticThumbnail({
@@ -1611,62 +1813,6 @@ export const Preview = memo(
       ready: activePreview?.ready === true,
       frameRendered: previewFrameLoaded && loadedPreviewUrl === iframeUrl,
     });
-
-    const startPreviewServer = useCallback(async () => {
-      if (workbenchStore.previewStoppedByUser.get()) {
-        return;
-      }
-
-      setIsStartingPreview(true);
-      setPreviewStatus(undefined);
-      setPreviewRunFailed(false);
-
-      try {
-        const label = await workbenchStore.startPreviewServer();
-
-        if (workbenchStore.previewStoppedByUser.get()) {
-          return;
-        }
-
-        const runningCommand = workbenchStore.previewServerState.get()?.command;
-
-        // Une phrase de statut n'est pas une commande : voir preview-start-status.ts.
-        const startStatus = previewStartStatus(label, runningCommand, (command) =>
-          t('idePanels.preview.startingCommand', { label: command }),
-        );
-
-        setPreviewStatus(label === runningCommand ? { notice: startStatus } : startStatus);
-
-        window.setTimeout(() => setIsStartingPreview(false), 2500);
-      } catch (error) {
-        if (workbenchStore.previewStoppedByUser.get()) {
-          return;
-        }
-
-        const message = error instanceof Error ? error.message : 'Failed to start preview server';
-        setPreviewStatus({ notice: t('idePanels.preview.startFailed') });
-
-        /*
-         * This wrapper is EXCLUSIVELY the auto boot-loop kick (the manual Run
-         * button uses restartPreviewServer with its own latch). A cold-pod
-         * transient failure here must NOT latch previewRunFailed — that would
-         * kill the retry interval + 5-min budget and strand the user behind a
-         * manual Run. Only a deterministic failure latches promptly.
-         */
-        if (shouldLatchPreviewStartFailure({ manual: false, message })) {
-          setPreviewRunFailed(true);
-          setIsStartingPreview(false);
-        } else {
-          /*
-           * Transient failure: keep retrying. Hold the "starting" state for a
-           * short cooldown (mirrors the success path) so this one-shot kick
-           * effect doesn't instantly re-fire and busy-spin the cold agent; the
-           * 2.5s retry interval below then drives the actual reattempts.
-           */
-          window.setTimeout(() => setIsStartingPreview(false), 2500);
-        }
-      }
-    }, [t]);
 
     useEffect(() => {
       if (lastPreviewableFilesSignature.current === previewableFilesSignature) {
@@ -1692,34 +1838,35 @@ export const Preview = memo(
       setIsStartingPreview(false);
     }, [hasStaticPreview, previewableFilesSignature, previews.length, t]);
 
+    // The command may fail asynchronously after the store returned its label.
+    const serverFailure =
+      previewServerState.status === 'error' &&
+      shouldLatchPreviewStartFailure({
+        manual: manualStart,
+        message: previewServerState.error ?? '',
+      });
+    const bootEnabled = shouldRunPreviewBootLoop({
+      autoStart,
+      workspaceReady,
+      hasStaticPreview,
+      previewsLength: previews.length,
+      previewRunFailed: previewRunFailed || serverFailure,
+      hasWorkspaceError: Boolean(workspaceError),
+    });
+
     useEffect(() => {
-      if (
-        isStartingPreview ||
-        !shouldRunPreviewBootLoop({
-          autoStart,
-          workspaceReady,
-          hasStaticPreview,
-          previewsLength: previews.length,
-          previewRunFailed,
-          hasWorkspaceError: Boolean(workspaceError),
-          bootAttempts: bootAttemptsRef.current,
-        })
-      ) {
+      if (serverFailure) {
+        setIsStartingPreview(false);
+      }
+    }, [serverFailure]);
+
+    useEffect(() => {
+      if (!bootEnabled || manualStart || startOverdue) {
         return;
       }
 
       void startPreviewServer();
-    }, [
-      autoStart,
-      isStartingPreview,
-      hasStaticPreview,
-      previewableFilesSignature,
-      previews.length,
-      previewRunFailed,
-      startPreviewServer,
-      workspaceError,
-      workspaceReady,
-    ]);
+    }, [projectId, bootEnabled, manualStart, startOverdue, startPreviewServer]);
 
     /*
      * Reopen auto-run (Replit parity). Landing on a desktop project whose workspace
@@ -1733,7 +1880,6 @@ export const Preview = memo(
      * pod keeps failing it falls back to the manual recovery UI instead of looping.
      * Restart of an already-running preview stays manual by design.
      */
-    const reopenKickedSessionRef = useRef<string | null>(null);
     useEffect(() => {
       /*
        * BUG-AGENT-007 : `serving` (le port répond ET un processus vivant le
@@ -1748,6 +1894,11 @@ export const Preview = memo(
       }
 
       if (
+        previewRunFailed ||
+        serverFailure ||
+        startOverdue ||
+        manualStart ||
+        bootEnabled ||
         !shouldKickReopenPreview({
           autoStart,
           hasProject: Boolean(projectId),
@@ -1778,117 +1929,99 @@ export const Preview = memo(
       }
 
       reopenKickedSessionRef.current = sessionKey;
-      setPreviewRunFailed(false);
-      setIsStartingPreview(true);
-      setPreviewStatus(t('idePanels.preview.reopening'));
-      void workbenchStore
-        .startPreviewServer()
-        .catch(() => undefined)
-        .finally(() => window.setTimeout(() => setIsStartingPreview(false), 2500));
-    }, [autoStart, projectId, isStartingPreview, workspaceStatus, previews, activePreview?.serving, t]);
+      void startPreviewServer('reopen');
+    }, [
+      autoStart,
+      projectId,
+      isStartingPreview,
+      workspaceStatus,
+      previews,
+      previewRunFailed,
+      serverFailure,
+      startOverdue,
+      manualStart,
+      bootEnabled,
+      startPreviewServer,
+    ]);
 
-    /*
-     * A detected port means the loop succeeded — reset the relaunch budget so a
-     * later death gets its own full budget.
-     */
     useEffect(() => {
       if (previews.length > 0) {
         bootAttemptsRef.current = 0;
+        setManualAttempt(undefined);
+        setStartOverdue(false);
       }
     }, [previews.length]);
 
+    const watchBoot =
+      bootEnabled || (manualStart && !previews.length && !previewStoppedByUser && !previewRunFailed && !serverFailure);
+
+    // Keep probing after a manual retry, but never turn it into another automatic start.
     useEffect(() => {
-      if (
-        !shouldRunPreviewBootLoop({
-          autoStart,
-          workspaceReady,
-          hasStaticPreview,
-          previewsLength: previews.length,
-          previewRunFailed,
-          hasWorkspaceError: Boolean(workspaceError),
-          bootAttempts: bootAttemptsRef.current,
-        })
-      ) {
+      if (!watchBoot) {
         return undefined;
       }
 
       let tick = 0;
+      let overdue = false;
 
-      const interval = window.setInterval(() => {
-        tick += 1;
-        void workbenchStore.refreshRuntimePorts().catch(() => undefined);
+      const busy = () => pendingStart.current || workbenchStore.isPreviewServerStarting();
 
-        if (workbenchStore.isPreviewServerStarting()) {
-          setIsStartingPreview(true);
-          setPreviewStatus(t('idePanels.preview.startingServer'));
-
-          return;
-        }
-
-        /*
-         * Bounded auto-retry: once the relaunch budget is spent, stop looping and
-         * hand off to the manual recovery UI instead of hammering. previewRunFailed
-         * does NOT stop the loop before this (a dev-server-absent 502 keeps
-         * relaunching), so this cap is what terminates it.
-         */
-        if (bootAttemptsRef.current >= MAX_PREVIEW_BOOT_ATTEMPTS) {
-          setPreviewStatus(t('idePanels.preview.startExhausted'));
-          setPreviewRunFailed(true);
-          setIsStartingPreview(false);
-          window.clearInterval(interval);
-
-          return;
-        }
-
-        if (tick % 6 === 0) {
-          /*
-           * Force a real dependency (re)install, not just a dev-server restart.
-           * On a fresh generation the dev server can come up (port detected) but
-           * serve nothing because node_modules never finished installing — a plain
-           * restart re-runs the same dev command and stays broken. reinstall
-           * (forceInstall) actually runs `npm install` first. Gated by the
-           * isPreviewServerStarting() check above so it never overlaps an
-           * in-flight install.
-           */
-          bootAttemptsRef.current += 1;
-          setIsStartingPreview(true);
-          setPreviewStatus(t('idePanels.preview.reinstallingServer'));
-          void workbenchStore.reinstallDependencies().catch(() => undefined);
-        } else if (tick % 2 === 0) {
-          bootAttemptsRef.current += 1;
-          setIsStartingPreview(true);
-          setPreviewStatus(t('idePanels.preview.startingServer'));
-          void workbenchStore.startPreviewServer().catch(() => undefined);
-        }
-      }, 2500);
-
-      return () => window.clearInterval(interval);
-    }, [autoStart, hasStaticPreview, previews.length, previewRunFailed, workspaceError, workspaceReady, t]);
-
-    useEffect(() => {
-      if (
-        !shouldRunPreviewBootLoop({
-          autoStart,
-          workspaceReady,
-          hasStaticPreview,
-          previewsLength: previews.length,
-          previewRunFailed,
-          hasWorkspaceError: Boolean(workspaceError),
-          bootAttempts: bootAttemptsRef.current,
-        })
-      ) {
-        return undefined;
-      }
-
-      const timeout = window.setTimeout(() => {
-        setPreviewStatus(t('idePanels.preview.noPort'));
+      const expire = () => {
+        setPreviewStatus(
+          bootTranslation.current(overdue ? 'idePanels.preview.noPort' : 'idePanels.preview.startExhausted'),
+        );
         setPreviewRunFailed(true);
         setIsStartingPreview(false);
-        setIsRefreshingPorts(false);
-      }, 300000); // 5min: a fresh complex app's npm install + dev start can exceed 2min under gVisor/CPU contention
+        cancelBootTimers.current?.();
+      };
 
-      return () => window.clearTimeout(timeout);
-    }, [autoStart, hasStaticPreview, previews.length, previewRunFailed, workspaceError, workspaceReady, t]);
+      const timeout = window.setTimeout(() => {
+        overdue = true;
+        setIsRefreshingPorts(false);
+
+        if (busy()) {
+          setStartOverdue(true);
+        } else {
+          expire();
+        }
+      }, 300000);
+
+      const interval = window.setInterval(() => {
+        void workbenchStore.refreshRuntimePorts().catch(() => undefined);
+
+        if (busy()) {
+          return;
+        }
+
+        if (overdue || bootAttemptsRef.current >= MAX_PREVIEW_BOOT_ATTEMPTS) {
+          expire();
+
+          return;
+        }
+
+        if (manualAttempt) {
+          setIsStartingPreview(false);
+          return;
+        }
+
+        tick += 1;
+
+        if (tick !== 1 && tick % 2 !== 0) {
+          return;
+        }
+
+        bootAttemptsRef.current += 1;
+        void startPreviewServer(tick % 6 === 0 ? 'autoInstall' : 'auto');
+      }, 2500);
+
+      const cancel = () => {
+        window.clearInterval(interval);
+        window.clearTimeout(timeout);
+      };
+      cancelBootTimers.current = cancel;
+
+      return cancel;
+    }, [projectId, watchBoot, manualAttempt, startPreviewServer]);
 
     const navigatePreviewHistory = (direction: 'back' | 'forward') => {
       try {
@@ -1934,7 +2067,7 @@ export const Preview = memo(
         return;
       }
 
-      setIframeUrl(resolution.iframeUrl);
+      setNavigation({ endpoint, url: resolution.iframeUrl });
       setAddressInput(resolution.addressInput);
 
       /*
@@ -1967,13 +2100,13 @@ export const Preview = memo(
     useEffect(() => {
       if (!activePreview || !iframeUrl) {
         setPreviewFrameLoaded(false);
-        setLoadedPreviewUrl(undefined);
+        setLoadedPreview(undefined);
 
         return;
       }
 
       setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
+      setLoadedPreview(undefined);
     }, [activePreview?.baseUrl, activePreview?.port, iframeUrl]);
 
     const toggleFullscreen = async () => {
@@ -2536,6 +2669,10 @@ export const Preview = memo(
             !frame.srcdoc &&
             workbenchStore.previewServerState.get().status !== 'error'
           ) {
+            visibleFrame.current = frame;
+            setLoadedPreview((load) =>
+              load?.frame === frame && load.provisional ? { ...load, provisional: false } : load,
+            );
             lastContentAt.current = new Date();
           }
 
@@ -2706,20 +2843,19 @@ export const Preview = memo(
       }
     }, [projectId, capturingThumbnail, t]);
 
-    const upstreamTimer = useRef<number | undefined>();
-    useEffect(() => () => window.clearTimeout(upstreamTimer.current), [projectId, iframeUrl, previewStoppedByUser]);
+    useEffect(() => () => window.clearTimeout(upstreamTimer.current), [runtimeFrameKey, previewStoppedByUser]);
 
     const failUpstream = useCallback(() => {
-      if (workbenchStore.previewStoppedByUser.get()) {
+      if (workbenchStore.previewStoppedByUser.get() || (iframeRef.current && protectedFrame(iframeRef.current))) {
         return;
       }
 
       window.clearTimeout(upstreamTimer.current);
       setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
+      setLoadedPreview(undefined);
       setIsStartingPreview(false);
       setUpstreamFailed(true);
-    }, []);
+    }, [protectedFrame]);
 
     /*
      * A lost process can leave an advertised port without another iframe event.
@@ -2746,6 +2882,35 @@ export const Preview = memo(
       }
     }, [liveProbe]);
 
+    /*
+     * A confirmed frame supersedes the start that preceded its load. An older
+     * document cannot clear a later retry's failure, even on a repeated running
+     * signal. Server and in-page diagnostics have their own lifecycle.
+     */
+    useEffect(() => {
+      if (
+        !loadedPreview?.attempt ||
+        loadedPreview.frame !== iframeRef.current ||
+        loadedPreview.provisional ||
+        loadedPreview.attempt !== latestStart.current ||
+        !activePreview ||
+        !liveProbe ||
+        previewServerState.status !== 'running' ||
+        loadedPreview.port !== activePreview.port ||
+        loadedPreview.workspaceId !== workspaceStatus?.id ||
+        loadedPreview.url !== iframeUrl ||
+        (iframeUrl !== activePreview.baseUrl && !iframeUrl?.startsWith(`${activePreview.baseUrl}/`))
+      ) {
+        return;
+      }
+
+      latestStart.current = undefined;
+      pendingStart.current = undefined;
+      setIsStartingPreview(false);
+      setPreviewRunFailed(false);
+      setPreviewStatus(previewDocumentErrorRef.current ?? bootTranslation.current('idePanels.preview.rendered'));
+    }, [loadedPreview, activePreview, liveProbe, previewServerState.status, workspaceStatus?.id, iframeUrl]);
+
     const recordPreviewLoad = useCallback(
       (url?: string) => {
         if (workbenchStore.previewStoppedByUser.get()) {
@@ -2754,7 +2919,9 @@ export const Preview = memo(
 
         const targetUrl = url ?? iframeRef.current?.src ?? visiblePreviewUrl;
 
-        if (!targetUrl || targetUrl === 'about:blank' || iframeRef.current?.src === 'about:blank') {
+        const frame = iframeRef.current;
+
+        if (!frame || !targetUrl || targetUrl === 'about:blank' || iframeRef.current?.src === 'about:blank') {
           return;
         }
 
@@ -2787,7 +2954,7 @@ export const Preview = memo(
           );
 
           if (decision.scheduleReload) {
-            setPreviewStatus(t('idePanels.preview.serverStartingRetry'));
+            setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.serverStartingRetry'));
 
             if (upstreamTimer.current !== undefined) {
               window.clearTimeout(upstreamTimer.current);
@@ -2795,7 +2962,10 @@ export const Preview = memo(
 
             upstreamTimer.current = window.setTimeout(() => {
               upstreamTimer.current = undefined;
-              reloadPreview('upstream-retry');
+
+              if (iframeRef.current === frame) {
+                reloadPreview('upstream-retry');
+              }
             }, 1500);
           } else {
             failUpstream();
@@ -2817,14 +2987,41 @@ export const Preview = memo(
             ...events,
           ].slice(0, 80),
         );
+
+        // A zero or unavailable responseStatus is opaque. Never infer a 502 from ready alone.
+        const timings = (performance.getEntriesByName?.(frame.src, 'resource') ?? []) as PerformanceResourceTiming[];
+
+        const matches = timings.filter(
+          (entry) => entry.initiatorType === 'iframe' && entry.startTime >= frameTiming.since,
+        );
+        frameTiming.since = performance.now();
+
         setPreviewFrameLoaded(true);
-        setLoadedPreviewUrl(targetUrl);
+        setLoadedPreview({
+          gatewayFailure: matches.length === 1 && matches[0].responseStatus === 502,
+          url: targetUrl,
+          frame,
+          provisional: activePreview?.ready === false && visibleFrame.current !== frame,
+          port: activePreview?.port,
+          workspaceId: workspaceStatus?.id,
+          attempt: latestStart.current,
+        });
         setIsStartingPreview(false);
 
-        // A document load proves transport, not successful compilation or mounting.
+        // Browsers also emit load for inaccessible frames and HTTP errors.
         setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.rendered'));
       },
-      [failUpstream, activePreview?.ready, activePreview?.serving, reloadPreview, visiblePreviewUrl, t],
+      [
+        failUpstream,
+        frameTiming,
+        activePreview?.port,
+        activePreview?.ready,
+        activePreview?.serving,
+        workspaceStatus?.id,
+        reloadPreview,
+        visiblePreviewUrl,
+        t,
+      ],
     );
 
     const handlePreviewFrameError = useCallback(() => {
@@ -2848,7 +3045,8 @@ export const Preview = memo(
       previewLoadRetryRef.current = decision.nextAttempt;
 
       if (decision.scheduleReload) {
-        setPreviewStatus(t('idePanels.preview.serverUnreachableRetry'));
+        const frame = iframeRef.current;
+        setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.serverUnreachableRetry'));
 
         if (upstreamTimer.current !== undefined) {
           window.clearTimeout(upstreamTimer.current);
@@ -2856,7 +3054,10 @@ export const Preview = memo(
 
         upstreamTimer.current = window.setTimeout(() => {
           upstreamTimer.current = undefined;
-          reloadPreview('upstream-error-retry');
+
+          if (iframeRef.current === frame) {
+            reloadPreview('upstream-error-retry');
+          }
         }, 1500);
       } else {
         failUpstream();
@@ -3371,7 +3572,7 @@ export const Preview = memo(
                       />
 
                       <iframe
-                        key={`device-runtime-preview:${projectId ?? ''}`}
+                        key={`device-runtime-preview:${runtimeFrameKey}`}
                         ref={iframeRef}
                         title={t('idePanels.preview.iframeTitle')}
                         style={{
@@ -3384,6 +3585,7 @@ export const Preview = memo(
                         src={iframeUrl}
                         sandbox="allow-scripts allow-forms allow-popups allow-modals allow-storage-access-by-user-activation allow-same-origin"
                         allow="cross-origin-isolated"
+                        onFocus={protectFocusedFrame}
                         onLoad={() => recordPreviewLoad(iframeUrl)}
                         onError={handlePreviewFrameError}
                         data-testid="preview-iframe"
@@ -3392,13 +3594,14 @@ export const Preview = memo(
                   </div>
                 ) : (
                   <iframe
-                    key={`runtime-preview:${projectId ?? ''}`}
+                    key={`runtime-preview:${runtimeFrameKey}`}
                     ref={iframeRef}
                     title={t('idePanels.preview.iframeTitle')}
                     className="border-none w-full h-full bg-bolt-elements-background-depth-1"
                     src={iframeUrl}
                     sandbox="allow-scripts allow-forms allow-popups allow-modals allow-storage-access-by-user-activation allow-same-origin"
                     allow="geolocation; ch-ua-full-version-list; cross-origin-isolated; screen-wake-lock; publickey-credentials-get; shared-storage-select-url; ch-ua-arch; bluetooth; compute-pressure; ch-prefers-reduced-transparency; deferred-fetch; usb; ch-save-data; publickey-credentials-create; shared-storage; deferred-fetch-minimal; run-ad-auction; ch-ua-form-factors; ch-downlink; otp-credentials; payment; ch-ua; ch-ua-model; ch-ect; autoplay; camera; private-state-token-issuance; accelerometer; ch-ua-platform-version; idle-detection; private-aggregation; interest-cohort; ch-viewport-height; local-fonts; ch-ua-platform; midi; ch-ua-full-version; xr-spatial-tracking; clipboard-read; gamepad; display-capture; keyboard-map; join-ad-interest-group; ch-width; ch-prefers-reduced-motion; browsing-topics; encrypted-media; gyroscope; serial; ch-rtt; ch-ua-mobile; window-management; unload; ch-dpr; ch-prefers-color-scheme; ch-ua-wow64; attribution-reporting; fullscreen; identity-credentials-get; private-state-token-redemption; hid; ch-ua-bitness; storage-access; sync-xhr; ch-device-memory; ch-viewport-width; picture-in-picture; magnetometer; clipboard-write; microphone"
+                    onFocus={protectFocusedFrame}
                     onLoad={() => recordPreviewLoad(iframeUrl)}
                     onError={handlePreviewFrameError}
                     data-testid="preview-iframe"
@@ -3457,9 +3660,11 @@ export const Preview = memo(
                         ? t('idePanels.preview.upstreamUnavailable', { port: activePreview.port })
                         : previewServerState.status === 'error'
                           ? previewServerState.error
-                          : previewStoppedByUser
-                            ? undefined
-                            : (previewStatus ?? (workspaceError ? t('idePanels.preview.workspaceFailed') : undefined))
+                          : previewServerState.status === 'stopping'
+                            ? t('idePanels.preview.stopping')
+                            : previewStoppedByUser
+                              ? t('idePanels.preview.userStopped')
+                              : (previewStatus ?? (workspaceError ? t('idePanels.preview.workspaceFailed') : undefined))
                     }
                     isRunning={previewServerState.status === 'stopping' || (!previewStoppedByUser && isStartingPreview)}
                     runLabel={
@@ -3469,21 +3674,7 @@ export const Preview = memo(
                     }
                     logs={workspaceLogs.slice(-8)}
                     onRun={relancerLeDemarrage}
-                    onReinstall={() => {
-                      setIsStartingPreview(true);
-                      setPreviewRunFailed(false);
-                      setPreviewStatus(t('idePanels.preview.reinstallStatus'));
-                      toast.info(t('idePanels.preview.reinstalling'), { toastId: 'preview-reinstall-deps' });
-                      void workbenchStore
-                        .reinstallDependencies({ intent: 'user' })
-                        .catch(() => {
-                          setPreviewStatus(t('idePanels.preview.reinstallFailed'));
-                          setPreviewRunFailed(true);
-                        })
-                        .finally(() => {
-                          window.setTimeout(() => setIsStartingPreview(false), 2500);
-                        });
-                    }}
+                    onReinstall={() => void startPreviewServer('install')}
                   />
                 ) : (
                   <>
@@ -3512,8 +3703,9 @@ export const Preview = memo(
                         logs={recentPreviewLogs}
                         steps={previewBootSteps}
                         onViewLogs={openPreviewLogs}
-                        bloque={demarrageEstBloque}
-                        onRelancer={relancerLeDemarrage}
+                        bloque={demarrageEstBloque || startOverdue}
+                        startPending={startPending}
+                        onRelancer={startPending ? undefined : relancerLeDemarrage}
                       />
                     ) : null}
                     {shouldShowPreviewStartupOverlay ? (
@@ -3532,8 +3724,9 @@ export const Preview = memo(
                         }
                         steps={previewBootSteps}
                         onViewLogs={openPreviewLogs}
-                        bloque={demarrageEstBloque}
-                        onRelancer={relancerLeDemarrage}
+                        bloque={demarrageEstBloque || startOverdue}
+                        startPending={startPending}
+                        onRelancer={startPending ? undefined : relancerLeDemarrage}
                       />
                     ) : null}
                   </>
@@ -3891,6 +4084,7 @@ export function PreviewSplashSequence({
   appName,
   activeStep,
   bloque,
+  startPending,
   currentTask,
   startupNotice,
   isBusy,
@@ -3903,6 +4097,7 @@ export function PreviewSplashSequence({
   appName?: string;
   activeStep: PreviewBootStepId;
   bloque?: boolean;
+  startPending?: boolean;
   currentTask: string;
   startupNotice?: string;
   isBusy: boolean;
@@ -3973,7 +4168,11 @@ export function PreviewSplashSequence({
                   ? `${t('idePanels.preview.preparing')}…`
                   : (steps.find((step) => step.id === activeStep)?.label ?? t('idePanels.preview.preparing'))}
             </strong>
-            {bloque || task ? <small>{bloque ? t('idePanels.preview.stalledBody') : task}</small> : null}
+            {bloque || task ? (
+              <small>
+                {bloque ? t(startPending ? 'idePanels.preview.startPending' : 'idePanels.preview.stalledBody') : task}
+              </small>
+            ) : null}
           </span>
           {onViewLogs ? (
             <button type="button" onClick={onViewLogs}>
@@ -4065,6 +4264,7 @@ function PreviewResumeSkeleton({ currentTask }: { currentTask: string }) {
 export function PreviewLoadingOverlay({
   activeStep,
   bloque,
+  startPending,
   currentTask,
   startupNotice,
   logs,
@@ -4075,6 +4275,7 @@ export function PreviewLoadingOverlay({
 }: {
   activeStep: PreviewBootStepId;
   bloque?: boolean;
+  startPending?: boolean;
   currentTask: string;
   startupNotice?: string;
   logs: string[];
@@ -4144,7 +4345,7 @@ export function PreviewLoadingOverlay({
         ) : null}
         {bloque ? (
           <p className="bolt-preview-demarrage-bloque" data-testid="preview-demarrage-bloque" role="alert">
-            {t('idePanels.preview.stalledBody')}
+            {t(startPending ? 'idePanels.preview.startPending' : 'idePanels.preview.stalledBody')}
           </p>
         ) : null}
         {logs.length ? <pre data-testid="preview-loading-log">{journalLisible(logs)}</pre> : null}

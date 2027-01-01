@@ -349,6 +349,10 @@ export const idePanelsEn = {
   'idePanels.preview.reopening': 'Reopening workspace — restarting the dev server…',
   'idePanels.preview.startingServer': 'Starting dev server and detecting runtime ports…',
   'idePanels.preview.reinstallingServer': 'Reinstalling dependencies and restarting the dev server…',
+  'idePanels.preview.userStopped': 'You stopped the preview. Run it again when you are ready.',
+  'idePanels.preview.stopping': 'Stopping the preview.',
+  'idePanels.preview.startPending':
+    'Startup is still pending. No preview port has responded yet. You can check the server logs.',
   'idePanels.preview.noPort': 'No running preview port was detected.',
   'idePanels.preview.resizeWidth': 'Drag to resize width',
   'idePanels.preview.popupBlocked': 'Could not open the preview window — check if your browser is blocking pop-ups.',
@@ -368,7 +372,7 @@ export const idePanelsEn = {
   'idePanels.preview.thumbnailStorageDisabled': 'Object storage is not enabled — thumbnail was not saved.',
   'idePanels.preview.thumbnailFailed': 'Could not capture the thumbnail.',
   'idePanels.preview.serverStartingRetry': 'Preview server is still starting; retrying…',
-  'idePanels.preview.rendered': 'Preview page loaded.',
+  'idePanels.preview.rendered': 'Load event received. Content unverified. If needed, use “Refresh preview”.',
   'idePanels.preview.previousContent': 'The latest changes could not be verified. Earlier content was observed at',
   'idePanels.preview.unconfirmedContent': 'The latest changes could not be verified. The preview may be out of date.',
   'idePanels.preview.openLive': 'Open preview',
@@ -498,7 +502,7 @@ export const idePanelsEn = {
   'idePanels.preview.networkReady': 'Ready',
   'idePanels.preview.networkReloaded': 'Reloaded',
   'idePanels.preview.networkWaiting': 'Waiting for upstream',
-  'idePanels.preview.networkLoaded': 'Loaded',
+  'idePanels.preview.networkLoaded': 'Load event',
   'idePanels.preview.networkNavigated': 'Navigated',
   'idePanels.preview.networkUnavailable': 'Unavailable',
   'idePanels.preview.sourceAddress': 'Address bar',
@@ -874,6 +878,10 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.startingServer':
     'Démarrage du serveur de développement et détection des ports de l’environnement d’exécution…',
   'idePanels.preview.reinstallingServer': 'Réinstallation des dépendances et redémarrage du serveur de développement…',
+  'idePanels.preview.userStopped': 'Vous avez arrêté l’aperçu. Vous pouvez le relancer à tout moment.',
+  'idePanels.preview.stopping': 'Arrêt de l’aperçu en cours.',
+  'idePanels.preview.startPending':
+    'Le démarrage reste en attente. Aucun port d’aperçu n’a encore répondu. Vous pouvez consulter les journaux du serveur.',
   'idePanels.preview.noPort': 'Aucun port d’aperçu actif détecté.',
   'idePanels.preview.resizeWidth': 'Faire glisser pour redimensionner la largeur',
   'idePanels.preview.popupBlocked':
@@ -895,7 +903,8 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
     'Le stockage d’objets n’est pas activé — la miniature n’a pas été enregistrée.',
   'idePanels.preview.thumbnailFailed': 'Impossible de capturer la miniature.',
   'idePanels.preview.serverStartingRetry': 'Le serveur d’aperçu démarre encore ; nouvelle tentative…',
-  'idePanels.preview.rendered': 'Page d’aperçu chargée.',
+  'idePanels.preview.rendered':
+    'Signal de chargement reçu. Contenu non vérifié. Au besoin, utilisez « Actualiser l’aperçu ».',
   'idePanels.preview.previousContent': 'Les dernières modifications restent à vérifier. Dernier contenu observé le',
   'idePanels.preview.unconfirmedContent': 'Les dernières modifications restent à vérifier. L’aperçu peut être ancien.',
   'idePanels.preview.openLive': 'Ouvrir l’aperçu',
@@ -1028,7 +1037,7 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.networkReady': 'Prêt',
   'idePanels.preview.networkReloaded': 'Actualisé',
   'idePanels.preview.networkWaiting': 'Attente du serveur en amont',
-  'idePanels.preview.networkLoaded': 'Chargé',
+  'idePanels.preview.networkLoaded': 'Signal de chargement',
   'idePanels.preview.networkNavigated': 'Navigation',
   'idePanels.preview.networkUnavailable': 'Indisponible',
   'idePanels.preview.sourceAddress': 'Barre d’adresse',
