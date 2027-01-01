@@ -638,3 +638,26 @@ it.each(['gateway', 'healthy', 'opaque', 'focused', 'visible', 'later-navigation
     }
   },
 );
+
+it('keeps the static document loading until its load event (simulated iframe events)', () => {
+  const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+  const content = '<!doctype html><main>Atelier fictif</main>';
+
+  act(() => {
+    workbenchStore.files.set({ [`${WORK_DIR}/index.html`]: { type: 'file', content, isBinary: false } });
+    workbenchStore.previewServerState.set({ status: 'static' });
+  });
+  fireEvent.click(view.getByTitle('idePanels.preview.webviewLogs'));
+
+  const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  const status = () => view.getByRole('region', { name: 'idePanels.preview.logsLabel' }).textContent;
+
+  expect(frame.srcdoc).toBe(content);
+  expect(status()).toContain('idePanels.preview.loadingWebview');
+  fireEvent.load(frame);
+  expect(status()).toContain('idePanels.preview.rendered');
+  expect(workbenchStore.startPreviewServer).not.toHaveBeenCalled();
+  report(frame, 'PREVIEW_ERROR', 'null');
+  fireEvent.load(frame);
+  expect(status()).toContain('Unexpected token in App.tsx');
+});
