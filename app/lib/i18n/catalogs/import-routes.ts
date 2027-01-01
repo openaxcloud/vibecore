@@ -48,7 +48,10 @@ export const importRoutesEn = {
   'importRoutes.git.page.title': 'Import a Git repository',
   'importRoutes.git.page.description':
     'Import a GitHub, GitLab, or Bitbucket repository into a persistent project, then open it in the E-Code IDE.',
-  'importRoutes.git.form.connection': 'GitHub account for private repository access',
+  'importRoutes.git.form.connection': 'Connected GitHub account for private repository access',
+  'importRoutes.git.form.noConnection': 'No GitHub connection available. You can import a public repository.',
+  'importRoutes.git.form.connectionsUnavailable':
+    'Unable to check GitHub connections. Reload the page to retry or import a public repository.',
   'importRoutes.git.form.publicAccess': 'Public repository',
   'importRoutes.git.form.repositoryUrl': 'Repository URL',
   'importRoutes.git.form.repositoryPlaceholder': 'https://github.com/organization/repository',
@@ -122,7 +125,10 @@ export const importRoutesFr: ImportRoutesCopy = {
   'importRoutes.git.page.title': 'Importer un dépôt Git',
   'importRoutes.git.page.description':
     'Importez un dépôt GitHub, GitLab ou Bitbucket dans un projet persistant, puis ouvrez-le dans l’IDE E-Code.',
-  'importRoutes.git.form.connection': 'Compte GitHub pour accéder au dépôt privé',
+  'importRoutes.git.form.connection': 'Compte GitHub connecté pour accéder au dépôt privé',
+  'importRoutes.git.form.noConnection': 'Aucune connexion GitHub disponible. Vous pouvez importer un dépôt public.',
+  'importRoutes.git.form.connectionsUnavailable':
+    'Impossible de vérifier les connexions GitHub. Rechargez la page pour réessayer ou importez un dépôt public.',
   'importRoutes.git.form.publicAccess': 'Dépôt public',
   'importRoutes.git.form.repositoryUrl': 'URL du dépôt',
   'importRoutes.git.form.repositoryPlaceholder': 'https://github.com/organisation/depot',

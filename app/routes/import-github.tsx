@@ -58,7 +58,7 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
     return redirect('/');
   }
 
-  const { connections } = await apiRequest<{ connections: Array<{ id: string; label: string }> }>(
+  const result = await apiRequest<{ connections: Array<{ id: string; label: string }> }>(
     request,
     `/orgs/${organization.id}/projects/import/github/connections`,
   ).catch((error: unknown) => {
@@ -66,11 +66,11 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
       throw error;
     }
 
-    return { connections: [] };
+    return null;
   });
 
   return json(
-    { language: localeResolution.language, connections },
+    { language: localeResolution.language, connections: result?.connections ?? null },
     { headers: localeResponseHeaders(request, localeResolution) },
   );
 }
@@ -94,10 +94,10 @@ export default function ImportGithubPage() {
           </p>
         ) : null}
         <Form method="post" className="grid min-w-0 gap-4">
-          {connections.length > 0 && (
+          {connections?.length ? (
             <label className="grid min-w-0 gap-2 text-sm font-medium">
               {copy['importRoutes.git.form.connection']}
-              <select name="connectionId" defaultValue="">
+              <select className="min-h-11 w-full min-w-0 text-base sm:text-sm" name="connectionId" defaultValue="">
                 <option value="">{copy['importRoutes.git.form.publicAccess']}</option>
                 {connections.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -106,6 +106,12 @@ export default function ImportGithubPage() {
                 ))}
               </select>
             </label>
+          ) : (
+            <p role="status" className="text-sm">
+              {connections === null
+                ? copy['importRoutes.git.form.connectionsUnavailable']
+                : copy['importRoutes.git.form.noConnection']}
+            </p>
           )}
           <label className="grid min-w-0 gap-2 text-sm font-medium">
             {copy['importRoutes.git.form.repositoryUrl']}
