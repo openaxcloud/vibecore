@@ -160,3 +160,24 @@ describe('keybindings', () => {
     });
   });
 });
+
+describe('desktop panel navigation', () => {
+  it.each(['fr', 'en'])('binds Git and the nine workspace tabs in %s', (language) => {
+    const bindings = localizeProjectKeybindings(defaultProjectKeybindings, language);
+    const git = findKeybinding(bindings, serializeKeyEvent(event({ key: 'G', ctrlKey: true, shiftKey: true })), {});
+    expect(git?.action).toBe('git.open');
+    expect(git?.label).toBe(language === 'fr' ? 'Ouvrir Git' : 'Open Git');
+
+    for (let index = 1; index <= 9; index++) {
+      const tab = createProjectFocusTabKeybinding(index, language);
+      expect(findKeybinding([tab], 'cmd+' + index, {})?.action).toBe('tab.focus.' + index);
+      expect(findKeybinding([tab], 'cmd+' + index, { isEditableTarget: true })).toBeUndefined();
+    }
+  });
+
+  it('leaves Git navigation to active inputs, overlays and mobile', () => {
+    for (const context of [{ isEditableTarget: true }, { commandPaletteOpen: true }, { useMobileIde: true }]) {
+      expect(findKeybinding(defaultProjectKeybindings, 'cmd+shift+g', context)).toBeUndefined();
+    }
+  });
+});

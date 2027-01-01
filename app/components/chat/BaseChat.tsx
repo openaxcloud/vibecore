@@ -487,8 +487,11 @@ function applyProjectThemePreference(preference: unknown): Theme {
 }
 
 const IDE_TOOLTIP_HELP: Record<string, { description: string; shortcut?: string }> = {
-  Agent: { description: chatKey('chat.copy.focusTheAiAgentComposerAnd_8d14ee25'), shortcut: 'Cmd+J' },
-  'Add tab': { description: chatKey('chat.copy.openAnotherEditorTerminalPreviewOr_f5ea7611'), shortcut: 'Ctrl+T' },
+  Agent: {
+    description: chatKey('chat.copy.focusTheAiAgentComposerAnd_8d14ee25'),
+    shortcut: formatKeybindingCombo('cmd+l'),
+  },
+  'Add tab': { description: chatKey('chat.copy.openAnotherEditorTerminalPreviewOr_f5ea7611') },
   'Close terminal panel': {
     description: chatKey('chat.copy.hideTheBottomTerminalDrawerWithout_2b21049b'),
     shortcut: 'Esc',
@@ -503,7 +506,10 @@ const IDE_TOOLTIP_HELP: Record<string, { description: string; shortcut?: string 
     shortcut: 'Cmd+Shift+I',
   },
   'Exit Full Screen': { description: chatKey('chat.copy.leaveFullScreenPreviewMode_d51d485e'), shortcut: 'Esc' },
-  'Focus agent composer': { description: chatKey('chat.copy.jumpBackToTheAiPrompt_5866f7c8'), shortcut: 'Cmd+J' },
+  'Focus agent composer': {
+    description: chatKey('chat.copy.jumpBackToTheAiPrompt_5866f7c8'),
+    shortcut: formatKeybindingCombo('cmd+l'),
+  },
   'Full Screen': { description: chatKey('chat.copy.expandThePreviewToInspectThe_19231abf'), shortcut: 'F' },
   'Go to definition': {
     description: chatKey('chat.copy.jumpToTheSymbolDefinitionFrom_a82809fc'),
@@ -542,7 +548,10 @@ const IDE_TOOLTIP_HELP: Record<string, { description: string; shortcut?: string 
 };
 
 const IDE_RAIL_TOOLTIP_HELP: Record<string, { description: string; shortcut?: string }> = {
-  Agent: { description: chatKey('chat.copy.focusTheAiAgentComposerAnd_8d14ee25'), shortcut: 'Cmd+J' },
+  Agent: {
+    description: chatKey('chat.copy.focusTheAiAgentComposerAnd_8d14ee25'),
+    shortcut: formatKeybindingCombo('cmd+l'),
+  },
   Files: { description: chatKey('chat.copy.openTheProjectFileBrowserAnd_f4aa4650'), shortcut: 'Cmd+Shift+E' },
   Editor: { description: chatKey('chat.copy.returnToTheActiveCodeEditor_e983595e'), shortcut: 'Cmd+E' },
   Terminal: { description: chatKey('chat.copy.openTheWorkspaceShellTerminalDrawer_53ba4b78'), shortcut: 'Ctrl+`' },
@@ -570,7 +579,7 @@ const PROJECT_IDE_TOUR_STEPS = [
     selector: '.bolt-project-agent-panel',
     title: chatKey('chat.copy.projectAssistant_2b677b08'),
     description: chatKey('chat.copy.describeWhatYouWantToBuild_998d9a1a'),
-    shortcut: 'Cmd+J',
+    shortcut: formatKeybindingCombo('cmd+l'),
   },
   {
     selector: '.bolt-project-ide-rail',
@@ -581,7 +590,6 @@ const PROJECT_IDE_TOUR_STEPS = [
     selector: '.bolt-project-tabbar',
     title: chatKey('chat.copy.workspaceTabs_41a97420'),
     description: chatKey('chat.copy.pinSplitAndReorderYourActive_b37b4560'),
-    shortcut: 'Ctrl+T',
   },
   {
     selector: '.bolt-project-statusbar',
@@ -5849,7 +5857,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               : normalizedLabel.startsWith('Close ')
                 ? {
                     description: chatKey('chat.copy.closeThisViewWithoutDeletingFiles_8643fd37'),
-                    shortcut: 'Cmd+W',
                   }
                 : normalizedLabel.startsWith('Save ')
                   ? {
@@ -7145,6 +7152,45 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       return () => window.removeEventListener('vibecore:ide-panel-action', handleKeybindingSettingsSaved);
     }, [loadProjectKeybindingOverrides]);
 
+    const selectPaneTab = useCallback(
+      (paneId: string, tabId: string, panel: IdeWorkspacePanel) => {
+        const floatingPane = floatingPanesRef.current.find((floating) => floating.pane.id === paneId);
+        const selectedTab = (floatingPane?.pane ?? findLeaf(paneTree, paneId))?.tabs.find((tab) => tab.id === tabId);
+
+        if (floatingPane) {
+          setFloatingPanes((panes) =>
+            panes.map((floating) =>
+              floating.pane.id === paneId ? { ...floating, pane: { ...floating.pane, activeTabId: tabId } } : floating,
+            ),
+          );
+        }
+
+        setPaneTree((currentTree) => updateLeaf(currentTree, paneId, (leaf) => ({ ...leaf, activeTabId: tabId })));
+        setActivePaneId(paneId);
+        setActiveWorkspacePanel(panel);
+        setRecentTabIds((ids) => [tabId, ...ids.filter((id) => id !== tabId)].slice(0, 20));
+        setProjectPanelSearchParam(panel);
+
+        if (panel === 'editor' && selectedTab?.filePath) {
+          workbenchStore.setSelectedFile(selectedTab.filePath);
+          workbenchStore.currentView.set('code');
+          workbenchStore.setShowWorkbench(true);
+        }
+
+        if (panel === 'preview') {
+          workbenchStore.currentView.set('preview');
+          workbenchStore.setShowWorkbench(true);
+        }
+
+        if (panel === 'terminal') {
+          workbenchStore.currentView.set('code');
+          workbenchStore.setShowWorkbench(true);
+          workbenchStore.toggleTerminal(true);
+        }
+      },
+      [paneTree, setProjectPanelSearchParam],
+    );
+
     const runProjectKeybindingAction = useCallback(
       (action: string, _binding: Keybinding, event: KeyboardEvent) => {
         if (action === 'overlay.close') {
@@ -7181,7 +7227,15 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           openWorkspacePanel('preview');
           void workbenchStore.startPreviewServer({ intent: 'user' });
         } else if (action === 'agent.focus') {
+          if (commandPaletteOpen) {
+            // Explicit focus transfer must win over the palette's normal Escape restoration.
+            commandPaletteReturnFocusRef.current = null;
+            setCommandPaletteOpen(false);
+          }
+
           focusAgentPanel();
+        } else if (action === 'git.open') {
+          openIdeTool('git');
         } else if (action === 'settings.open') {
           openWorkspacePanel('settings');
         } else if (action === 'editor.toggleComment') {
@@ -7196,18 +7250,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           runProjectEditorCommand('quickFix');
         } else if (action === 'help.keyboard') {
           setKeyboardShortcutsOpen(true);
-        } else if (/^tab\\.focus\\.[1-9]$/.test(action)) {
+        } else if (/^tab\.focus\.[1-9]$/.test(action)) {
           const index = Number(action.at(-1)) - 1;
-          const leaf = findLeaf(paneTree, activePaneId) ?? findFirstLeaf(paneTree);
+
+          const leaf =
+            floatingPanesRef.current.find(({ pane }) => pane.id === activePaneId)?.pane ??
+            findLeaf(paneTree, activePaneId);
+
           const tab = leaf?.tabs[index];
 
           if (leaf && tab) {
-            setPaneTree((currentTree) =>
-              updateLeaf(currentTree, leaf.id, (currentLeaf) => ({ ...currentLeaf, activeTabId: tab.id })),
-            );
-            setActivePaneId(leaf.id);
-            setActiveWorkspacePanel(tab.panel);
-            setRecentTabIds((ids) => [tab.id, ...ids.filter((id) => id !== tab.id)].slice(0, 20));
+            selectPaneTab(leaf.id, tab.id, tab.panel);
           }
         } else if (action === 'tab.next') {
           const tabs = flattenTabs(paneTree);
@@ -7243,16 +7296,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         activeWorkspacePanel,
         closeActivePaneTab,
         commandPaletteOpen,
+        commandPaletteReturnFocusRef,
         focusAgentPanel,
         keyboardShortcutsOpen,
         onProjectEditorSave,
         openBottomTerminal,
         openCommandPalette,
+        openIdeTool,
         openWorkspacePanel,
         paneTree,
         recentTabIds,
         reopenLastClosedTab,
         runProjectEditorCommand,
+        selectPaneTab,
+        setCommandPaletteOpen,
       ],
     );
 
@@ -8846,45 +8903,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       </div>
     );
 
-    const selectPaneTab = useCallback(
-      (paneId: string, tabId: string, panel: IdeWorkspacePanel) => {
-        const floatingPane = floatingPanesRef.current.find((floating) => floating.pane.id === paneId);
-        const selectedTab = (floatingPane?.pane ?? findLeaf(paneTree, paneId))?.tabs.find((tab) => tab.id === tabId);
-
-        if (floatingPane) {
-          setFloatingPanes((panes) =>
-            panes.map((floating) =>
-              floating.pane.id === paneId ? { ...floating, pane: { ...floating.pane, activeTabId: tabId } } : floating,
-            ),
-          );
-        }
-
-        setPaneTree((currentTree) => updateLeaf(currentTree, paneId, (leaf) => ({ ...leaf, activeTabId: tabId })));
-        setActivePaneId(paneId);
-        setActiveWorkspacePanel(panel);
-        setRecentTabIds((ids) => [tabId, ...ids.filter((id) => id !== tabId)].slice(0, 20));
-        setProjectPanelSearchParam(panel);
-
-        if (panel === 'editor' && selectedTab?.filePath) {
-          workbenchStore.setSelectedFile(selectedTab.filePath);
-          workbenchStore.currentView.set('code');
-          workbenchStore.setShowWorkbench(true);
-        }
-
-        if (panel === 'preview') {
-          workbenchStore.currentView.set('preview');
-          workbenchStore.setShowWorkbench(true);
-        }
-
-        if (panel === 'terminal') {
-          workbenchStore.currentView.set('code');
-          workbenchStore.setShowWorkbench(true);
-          workbenchStore.toggleTerminal(true);
-        }
-      },
-      [paneTree, setProjectPanelSearchParam],
-    );
-
     const closePaneTabs = useCallback((paneId: string, mode: 'all' | 'others' | 'right' | 'saved', tabId?: string) => {
       setPaneTree((currentTree) =>
         updateLeaf(currentTree, paneId, (leaf) => {
@@ -9886,27 +9904,22 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      */
     const renderIdeRailAllToolsItem = () => {
       const label = t('baseChatAst.tool.allTools');
-      const tooltip = `${label} · ${formatKeybindingCombo('cmd+t')}`;
 
       return (
-        <HeaderTip label={tooltip} side="right">
+        <HeaderTip label={label} side="right">
           <button
             type="button"
             className="bolt-project-ide-rail-item bolt-project-ide-rail-item-all-tools"
             aria-label={label}
             aria-haspopup="dialog"
-            aria-keyshortcuts="cmd+t"
-            title={tooltip}
-            data-vc-tooltip={tooltip}
+            title={label}
+            data-vc-tooltip={label}
             data-testid="ide-dock-all-tools"
             data-tone="neutral"
             onClick={() => openCommandPalette('tools')}
           >
             <span className="i-ph:squares-four" aria-hidden />
             <span className="bolt-project-ide-rail-label">{label}</span>
-            <span className="bolt-project-ide-rail-shortcut" aria-hidden>
-              {formatKeybindingCombo('cmd+t')}
-            </span>
           </button>
         </HeaderTip>
       );
@@ -10308,7 +10321,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                           <span>{t('chat.copy.clearHistory_53b5158b')}</span>
                         </button>
                       </AgentHeaderMenu>
-                      <HeaderTip label={t('chat.copy.hideAgentPanelCmdL_9b94ba4c')}>
+                      <HeaderTip label={t('chat.copy.hideAiAgentPanel_65280672')}>
                         <button
                           type="button"
                           className="bolt-project-ide-icon-button"
@@ -10462,7 +10475,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             type="button"
             className="bolt-project-agent-panel-toggle"
             aria-label={t('chat.copy.openAiAgentPanel_17b0ac72')}
-            title={t('chat.copy.openAiAgentPanelCmdL_e8c479b3')}
+            title={t('chat.copy.openAiAgentPanel_17b0ac72')}
             onClick={() => {
               setProjectAgentPanelOpen(true);
               window.setTimeout(() => textareaRef?.current?.focus(), 0);
@@ -11029,6 +11042,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               </div>
             ) : null}
             <div className="bolt-project-keybindings-list">
+              <p>{t('chat.copy.browserTabShortcuts')}</p>
               {keybindingSections.map((section) => (
                 <section
                   key={section.category}

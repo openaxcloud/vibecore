@@ -433,7 +433,8 @@ export const chatEn = {
   'chat.copy.guidedTour_5a0d3068': 'Guided tour',
   'chat.copy.hardwareKeyboardIdeShortcuts_80e616e2': 'Hardware keyboard IDE shortcuts',
   'chat.copy.hidden_53333214': 'hidden (',
-  'chat.copy.hideAgentPanelCmdL_9b94ba4c': 'Hide agent panel (Cmd+L)',
+  'chat.copy.browserTabShortcuts':
+    'Your browser may reserve tab shortcuts. Use All tools or the workspace tab bar instead.',
   'chat.copy.hideAiAgentPanel_65280672': 'Hide AI agent panel',
   'chat.copy.history_90ccd649': 'History',
   'chat.copy.historyCleared_5a2d82b8': 'History cleared',
@@ -651,7 +652,6 @@ export const chatEn = {
   'chat.copy.open_cf9b7706': 'Open',
   'chat.copy.openai_a19ee5a9': 'OpenAI',
   'chat.copy.openAiAgentPanel_17b0ac72': 'Open AI agent panel',
-  'chat.copy.openAiAgentPanelCmdL_e8c479b3': 'Open AI agent panel (Cmd+L)',
   'chat.copy.openAToolOrAskThe_f1c45f7a': 'Open a tool or ask the agent to get started.',
   'chat.copy.openAToolProjectFileOr_3d5a9427': 'Open a tool, project file, or command in this workspace.',
   'chat.copy.openBillingManagement_e4f3b4fc': 'Open billing management',
@@ -2046,7 +2046,8 @@ export const chatFr = {
   'chat.copy.guidedTour_5a0d3068': 'Visite guidée',
   'chat.copy.hardwareKeyboardIdeShortcuts_80e616e2': 'Raccourcis clavier matériels IDE',
   'chat.copy.hidden_53333214': 'caché (',
-  'chat.copy.hideAgentPanelCmdL_9b94ba4c': 'Masquer le panneau des agents (Cmd+L)',
+  'chat.copy.browserTabShortcuts':
+    'Le navigateur peut réserver certains raccourcis d’onglets. Utilisez Tous les outils ou la barre d’onglets du projet.',
   'chat.copy.hideAiAgentPanel_65280672': 'Masquer le panneau des agents IA',
   'chat.copy.history_90ccd649': 'Histoire',
   'chat.copy.historyCleared_5a2d82b8': 'Historique effacé',
@@ -2276,7 +2277,6 @@ export const chatFr = {
   'chat.copy.open_cf9b7706': 'Ouvert',
   'chat.copy.openai_a19ee5a9': 'OpenAI',
   'chat.copy.openAiAgentPanel_17b0ac72': "Ouvrir le panneau de l'agent IA",
-  'chat.copy.openAiAgentPanelCmdL_e8c479b3': "Ouvrir le panneau de l'agent IA (Cmd+L)",
   'chat.copy.openAToolOrAskThe_f1c45f7a': "Ouvrez un outil ou demandez à l'agent de commencer.",
   'chat.copy.openAToolProjectFileOr_3d5a9427':
     'Ouvrez un outil, un fichier de projet ou une commande dans cet espace de travail.',

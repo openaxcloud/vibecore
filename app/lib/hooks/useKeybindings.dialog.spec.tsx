@@ -190,3 +190,30 @@ it('lets the composer menu own Escape while preserving nested dialogs and global
   });
   expect(runAction.mock.calls.map(([action]) => action)).toEqual(['file.save', 'overlay.close', 'overlay.close']);
 });
+
+it('preserves active fields and composition when transferring focus to the agent', () => {
+  const runAction = vi.fn();
+  const shortcut = { key: 'l', ctrlKey: true };
+
+  function Harness({ palette }: { palette: boolean }) {
+    useKeybindings({
+      bindings: [{ combo: 'cmd+l', action: 'agent.focus', label: '', description: '', category: 'Agent' }],
+      getContext: () => ({ commandPaletteOpen: palette }),
+      runAction,
+    });
+
+    return <input defaultValue="draft" />;
+  }
+
+  const { rerender } = render(<Harness palette={false} />);
+  const input = screen.getByRole('textbox');
+  input.focus();
+  expect(fireEvent.keyDown(input, shortcut)).toBe(true);
+  rerender(<Harness palette />);
+  expect(fireEvent.keyDown(input, { ...shortcut, isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(input, { ...shortcut, keyCode: 229 })).toBe(true);
+  expect(runAction).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(input, shortcut)).toBe(false);
+  expect(runAction).toHaveBeenCalledOnce();
+  expect(runAction.mock.calls[0][0]).toBe('agent.focus');
+});

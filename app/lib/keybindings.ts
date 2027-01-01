@@ -66,6 +66,7 @@ type BindingCopyId =
   | 'focusTerminal'
   | 'runWorkspace'
   | 'focusAgent'
+  | 'openGit'
   | 'openSettings'
   | 'toggleComment'
   | 'shortcutsOutsideEditor'
@@ -214,6 +215,15 @@ export const defaultProjectKeybindings: Keybinding[] = [
     preventDefault: true,
   },
   {
+    combo: 'cmd+shift+g',
+    action: 'git.open',
+    label: bindingCopy(englishCopy, 'openGit', 'label'),
+    description: bindingCopy(englishCopy, 'openGit', 'description'),
+    category: CATEGORY.navigation,
+    when: canNavigateWorkspace,
+    preventDefault: true,
+  },
+  {
     combo: 'cmd+,',
     action: 'settings.open',
     label: bindingCopy(englishCopy, 'openSettings', 'label'),
@@ -308,6 +318,7 @@ const BINDING_COPY_IDS: Readonly<Record<string, BindingCopyId>> = {
   'cmd+`:terminal.focus': 'focusTerminal',
   'cmd+enter:workspace.run': 'runWorkspace',
   'cmd+l:agent.focus': 'focusAgent',
+  'cmd+shift+g:git.open': 'openGit',
   'cmd+,:settings.open': 'openSettings',
   'cmd+/:editor.toggleComment': 'toggleComment',
   'cmd+/:help.keyboard': 'shortcutsOutsideEditor',
@@ -341,12 +352,17 @@ export function getKeybindingCategoryLabel(language: string | null | undefined, 
   return copy[`keybindings.category.${category}` as KeybindingsKey];
 }
 
+function canNavigateWorkspace(context: KeybindingContext) {
+  return !context.useMobileIde && !context.isEditableTarget && !context.commandPaletteOpen;
+}
+
 export function createProjectFocusTabKeybinding(index: number, language?: string | null): Keybinding {
   const copy = getKeybindingsCopy(language);
 
   return {
     combo: `cmd+${index}`,
     action: `tab.focus.${index}`,
+    when: canNavigateWorkspace,
     label: formatKeybindingsCopy(copy['keybindings.binding.focusTab.label'], { index }),
     description: formatKeybindingsCopy(copy['keybindings.binding.focusTab.description'], { index }),
     category: CATEGORY.workbench,

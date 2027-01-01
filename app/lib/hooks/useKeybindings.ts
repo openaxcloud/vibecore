@@ -118,6 +118,26 @@ export function useKeybindings({
         return;
       }
 
+      if (
+        binding.action === 'agent.focus' ||
+        binding.action === 'git.open' ||
+        binding.action.startsWith('tab.focus.')
+      ) {
+        if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) {
+          return;
+        }
+
+        // Only the command palette explicitly hands its input focus to the agent.
+        if (
+          binding.action === 'agent.focus' &&
+          editableTarget &&
+          !context.commandPaletteOpen &&
+          !(event.target instanceof Element && event.target.closest('.bolt-project-agent-composer'))
+        ) {
+          return;
+        }
+      }
+
       /*
        * Radix dialogs own Escape dismissal (including nested layers). Window
        * capture must not consume it before their content/document listeners.
