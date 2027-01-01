@@ -231,3 +231,12 @@ it.each(['ide-service-panel', 'settings-export'])('keeps %s only on the same pro
     window.history.replaceState(null, '', original);
   }
 });
+
+it('returns to the tab switcher when closing the last overflow tab removes the counter', () => {
+  const view = render(tree('chat', false, 'p', 'w', 'main', true, true));
+  fireEvent.click(view.getByTestId('button-more-tabs'));
+  view.getByLabelText('Search').focus();
+  view.rerender(tree('chat'));
+  fireEvent.keyDown(view.getByLabelText('Search'), { key: 'Escape' });
+  expect(document.activeElement).toBe(view.getByTestId('button-tab-switcher'));
+});

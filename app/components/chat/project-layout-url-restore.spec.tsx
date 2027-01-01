@@ -13,6 +13,7 @@ import {
 import { laDispositionPeutEtreRestauree } from './ide-layout-restore';
 import { resolveProjectEditorToolOpen } from './project-editor-tool-catalog';
 import { creerGardeDeRestauration } from './project-ide-restore-guard';
+import { ideMobileTarget } from '~/lib/ide/panel-registry';
 import {
   clearProjectIdeMemoryCacheForTest,
   flushProjectIdeMemorySaves,
@@ -233,8 +234,8 @@ expect(initialHandoff).toContain('lireDispositionTransmise');
  * Runtime/network dependencies are isolated; layout operations are the real engine.
  */
 const compiled = ts.transpileModule(
-  `return function Harness({ memory, panel = 'secrets', projectId = 'project-a', currentWorkspaceId, handoff, navigationId, suspendOnGit = false }) {
-  const projectIdeMode = true, useMobileIde = false;
+  `return function Harness({ memory, panel = 'secrets', projectId = 'project-a', currentWorkspaceId, handoff, navigationId, suspendOnGit = false, useMobileIde = false, mobilePopRevision = 0, mobileNavigationReady = true }) {
+  const projectIdeMode = true;
   const suspendedRender = useRef(new Promise(() => {}));
   ${readiness.join('\n')}
   const gardeDeRestauration = useRef(creerGardeDeRestauration());
@@ -251,13 +252,13 @@ const compiled = ts.transpileModule(
   const provisionalPanelNavigationRef = useRef(dispositionTransmise?.provisionalPanelNavigation);
   const paneTreeRef = useRef(paneTree);
   const activeProjectPanel = panel, appliedPanelNavigationId = navigationId ?? panel;
-  const mobileNavigationReady = true, mobilePopRevision = 0;
+  const appliedMobilePopRevision = useRef(0);
   const appliedWorkspacePanelUrlRef = useRef(null), floatingPanesRef = useRef([]), appliedDeployAliasRef = useRef();
   const isIdeRightPanel = () => false, IDE_AGENT_PANEL = 'agent';
   const isIdeWorkspacePanel = (value) => Boolean(value);
   const setRightPanelMode = useCallback(() => {}, []), setRightPanelOpen = useCallback(() => {}, []);
   const setMobileIdePanel = useCallback(() => {}, []), setProjectAgentPanelOpen = useCallback(() => {}, []);
-  const requestDeployPanelView = () => {}, ideMobileTarget = () => ({});
+  const requestDeployPanelView = () => {};
   const [workspaceTabs, setWorkspaceTabs] = useState(['editor']);
   const [activeWorkspacePanel, setActiveWorkspacePanel] = useState('editor');
   const [activePaneId, setActivePaneId] = useState(dispositionTransmise?.activePaneId ?? 'pane-main');
@@ -297,6 +298,8 @@ const compiled = ts.transpileModule(
     throw suspendedRender.current;
   }
   return React.createElement('div', {},
+    React.createElement('output', { 'data-testid': 'active' }, activeWorkspacePanel),
+    React.createElement('button', { onClick: () => openWorkspacePanel(panel, { replaceUrl: false }) }, 'Open tool'),
     React.createElement('output', { 'data-testid': 'tree' }, JSON.stringify(paneTree)),
     React.createElement('output', { 'data-testid': 'handoff' }, JSON.stringify({ paneTree, activePaneId, floatingPanes, provisionalPaneTree: paneLayout.provisionalPaneTree, provisionalPanelNavigation: provisionalPanelNavigationRef.current })),
     React.createElement('button', { onClick: () => setProjectStateReady(true) }, 'Fallback'),
@@ -337,6 +340,7 @@ const Harness = new Function(
   'deposerDisposition',
   'lireDispositionTransmise',
   'porteeDisposition',
+  'ideMobileTarget',
   'openTabInPane',
   'splitPane',
   'moveTab',
@@ -354,6 +358,7 @@ const Harness = new Function(
   deposerDisposition,
   lireDispositionTransmise,
   porteeDisposition,
+  ideMobileTarget,
   openTabInPane,
   splitPane,
   moveTab,
@@ -368,6 +373,9 @@ const Harness = new Function(
   handoff?: unknown;
   navigationId?: string;
   suspendOnGit?: boolean;
+  useMobileIde?: boolean;
+  mobilePopRevision?: number;
+  mobileNavigationReady?: boolean;
 }>;
 
 function deferred() {
@@ -400,6 +408,63 @@ function read(view: ReturnType<typeof render>) {
 beforeEach(oublierDispositionTransmise);
 afterEach(cleanup);
 describe('initial URL and delayed layout restoration', () => {
+  it('selects the linked mobile service before and after a delayed layout restore', async () => {
+    const memory = deferred();
+    const view = render(<Harness memory={memory.promise} panel="secrets" useMobileIde />);
+    const active = () => view.getByTestId('active').textContent;
+    const initial = read(view);
+    expect(active()).toBe('secrets');
+    expect(initial.tabs.find((tab: { id: string }) => tab.id === initial.activeTabId)?.panel).toBe('secrets');
+
+    await act(async () => memory.resolve(saved));
+
+    const restored = read(view);
+    expect(active()).toBe('secrets');
+    expect(restored.tabs.map((tab: { panel: string }) => tab.panel)).toEqual([
+      'editor',
+      'preview',
+      'snapshots',
+      'deployments',
+      'secrets',
+    ]);
+    expect(restored.activeTabId).toBe(restored.tabs[4].id);
+  });
+
+  it('selects the existing service tab once mobile history commits, including Forward', () => {
+    const memory = deferred();
+
+    const route = (panel: string, revision: number, ready = true) => (
+      <Harness
+        memory={memory.promise}
+        panel={panel}
+        useMobileIde
+        mobilePopRevision={revision}
+        mobileNavigationReady={ready}
+      />
+    );
+
+    const view = render(route('env', 0));
+    const open = () => fireEvent.click(view.getByRole('button', { name: 'Open tool' }));
+    const active = () => view.getByTestId('active').textContent;
+    expect(active()).toBe('env');
+    open();
+
+    const envId = read(view).activeTabId;
+    view.rerender(route('secrets', 0));
+    open();
+
+    const before = read(view);
+
+    view.rerender(route('env', 1, false));
+    expect(active()).toBe('secrets');
+    view.rerender(route('env', 1));
+    expect(active()).toBe('env');
+    expect(read(view)).toEqual({ ...before, activeTabId: envId });
+    view.rerender(route('secrets', 2));
+    expect(active()).toBe('secrets');
+    expect(read(view)).toEqual(before);
+  });
+
   it('restores saved tabs before adding the initial URL panel, even after the readiness fallback', async () => {
     const memory = deferred();
     const view = render(<Harness memory={memory.promise} />);

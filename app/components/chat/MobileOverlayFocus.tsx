@@ -236,7 +236,15 @@ export function useMobileOverlayFocus(ready: boolean, mobile: boolean) {
 
     if (root && opener) {
       state.current!.pending = null;
-      find(root, opener)?.focus({ preventScroll: true });
+
+      const target = find(root, opener);
+
+      if (!target && opener.region === 'mobile-bottom-navigation' && opener.testId === 'button-more-tabs') {
+        // Closing the last hidden tab removes +1. Both buttons open the same switcher.
+        find(root, { ...opener, testId: 'button-tab-switcher' })?.focus({ preventScroll: true });
+      } else {
+        target?.focus({ preventScroll: true });
+      }
     }
   }, [state]);
 

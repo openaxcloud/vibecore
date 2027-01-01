@@ -1075,7 +1075,8 @@ test.describe('responsive IDE shell', () => {
 
     await expect(tabSwitcher).toBeVisible({ timeout: 10_000 });
     await expect(tabSwitcher.getByTestId('tab-card-settings')).toBeVisible();
-    await tabSwitcher.getByTestId('button-close-tab-settings').click();
+    await tabSwitcher.getByTestId('button-close-tab-settings').press('Enter');
+    await expect(tabSwitcher.getByTestId('tab-card-deployments').getByRole('button')).toBeFocused();
     await expect(tabSwitcher.getByTestId('tab-card-settings')).toHaveCount(0);
     await tabSwitcher.getByTestId('button-new-tab').click();
     await expect(toolsSheet).toBeVisible({ timeout: 10_000 });

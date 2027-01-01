@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-638 entrées.
+640 entrées.
 
 ## Sans section
 
@@ -919,6 +919,11 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 
 - [BUG-HOME-LOGIN-RELAY-IDENTITY](docs/bugs/BUG-HOME-LOGIN-RELAY-IDENTITY.md) — Un retour de connexion crée un projet même si la lecture de l’identité échoue. — 📤 Dispatché : Reproduction locale sur la base `2d0fc0d8aebbf54fceef8b1bf05c54391aac82a8`. · 💻 Codé : Le chargeur attend une identité valide. La création est automatique après connexion ou MFA sans incident. Une · ✅ Testé live : Non. Aucun déploiement, OAuth réel ou appel à un modèle.
 - [BUG-MFA-SETUP-SELF-REDIRECT](docs/bugs/BUG-MFA-SETUP-SELF-REDIRECT.md) — Une personne tenue d’activer la MFA reste bloquée sur une redirection vers la même page après connexion. — 📤 Dispatché : Reproduit localement sur 305df418 avec une idée saisie sur l’accueil et un administrateur fictif sans MFA. · 💻 Codé : Correction locale de la navigation sur la page d’inscription. Aucune publication sur main. · ✅ Testé live : Non. Vérifications locales uniquement.
+
+## Navigation de l’IDE
+
+- [BUG-IDE-CANONICAL-OFFLINE-001](docs/bugs/BUG-IDE-CANONICAL-OFFLINE-001.md) — Une coupure réseau peut faire disparaître l’IDE lors d’un changement de panneau sur /@compte/projet. — 📤 Dispatché : ☑ Reprise de l’IDE déjà ouvert sur l’adresse canonique. · 💻 Codé : ☐ Correctif local en attente d’intégration. · ✅ Testé live : ☐ Aucune vérification en production. En local, vérifier que la valeur modifiée pendant la coupure apparaît apr
+- [BUG-IDE-MOBILE-SECRETS-INITIAL-001](docs/bugs/BUG-IDE-MOBILE-SECRETS-INITIAL-001.md) — Sur mobile, une ouverture directe de Secrets peut enregistrer Éditeur comme onglet actif. — 📤 Dispatché : ☑ Sélection initiale du panneau mobile indiqué par l’URL. · 💻 Codé : ☐ Correctif de branche en attente d’intégration. · ✅ Testé live : ☐ Vérification locale sur banc synthétique Chromium FR/EN, mobile et bureau.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

@@ -1,19 +1,21 @@
 import type { ShouldRevalidateFunction } from 'react-router';
 
-/** Opening Editor must commit locally before a subsequent Back can leave the IDE. */
+/** Panel changes must commit locally, even when the root loader is unreachable. */
 export const shouldRevalidateRoot: ShouldRevalidateFunction = ({
   currentUrl,
   nextUrl,
   formMethod,
   defaultShouldRevalidate,
 }) => {
-  // Preserve explicit revalidation, submissions, locale changes and route changes.
+  /*
+   * The same IDE is also served at /@account/project, without the /ide suffix.
+   * Preserve explicit revalidation, submissions, locale changes and route changes.
+   */
   if (
     formMethod ||
-    nextUrl.searchParams.get('panel') !== 'editor' ||
     currentUrl.origin !== nextUrl.origin ||
     currentUrl.pathname !== nextUrl.pathname ||
-    !/^\/[^/]+\/[^/]+\/ide\/?$/.test(currentUrl.pathname) ||
+    (!/^\/[^/]+\/[^/]+\/ide\/?$/.test(currentUrl.pathname) && !/^\/@[^/]+\/[^/]+\/?$/.test(currentUrl.pathname)) ||
     currentUrl.searchParams.get('panel') === nextUrl.searchParams.get('panel')
   ) {
     return defaultShouldRevalidate;
