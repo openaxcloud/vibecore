@@ -44,9 +44,7 @@ describe('AGENT-SCROLL-001 — la pastille suit la référence d’Avi', () => {
     expect(marge, 'aucune marge déclarée : elle serait collée au bord').toBeTruthy();
     expect(Number(marge![1]), 'trop près du bord pour ne pas paraître accidentelle').toBeGreaterThanOrEqual(8);
 
-    expect(INDEX).toMatch(
-      /:has\(> \.bolt-project-agent-transcript\[data-scrollable-thread\]\)\s*\{\s*margin-block-end:\s*52px/,
-    );
+    expect(INDEX).toMatch(/:has\(\+ \.bolt-agent-scroll-dock\)\s*\{\s*margin-block-end:\s*52px/);
   });
 
   it('sur téléphone, elle est centrée au-dessus de la zone de saisie et le fil ne rétrécit pas', () => {

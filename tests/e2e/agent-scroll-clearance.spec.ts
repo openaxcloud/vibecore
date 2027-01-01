@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { compileAsync } from 'sass-embedded';
 
-test('agent scroll button clears every line without moving the reading viewport', async ({ page }) => {
+test('agent scroll button clears every line and releases its space without shifting text', async ({ page }) => {
   await page.route('**/*', (route) => route.abort());
 
   const { css } = await compileAsync('app/styles/index.scss');
@@ -10,8 +10,8 @@ test('agent scroll button clears every line without moving the reading viewport'
   await page.setContent(`<style>${css}</style>
     <main class="bolt-project-agent-scroll" style="display:flex;flex-direction:column;height:460px">
       <div id="port" style="overflow:auto">
-        <div class="bolt-project-agent-transcript" data-scrollable-thread>
-          <p>${'A long response with a <a href="#more">link to the docs</a>. '.repeat(50)}</p>
+        <div class="bolt-project-agent-transcript">
+          <p>${'A long response with a <a href="#more">link to the docs</a>. '.repeat(100)}</p>
           <pre style="overflow:auto">${'const result = read(input);'.repeat(12)}</pre>
         </div>
       </div>
@@ -49,9 +49,9 @@ test('agent scroll button clears every line without moving the reading viewport'
         const rect = parent.firstElementChild!.getBoundingClientRect();
         parent.insertBefore(dock, parent.lastElementChild);
 
-        return [rect.width, rect.height];
+        return [rect.x, rect.y, rect.width, rect.height];
       })
-      .then((size) => expect(size).toEqual([bounds!.width, bounds!.height]));
+      .then((size) => expect(size).toEqual([bounds!.x, bounds!.y, bounds!.width, bounds!.height + 52]));
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -74,9 +74,49 @@ test('agent scroll button clears every line without moving the reading viewport'
     expect(target!.x + target!.width / 2).toBeCloseTo(bounds!.x + bounds!.width / 2, 0);
   }
 
-  await page.locator('.bolt-project-agent-transcript').evaluate((thread) => {
-    thread.removeAttribute('data-scrollable-thread');
-    thread.textContent = 'Short reply';
+  await composer.evaluate((field) => {
+    field.className = 'bolt-project-agent-composer bolt-project-agent-composer-has-messages';
   });
+
+  for (const [width, height, inset] of [
+    [568, 320, 0],
+    [667, 311, 0],
+    [844, 315, 21],
+    [667, 180, 0],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('main').evaluate((main, bottom) => {
+      document.documentElement.dataset.vcClavier = innerHeight === 180 ? 'ouvert' : 'ferme';
+      main.style.removeProperty('display');
+      main.style.width = '100%';
+      main.style.height = innerHeight - 48 - bottom + 'px';
+    }, inset);
+
+    const bounds = (await port.boundingBox())!;
+    const target = (await button.boundingBox())!;
+
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(target.y).toBeGreaterThanOrEqual(bounds.y + bounds.height + 2);
+    expect(target.x + target.width).toBeLessThanOrEqual((await composer.boundingBox())!.x);
+
+    await page
+      .locator('.bolt-agent-scroll-dock')
+      .evaluate((dock) => {
+        const parent = dock.parentElement!;
+        const port = dock.previousElementSibling!;
+        dock.remove();
+        port.scrollTop = port.scrollHeight;
+
+        const last = port.querySelector('pre')!.getBoundingClientRect();
+        const rect = port.getBoundingClientRect();
+        const margin = getComputedStyle(port).marginBlockEnd;
+        parent.insertBefore(dock, parent.lastElementChild);
+
+        return { margin, visible: last.top >= rect.top && last.bottom <= rect.bottom + 1 };
+      })
+      .then((state) => expect(state).toEqual({ margin: '0px', visible: true }));
+  }
+
+  await page.locator('.bolt-agent-scroll-dock').evaluate((dock) => dock.remove());
   await expect(port).toHaveCSS('margin-bottom', '0px');
 });

@@ -33214,10 +33214,9 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
   overflow: hidden;
 }
 
-/* Reserve the button's height and its focus ring below the reading viewport.
- * The overflow marker persists at the bottom, so mounting the dock cannot
- * reflow lines or move the scroll target. Short threads need no clearance. */
-.bolt-project-agent-scroll > :has(> .bolt-project-agent-transcript[data-scrollable-thread]) {
+/* Only a mounted dock needs clearance. Its presence is independent of the
+ * height it takes from the scrollport, even when space is very tight. */
+.bolt-project-agent-scroll > :has(+ .bolt-agent-scroll-dock) {
   margin-block-end: 52px;
 
   + .bolt-agent-scroll-dock:not(.bolt-responsive-ide-mobile *) .bolt-agent-scroll-to-bottom {
@@ -33226,15 +33225,17 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
 }
 
 /* The open mobile keyboard already anchors the button 12px above the composer. */
-html[data-vc-clavier='ouvert'] .bolt-responsive-ide-mobile .bolt-project-agent-scroll
-  > :has(> .bolt-project-agent-transcript[data-scrollable-thread]) {
+html[data-vc-clavier='ouvert']
+  .bolt-responsive-ide-mobile
+  .bolt-project-agent-scroll
+  > :has(+ .bolt-agent-scroll-dock) {
   margin-block-end: 60px;
 }
 
 /* A short landscape viewport cannot stack the transcript, dock and composer.
  * Share the row only for populated threads. The empty start panel keeps its
  * own layout and the dock stays anchored to the transcript column. */
-@media (min-width: 481px) and (max-height: 310px) {
+@media (min-width: 481px) and (max-height: 360px) {
   .bolt-responsive-ide-mobile[data-mobile-panel='chat']
     .bolt-project-agent-scroll:has(> .bolt-project-agent-composer-has-messages) {
     display: grid;

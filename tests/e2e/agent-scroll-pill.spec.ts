@@ -367,6 +367,8 @@ test.describe('pilule « descendre au dernier message »', () => {
        * ne prouve rien — c'est exactement l'erreur que ma première sonde faisait.
        */
       const viewport = page.locator('.bolt-project-agent-transcript').locator('..');
+      await expect(viewport).toHaveCSS('margin-block-end', '0px');
+
       const before = await viewport.boundingBox();
 
       const readingWidths = () =>
@@ -433,7 +435,8 @@ test.describe('pilule « descendre au dernier message »', () => {
 
       const scrollport = await viewport.boundingBox();
       expect(scrollport).not.toBeNull();
-      expect(scrollport!.height).toBe(before!.height);
+      expect(scrollport!.height).toBeCloseTo(before!.height - 52, 0);
+      expect(scrollport!.y).toBe(before!.y);
 
       const bottom = scrollport!.y + scrollport!.height;
 
@@ -471,6 +474,8 @@ test.describe('pilule « descendre au dernier message »', () => {
       await pilule.click();
 
       await expect(pilule, 'la pilule reste affichée après être revenu en bas').toHaveCount(0, { timeout: 15_000 });
+      await expect(viewport).toHaveCSS('margin-block-end', '0px');
+      expect((await viewport.boundingBox())!.height).toBe(before!.height);
       expect(await readingWidths()).toEqual(widths);
     });
   }

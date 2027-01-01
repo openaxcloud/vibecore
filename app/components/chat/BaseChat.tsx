@@ -26183,45 +26183,9 @@ function panelTitle(panel: string, t?: TFunction) {
  * onglets, le rail, la palette « + » et les tuiles mobile.
  */
 
-function useScrollButtonClearance(docked: boolean) {
-  const { scrollRef, contentRef } = useStickToBottomContext();
-
-  // Keep space for the dock while the thread overflows, including at the bottom.
-  useEffect(() => {
-    const port = scrollRef.current;
-    const content = contentRef.current;
-
-    if (!docked || !port || !content || typeof ResizeObserver === 'undefined') {
-      return undefined;
-    }
-
-    const update = () => {
-      // Discount the reserved space so a shorter reply or taller window can release it.
-      const reserved = Number.parseFloat(getComputedStyle(port).marginBlockEnd) || 0;
-
-      content.toggleAttribute(
-        'data-scrollable-thread',
-        port.clientHeight > 0 && port.scrollHeight > port.clientHeight + reserved,
-      );
-    };
-
-    const observer = new ResizeObserver(update);
-    observer.observe(port);
-    observer.observe(content);
-    update();
-
-    return () => {
-      observer.disconnect();
-      content.removeAttribute('data-scrollable-thread');
-    };
-  }, [contentRef, docked, scrollRef]);
-}
-
 function ScrollToBottom({ docked = false }: { docked?: boolean }) {
   const { t } = useTranslation();
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
-
-  useScrollButtonClearance(docked);
 
   /*
    * Apparaît dès qu'on n'est PLUS en bas — c'est tout.

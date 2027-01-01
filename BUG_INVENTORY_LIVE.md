@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-635 entrées.
+636 entrées.
 
 ## Sans section
 
@@ -913,6 +913,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 ## Agent et messages
 
 - [BUG-AGENT-START-LANDSCAPE-001](docs/bugs/BUG-AGENT-START-LANDSCAPE-001.md) — À 844 × 390 avec une marge de sécurité basse de 21 px, la navigation commence à 297 px et recouvre Envoyer (298–342 px). À 667 × 375, elle masque également le b — 📤 Dispatché : Reproduit sur main 99e768936 dans Chromium mobile, depuis le panneau Agent d’un projet vide. · 💻 Codé : Correction sur branche. En paysage court, les suggestions défilent à côté du champ. En portrait, le panneau ré · ✅ Testé live : ☐ À vérifier sur appareil avec clavier natif. Ouvrir un projet vide, saisir dix lignes, pivoter en paysage, ou
+- [BUG-AGENT-SCROLL-RESERVE-001](docs/bugs/BUG-AGENT-SCROLL-RESERVE-001.md) — À 568 × 320, la réserve de 52 px restait en bas sans bouton et ne laissait que 23 px au fil. À 844 × 315 avec 21 px de marge basse, le redimensionnement alterna — 📤 Dispatché : Revue de e0d2f88 sur #1205 et #1213, avec contrôle du clavier et du focus de #1227. · 💻 Codé : ☐ À intégrer sur main. Sur la branche, la présence du bouton commande la marge et le fil partage la largeur av · ✅ Testé live : ☐ À vérifier sur appareil avec clavier natif. Remonter le fil, revenir au dernier message et contrôler la dern
 
 ## Résidus non tabulaires — reportés mot pour mot
 
