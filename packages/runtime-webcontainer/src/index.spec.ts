@@ -269,6 +269,28 @@ describe('WebContainerRuntimeAdapter', () => {
     expect(new TextDecoder().decode(onDisk)).toBe('aGVsbG8=');
   });
 
+  it.each([
+    ['CAFÉ', {}, 5, 9, 'Café'],
+    ['i\u0307café', {}, 4, 9, 'İCafé'],
+    ['🚀', {}, 1, 3, '🚀'],
+    ['İ🚀', {}, 0, 3, 'İ🚀'],
+    ['Café', { caseSensitive: true }, 5, 9, 'Café'],
+    ['c.fé', { isRegex: true }, 5, 9, 'Café'],
+  ] as const)(
+    'keeps zero-based UTF-16 columns after lowercase expansion for %s',
+    async (query, options, start, end, text) => {
+      const adapter = new WebContainerRuntimeAdapter({ webcontainer: createWebContainer() });
+      await adapter.boot();
+
+      const line = 'İ🚀 İCafé!';
+      await adapter.writeFile('sample.txt', `---\n${line}`);
+
+      const matches = await adapter.searchFiles(query, options);
+      expect(matches).toEqual([{ path: 'sample.txt', lineNumber: 2, line, startColumn: start, endColumn: end }]);
+      expect(line.slice(matches[0].startColumn, matches[0].endColumn)).toBe(text);
+    },
+  );
+
   it('returns no matches instead of throwing on a malformed regex search query', async () => {
     const webcontainer = createWebContainer();
     const adapter = new WebContainerRuntimeAdapter({ webcontainer });

@@ -972,6 +972,9 @@ importers:
       '@vibecore/rbac':
         specifier: workspace:*
         version: link:../../packages/rbac
+      '@vibecore/runtime-contract':
+        specifier: workspace:*
+        version: link:../../packages/runtime-contract
       '@vibecore/security':
         specifier: workspace:*
         version: link:../../packages/security

@@ -421,6 +421,7 @@ import { mapperErreurPasserelle } from './ai-gateway-error-mapping.js';
 import { estProvisionnementPerime } from './database-provisioning-staleness.js';
 import { statutConnexion } from './database-connection-status.js';
 import { BackupPaused } from '@vibecore/database';
+import { createLiteralSearchMatcher } from '@vibecore/runtime-contract';
 import { backupDelivery } from './backup-delivery.js';
 import { dailyAdmission, parseBackupInventory } from './database-daily-admission.js';
 import { backupCatalog } from './database-rollback-status.js';
@@ -20173,14 +20174,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         return match ? { start: match.index, length: match[0].length } : null;
       };
     } else {
-      const needle = options.caseSensitive ? body.query : body.query.toLowerCase();
-
-      findMatch = (line) => {
-        const haystack = options.caseSensitive ? line : line.toLowerCase();
-        const start = haystack.indexOf(needle);
-
-        return start >= 0 ? { start, length: body.query.length } : null;
-      };
+      findMatch = createLiteralSearchMatcher(body.query, options.caseSensitive);
     }
 
     const includeMatchers = (options.includes ?? []).map(globToRegExp);

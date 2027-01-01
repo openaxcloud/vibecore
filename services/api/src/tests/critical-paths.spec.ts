@@ -213,6 +213,48 @@ describe('critical API paths', () => {
     await app.close();
   });
 
+  it('keeps one-based UTF-16 columns in the original line after lowercase expansion', async () => {
+    const runtime = await startRuntimeServices();
+
+    const store = Object.assign(new TestApiStore(), {
+      findSessionByToken: async () => ({ id: 'session', userId: 'reader' }),
+      findUserById: async () => ({ id: 'reader', email: 'reader@example.invalid' }),
+      getMembership: async () => ({ roleKey: 'owner' }),
+      getWorkspace: async () => ({ id: 'workspace', projectId: 'project' }),
+      getProject: async () => ({ id: 'project', organizationId: 'org' }),
+    });
+
+    const app = await buildTestApiApp({ store });
+    const line = 'İ🚀 İCafé!';
+    runtime.files.set('sample.txt', `---\n${line}`);
+
+    try {
+      const search = async (query: string, options = {}) => {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/runtime/workspaces/workspace/files/search',
+          headers: { authorization: 'Bearer fixture' },
+          payload: { query, options: { ...options, includes: ['sample.txt'] } },
+        });
+        expect(response.statusCode).toBe(200);
+
+        return response.json();
+      };
+
+      expect(await search('CAFÉ')).toEqual([
+        { path: 'sample.txt', lineNumber: 2, line, startColumn: 6, endColumn: 10 },
+      ]);
+      expect(await search('i\u0307café')).toMatchObject([{ startColumn: 5, endColumn: 10 }]);
+      expect(await search('🚀')).toMatchObject([{ startColumn: 2, endColumn: 4 }]);
+      expect(await search('CAFÉ', { caseSensitive: true })).toEqual([]);
+      expect(await search('Café', { caseSensitive: true })).toMatchObject([{ startColumn: 6, endColumn: 10 }]);
+      expect(await search('c.fé', { isRegex: true })).toMatchObject([{ startColumn: 6, endColumn: 10 }]);
+    } finally {
+      await app.close();
+      await runtime.close();
+    }
+  });
+
   it('performs runtime file CRUD through backend workspace APIs', async () => {
     const runtime = await startRuntimeServices();
     const app = await buildTestApiApp({ store: new TestApiStore() });

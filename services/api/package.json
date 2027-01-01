@@ -13,6 +13,7 @@
     "@vibecore/observability": "workspace:*",
     "@vibecore/quota": "workspace:*",
     "@vibecore/rbac": "workspace:*",
+    "@vibecore/runtime-contract": "workspace:*",
     "@vibecore/security": "workspace:*",
     "@vibecore/template-catalog": "workspace:*",
     "@xmldom/xmldom": "^0.9.12",
