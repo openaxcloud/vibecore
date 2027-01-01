@@ -380,6 +380,7 @@ export const projectUserAreaEn = {
       },
       errors: {
         projectNotFound: 'Project not found',
+        detectionTimeout: 'Deployment detection timed out. Try again.',
         detectionUnavailable: 'Detection is unavailable right now — open the workspace and retry.',
         startFailed: 'Failed to start deployment',
         cancelFailed: 'Failed to cancel deployment',
@@ -767,6 +768,7 @@ export const projectUserAreaFr = {
       },
       errors: {
         projectNotFound: 'Projet introuvable',
+        detectionTimeout: 'Le délai de détection du déploiement a expiré. Réessayez.',
         detectionUnavailable:
           'La détection est temporairement indisponible. Ouvrez l’espace de travail puis réessayez.',
         startFailed: 'Impossible de démarrer le déploiement',
