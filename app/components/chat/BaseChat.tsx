@@ -128,7 +128,6 @@ import {
   takePendingComposerMode,
   useComposerHandoffLayoutEffect,
 } from './composer-handoff';
-import { devServerStatusText } from './dev-server-status';
 import { clampTerminalHeight, terminalDragHeight } from './pinned-terminal-layout';
 import { matchingIdeFiles, matchesToolAlias, mobileToolResults } from './ide-tool-search';
 import { etatDeConnexionBarre } from './connexion-barre-etat';
@@ -1111,14 +1110,6 @@ function runtimeWorkspaceFromPanelData(data: any) {
 
   return data?.workspace ?? null;
 }
-
-/*
- * devServerStatusText lives in ./dev-server-status so the
- * BUG-UX-DEV-BLOCKED-STUCK decision is unit-testable without importing this
- * whole file (see dev-server-status.spec.ts). Its former `previewCommandFromLogs`
- * fallback was removed: it recognised an English UI sentence that neither the
- * current English copy nor the French one produces.
- */
 
 const PRESENCE_STATUS_WEIGHT: Record<string, number> = {
   online: 3,
@@ -4607,28 +4598,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
     }, [mobilePreviewRunFeedbackState, resolvedMobilePreviewRunState]);
 
-    const runtimeStatusSummary = useMemo(
-      () =>
-        runtimeStatusText(t, {
-          workspaceStatus: projectRuntimeState.workspace,
-          ports: runtimePorts,
-          workspaceLoading,
-          workspaceError,
-        }),
-      [projectRuntimeState.workspace, runtimePorts, t, workspaceError, workspaceLoading],
-    );
-    const runtimeDevServerSummary = useMemo(
-      () =>
-        devServerStatusText(t, {
-          previews: runtimePreviews,
-          workspaceLoading,
-          workspaceError,
-
-          // A launch command can mention another port. Keep failure details in the badge.
-          previewServerState: { status: previewServerState.status, error: previewServerState.error },
-        }),
-      [previewServerState.status, previewServerState.error, runtimePreviews, t, workspaceError, workspaceLoading],
-    );
     const workspaceStatusLabel = useMemo(() => {
       // A live serving port means Running — beats a stale error or a lagging status.
       if (isRuntimeReallyRunning || previewPortLive) {
@@ -11910,9 +11879,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 workspaceError={workspaceError}
                 workspaceLoading={workspaceLoading}
                 previewServerState={previewServerState}
-                isRuntimeReallyRunning={isRuntimeReallyRunning}
-                runtimeStatusSummary={runtimeStatusSummary}
-                runtimeDevServerSummary={runtimeDevServerSummary}
+                workspaceStatus={projectRuntimeState.workspace?.status}
                 onClick={() => {
                   if (useMobileIde) {
                     setMobileIdePanel('preview');

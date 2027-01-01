@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { PreviewStatusButton, usePreviewFramePorts } from './PreviewRecovery';
+import { devServerStatusText } from '~/components/chat/dev-server-status';
 import type { PreviewInfo } from '~/lib/stores/previews';
 
 interface Props {
@@ -9,10 +10,8 @@ interface Props {
   stopped: boolean;
   workspaceError?: string;
   workspaceLoading: boolean;
-  previewServerState: { status: string };
-  isRuntimeReallyRunning: boolean;
-  runtimeStatusSummary: string;
-  runtimeDevServerSummary: string;
+  previewServerState: { status: string; error?: string };
+  workspaceStatus?: string | null;
   onClick: () => void;
 }
 
@@ -24,9 +23,7 @@ export function PreviewRuntimeBadge({
   workspaceError,
   workspaceLoading,
   previewServerState,
-  isRuntimeReallyRunning,
-  runtimeStatusSummary,
-  runtimeDevServerSummary,
+  workspaceStatus,
   onClick,
 }: Props) {
   const { t } = useTranslation();
@@ -51,16 +48,56 @@ export function PreviewRuntimeBadge({
       ? candidate
       : undefined;
 
+  // A running workspace alone says nothing about the preview process.
+  const workspace = workspaceStatus?.toLowerCase();
+
+  function previewStatus() {
+    if (stopped) {
+      return 'stopped';
+    }
+
+    if (workspaceError) {
+      return 'error';
+    }
+
+    if (active) {
+      return 'running';
+    }
+
+    if (workspace === 'failed' || workspace === 'error') {
+      return 'error';
+    }
+
+    switch (previewServerState.status) {
+      case 'error':
+        return 'blocked';
+      case 'static':
+        return 'static';
+      case 'stopping':
+        return 'stopping';
+      case 'starting':
+        return 'starting';
+    }
+
+    if (workspaceLoading || workspace === 'starting' || workspace === 'booting') {
+      return 'starting';
+    }
+
+    return workspace === 'stopped' ? 'stopped' : 'unknown';
+  }
+
+  const status = previewStatus();
+
   function describePort() {
     if (active) {
       return [t('baseChatAst.port.number', { port: active.port }), String(active.port)];
     }
 
-    if (stopped) {
+    if (status === 'stopped') {
       return [t('baseChatAst.port.none'), t('baseChatAst.port.compactNone')];
     }
 
-    if (workspaceError) {
+    if (status === 'error') {
       return [t('baseChatAst.port.unavailable'), t('baseChatAst.port.compactUnavailable')];
     }
 
@@ -68,11 +105,11 @@ export function PreviewRuntimeBadge({
       return [t('baseChatAst.port.choose'), t('baseChatAst.port.choose')];
     }
 
-    if (workspaceLoading || scoped.length || previewServerState.status === 'starting') {
+    if (scoped.length || status === 'starting') {
       return [t('baseChatAst.port.detecting'), t('baseChatAst.port.compactDetecting')];
     }
 
-    if (previewServerState.status === 'static') {
+    if (status === 'static') {
       return [t('baseChatAst.port.static'), t('baseChatAst.port.compactStatic')];
     }
 
@@ -81,30 +118,33 @@ export function PreviewRuntimeBadge({
 
   const [runtimePortSummary, runtimePortCompactSummary] = describePort();
 
+  const label = t('baseChatAst.preview.openStatus', {
+    status: t(`baseChatAst.status.${status}`),
+    port: runtimePortSummary,
+  });
+  const runtimeDevServerSummary =
+    status === 'unknown'
+      ? t('baseChatAst.dev.unknown')
+      : devServerStatusText(t, {
+          previews: active ? [active] : [],
+          workspaceLoading: status === 'starting',
+          workspaceError: status === 'error' ? workspaceError : undefined,
+
+          // Keep the failure reason, never infer a port from a launch command.
+          previewServerState: {
+            status: status === 'blocked' || status === 'error' ? 'error' : status,
+            error: previewServerState.error,
+          },
+        });
+
   return (
     <PreviewStatusButton
       language={language}
       type="button"
       className="bolt-project-statusbar-pill bolt-project-statusbar-runtime"
-      aria-label={
-        stopped
-          ? t('chat.copy.stoppedRuntime_94f5c638')
-          : workspaceError
-            ? t('chat.copy.crashedRuntime_28a31e36')
-            : workspaceLoading
-              ? t('chat.copy.buildingRuntime_054f1799')
-              : active
-                ? t('chat.copy.runningOnValue0_0f8bc1d7', { value0: runtimePortSummary })
-                : isRuntimeReallyRunning
-                  ? runtimePortSummary
-                  : t('chat.copy.stoppedRuntime_94f5c638')
-      }
+      aria-label={label}
       onClick={onClick}
-      title={t('chat.copy.openPreviewValue0Value1Value2_a2664c5a', {
-        value0: runtimeStatusSummary,
-        value1: runtimePortSummary,
-        value2: runtimeDevServerSummary,
-      })}
+      title={`${label} | ${runtimeDevServerSummary}`}
     >
       <span className="i-ph:monitor-play" aria-hidden />
       <span className="bolt-project-statusbar-label">{t('chat.copy.preview_f1fbb2b4')}</span>

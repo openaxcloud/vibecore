@@ -2095,7 +2095,9 @@ test(
     const projectId = await createTestProject(page, 'E2E edit workflow project');
 
     await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('.bolt-project-statusbar').getByRole('button', { name: /^(Running on |Building runtime$|Stopped runtime$|Crashed runtime$)/ })).toBeVisible({ timeout: 15000 });
+    await expect(
+      page.locator('.bolt-project-statusbar').getByRole('button', { name: /^Open preview \| / }),
+    ).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('link', { name: /Publish/ })).toBeVisible();
     await expect(page.locator('.bolt-project-ide-panels')).toBeVisible({ timeout: 15000 });
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+T' : 'Control+T');

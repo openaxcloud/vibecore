@@ -37,9 +37,7 @@ it('only names a live port shared by the mounted views of this project', () => {
         stopped={stopped}
         workspaceLoading={false}
         previewServerState={state.get()}
-        isRuntimeReallyRunning={!stopped}
-        runtimeStatusSummary="Runtime"
-        runtimeDevServerSummary="Dev"
+        workspaceStatus="running"
         onClick={open}
       />
     </PreviewRecoveryProvider>
