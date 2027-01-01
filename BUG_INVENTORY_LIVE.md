@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-638 entrées.
+639 entrées.
 
 ## Sans section
 
@@ -919,6 +919,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 
 - [BUG-HOME-LOGIN-RELAY-IDENTITY](docs/bugs/BUG-HOME-LOGIN-RELAY-IDENTITY.md) — Un retour de connexion crée un projet même si la lecture de l’identité échoue. — 📤 Dispatché : Reproduction locale sur la base `2d0fc0d8aebbf54fceef8b1bf05c54391aac82a8`. · 💻 Codé : Le chargeur attend une identité valide. La création est automatique après connexion ou MFA sans incident. Une · ✅ Testé live : Non. Aucun déploiement, OAuth réel ou appel à un modèle.
 - [BUG-MFA-SETUP-SELF-REDIRECT](docs/bugs/BUG-MFA-SETUP-SELF-REDIRECT.md) — Une personne tenue d’activer la MFA reste bloquée sur une redirection vers la même page après connexion. — 📤 Dispatché : Reproduit localement sur 305df418 avec une idée saisie sur l’accueil et un administrateur fictif sans MFA. · 💻 Codé : Correction locale de la navigation sur la page d’inscription. Aucune publication sur main. · ✅ Testé live : Non. Vérifications locales uniquement.
+- [BUG-UX-TOUR-MFA-001](docs/bugs/BUG-UX-TOUR-MFA-001.md) — 📤 Dispatché : Reproduit sur la présentation locale de /mfa-setup en français et en anglais à 375 × 667. · 💻 Codé : AppShell réserve le guide à une demande explicite depuis l’aide sur /mfa-setup et isole sa visibilité de /proj · ✅ Testé live : Production non testée. Fixtures Chromium hors ligne FR et EN à 375 × 667, 390 × 844 et 1280 × 720. Après corre
 
 ## Résidus non tabulaires — reportés mot pour mot
 

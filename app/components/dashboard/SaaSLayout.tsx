@@ -1146,6 +1146,9 @@ export function AppShell({
 
   const [tourRestartToken, setTourRestartToken] = useState(0);
 
+  // Keep each form clear until Help is requested, even when moving between them mid-tour.
+  const manualTour = /^\/(?:projects\/new|mfa-setup)\/?$/i.test(location.pathname);
+
   const showNavigationSkeleton = shouldShowUserAreaNavigationSkeleton({
     currentPathname: location.pathname,
     targetPathname: navigation.location?.pathname,
@@ -1230,8 +1233,8 @@ export function AppShell({
         </section>
       </div>
       {!hideTopBar &&
-        (/^\/projects\/new\/?$/.test(location.pathname) ? (
-          <ProductTour key="create" manualOnly restartToken={tourRestartToken} serverSync={serverSync} />
+        (manualTour ? (
+          <ProductTour key={location.pathname} manualOnly restartToken={tourRestartToken} serverSync={serverSync} />
         ) : (
           <ProductTour restartToken={tourRestartToken} serverSync={serverSync} />
         ))}
