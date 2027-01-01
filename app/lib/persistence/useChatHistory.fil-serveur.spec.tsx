@@ -195,6 +195,8 @@ describe('la restauration d’un projet consulte la banque serveur', () => {
     expect(mocks.saveProjectIdeMemory).toHaveBeenCalledWith(
       'projet-sonde',
       expect.objectContaining({ chat: expect.objectContaining({ messages: [], clearMessages: true }) }),
+      undefined,
+      { viewerId: undefined, conversationId: undefined },
     );
   });
 

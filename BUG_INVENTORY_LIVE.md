@@ -915,6 +915,10 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 - [BUG-AGENT-START-LANDSCAPE-001](docs/bugs/BUG-AGENT-START-LANDSCAPE-001.md) — À 844 × 390 avec une marge de sécurité basse de 21 px, la navigation commence à 297 px et recouvre Envoyer (298–342 px). À 667 × 375, elle masque également le b — 📤 Dispatché : Reproduit sur main 99e768936 dans Chromium mobile, depuis le panneau Agent d’un projet vide. · 💻 Codé : Correction sur branche. En paysage court, les suggestions défilent à côté du champ. En portrait, le panneau ré · ✅ Testé live : ☐ À vérifier sur appareil avec clavier natif. Ouvrir un projet vide, saisir dix lignes, pivoter en paysage, ou
 - [BUG-PREVIEW-STALE-SERVING-001](docs/bugs/BUG-PREVIEW-STALE-SERVING-001.md) — 📤 Dispatché : 502 persistante puis perte de saisie sur 0301588ad au passage à ready. · 💻 Codé : Correctif local, conservation du cadre après focus et relance conditionnée à une erreur observable. · ✅ Testé live : ☐ Essais locaux uniquement.
 
+## Sans section
+
+- [BUG-AGENT-RETOUR-BROUILLON](docs/bugs/BUG-AGENT-RETOUR-BROUILLON.md) — 📤 Dispatché : Reproduit sur 3cf0c7b6. Une réponse IDE 412 reçue après le retour laisse le bouton absent et la consigne confi · 💻 Codé : Branche de sauvegarde uniquement. Suivi du conflit dans le document actif, actualisation du bouton et retrait · ✅ Testé live : Non vérifié en production. Banc local avec identités fictives et réponses métier simulées.
+
 ## Résidus non tabulaires — reportés mot pour mot
 
 1 bloc(s) commençaient comme une entrée sans être une ligne de tableau.

@@ -1,6 +1,7 @@
 import type { Message } from 'ai';
 import type { IChatMetadata } from './db';
 import { pruneToBudget, writeWithinBudget } from './ide-memory-budget';
+import { historyViewer } from './project-chat-scope';
 import type { FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { formatPersistenceRuntimeCopy, getPersistenceRuntimeCopy } from '~/lib/i18n/catalogs/persistence-runtime';
 import { createSingleFlight } from '~/lib/ide/single-flight';
@@ -218,6 +219,7 @@ export interface ProjectIdeMemory {
 
 type IdeStateEnvelope = {
   ideState?: {
+    projectId?: string;
     state?: ProjectIdeMemory;
     version?: number;
     updatedAt?: string;
@@ -276,12 +278,22 @@ const ideMemoryInFlight = createSingleFlight<ProjectIdeMemory>();
  *
  * The scope key is used as the map key for every cache the file maintains
  * (memoryCache, pendingDirty, versionByProject, listeners, debounced saves)
- * and as the localStorage suffix. For the project-only case we keep the bare
- * projectId so existing localStorage entries (`vibecore.projectIdeMemory:<projectId>`)
- * stay valid.
+ * and as the localStorage suffix. Only callers without a bound identity use
+ * the legacy keys. A signed-in editor never adopts an unowned local copy.
  */
+const owners = new Map<string, { viewer: string; projectId: string; workspaceId?: string }>();
+
 function scopeKey(projectId: string, workspaceId?: string): string {
-  return workspaceId ? `workspace:${workspaceId}` : projectId;
+  const viewer = historyViewer();
+
+  if (!viewer) {
+    return workspaceId ? `workspace:${workspaceId}` : projectId;
+  }
+
+  const key = JSON.stringify(['history', viewer, projectId, workspaceId ?? null]);
+  owners.set(key, { viewer, projectId, workspaceId });
+
+  return key;
 }
 
 function scopeEndpoint(projectId: string, workspaceId?: string): string {
@@ -675,6 +687,7 @@ function newerMemory(first: ProjectIdeMemory | undefined, second: ProjectIdeMemo
 export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceId?: string) {
   if (projectId) {
     const id = scopeKey(projectId, workspaceId);
+    owners.delete(id);
     memoryCache.delete(id);
     pendingSaves.delete(id);
     pendingDirty.delete(id);
@@ -695,6 +708,7 @@ export function clearProjectIdeMemoryCacheForTest(projectId?: string, workspaceI
     return;
   }
 
+  owners.clear();
   memoryCache.clear();
   pendingSaves.clear();
   pendingDirty.clear();
@@ -929,14 +943,22 @@ function installStorageListenerOnce() {
   });
 }
 
-export async function getProjectIdeMemory(projectId: string, workspaceId?: string): Promise<ProjectIdeMemory> {
+export async function getProjectIdeMemory(
+  projectId: string,
+  workspaceId?: string,
+  load?: { viewerId: string },
+): Promise<ProjectIdeMemory> {
+  if (load && load.viewerId !== historyViewer()) {
+    throw chatConflictError();
+  }
+
   const id = scopeKey(projectId, workspaceId);
   const endpoint = scopeEndpoint(projectId, workspaceId);
   scopeEndpoints.set(id, endpoint);
 
   const cached = memoryCache.get(id);
 
-  if (cached && entreesFaisantAutorite.has(id)) {
+  if (cached && entreesFaisantAutorite.has(id) && (!load || pendingDirty.has(id))) {
     return cached;
   }
 
@@ -1005,8 +1027,11 @@ async function lireUneFois(
       memoryCache.set(id, memory);
       versionByProject.delete(id);
       acknowledgedMessages.delete(id);
-      blockedChats.delete(id);
-      unseenHistory.delete(id);
+
+      if (!owners.has(id)) {
+        blockedChats.delete(id);
+        unseenHistory.delete(id);
+      }
 
       return memory;
     }
@@ -1016,7 +1041,23 @@ async function lireUneFois(
     }
 
     const payload = (await response.json()) as IdeStateEnvelope;
+    const owner = owners.get(id);
+
+    if (owner && !owner.workspaceId && payload.ideState?.projectId && payload.ideState.projectId !== owner.projectId) {
+      throw new Error(getPersistenceRuntimeCopy()['persistence.ide.concurrentChange']);
+    }
+
     const serverMemory = payload.ideState?.state ?? {};
+
+    // Never attach a local transcript or its metadata to a different server thread.
+    if (
+      owner &&
+      (serverMemory.chat?.id !== localMemory?.chat?.id ||
+        serverMemory.chat?.metadata?.aiConversationId !== localMemory?.chat?.metadata?.aiConversationId)
+    ) {
+      localMemory = localMemory && { ...localMemory, chat: serverMemory.chat };
+    }
+
     acknowledgedMessages.set(id, serverMemory.chat?.messages ?? []);
 
     const memory = completerLesMetadonneesDeChat(newerMemory(serverMemory, localMemory), serverMemory, localMemory);
@@ -1070,11 +1111,20 @@ export function recordSlashCommand(projectId: string, commandId: string, workspa
   return saveProjectIdeMemory(projectId, { ui: { recentSlashCommandIds: next } }, workspaceId);
 }
 
-export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory, workspaceId?: string): Promise<void> {
+export function saveProjectIdeMemory(
+  projectId: string,
+  patch: ProjectIdeMemory,
+  workspaceId?: string,
+  origin?: { viewerId?: string; conversationId?: string },
+): Promise<void> {
   installLifecycleFlushListenersOnce();
 
   const id = scopeKey(projectId, workspaceId);
   scopeEndpoints.set(id, scopeEndpoint(projectId, workspaceId));
+
+  if (origin && historyViewer() && origin.viewerId !== historyViewer()) {
+    return Promise.reject(chatConflictError());
+  }
 
   const existing = memoryCache.get(id) ?? {};
 
@@ -1084,6 +1134,29 @@ export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory,
 
   const pending = pendingDirty.get(id);
   const original = pending && (rendererPatch.get(pending) ?? pending);
+
+  // Bind before debounce. A later UI-only patch inherits the original destination.
+  const previousTarget = original && recoveryTargets.get(original);
+  const active = recoveryFor(id);
+  const conversation = patch.chat?.metadata?.aiConversationId;
+
+  if (patch.chat?.messages) {
+    if (
+      (origin && active && (origin.viewerId !== active.viewerId || origin.conversationId !== active.conversationId)) ||
+      (active?.viewerId && conversation && conversation !== active.conversationId)
+    ) {
+      return Promise.reject(chatConflictError());
+    }
+
+    if (original?.chat?.messages && previousTarget !== active) {
+      blockedChats.add(id);
+      pendingDirty.delete(id);
+      previousTarget?.recover(original.chat);
+      active?.recover(patch.chat);
+
+      return Promise.reject(chatConflictError());
+    }
+  }
 
   /*
    * Terminal staging may beat a delayed sampler even without a 412. Compare
@@ -1105,6 +1178,12 @@ export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory,
   }
 
   const requested = memoryForServerSave(existing, patch, original);
+  const target = original?.chat?.messages ? previousTarget : active;
+
+  if (requested.chat?.messages && target) {
+    recoveryTargets.set(requested, target);
+  }
+
   const unseen = unseenHistory.get(id);
 
   if (unseen && requested.chat?.messages) {
@@ -1244,28 +1323,105 @@ type Chat = NonNullable<ProjectIdeMemory['chat']>;
  */
 const unseenHistory = new Map<string, ProjectIdeMemory>();
 const blockedChats = new Set<string>();
-const recoveryListeners = new Map<string, (draft: Chat) => void>();
+type RecoverChat = (draft: Chat, confirmedUserIds?: ReadonlySet<string>) => void;
+type RecoveryTarget = { viewerId?: string; conversationId?: string; recover: RecoverChat };
 
-export function observeChatConflict(projectId: string, recover: (draft: Chat) => void) {
-  recoveryListeners.set(projectId, recover);
+const recoveryListeners = new Map<string, RecoveryTarget>();
+const recoveryTargets = new WeakMap<ProjectIdeMemory, RecoveryTarget>();
+
+function recoveryFor(scope: string) {
+  const owner = owners.get(scope);
+  const listener = recoveryListeners.get(owner?.projectId ?? scope);
+
+  return owner && (owner.workspaceId || owner.viewer !== listener?.viewerId) ? undefined : listener;
+}
+
+export function observeChatConflict(
+  projectId: string,
+  recover: RecoverChat,
+  viewerId?: string,
+  conversationId?: string,
+) {
+  const target = { viewerId, conversationId, recover };
+  recoveryListeners.set(projectId, target);
 
   return () => {
-    if (recoveryListeners.get(projectId) === recover) {
+    if (recoveryListeners.get(projectId) === target) {
       recoveryListeners.delete(projectId);
     }
   };
 }
 
-function refuseChatWrite(scope: string, draft: Chat, snapshot: ProjectIdeMemory) {
+function refuseChatWrite(
+  scope: string,
+  draft: Chat,
+  snapshot: ProjectIdeMemory,
+  directReceipt: boolean,
+  target?: RecoveryTarget,
+) {
   blockedChats.add(scope);
   pendingDirty.delete(scope);
   unseenHistory.delete(scope);
-  memoryCache.set(scope, snapshot);
-  writeLocalProjectIdeMemory(scope, snapshot);
-  recoveryListeners.get(scope)?.({
+
+  if (target === recoveryFor(scope)) {
+    memoryCache.set(scope, snapshot);
+    writeLocalProjectIdeMemory(scope, snapshot);
+  }
+
+  const recover = target?.recover;
+
+  const recovery = {
     ...draft,
-    firstProjectIdea: draft.firstProjectIdea ?? snapshot.chat?.firstProjectIdea,
-  });
+    firstProjectIdea:
+      draft.firstProjectIdea ??
+      (draft.id === snapshot.chat?.id && draft.metadata?.aiConversationId === snapshot.chat?.metadata?.aiConversationId
+        ? snapshot.chat?.firstProjectIdea
+        : undefined),
+  };
+
+  const server = snapshot.chat;
+  const conversationId = draft.metadata?.aiConversationId;
+
+  // Only a direct 412 can attest the IDE bytes. unseenHistory may include local merges.
+  if (
+    directReceipt &&
+    typeof draft.id === 'string' &&
+    draft.id.trim() &&
+    server &&
+    draft.id === server.id &&
+    typeof conversationId === 'string' &&
+    conversationId.trim() &&
+    conversationId === server.metadata?.aiConversationId &&
+    Array.isArray(server.messages)
+  ) {
+    const confirmed = new Set<string>();
+    const local = draft.messages ?? [];
+    const remote = server.messages;
+
+    for (const message of local) {
+      if (message.role !== 'user' || typeof message.id !== 'string' || !message.id.trim()) {
+        continue;
+      }
+
+      const matches = remote.filter((item) => item?.id === message.id);
+
+      if (
+        matches.length === 1 &&
+        sameMessage(message, matches[0]) &&
+        local.filter((item) => item.id === message.id).length === 1
+      ) {
+        confirmed.add(message.id);
+      }
+    }
+
+    if (confirmed.size) {
+      recover?.(recovery, confirmed);
+    } else {
+      recover?.(recovery);
+    }
+  } else {
+    recover?.(recovery);
+  }
 
   return chatConflictError();
 }
@@ -1419,7 +1575,12 @@ function continuation(short: Message, long: Message) {
   );
 }
 
-function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: ProjectIdeMemory): ProjectIdeMemory {
+function rebaseChatAutosave(
+  scope: string,
+  dirty: ProjectIdeMemory,
+  remote: ProjectIdeMemory,
+  directReceipt = false,
+): ProjectIdeMemory {
   const chat = dirty.chat;
   const local = chat?.messages;
   const base = acknowledgedMessages.get(scope);
@@ -1430,7 +1591,7 @@ function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: Proj
     return dirty;
   }
 
-  const conflict = () => refuseChatWrite(scope, chat, remote);
+  const conflict = () => refuseChatWrite(scope, chat, remote, directReceipt, recoveryTargets.get(dirty));
 
   if (
     (chat.id && server?.id && chat.id !== server.id) ||
@@ -1561,6 +1722,29 @@ async function persistWithRetry(scope: string): Promise<void> {
       return;
     }
 
+    const outgoing = rendererPatch.get(dirty) ?? dirty;
+    const owner = recoveryTargets.get(outgoing);
+    const mounted = recoveryFor(scope);
+
+    const destination = owners.get(scope);
+
+    if (destination && destination.viewer !== historyViewer()) {
+      if (outgoing.chat?.messages) {
+        blockedChats.add(scope);
+        owner?.recover(outgoing.chat);
+      }
+
+      pendingDirty.delete(scope);
+      throw chatConflictError();
+    }
+
+    if (outgoing.chat?.messages && owner !== mounted && (mounted || attempt > 0)) {
+      blockedChats.add(scope);
+      pendingDirty.delete(scope);
+      owner?.recover(outgoing.chat);
+      throw chatConflictError();
+    }
+
     /*
      * Phase 0 #4 — send the last-known server version as `If-Match`.
      * A concurrent writer that bumped the version on the server will
@@ -1638,6 +1822,27 @@ async function persistWithRetry(scope: string): Promise<void> {
           throw new Error(getPersistenceRuntimeCopy()['persistence.ide.concurrentChange']);
         }
 
+        /*
+         * A detached editor may still reconcile its own local copy with this
+         * response. It cannot retry or install the snapshot in another editor.
+         */
+        const directReceipt =
+          serverEnvelope.ideState?.projectId === (destination?.projectId ?? scope) &&
+          serverEnvelope.ideState.version === serverVersion &&
+          Number.isSafeInteger(serverVersion) &&
+          serverVersion >= 0;
+
+        if (outgoing.chat?.messages && owner !== recoveryFor(scope)) {
+          const latest = pendingDirty.get(scope);
+          const local = latest && (rendererPatch.get(latest) ?? latest);
+
+          if (local?.chat?.messages && recoveryTargets.get(local) === owner) {
+            throw refuseChatWrite(scope, local.chat, serverMemory, directReceipt, owner);
+          }
+
+          throw chatConflictError();
+        }
+
         versionByProject.set(scope, serverVersion);
 
         if (serverMemory) {
@@ -1661,7 +1866,15 @@ async function persistWithRetry(scope: string): Promise<void> {
           unseenHistory.set(scope, snapshot);
 
           const requested = rendererPatch.get(current) ?? current;
-          const rebased = rebaseChatAutosave(scope, requested, snapshot);
+
+          const target = recoveryTargets.get(requested);
+
+          // A detached renderer cannot authorize a retry under the next session.
+          if (requested.chat?.messages && target !== recoveryFor(scope)) {
+            throw refuseChatWrite(scope, requested.chat, snapshot, directReceipt, target);
+          }
+
+          const rebased = rebaseChatAutosave(scope, requested, snapshot, directReceipt);
 
           const merged = mergeProjectIdeMemory(snapshot, rebased);
           entreesFaisantAutorite.add(scope);
