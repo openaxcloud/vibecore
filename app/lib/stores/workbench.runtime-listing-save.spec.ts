@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import type { FileWriteReceipt } from '@vibecore/runtime-contract';
+import type { FileNode, FileWriteReceipt } from '@vibecore/runtime-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilesStore } from './files';
 import { WorkbenchStore } from './workbench';
@@ -25,7 +25,7 @@ const { runtimeAdapterMock, runtimeFiles } = vi.hoisted(() => {
       watchPorts: vi.fn(async () => () => undefined),
       workdir: '/home/project',
       mode: 'webcontainer',
-      listFiles: vi.fn(async () => fileNodes()),
+      listFiles: vi.fn(async (): Promise<FileNode[]> => fileNodes()),
       readFile: vi.fn(async (filePath: string) => ({
         content: runtimeFiles.get(filePath) ?? '',
         encoding: 'utf8' as const,
@@ -117,6 +117,61 @@ describe('runtime listing against a newer successful save', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('keeps a confirmed new agent file through remote listings without content', async () => {
+    const store = new WorkbenchStore();
+
+    store.setAgentPatchReviewRequired(true);
+
+    const artifact = { id: 'proof', artifactId: 'proof', messageId: 'first', title: 'Proof', type: 'bundled' as const };
+
+    const action = {
+      artifactId: artifact.id,
+      messageId: artifact.messageId,
+      actionId: '0',
+      action: { type: 'file' as const, filePath: 'proof.txt', content: 'local-5bac820c\n' },
+    };
+
+    const previous = runtimeAdapterMock.listFiles.getMockImplementation()!;
+
+    runtimeAdapterMock.mode = 'remote-kubernetes';
+    runtimeAdapterMock.listFiles.mockImplementation(async () =>
+      (await previous()).map(({ type, name, path }) => ({ type, name, path })),
+    );
+
+    try {
+      store.addArtifact(artifact, { batchReview: true });
+      store.addAction(action);
+      store.runAction(action);
+      store.updateArtifact(artifact, { closed: true });
+      await store.attendreLaFinDesTaches();
+      expect(await store.applyAutomaticAgentPatchProposal('proof:0')).toBe('accepted');
+      expect(runtimeFiles.get('proof.txt')).toBe(action.action.content);
+      await store.loadRuntimeFiles();
+      expect(store.files.get()['/home/project/proof.txt']).toMatchObject({ content: action.action.content });
+      expect(store.documents.get()['/home/project/proof.txt']?.value).toBe(action.action.content);
+    } finally {
+      runtimeAdapterMock.mode = 'webcontainer';
+      runtimeAdapterMock.listFiles.mockImplementation(previous);
+      store.abortAllActions();
+      store.flushWorkspaceLogs();
+    }
+  });
+
+  it.each(['', 'newer bytes'])('prefers explicit runtime content %j over an earlier confirmation', async (content) => {
+    const store = new WorkbenchStore();
+    store.configureRuntime({ ...runtimeAdapterMock, mode: 'remote-kubernetes' } as never);
+    runtimeFiles.set('audit.txt', content);
+    await store.loadRuntimeFiles('.', { confirmedNewFile: { path, content: 'earlier' } });
+    expect(store.files.get()[path]).toMatchObject({ content });
+  });
+
+  it('does not recreate a missing path from a confirmation', async () => {
+    const store = new WorkbenchStore();
+    store.configureRuntime({ ...runtimeAdapterMock, mode: 'remote-kubernetes' } as never);
+    await store.loadRuntimeFiles('.', { confirmedNewFile: { path, content: 'earlier' } });
+    expect(store.files.get()[path]).toBeUndefined();
   });
 
   it.each([false, true])('never stages refused agent bytes in an open editor (concurrent edit: %s)', async (edit) => {
