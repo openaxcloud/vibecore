@@ -7,12 +7,15 @@ export const shouldRevalidateRoot: ShouldRevalidateFunction = ({
   formMethod,
   defaultShouldRevalidate,
 }) => {
-  // Preserve explicit revalidation, submissions, locale changes and route changes.
+  /*
+   * The same IDE is also served at /@account/project, without the /ide suffix.
+   * Preserve explicit revalidation, submissions, locale changes and route changes.
+   */
   if (
     formMethod ||
     currentUrl.origin !== nextUrl.origin ||
     currentUrl.pathname !== nextUrl.pathname ||
-    !/^\/[^/]+\/[^/]+\/ide\/?$/.test(currentUrl.pathname) ||
+    (!/^\/[^/]+\/[^/]+\/ide\/?$/.test(currentUrl.pathname) && !/^\/@[^/]+\/[^/]+\/?$/.test(currentUrl.pathname)) ||
     currentUrl.searchParams.get('panel') === nextUrl.searchParams.get('panel')
   ) {
     return defaultShouldRevalidate;
