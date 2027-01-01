@@ -135,6 +135,42 @@ for (const language of ['en', 'fr'] as const) {
         expect(onSubmit).not.toHaveBeenCalled();
       });
     }
+    it('offers project settings without promising account access on all 29 unlinked cards', async () => {
+      const { container, onSubmit, t } = await mount(language, true);
+      const cards = container.querySelectorAll<HTMLButtonElement>('[data-testid^="button-connect-"]');
+      expect(cards).toHaveLength(32);
+
+      for (const card of cards) {
+        const id = card.dataset.testid!.slice('button-connect-'.length);
+
+        if (['github', 'gitlab', 'vercel'].includes(id)) {
+          continue;
+        }
+
+        const configured = id === 'slack';
+        expect(card.textContent).toBe(
+          configured ? t('chat.copy.manage_bf58d17e') : language === 'fr' ? 'Configurer' : 'Configure',
+        );
+        await act(async () => card.click());
+
+        const config = container.querySelector('[data-testid="dialog-integration-config"]')!;
+        expect(config.querySelector('a, ul')).toBeNull();
+        expect(config.textContent).toContain(
+          language === 'fr' ? 'Configuration du projet uniquement' : 'Project settings only',
+        );
+        expect(config.textContent).toContain(
+          language === 'fr' ? 'ne connecte aucun compte' : 'does not connect an account',
+        );
+        expect(config.textContent).toContain(language === 'fr' ? 'indisponible ici' : 'unavailable here');
+        expect(config.querySelector<HTMLInputElement>('[name="integrationId"]')?.value).toBe(id);
+        expect(config.querySelector<HTMLInputElement>('[name="intent"]')?.value).toBe(
+          configured ? 'disconnect' : 'connect',
+        );
+      }
+
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     it('links only supported project cards to account connections without submitting a form', async () => {
       const { container, onSubmit, t } = await mount(language, true);
       const cards = container.querySelectorAll<HTMLButtonElement>('[data-testid^="button-connect-"]');

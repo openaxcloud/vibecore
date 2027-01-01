@@ -1274,9 +1274,8 @@ export const chatEn = {
   'chat.copy.searchProjectFilesAndSymbols_855ee585': 'Search project files and symbols.',
   'chat.copy.securityScanner_3993f46d': 'Security scanner',
   'chat.copy.selfHostedAutomationServer_090b33ce': 'Self-hosted automation server.',
-  'chat.copy.sendBuildDeployAndIncidentNotifications_f2cc4419':
-    'Send build, deploy and incident notifications to channels.',
-  'chat.copy.sendWorkspaceNotificationsToDiscord_3525cc0e': 'Send workspace notifications to Discord.',
+  'chat.copy.sendBuildDeployAndIncidentNotifications_f2cc4419': 'Build, deployment and incident notifications.',
+  'chat.copy.sendWorkspaceNotificationsToDiscord_3525cc0e': 'Workspace notifications.',
   'chat.copy.serverApiFilesDetected_a0f3f80e': 'Server/API files detected',
   'chat.copy.showAnotherLogStreamBesideThe_b12c7790': 'Show another log stream beside the current one.',
   'chat.copy.showAvailableCodeActionsAndRefactors_b1d1b39b': 'Show available code actions and refactors.',
@@ -1293,8 +1292,8 @@ export const chatEn = {
   'chat.copy.supportTicketsAndCustomerOperations_3440bfe7': 'Support tickets and customer operations.',
   'chat.copy.switchBetweenFilesEditorTerminalPreview_4f1972a7':
     'Switch between files, editor, terminal, preview and publishing. Hover any icon for its purpose.',
-  'chat.copy.syncDocsAndProductNotesWith_03a48a9d': 'Sync docs and product notes with project context.',
-  'chat.copy.syncIssuesAndDeliveryWorkAcross_c61d98fd': 'Sync issues and delivery work across projects.',
+  'chat.copy.syncDocsAndProductNotesWith_03a48a9d': 'Project documentation and product notes.',
+  'chat.copy.syncIssuesAndDeliveryWorkAcross_c61d98fd': 'Issue tracking and project delivery.',
   'chat.copy.taskAutomation_00886567': 'Task automation',
   'chat.copy.teamAccess_8fb3578f': 'Team access',
   'chat.copy.teamWorkManagementAndTaskTracking_a4d7156b': 'Team work management and task tracking.',
@@ -2933,9 +2932,8 @@ export const chatFr = {
   'chat.copy.searchProjectFilesAndSymbols_855ee585': 'Recherchez des fichiers et des symboles de projet.',
   'chat.copy.securityScanner_3993f46d': 'Scanner de sécurité',
   'chat.copy.selfHostedAutomationServer_090b33ce': "Serveur d'automatisation auto-hébergé.",
-  'chat.copy.sendBuildDeployAndIncidentNotifications_f2cc4419':
-    'Envoyez des notifications de compilation, de déploiement et d’incident aux canaux.',
-  'chat.copy.sendWorkspaceNotificationsToDiscord_3525cc0e': 'Envoyez des notifications d’espace de travail à Discord.',
+  'chat.copy.sendBuildDeployAndIncidentNotifications_f2cc4419': 'Notifications de build, de déploiement et d’incident.',
+  'chat.copy.sendWorkspaceNotificationsToDiscord_3525cc0e': 'Notifications de l’espace de travail.',
   'chat.copy.serverApiFilesDetected_a0f3f80e': 'Fichiers serveur/API détectés',
   'chat.copy.showAnotherLogStreamBesideThe_b12c7790': 'Afficher un autre flux de journaux à côté de celui actuel.',
   'chat.copy.showAvailableCodeActionsAndRefactors_b1d1b39b':
@@ -2954,10 +2952,8 @@ export const chatFr = {
   'chat.copy.supportTicketsAndCustomerOperations_3440bfe7': 'Tickets d’assistance et opérations client.',
   'chat.copy.switchBetweenFilesEditorTerminalPreview_4f1972a7':
     "Basculez entre les fichiers, l'éditeur, le terminal, l'aperçu et la publication. Survolez n’importe quelle icône pour son objectif.",
-  'chat.copy.syncDocsAndProductNotesWith_03a48a9d':
-    'Synchronisez les documents et les notes de produit avec le contexte du projet.',
-  'chat.copy.syncIssuesAndDeliveryWorkAcross_c61d98fd':
-    'Synchronisez les problèmes et le travail de livraison entre les projets.',
+  'chat.copy.syncDocsAndProductNotesWith_03a48a9d': 'Documentation du projet et notes produit.',
+  'chat.copy.syncIssuesAndDeliveryWorkAcross_c61d98fd': 'Suivi des tickets et des livraisons du projet.',
   'chat.copy.taskAutomation_00886567': 'Automatisation des tâches',
   'chat.copy.teamAccess_8fb3578f': 'Accès équipe',
   'chat.copy.teamWorkManagementAndTaskTracking_a4d7156b': "Gestion du travail d'équipe et suivi des tâches.",

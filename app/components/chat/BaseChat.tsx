@@ -22904,6 +22904,8 @@ function ProjectIntegrationsPanel({
   const [showApiKeyForm, setShowApiKeyForm] = useState(false);
   const [showStreamForm, setShowStreamForm] = useState(false);
 
+  const accountProviders = ['github', 'gitlab', 'vercel'];
+
   const catalog = INTEGRATION_CATALOG.map(([id, name, description, itemCategory, icon]) => ({
     id,
     name,
@@ -23029,7 +23031,7 @@ function ProjectIntegrationsPanel({
                 <strong>{selected.name}</strong>
                 <small>{selected.description}</small>
               </div>
-              {['github', 'gitlab', 'vercel'].includes(selected.id) && (
+              {accountProviders.includes(selected.id) && (
                 <div className="grid min-w-0 gap-1">
                   <a className="w-fit max-w-full font-medium underline" href="/settings/connections">
                     {t('baseChatAst.integrations.manageConnections')}
@@ -23045,26 +23047,35 @@ function ProjectIntegrationsPanel({
                     className="bolt-project-integration-permissions"
                     data-configured={selected.configured ? 'true' : 'false'}
                   >
-                    <strong>
-                      {selected.configured
-                        ? t('baseChatAst.integrations.syncUnverified')
-                        : t('chat.copy.beforeYouConnectValue0WillBe_513f1b91', { value0: selected.name })}
-                    </strong>
-                    {!selected.configured && (
-                      <ul>
-                        {integrationPermissions(selected.category).map((permission: string) => (
-                          <li key={permission}>
-                            <span className="i-ph:check-circle" aria-hidden />
-                            {t(permission)}
-                          </li>
-                        ))}
-                      </ul>
+                    {!accountProviders.includes(selected.id) ? (
+                      <>
+                        <strong>{t('baseChatAst.integrations.projectOnly')}</strong>
+                        <small>{t('baseChatAst.integrations.projectOnlyDetail')}</small>
+                      </>
+                    ) : (
+                      <>
+                        <strong>
+                          {selected.configured
+                            ? t('baseChatAst.integrations.syncUnverified')
+                            : t('chat.copy.beforeYouConnectValue0WillBe_513f1b91', { value0: selected.name })}
+                        </strong>
+                        {!selected.configured && (
+                          <ul>
+                            {integrationPermissions(selected.category).map((permission: string) => (
+                              <li key={permission}>
+                                <span className="i-ph:check-circle" aria-hidden />
+                                {t(permission)}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <small>
+                          {selected.configured
+                            ? t('baseChatAst.integrations.syncUnavailable')
+                            : t('chat.copy.youCanRevokeThisAccessAt_76f2b594')}
+                        </small>
+                      </>
                     )}
-                    <small>
-                      {selected.configured
-                        ? t('baseChatAst.integrations.syncUnavailable')
-                        : t('chat.copy.youCanRevokeThisAccessAt_76f2b594')}
-                    </small>
                   </div>
                   <form onSubmit={onSubmit}>
                     <input type="hidden" name="intent" value={selected.configured ? 'disconnect' : 'connect'} />
@@ -23139,7 +23150,11 @@ function ProjectIntegrationsPanel({
                       onClick={() => setSelectedIntegrationId(item.id)}
                       data-testid={`button-connect-${item.id}`}
                     >
-                      {item.configured ? t('chat.copy.manage_bf58d17e') : t('chat.copy.connect_b65463cb')}
+                      {item.configured
+                        ? t('chat.copy.manage_bf58d17e')
+                        : accountProviders.includes(item.id)
+                          ? t('chat.copy.connect_b65463cb')
+                          : t('chat.copy.configure_792c81a4')}
                     </PanelButton>
                   </footer>
                 </article>
