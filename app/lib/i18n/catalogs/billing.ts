@@ -241,9 +241,8 @@ export const billingEn = {
   'usage.access.title': 'Usage details are restricted',
   'usage.access.description':
     'Your role does not include organization usage access. Ask an organization administrator if you need these totals.',
-  'usage.empty.title': 'No usage recorded yet',
-  'usage.empty.description':
-    'Quota totals and activity will appear after this organization starts using projects and AI resources.',
+  'usage.empty.title': 'No quota data',
+  'usage.empty.description': 'This section shows usage against your plan limits.',
   'usage.stats.projects': 'Projects',
   'usage.stats.projectsDetail': 'Project creation is checked before action',
   'usage.stats.aiTokens': 'AI tokens',
@@ -600,9 +599,8 @@ export const billingFr = {
   'usage.access.title': 'L’accès aux détails d’utilisation est restreint',
   'usage.access.description':
     'Votre rôle ne permet pas de consulter l’utilisation de l’organisation. Demandez l’accès à un administrateur si vous avez besoin de ces totaux.',
-  'usage.empty.title': 'Aucune utilisation enregistrée',
-  'usage.empty.description':
-    'Les totaux des quotas et l’activité apparaîtront lorsque cette organisation commencera à utiliser des projets et des ressources IA.',
+  'usage.empty.title': 'Aucune donnée de quota',
+  'usage.empty.description': 'Cette section compare votre consommation aux limites de votre forfait.',
   'usage.stats.projects': 'Projets',
   'usage.stats.projectsDetail': 'La création est vérifiée avant chaque nouveau projet',
   'usage.stats.aiTokens': 'Jetons IA',

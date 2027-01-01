@@ -111,6 +111,8 @@ describe.each(['fr', 'en'] as const)('cost display %s', (language) => {
   it('does not present partial measurements as an empty period or an organization total', () => {
     const content = show(UsagePage, { breakdown: { ...breakdown, partial: true, totalCents: null, categories: [] } });
     expect(content).toMatch(/Données partielles|Partial data/);
+    expect(content).toContain(language === 'fr' ? 'Aucune donnée de quota' : 'No quota data');
+    expect(content).not.toMatch(/Aucune utilisation enregistrée|No usage recorded yet/);
     expect(content).not.toMatch(/€|Aucune dépense mesurée|No metered spend yet/);
   });
 
