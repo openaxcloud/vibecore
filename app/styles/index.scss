@@ -7793,6 +7793,12 @@ body :where(.lucide, svg[data-lucide]) {
   max-width: min(100%, var(--chat-max-width));
 }
 
+/* Keep the reading width stable when the first streamed reply starts to
+ * overflow. Only the inner scrollport needs space for a native scrollbar. */
+.bolt-project-agent-scroll:not(.bolt-responsive-ide-mobile *) > :has(> .bolt-project-agent-transcript) {
+  scrollbar-gutter: stable;
+}
+
 .bolt-project-agent-transcript {
   min-width: 0;
 
@@ -33208,7 +33214,61 @@ html[data-ecode-announcement-dismissed='true'] [data-ecode-announcement] {
   overflow: hidden;
 }
 
-/* Anchor at the scrollport edge. Only the button covers the transcript. */
+/* Only a mounted dock needs clearance. Its presence is independent of the
+ * height it takes from the scrollport, even when space is very tight. */
+.bolt-project-agent-scroll > :has(+ .bolt-agent-scroll-dock) {
+  margin-block-end: 52px;
+
+  + .bolt-agent-scroll-dock:not(.bolt-responsive-ide-mobile *) .bolt-agent-scroll-to-bottom {
+    bottom: 6px;
+  }
+}
+
+/* The open mobile keyboard already anchors the button 12px above the composer. */
+html[data-vc-clavier='ouvert']
+  .bolt-responsive-ide-mobile
+  .bolt-project-agent-scroll
+  > :has(+ .bolt-agent-scroll-dock) {
+  margin-block-end: 60px;
+}
+
+/* A short landscape viewport cannot stack the transcript, dock and composer.
+ * Share the row only for populated threads. The empty start panel keeps its
+ * own layout and the dock stays anchored to the transcript column. */
+@media (min-width: 481px) and (max-height: 360px) {
+  .bolt-responsive-ide-mobile[data-mobile-panel='chat']
+    .bolt-project-agent-scroll:has(> .bolt-project-agent-composer-has-messages) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(370px, 75%);
+    grid-template-rows: minmax(0, 1fr) auto;
+    column-gap: 8px;
+
+    > :has(> .bolt-project-agent-transcript),
+    > .bolt-agent-scroll-dock {
+      grid-area: 1 / 1;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    > .bolt-agent-scroll-dock {
+      align-self: end;
+    }
+
+    > .bolt-project-agent-composer {
+      grid-area: 1 / 2;
+      width: 100% !important;
+      inline-size: 100% !important;
+      max-height: 100%;
+      padding-top: 0;
+    }
+
+    > .bolt-agent-applied-notice-dock {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+/* Only the button receives pointer events. */
 .bolt-agent-scroll-dock {
   position: relative;
   flex: 0 0 0;
