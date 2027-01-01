@@ -41,7 +41,8 @@ type Breakdown = {
   periodStart: string;
   periodEnd: string;
   categories: BreakdownCategory[];
-  totalCents: number;
+  partial?: boolean;
+  totalCents: number | null;
   runtimeMinutes: number;
   dbActiveHours: number;
 } | null;
@@ -244,7 +245,11 @@ export default function UsagePage() {
 
   return (
     <AppShell title={t('usage.page.title')} description={t('usage.page.description')}>
-      {data.breakdownUnavailable || invalidBreakdown ? (
+      {breakdown?.partial ? (
+        <p role="status" className="mb-6 text-sm text-bolt-elements-textSecondary">
+          {t('usage.breakdown.partial')}
+        </p>
+      ) : data.breakdownUnavailable || invalidBreakdown ? (
         retrying ? (
           <AsyncPanelSkeleton label={t('usage.breakdown.loading')} rows={4} className="mb-6" />
         ) : (
@@ -256,6 +261,7 @@ export default function UsagePage() {
           />
         )
       ) : breakdown &&
+        typeof breakdown.totalCents === 'number' &&
         (breakdown.totalCents !== 0 ||
           breakdown.categories.some((category) => category.quantity !== 0 || category.costCents !== 0) ||
           breakdown.runtimeMinutes > 0 ||
@@ -293,7 +299,9 @@ export default function UsagePage() {
               const Icon = iconFor[category.key] ?? Activity;
 
               const percent =
-                breakdown.totalCents > 0 ? Math.round((category.costCents / breakdown.totalCents) * 100) : 0;
+                breakdown.totalCents != null && breakdown.totalCents > 0
+                  ? Math.round((category.costCents / breakdown.totalCents) * 100)
+                  : 0;
 
               return (
                 <li key={category.key} className="flex flex-col gap-1">

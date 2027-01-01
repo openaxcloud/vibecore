@@ -43,7 +43,8 @@ const nodes = tree.statements.filter(
 expect(nodes).toHaveLength(names.length);
 
 const compiled = ts.transpileModule(
-  nodes.map((node) => node.getText(tree)).join('\n') + '\nreturn ProjectIntegrationsPanel;',
+  nodes.map((node) => node.getText(tree)).join('\n') +
+    '\nreturn { Panel: ProjectIntegrationsPanel, catalog: INTEGRATION_CATALOG };',
   {
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   },
@@ -69,6 +70,7 @@ async function mount(
     successRate?: number;
   }> = [],
   apiKeys: Array<{ id: string; name: string; prefix: string; permissions: string[]; expiresAt: string }> = [],
+  emptyCatalog = false,
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 
@@ -90,12 +92,22 @@ async function mount(
     useTranslation: () => ({ t, i18n: { language, resolvedLanguage: language } }),
     AddAuthenticationCard: () => <div data-unrelated-auth-fixture />,
   };
-  const Panel = new Function(...Object.keys(bindings), compiled)(...Object.values(bindings)) as React.ComponentType<{
+  type PanelProps = {
     data: unknown;
     projectId: string;
     onSubmit: (event: React.FormEvent) => void;
     busy: boolean;
-  }>;
+  };
+
+  const { Panel, catalog } = new Function(...Object.keys(bindings), compiled)(...Object.values(bindings)) as {
+    Panel: React.ComponentType<PanelProps>;
+    catalog: unknown[];
+  };
+
+  if (emptyCatalog) {
+    catalog.length = 0;
+  }
+
   const data = {
     ...(capability ? { integrationSync: { available: false, code: 'INTEGRATION_SYNC_UNAVAILABLE' } } : {}),
     integrationsState: {
@@ -119,6 +131,41 @@ async function mount(
 
 for (const language of ['en', 'fr'] as const) {
   describe(`Sync UI ${language}`, () => {
+    it('distinguishes an empty catalog from an unsuccessful search', async () => {
+      const { container, onSubmit } = await mount(language, true, [], [], true);
+      const grid = container.querySelector('[data-testid="grid-integrations"]')!;
+
+      expect(grid.querySelectorAll('article')).toHaveLength(0);
+      expect(grid.querySelector('[role="status"]')?.textContent).toBe(
+        language === 'fr' ? 'Le catalogue d’intégrations est vide.' : 'The integration catalog is empty.',
+      );
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('explains an empty search and restores the catalog when cleared', async () => {
+      const { container, onSubmit } = await mount(language, true);
+      const input = container.querySelector<HTMLInputElement>('.bolt-project-integrations-tabs input')!;
+      const grid = container.querySelector('[data-testid="grid-integrations"]')!;
+      const count = grid.querySelectorAll('article').length;
+
+      const search = (value: string) =>
+        act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+      expect(count).toBe(32);
+      await search('zz-no-such-integration');
+      expect(grid.querySelectorAll('article')).toHaveLength(0);
+      expect(grid.querySelector('[role="status"]')?.textContent).toContain(
+        language === 'fr' ? 'Aucune intégration' : 'No integrations',
+      );
+      await search('');
+      expect(grid.querySelector('[role="status"]')).toBeNull();
+      expect(grid.querySelectorAll('article')).toHaveLength(count);
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     for (const capability of [true, false]) {
       it(`keeps Sync disabled with ${capability ? 'explicit false' : 'missing'} capability and explains why`, async () => {
         const { container, onSubmit } = await mount(language, capability);
