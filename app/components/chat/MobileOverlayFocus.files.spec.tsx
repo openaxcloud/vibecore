@@ -1,8 +1,8 @@
 /** @vitest-environment jsdom */
-import { cleanup, render } from '@testing-library/react';
-import { useLayoutEffect } from 'react';
+import { cleanup, render, renderHook } from '@testing-library/react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MobileOverlayFocusProvider, useMobileOverlayFocus } from './MobileOverlayFocus';
+import { MobileOverlayFocusProvider, useExplicitFileChoice, useMobileOverlayFocus } from './MobileOverlayFocus';
 
 const path = '/home/project/README.md';
 afterEach(() => {
@@ -61,3 +61,30 @@ it.each([
     expect(document.activeElement).toBe(document.body);
   }
 });
+
+it.each(['projectId', 'workspaceId', 'windowId'] as const)(
+  'an explicit file choice survives shell replacement and resets on a new %s',
+  (scope) => {
+    const ids = { projectId: 'project', workspaceId: 'workspace', windowId: 'main' };
+
+    let shell = 'loading';
+
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <MobileOverlayFocusProvider {...ids}>
+          <div key={shell}>{children}</div>
+        </MobileOverlayFocusProvider>
+      );
+    }
+
+    const { result, rerender } = renderHook(useExplicitFileChoice, { wrapper: Wrapper });
+    expect(result.current.current).toBe(false);
+    result.current.current = true;
+    shell = 'live';
+    rerender();
+    expect(result.current.current).toBe(true);
+    ids[scope] = 'next';
+    rerender();
+    expect(result.current.current).toBe(false);
+  },
+);

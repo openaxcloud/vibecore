@@ -32,21 +32,33 @@ type Control =
 type FocusState = { tab?: TabFocus; opener: Control | null; pending: Control | null };
 
 const Context = createContext<RefObject<FocusState> | null>(null);
+const FileChoiceContext = createContext<{ current: boolean } | null>(null);
 const TabSearchContext = createContext<[string, Dispatch<SetStateAction<string>>] | null>(null);
 
 function ScopedProvider({ projectId, children }: { projectId: string; children: ReactNode }) {
   const state = useRef<FocusState>({ opener: null, pending: null });
   const search = useState('');
+  const fileChosen = useRef(false);
 
   return (
     <Context.Provider value={state}>
       <TabSearchContext.Provider value={search}>
         <DesktopEditorFocusProvider>
-          <SecurityScanSessionProvider projectId={projectId}>{children}</SecurityScanSessionProvider>
+          <FileChoiceContext.Provider value={fileChosen}>
+            <SecurityScanSessionProvider projectId={projectId}>{children}</SecurityScanSessionProvider>
+          </FileChoiceContext.Provider>
         </DesktopEditorFocusProvider>
       </TabSearchContext.Provider>
     </Context.Provider>
   );
+}
+
+/** A user choice outranks startup history across shells in this project, workspace and window. */
+export function useExplicitFileChoice() {
+  const shared = useContext(FileChoiceContext);
+  const local = useRef(false);
+
+  return shared ?? local;
 }
 
 /** Retain only the current interaction; existing close/open handlers still clear the query. */

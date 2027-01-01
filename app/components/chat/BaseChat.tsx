@@ -29,7 +29,12 @@ import { latestTurnModelOutput } from '~/lib/model-output-evidence';
 import { SkillResources, type SkillResourceSnapshot } from './SkillResources';
 import settingsPanelStyles from './ProjectSettingsPanel.module.scss';
 import { focusSelectedTab } from './selector-focus';
-import { useDesktopTabHandoff, useMobileOverlayFocus, useMobileTabSearchQuery } from './MobileOverlayFocus';
+import {
+  useDesktopTabHandoff,
+  useExplicitFileChoice,
+  useMobileOverlayFocus,
+  useMobileTabSearchQuery,
+} from './MobileOverlayFocus';
 import { MobileToolMenuMode, ToolMenuModeButton, useToolMenuMode } from './ToolMenuMode';
 import { groupToolRows, useToolGroup } from './ide-tool-groups';
 import { useMobileModalFocus } from './useMobileModalFocus';
@@ -4306,6 +4311,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     // Memory completion distinguishes provisional URL openings from the restored desktop layout.
     const [projectLayoutReadyFor, setProjectLayoutReadyFor] = useState<string | undefined>(undefined);
     const gardeDeRestauration = useRef(creerGardeDeRestauration());
+    const explicitFileChoice = useExplicitFileChoice();
     const pendingProjectSelectedFile = useRef<string | undefined>(undefined);
     const freshProjectLayout = useRef<string>();
     const restoredProjectSelectionScope = useRef<{ projectId: string; workspaceId?: string } | undefined>(undefined);
@@ -5648,7 +5654,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             workbenchStore.setShowWorkbench(true);
           }
 
-          if (ui?.selectedFile) {
+          // A late snapshot must neither switch the live document nor queue a switch on hydration.
+          if (ui?.selectedFile && !explicitFileChoice.current) {
             if (projectFilesRef.current[ui.selectedFile]?.type === 'file') {
               workbenchStore.setSelectedFile(ui.selectedFile);
               pendingProjectSelectedFile.current = undefined;
@@ -5701,7 +5708,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         gardeDeRestauration.current.liberer(jeton);
         window.clearTimeout(restoreFallbackTimer);
       };
-    }, [activeProjectPanel, projectIdeMode, projectId, currentWorkspaceId]);
+    }, [activeProjectPanel, projectIdeMode, projectId, currentWorkspaceId, explicitFileChoice]);
 
     useEffect(() => {
       const pendingSelectedFile = pendingProjectSelectedFile.current;
@@ -6000,7 +6007,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       persistProjectFileSelection(
         projectSelectionToPersist(workbenchStore.selectedFile.get(), pendingProjectSelectedFile.current),
       );
-    }, [persistProjectFileSelection, selectedFile]);
+    }, [persistProjectFileSelection, selectedFile, projectLayoutReadyFor]);
 
     const onUserProjectFileSelect = useCallback(
       (filePath: string) => {
@@ -6012,11 +6019,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
          * A deliberate choice also counts when selectedFile already holds this path.
          * Persist synchronously to local memory before navigation can cancel the layout timer.
          */
-        if (persistProjectFileSelection(filePath)) {
-          pendingProjectSelectedFile.current = undefined;
-        }
+        explicitFileChoice.current = true;
+        pendingProjectSelectedFile.current = undefined;
+        persistProjectFileSelection(filePath);
       },
-      [persistProjectFileSelection],
+      [explicitFileChoice, persistProjectFileSelection],
     );
 
     useEffect(() => {
@@ -6385,6 +6392,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         const targetPath = exactPath ?? normalizedPath;
 
+        explicitFileChoice.current = true;
         pendingProjectSelectedFile.current = targetPath;
         openProjectFile(targetPath, { preview: false });
 
@@ -6397,7 +6405,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       window.addEventListener('vibecore:open-editor-file', handleOpenEditorFile);
 
       return () => window.removeEventListener('vibecore:open-editor-file', handleOpenEditorFile);
-    }, [openProjectFile, projectFiles, setMobileIdePanel, setProjectPanelSearchParam, useMobileIde]);
+    }, [
+      explicitFileChoice,
+      openProjectFile,
+      projectFiles,
+      setMobileIdePanel,
+      setProjectPanelSearchParam,
+      useMobileIde,
+    ]);
 
     const runProjectEditorCommand = useCallback((command: string) => {
       window.dispatchEvent(new CustomEvent('vibecore:editor-command', { detail: { command } }));
@@ -8865,6 +8880,15 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         setRecentTabIds((ids) => [tabId, ...ids.filter((id) => id !== tabId)].slice(0, 20));
         setProjectPanelSearchParam(panel);
 
+        // The default editor tab displays the current document without owning a filePath.
+        if (panel === 'editor' && selectedTab) {
+          const path = selectedTab.filePath ?? workbenchStore.currentDocument.get()?.filePath;
+
+          if (path) {
+            onUserProjectFileSelect(path);
+          }
+        }
+
         if (panel === 'editor' && selectedTab?.filePath) {
           workbenchStore.setSelectedFile(selectedTab.filePath);
           workbenchStore.currentView.set('code');
@@ -8882,7 +8906,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           workbenchStore.toggleTerminal(true);
         }
       },
-      [paneTree, setProjectPanelSearchParam],
+      [onUserProjectFileSelect, paneTree, setProjectPanelSearchParam],
     );
 
     const closePaneTabs = useCallback((paneId: string, mode: 'all' | 'others' | 'right' | 'saved', tabId?: string) => {
