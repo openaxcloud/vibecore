@@ -335,3 +335,53 @@ it('leaves focus alone when Pin disappears, including if it returns later', () =
   expect(screen.getByRole('button', { name: 'Pin Publish' }).isConnected).toBe(true);
   expect(document.activeElement).toBe(document.body);
 });
+
+describe('bottom Shell focus across startup replacement', () => {
+  function ShellHost({ ready, count = 1, redirect = false }: { ready: boolean; count?: number; redirect?: boolean }) {
+    const active = useEditorCompositionHandoff(ready);
+
+    useLayoutEffect(() => {
+      if (active && redirect) {
+        screen.getByTestId('destination').focus();
+      }
+    }, [active, redirect]);
+
+    return (
+      <section key={String(active)}>
+        {Array.from({ length: active ? count : 1 }, (_, index) => (
+          <button key={index} data-shell-toggle="fixture" onClick={clicks}>
+            {active ? 'Shell' : 'Pending Shell'}
+          </button>
+        ))}
+        <button data-testid="destination">Other</button>
+      </section>
+    );
+  }
+
+  it('keeps focus on the replacement toggle without reopening Shell', () => {
+    const view = render(<ShellHost ready={false} />);
+    const previous = screen.getByText('Pending Shell');
+    previous.focus();
+    view.rerender(<ShellHost ready />);
+    tick();
+    expect(previous.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByText('Shell'));
+    expect(clicks).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 2])('does not guess between %i replacement toggles', (count) => {
+    const view = render(<ShellHost ready={false} />);
+    screen.getByText('Pending Shell').focus();
+    view.rerender(<ShellHost ready count={count} />);
+    tick();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('respects focus chosen by the newly mounted UI', () => {
+    const view = render(<ShellHost ready={false} />);
+    screen.getByText('Pending Shell').focus();
+    view.rerender(<ShellHost ready redirect />);
+    tick();
+    expect(document.activeElement).toBe(screen.getByTestId('destination'));
+  });
+});

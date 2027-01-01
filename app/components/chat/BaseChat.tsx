@@ -3888,6 +3888,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
 
     const initialBottomTerminalUiState = useMemo(readProjectBottomTerminalUiState, []);
+    const terminalToggleRef = useRef<HTMLButtonElement | null>(null);
     const [terminalBottomOpen, setTerminalBottomOpen] = useState<boolean>(initialBottomTerminalUiState.open);
     const [terminalBottomHeight, setTerminalBottomHeight] = useState<number>(initialBottomTerminalUiState.height);
     const [bottomTerminalView, setBottomTerminalView] = useBottomTerminalView(terminalBottomOpen && !useMobileIde);
@@ -10070,7 +10071,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                             runtimeWorkspace={projectRuntimeState.workspace}
                             initialIdePanels={initialIdePanels}
                             onActiveChange={setBottomTerminalView}
-                            onClose={() => setTerminalBottomOpen(false)}
+                            onClose={(event) => {
+                              setTerminalBottomOpen(false);
+
+                              // The toggle is already mounted. Focus it before startup can replace this tree.
+                              if (event.detail === 0) {
+                                terminalToggleRef.current?.focus({ preventScroll: true });
+                              }
+                            }}
                           />
                         </div>
                       </div>
@@ -12003,6 +12011,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               })()}
               <button
                 type="button"
+                ref={terminalToggleRef}
+                data-shell-toggle={projectId}
                 aria-label={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 title={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 className="bolt-project-statusbar-icon-button"
@@ -13286,7 +13296,7 @@ function ProjectBottomTerminal({
   runtimeWorkspace?: ProjectIdeBackendState['workspace'];
   initialIdePanels?: Record<string, any>;
   onActiveChange: (view: ProjectBottomTerminalView) => void;
-  onClose: () => void;
+  onClose: React.MouseEventHandler<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
   const workspaceStatus = useStore(workbenchStore.workspaceStatus);

@@ -13,9 +13,29 @@ export function useEditorCompositionHandoff(ready: boolean) {
   const pointers = useRef(new Set<number>());
   const fileFocus = useRef<{ node: HTMLElement; path: string; name: string; url: string }>();
 
+  const shellFocus = useRef<{ node: HTMLButtonElement; url: string }>();
   const tabFocus = useRef<{ node: HTMLElement; pane: string; id: string; button?: 'close' | 'pin'; url: string }>();
 
   useBrowserLayoutEffect(() => {
+    const shell = shellFocus.current;
+    shellFocus.current = undefined;
+
+    if (
+      activated &&
+      shell &&
+      !shell.node.isConnected &&
+      shell.url === window.location.href &&
+      document.activeElement === document.body
+    ) {
+      const toggles = [...document.querySelectorAll<HTMLButtonElement>('button[data-shell-toggle]')].filter(
+        (button) => button.dataset.shellToggle === shell.node.dataset.shellToggle && button.getClientRects().length,
+      );
+
+      if (toggles.length === 1) {
+        toggles[0].focus({ preventScroll: true });
+      }
+    }
+
     const tab = tabFocus.current;
     tabFocus.current = undefined;
 
@@ -123,6 +143,10 @@ export function useEditorCompositionHandoff(ready: boolean) {
     // A task boundary lets the final native input and its model update finish.
     const timer = setTimeout(() => {
       const node = document.activeElement;
+
+      if (node instanceof HTMLButtonElement && node.dataset.shellToggle && node.matches(':focus-visible')) {
+        shellFocus.current = { node, url: window.location.href };
+      }
 
       if (node instanceof HTMLElement && node.matches(fileRowSelector)) {
         const path = rowPath(node);
