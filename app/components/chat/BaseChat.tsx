@@ -4332,7 +4332,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     } | null>(null);
 
     const setProjectPanelSearchParam = useCallback(
-      (panel?: string, moveNavigationId?: string) => {
+      (panel?: string, moveNavigationId?: string, options?: { replace: true }) => {
         /*
          * BUG-IDE-PANEL-RECLICK-REPROVISION-001 — re-cliquer le panneau DÉJÀ
          * ACTIF ne doit déclencher AUCUNE navigation. setSearchParams avec une
@@ -4364,7 +4364,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         setSearchParams(
           (current) => withPanelSearchParam(current, panel),
-          moveNavigationId ? { state: { projectEditorMoveNavigationId: moveNavigationId } } : undefined,
+          moveNavigationId ? { state: { projectEditorMoveNavigationId: moveNavigationId } } : options,
         );
 
         return moveNavigationId ?? true;
@@ -4373,7 +4373,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
 
     /*
-     * Canonisation et traitement EXPLICITE de la clé d'URL.
+     * Remplacer uniquement l’entrée à normaliser. Un push recréerait cette
+     * entrée à chaque retour navigateur et effacerait la navigation suivante.
      *  - alias connu (`chat`, `deploy`, `web`…) → l'URL est réécrite vers la clé
      *    canonique, pour que le lien partagé et l'état affiché coïncident ;
      *  - clé inconnue → message visible + paramètre retiré, au lieu du repli
@@ -4385,7 +4386,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
 
       if (projectPanelResolution.status === 'alias') {
-        setProjectPanelSearchParam(projectPanelResolution.panel);
+        setProjectPanelSearchParam(projectPanelResolution.panel, undefined, { replace: true });
         return;
       }
 
@@ -4396,7 +4397,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           toast.warn(t('chat.copy.unknownIdePanel_9d1c4b70', { value0: projectPanelResolution.requested }));
         }
 
-        setProjectPanelSearchParam(undefined);
+        setProjectPanelSearchParam(undefined, undefined, { replace: true });
       }
     }, [projectIdeMode, projectPanelResolution, setProjectPanelSearchParam, t]);
 
