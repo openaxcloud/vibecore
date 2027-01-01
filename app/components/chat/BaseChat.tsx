@@ -6767,11 +6767,15 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     }, [panelNavigation.state, appliedPanelNavigationId]);
 
     const appliedDeployAliasRef = useRef<string>();
+    const appliedMobilePopRevision = useRef(0);
 
     useEffect(() => {
       if (!projectIdeMode || !mobileNavigationReady || (!projectStateReady && !activeProjectPanel)) {
         return;
       }
+
+      const mobileHistoryChanged = appliedMobilePopRevision.current !== mobilePopRevision;
+      appliedMobilePopRevision.current = mobilePopRevision;
 
       const appliedPanelUrl = appliedWorkspacePanelUrlRef.current;
 
@@ -6856,6 +6860,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         if (useMobileIde) {
           const target = ideMobileTarget(opening.panel as never);
+
+          // Back/Forward skips the menu, so select the service tab here for the existing layout save.
+          if (mobileHistoryChanged && target.servicePanel) {
+            openWorkspacePanel(target.servicePanel, { replaceUrl: false });
+          }
+
           setMobileIdePanel(target.surface, { activeTabId: target.tabId });
 
           return;
