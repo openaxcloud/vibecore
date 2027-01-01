@@ -191,6 +191,26 @@ it('keeps newer typing when an earlier debounced query finishes loading', async 
   }
 });
 
+it('sends the cleared search and the selected filter together before the debounce fires', async () => {
+  const load = controlledLoad();
+  const { router, input } = await renderProjects('/projects?lang=fr&q=missing', 0, [load]);
+
+  try {
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Deployed' }));
+    await act(() => load.started);
+    expect(router.state.navigation.location?.search).toBe('?lang=fr&status=deployed');
+    await act(async () => {
+      load.release();
+    });
+    expect(input.value).toBe('');
+    expect(router.state.location.search).toBe('?lang=fr&status=deployed');
+  } finally {
+    load.release();
+    router.dispose();
+  }
+});
+
 it('keeps a pending draft when switching the local status filter', async () => {
   const { router, input } = await renderProjects('/projects', 300);
   fireEvent.change(input, { target: { value: 'Alpha ' } });

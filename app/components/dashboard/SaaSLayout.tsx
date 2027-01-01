@@ -1153,7 +1153,9 @@ export function AppShell({
   });
 
   const pendingSurface =
-    showNavigationSkeleton && navigation.location ? resolveUserAreaSurface(navigation.location.pathname) : null;
+    showNavigationSkeleton && navigation.location
+      ? resolveUserAreaSurface(navigation.location.pathname, (key, values) => t(key, values))
+      : null;
 
   const displayedTitle = pendingSurface?.title ?? title;
   const displayedDescription = pendingSurface ? t('userArea.shell.loadingLatest') : description;
