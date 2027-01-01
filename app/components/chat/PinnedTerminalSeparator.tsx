@@ -1,0 +1,122 @@
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { terminalDragHeight } from './pinned-terminal-layout';
+
+interface Props {
+  label: string;
+  height: number;
+  onResize: (height: number) => void;
+}
+
+interface Drag {
+  id: number;
+  startY: number;
+  startHeight: number;
+  next?: number;
+}
+
+export function PinnedTerminalSeparator({ label, height, onResize }: Props) {
+  const handle = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag>();
+  const [available, setAvailable] = useState(Infinity);
+
+  useEffect(() => {
+    const host = handle.current?.parentElement?.parentElement;
+
+    if (!host) {
+      return undefined;
+    }
+
+    const measure = () => setAvailable(host.clientHeight);
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+
+    return () => observer.disconnect();
+  }, []);
+
+  const min = terminalDragHeight(0, available);
+  const max = terminalDragHeight(720, available);
+  const current = terminalDragHeight(height, available);
+
+  function finish(event: PointerEvent<HTMLDivElement>, commit: boolean) {
+    const active = drag.current;
+
+    if (!active || active.id !== event.pointerId) {
+      return;
+    }
+
+    drag.current = undefined;
+
+    const next = commit && active.next !== undefined ? active.next : height;
+    event.currentTarget.parentElement?.style.setProperty('--project-terminal-height', next + 'px');
+    event.currentTarget.setAttribute('aria-valuenow', String(terminalDragHeight(next, available)));
+
+    if (commit && active.next !== undefined) {
+      onResize(next);
+    }
+  }
+
+  return (
+    <div
+      ref={handle}
+      className="bolt-project-terminal-resize-handle"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={current}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (drag.current || event.altKey || event.ctrlKey || event.metaKey) {
+          return;
+        }
+
+        const sizes: Record<string, number> = { ArrowUp: current + 10, ArrowDown: current - 10, Home: min, End: max };
+
+        if (!Object.hasOwn(sizes, event.key)) {
+          return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        onResize(terminalDragHeight(sizes[event.key], available));
+      }}
+      onPointerDown={(event) => {
+        const shell = event.currentTarget.parentElement;
+
+        if (!shell || drag.current || !event.isPrimary || event.button !== 0) {
+          return;
+        }
+
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = {
+          id: event.pointerId,
+          startY: event.clientY,
+          startHeight: shell.getBoundingClientRect().height,
+        };
+      }}
+      onPointerMove={(event) => {
+        const active = drag.current;
+
+        if (!active || active.id !== event.pointerId) {
+          return;
+        }
+
+        // Keep BaseChat renders and preference writes out of the drag loop.
+        active.next = terminalDragHeight(active.startHeight + active.startY - event.clientY, available);
+        event.currentTarget.parentElement?.style.setProperty('--project-terminal-height', active.next + 'px');
+        event.currentTarget.setAttribute('aria-valuenow', String(active.next));
+      }}
+      onPointerUp={(event) => finish(event, true)}
+      onPointerCancel={(event) => finish(event, false)}
+      onLostPointerCapture={(event) => finish(event, false)}
+    />
+  );
+}

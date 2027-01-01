@@ -17983,6 +17983,7 @@ body :where(.lucide, svg[data-lucide]) {
 }
 
 .bolt-project-terminal-resize-handle {
+  touch-action: none;
   position: absolute;
   top: -3px;
   right: 0;
@@ -17994,6 +17995,11 @@ body :where(.lucide, svg[data-lucide]) {
   transition:
     background 150ms ease-out,
     box-shadow 150ms ease-out;
+}
+
+.bolt-project-terminal-resize-handle:focus-visible {
+  outline: 2px solid var(--vc-ide-accent-action, currentColor);
+  outline-offset: -2px;
 }
 
 .bolt-project-terminal-resize-handle:hover,

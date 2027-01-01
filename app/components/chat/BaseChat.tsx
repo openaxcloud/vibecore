@@ -129,7 +129,8 @@ import {
   useComposerHandoffLayoutEffect,
 } from './composer-handoff';
 import { devServerStatusText } from './dev-server-status';
-import { clampTerminalHeight, terminalDragHeight } from './pinned-terminal-layout';
+import { clampTerminalHeight } from './pinned-terminal-layout';
+import { PinnedTerminalSeparator } from './PinnedTerminalSeparator';
 import { matchingIdeFiles, matchesToolAlias, mobileToolResults } from './ide-tool-search';
 import { etatDeConnexionBarre } from './connexion-barre-etat';
 
@@ -6976,48 +6977,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       [handleSaveError],
     );
 
-    const startTerminalResize = useCallback(
-      (event: React.MouseEvent<HTMLDivElement>) => {
-        event.preventDefault();
-
-        const startY = event.clientY;
-
-        /*
-         * Drive the live drag straight through the DOM CSS vars instead of React
-         * state: setTerminalBottomHeight on every mousemove frame re-rendered the
-         * entire (very large) BaseChat and wrote localStorage per frame. Use the measured height
-         * so a restored preference above the visible cap never creates a dead zone.
-         */
-        const terminalShell = (event.currentTarget as HTMLElement).closest(
-          '.bolt-project-bottom-terminal-shell',
-        ) as HTMLElement | null;
-
-        if (!terminalShell?.parentElement) {
-          return;
-        }
-
-        const startHeight = terminalShell.getBoundingClientRect().height;
-        const available = terminalShell.parentElement.clientHeight;
-
-        let nextHeight = terminalBottomHeight;
-
-        const onMove = (moveEvent: MouseEvent) => {
-          nextHeight = terminalDragHeight(startHeight + startY - moveEvent.clientY, available);
-          terminalShell.style.setProperty('--project-terminal-height', nextHeight + 'px');
-        };
-
-        const onUp = () => {
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('mouseup', onUp);
-          setTerminalBottomHeight(nextHeight);
-        };
-
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('mouseup', onUp);
-      },
-      [terminalBottomHeight],
-    );
-
     useEffect(() => {
       if (typeof window === 'undefined') {
         return;
@@ -10050,12 +10009,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                           } as React.CSSProperties
                         }
                       >
-                        <div
-                          className="bolt-project-terminal-resize-handle"
-                          role="separator"
-                          aria-orientation="horizontal"
-                          aria-label={t('chat.copy.resizePinnedTerminal_a5c5a9c6')}
-                          onMouseDown={startTerminalResize}
+                        <PinnedTerminalSeparator
+                          label={t('chat.copy.resizePinnedTerminal_a5c5a9c6')}
+                          height={terminalBottomHeight}
+                          onResize={setTerminalBottomHeight}
                         />
                         <div className="bolt-project-bottom-terminal-frame">
                           <ProjectBottomTerminal
