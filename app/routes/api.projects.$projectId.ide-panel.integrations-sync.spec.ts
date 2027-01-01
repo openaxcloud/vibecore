@@ -291,6 +291,27 @@ describe('Sync boundaries and non-Sync behavior', () => {
 });
 
 describe('local integration configuration', () => {
+  it.each(['slack', 'jira', 'zendesk', 'sentry', 'jenkins', 'redis', 'stripe', 'zapier'])(
+    'saves %s settings without a token, rejects sync and allows removal',
+    async (integrationId) => {
+      await action(args('en', { intent: 'connect', integrationId, organization: 'Example' }));
+      expect(state.integrations).toMatchObject({
+        [integrationId]: {
+          configured: true,
+          connected: false,
+          status: 'unverified',
+          config: { organization: 'Example' },
+        },
+      });
+      expect(calls.some((call) => call.path.endsWith('/secrets'))).toBe(false);
+
+      const result = unpack(await action(args('fr', { intent: 'sync', integrationId })));
+      expect(result.data).toMatchObject({ ok: false, code: 'INTEGRATION_SYNC_UNAVAILABLE' });
+      await action(args('fr', { intent: 'disconnect', integrationId }));
+      expect(state.integrations).toMatchObject({ [integrationId]: { configured: false, connected: false } });
+    },
+  );
+
   it('stores the supplied fixture without reporting provider verification', async () => {
     const result = unpack(
       await action(args('en', { intent: 'connect', integrationId: 'gitlab', apiToken: 'fixture' })),

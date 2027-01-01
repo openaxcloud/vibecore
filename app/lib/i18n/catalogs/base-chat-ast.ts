@@ -655,6 +655,9 @@ export const baseChatAstEn = {
     'Endpoint configurations are saved. Event delivery is not verified in this panel.',
   'baseChatAst.integrations.secretStored': 'Secret stored',
   'baseChatAst.integrations.browse': 'Browse integrations',
+  'baseChatAst.integrations.projectOnly': 'Project settings only',
+  'baseChatAst.integrations.projectOnlyDetail':
+    'Saving does not connect an account or verify the token. Sync is unavailable here.',
   'baseChatAst.integrations.manageConnections': 'Manage E-Code connections',
   'baseChatAst.integrations.accountConnection': 'Project settings alone do not connect your account.',
   'baseChatAst.integrations.createWebhook': 'Create webhook',
@@ -1487,6 +1490,9 @@ export const baseChatAstFr: BaseChatAstCopy = {
     'Les configurations des points de réception sont enregistrées. La livraison des événements n’est pas vérifiée dans ce panneau.',
   'baseChatAst.integrations.secretStored': 'Secret enregistré',
   'baseChatAst.integrations.browse': 'Parcourir les intégrations',
+  'baseChatAst.integrations.projectOnly': 'Configuration du projet uniquement',
+  'baseChatAst.integrations.projectOnlyDetail':
+    'L’enregistrement ne connecte aucun compte et ne vérifie pas le jeton. La synchronisation est indisponible ici.',
   'baseChatAst.integrations.manageConnections': 'Gérer les connexions E-Code',
   'baseChatAst.integrations.accountConnection': 'La configuration du projet ne suffit pas à connecter votre compte.',
   'baseChatAst.integrations.createWebhook': 'Créer un webhook',
