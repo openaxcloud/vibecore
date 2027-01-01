@@ -129,6 +129,7 @@ import {
   useComposerHandoffLayoutEffect,
 } from './composer-handoff';
 import { devServerStatusText } from './dev-server-status';
+import { MobileTerminalHost } from '~/components/workbench/terminal/MobileTerminalHost';
 import { restoreTerminalHostFocus } from '~/components/workbench/terminal/terminal-host-focus';
 import { clampTerminalHeight, terminalDragHeight } from './pinned-terminal-layout';
 import { matchingIdeFiles, matchesToolAlias, mobileToolResults } from './ide-tool-search';
@@ -10748,17 +10749,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      * « + » (mesuré en prod le 30/09). Épinglé par ide-mobile-chrome.spec.ts.
      */
     const bandeOngletsBasRef = useRef<HTMLDivElement>(null);
-    const focusAfterMobileTerminalClose = useRef(false);
-
-    // Closing the mobile tab activates its successor asynchronously.
-    useLayoutEffect(() => {
-      if (activeMobileOpenTabId !== 'terminal' && focusAfterMobileTerminalClose.current) {
-        focusAfterMobileTerminalClose.current = false;
-        restoreTerminalHostFocus(0, () =>
-          bandeOngletsBasRef.current?.querySelector<HTMLElement>('[aria-current="page"]'),
-        );
-      }
-    }, [activeMobileOpenTabId]);
 
     useLayoutEffect(() => {
       const bande = bandeOngletsBasRef.current;
@@ -11163,10 +11153,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                                 projectId={projectId}
                                 paneId={projectIdeMode ? activePaneId : undefined}
                                 onUserFileSelect={onUserProjectFileSelect}
-                                onCloseMobileTerminal={(event) => {
-                                  focusAfterMobileTerminalClose.current = event.detail === 0;
-                                  closeMobileOpenTab('terminal');
-                                }}
                                 onMobilePanelChange={(panel) => {
                                   if (panel === 'editor') {
                                     setMobileIdePanel('editor');
@@ -12168,7 +12154,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           scope={projectIdeMode && projectId ? porteeDeLaDisposition : undefined}
           state={workbenchStore.previewServerState}
         >
-          {baseChat}
+          <MobileTerminalHost activeTab={activeMobileOpenTabId} closeTab={closeMobileOpenTab} dock={bandeOngletsBasRef}>
+            {baseChat}
+          </MobileTerminalHost>
         </PreviewRecoveryProvider>
         {projectIdeMode && <UnsavedEditorGuard dirty={unsavedFiles.size > 0} t={t} />}
       </Tooltip.Provider>

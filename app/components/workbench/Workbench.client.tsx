@@ -6,9 +6,10 @@ import { useResponsiveLayout } from '@vibecore/editor';
 import { diffLines, type Change } from 'diff';
 import { motion, type HTMLMotionProps, type Variants } from 'framer-motion';
 import { computed } from 'nanostores';
-import { memo, useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { memo, useCallback, useContext, useEffect, useRef, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
+import { MobileTerminalClose } from './terminal/MobileTerminalHost';
 import { DiffView } from './DiffView';
 import { saveWorkbenchEditor } from './editor-save-feedback';
 import { workbenchStore, type WorkbenchViewType } from '~/lib/stores/workbench';
@@ -63,7 +64,6 @@ interface WorkspaceProps {
   updateChatMestaData?: (metadata: any) => void;
   setSelectedElement?: (element: ElementInfo | null) => void;
   mobilePanel?: MobileWorkbenchPanel;
-  onCloseMobileTerminal?: React.MouseEventHandler<HTMLButtonElement>;
   onMobilePanelChange?: (panel: MobileWorkbenchPanel) => void;
   onUserFileSelect?: (filePath: string) => void;
   projectId?: string;
@@ -379,13 +379,14 @@ export const Workbench = memo(
     updateChatMestaData: _updateChatMestaData,
     setSelectedElement,
     mobilePanel,
-    onCloseMobileTerminal,
     onMobilePanelChange,
     onUserFileSelect,
     projectId,
     paneId,
   }: WorkspaceProps) => {
     renderLogger.trace('Workbench');
+
+    const onCloseMobileTerminal = useContext(MobileTerminalClose);
 
     const { i18n } = useTranslation();
     const language = i18n.resolvedLanguage ?? i18n.language;

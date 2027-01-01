@@ -2,10 +2,11 @@
  * @vitest-environment jsdom
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useRef, useState } from 'react';
+import { createRef, useContext, useRef, useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MobileTerminalClose, MobileTerminalHost } from './MobileTerminalHost';
 import { TerminalTabs } from './TerminalTabs';
 import { restoreTerminalHostFocus } from './terminal-host-focus';
 import { createI18nInstance } from '~/lib/i18n/runtime';
@@ -196,4 +197,45 @@ it('still collapses and reopens the terminal beside the desktop editor', () => {
   expect(panel?.getAttribute('data-panel-size')).toBe('0.0');
   act(() => workbenchStore.showTerminal.set(true));
   expect(panel?.getAttribute('data-panel-size')).toBe('34.0');
+});
+
+function MobileShell() {
+  const close = useContext(MobileTerminalClose);
+
+  return (
+    <PanelGroup direction="vertical">
+      <TerminalTabs panelDefaultSize={100} paneId="mobile-pane" handoffSlot="editor" onClosePanel={close} />
+    </PanelGroup>
+  );
+}
+
+it.each([0, 1])('waits for the mobile successor and restores only keyboard focus (detail %i)', async (detail) => {
+  const closeTab = vi.fn();
+  const dock = createRef<HTMLDivElement>();
+
+  const host = (activeTab: string) => (
+    <I18nextProvider i18n={createI18nInstance('en')}>
+      <MobileTerminalHost activeTab={activeTab} closeTab={closeTab} dock={dock}>
+        {activeTab === 'terminal' && <MobileShell />}
+        <div ref={dock}>
+          <button type="button" aria-current={activeTab === 'agent' ? 'page' : undefined}>
+            Agent
+          </button>
+        </div>
+      </MobileTerminalHost>
+    </I18nextProvider>
+  );
+
+  const { rerender } = render(host('terminal'));
+  const close = screen.getByRole('button', { name: 'Close tab' });
+  close.focus();
+  fireEvent.click(close, { detail });
+  expect(closeTab).toHaveBeenCalledExactlyOnceWith('terminal');
+  await new Promise(requestAnimationFrame);
+  expect(document.activeElement).toBe(close);
+  rerender(host('agent'));
+  await new Promise(requestAnimationFrame);
+  expect(document.activeElement).toBe(detail === 0 ? screen.getByRole('button', { name: 'Agent' }) : document.body);
+  expect(workbenchStore.detachTerminal).not.toHaveBeenCalled();
+  expect(workbenchStore.toggleTerminal).not.toHaveBeenCalled();
 });
