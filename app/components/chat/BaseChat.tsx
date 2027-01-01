@@ -120,6 +120,7 @@ import {
   pngHasAlpha,
   renderImageToCanvas,
 } from './image-attachments';
+import { markProjectOffline, projectNeedsVerification, verifyProjectReconnect } from './project-reconnect';
 import { clearComposerDraft, composerDraftScope, createComposerDraftWriter, readComposerDraft } from './composer-draft';
 import {
   composerHandoffScope,
@@ -3675,7 +3676,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       useMobileIde,
     ]);
 
-    const [isOnline, setIsOnline] = useState(true);
+    const [isOnline, setIsOnline] = useState(() => !projectIdeMode || !projectNeedsVerification(projectId));
     const [apiKeys, setApiKeys] = useState<Record<string, string>>(getApiKeysFromCookies());
     const [modelList, setModelList] = useState<ModelInfo[]>([]);
     const [isModelSettingsCollapsed, setIsModelSettingsCollapsed] = useState(projectIdeMode);
@@ -4745,8 +4746,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const statusbarChangedFiles = projectBackendState.git?.changedFiles?.length ?? 0;
 
     /*
-     * Statusbar connection indicator: reuses the browser online state that
-     * already drives .bolt-connection-status (no new polling) plus the live
+     * Statusbar connection indicator: reuses the project connectivity state that
+     * already drives .bolt-connection-status plus the live
      * workspace status for the 'Reconnecting' nuance.
      */
     /*
@@ -7390,43 +7391,66 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       return () => document.removeEventListener('keydown', onKeyDown);
     }, [isStreaming, handleStop]);
 
-    const networkToastRef = useRef<{ offline?: string | number; first: boolean }>({ first: true });
-
     useEffect(() => {
-      const updateOnlineState = (transition: 'online' | 'offline' | 'init') => {
-        const online = navigator.onLine;
-        setIsOnline(online);
+      let warning: string | number | undefined;
+      let cancelCheck: (() => void) | undefined;
+      let disconnected = false;
 
-        if (transition === 'init' || !projectIdeMode) {
+      const onOffline = () => {
+        cancelCheck?.();
+        cancelCheck = undefined;
+        disconnected = true;
+        setIsOnline(false);
+
+        if (projectIdeMode && projectId) {
+          markProjectOffline(projectId);
+        }
+
+        if (projectIdeMode && warning === undefined) {
+          warning = toast.warn(i18n.t('chat.copy.connectionLostReconnecting_f155d22d'), {
+            autoClose: false,
+            closeOnClick: false,
+            icon: false,
+          });
+        }
+      };
+
+      const onOnline = () => {
+        if (!navigator.onLine || !disconnected || cancelCheck) {
           return;
         }
 
-        if (transition === 'offline') {
-          if (networkToastRef.current.offline === undefined) {
-            networkToastRef.current.offline = toast.warn(t('chat.copy.connectionLostReconnecting_f155d22d'), {
-              autoClose: false,
-              closeOnClick: false,
-              icon: false,
-            });
-          }
-        } else if (transition === 'online') {
-          if (networkToastRef.current.offline !== undefined) {
-            toast.dismiss(networkToastRef.current.offline);
-            networkToastRef.current.offline = undefined;
+        if (!projectIdeMode || !projectId) {
+          disconnected = false;
+          setIsOnline(true);
+
+          if (warning !== undefined) {
+            toast.dismiss(warning);
+            warning = undefined;
           }
 
-          if (!networkToastRef.current.first) {
-            toast.success(t('chat.copy.reconnected_43e3de6a'), { autoClose: 2500, icon: false });
-          }
+          return;
         }
 
-        networkToastRef.current.first = false;
+        cancelCheck = verifyProjectReconnect(projectId, () => {
+          cancelCheck = undefined;
+          disconnected = false;
+          setIsOnline(true);
+
+          if (warning !== undefined) {
+            toast.dismiss(warning);
+            warning = undefined;
+            toast.success(i18n.t('chat.copy.reconnected_43e3de6a'), { autoClose: 2500, icon: false });
+          }
+        });
       };
 
-      updateOnlineState('init');
-
-      const onOffline = () => updateOnlineState('offline');
-      const onOnline = () => updateOnlineState('online');
+      if (!navigator.onLine || (projectIdeMode && projectNeedsVerification(projectId))) {
+        onOffline();
+        onOnline();
+      } else {
+        setIsOnline(true);
+      }
 
       window.addEventListener('online', onOnline);
       window.addEventListener('offline', onOffline);
@@ -7434,13 +7458,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       return () => {
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
+        cancelCheck?.();
 
-        if (networkToastRef.current.offline !== undefined) {
-          toast.dismiss(networkToastRef.current.offline);
-          networkToastRef.current.offline = undefined;
+        if (warning !== undefined) {
+          toast.dismiss(warning);
         }
       };
-    }, [projectIdeMode]);
+    }, [projectIdeMode, projectId, i18n]);
 
     useEffect(() => {
       if (!useMobileIde) {

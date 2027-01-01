@@ -8,7 +8,7 @@ const baseURL = 'http://127.0.0.1:3910';
 const api = 'http://127.0.0.1:3911';
 
 export default defineConfig({
-  testMatch: 'navigation.playwright.ts',
+  testMatch: ['navigation.playwright.ts', 'reconnect.playwright.ts'],
   workers: 1,
   timeout: 90000,
   expect: { timeout: 10000 },

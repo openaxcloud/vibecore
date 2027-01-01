@@ -766,7 +766,7 @@ export const chatEn = {
   'chat.copy.recentRuns_af7051db': 'Recent runs',
   'chat.copy.recommendedDatabaseUrlMysqlUrlMongodb_95ee0c89':
     'Recommended: DATABASE_URL, MYSQL_URL, MONGODB_URI or REDIS_URL.',
-  'chat.copy.reconnected_43e3de6a': 'Reconnected',
+  'chat.copy.reconnected_43e3de6a': 'Project available again',
   'chat.copy.reconnecting_9d80f91f': 'Reconnecting',
   'chat.copy.redeploy_620446dc': 'Redeploy',
   'chat.copy.redirectWww_0450d04e': 'Redirect www',
@@ -2393,7 +2393,7 @@ export const chatFr = {
   'chat.copy.recentRuns_af7051db': 'Exécutions récentes',
   'chat.copy.recommendedDatabaseUrlMysqlUrlMongodb_95ee0c89':
     'Recommandé : DATABASE_URL, MYSQL_URL, MONGODB_URI ou REDIS_URL.',
-  'chat.copy.reconnected_43e3de6a': 'Reconnecté',
+  'chat.copy.reconnected_43e3de6a': 'Projet de nouveau accessible',
   'chat.copy.reconnecting_9d80f91f': 'Reconnexion',
   'chat.copy.redeploy_620446dc': 'Redéployer',
   'chat.copy.redirectWww_0450d04e': 'Rediriger www',
