@@ -12367,6 +12367,11 @@ function ProjectIdeApiServicePanel({
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
 
+  // On a short screen the action card can be several screens below the alert.
+  const revealExtensionFailure = useCallback((alert: HTMLDivElement | null) => {
+    alert?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+
   // A cold settings panel must not offer Tab an export button that the first load will unmount.
   const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
   const captureActionFocus = usePanelActionFocus(busy);
@@ -13049,6 +13054,7 @@ function ProjectIdeApiServicePanel({
         {error ? (
           <div
             className="mb-4 flex items-start gap-3 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
+            ref={panel === 'extensions' ? revealExtensionFailure : undefined}
             role="alert"
           >
             <span className="flex-1">{error}</span>
@@ -22030,6 +22036,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
   const normalizedQuery = query.trim().toLowerCase();
 
   const domains = ['All', ...Array.from(new Set(catalog.map((entry) => String(entry.domain ?? '')).filter(Boolean)))];
+  const hideInstallPrompt = busy && installs.length === 0;
   const installedSlugs = new Set(installs.map((install) => install.catalogEntry?.slug));
 
   const visibleCatalog = catalog.filter((entry) => {
@@ -22050,12 +22057,17 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
       <header className="bolt-project-extensions-hero">
         <div>
           <strong>{t('chat.copy.extensions_656bcfe2')}</strong>
-          <span>{t('chat.copy.installMcpServersToExtendThe_2040a281')}</span>
+          {!hideInstallPrompt && <span>{t('chat.copy.installMcpServersToExtendThe_2040a281')}</span>}
         </div>
-        <div className="bolt-project-extensions-summary" aria-label={t('chat.copy.installedExtensionSummary_16466bd6')}>
-          <strong>{installs.length}</strong>
-          <span>{t('chat.copy.installed_85841abd')}</span>
-        </div>
+        {!hideInstallPrompt && (
+          <div
+            className="bolt-project-extensions-summary"
+            aria-label={t('chat.copy.installedExtensionSummary_16466bd6')}
+          >
+            <strong>{installs.length}</strong>
+            <span>{t('chat.copy.installed_85841abd')}</span>
+          </div>
+        )}
       </header>
 
       <div className="bolt-project-panel-toolbar">
@@ -22127,12 +22139,12 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
               </article>
             ))}
           </div>
-        ) : (
+        ) : !hideInstallPrompt ? (
           <PanelEmptyState
             icon="i-ph:puzzle-piece"
             title={t('chat.copy.noExtensionsInstalledYetInstallOne_d6597fc4')}
           />
-        )}
+        ) : null}
         {legacyInstalled.length ? (
           <p className="bolt-project-extension-legacy-note">
             {t('chat.copy.legacyWorkspaceExtensionsReadOnly_a2563ac6')}
@@ -22167,7 +22179,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
                         ? t('chat.copy.installed_7bb4405c')
                         : t('chat.copy.value0Installs_caea0dc2', { value0: entry.installCount ?? 0 })}
                     </em>
-                    <form onSubmit={onSubmit}>
+                    <form onSubmit={onSubmit} className={busy && !isInstalled ? 'invisible' : undefined}>
                       <input name="extension" value={entry.slug} type="hidden" />
                       <input name="extensionAction" value="install" type="hidden" />
                       <PanelButton disabled={busy || isInstalled}>
