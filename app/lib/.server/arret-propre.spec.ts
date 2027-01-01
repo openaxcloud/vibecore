@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { buildSync } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 
@@ -51,7 +52,7 @@ function lancerPuisArreter(build: string, attenteMaxMs: number, signalApresMs: n
       cwd: racine,
       env: {
         ...process.env,
-        PORT: String(40_000 + Math.floor(Math.random() * 20_000)),
+        PORT: '0',
         BUILD_PATH: build,
         ARRET_ATTENTE_MAX_MS: String(attenteMaxMs),
       },
@@ -59,22 +60,47 @@ function lancerPuisArreter(build: string, attenteMaxMs: number, signalApresMs: n
 
     let journal = '';
     let signalA = 0;
+    let minuterieSignal: NodeJS.Timeout | undefined;
 
-    enfant.stdout.on('data', (d) => (journal += d));
+    // Le callback de listen affiche le port demandé, même quand l’OS choisit le port réel.
+    const sortie = createInterface({ input: enfant.stdout });
+
+    sortie.on('line', (ligne) => {
+      journal += ligne + '\n';
+
+      if (!minuterieSignal && ligne === '[vibecore-serve] http://localhost:0') {
+        minuterieSignal = setTimeout(() => {
+          signalA = Date.now();
+          enfant.kill('SIGTERM');
+        }, signalApresMs);
+      }
+    });
     enfant.stderr.on('data', (d) => (journal += d));
-    enfant.on('error', reject);
 
     /* Comme Kubernetes au bout de la grâce : un processus qui ne sort pas est tué. */
     const tueur = setTimeout(() => enfant.kill('SIGKILL'), signalApresMs + 12_000);
 
-    enfant.on('exit', (code, signal) => {
+    function nettoyer() {
+      sortie.close();
       clearTimeout(tueur);
+      clearTimeout(minuterieSignal);
+    }
+
+    enfant.on('error', (erreur) => {
+      nettoyer();
+      reject(erreur);
+    });
+    enfant.on('exit', (code, signal) => {
+      nettoyer();
+
+      if (!signalA) {
+        reject(new Error(`Serveur arrêté avant SIGTERM (${signal ?? code}) : ${journal}`));
+
+        return;
+      }
+
       resolve({ delaiMs: Date.now() - signalA, code: signal === 'SIGKILL' ? -9 : code, journal });
     });
-    setTimeout(() => {
-      signalA = Date.now();
-      enfant.kill('SIGTERM');
-    }, signalApresMs);
   });
 }
 
