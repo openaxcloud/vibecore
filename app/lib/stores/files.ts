@@ -30,6 +30,11 @@ const utf8TextDecoder = new TextDecoder('utf8', { fatal: true });
 /** Code porté par le conflit de concurrence, pour le reconnaître sans lire son texte. */
 export const CODE_CONFLIT_DISTANT = 'REMOTE_FILE_CHANGED';
 
+export interface RuntimeListingOptions {
+  reparer?: boolean;
+  confirmedNewFile?: { path: string; content: string };
+}
+
 export interface SaveFileOptions {
   receipt?: FileWriteReceipt;
 
@@ -311,7 +316,7 @@ export class FilesStore {
     return 'adopte';
   }
 
-  async reloadFromRuntime(rootPath = '.', options: { reparer?: boolean } = {}, viewIsCurrent = () => true) {
+  async reloadFromRuntime(rootPath = '.', options: RuntimeListingOptions = {}, viewIsCurrent = () => true) {
     const runtime = this.#runtime;
     const binding = this.#runtimeBinding;
     const filesBeforeListing = this.files.get();
@@ -362,8 +367,21 @@ export class FilesStore {
       }
 
       const existing = currentFiles[workbenchPath];
+      const confirmed = options.confirmedNewFile;
 
-      if (node.content === undefined && existing?.type === 'file' && existing.content) {
+      /*
+       * A remote listing omits bytes. A new file has no cached content to preserve yet.
+       * Only hydrate the listed path whose write was just read back by the agent.
+       */
+      if (
+        runtime.mode === 'remote-kubernetes' &&
+        !existing &&
+        node.content === undefined &&
+        (node.encoding === undefined || node.encoding === 'utf8') &&
+        confirmed?.path === workbenchPath
+      ) {
+        nextFiles[workbenchPath] = { type: 'file', content: confirmed.content, isBinary: false };
+      } else if (node.content === undefined && existing?.type === 'file' && existing.content) {
         // Tree-only reload (remote): keep the already-hydrated content/flags.
         nextFiles[workbenchPath] = existing;
       } else {
