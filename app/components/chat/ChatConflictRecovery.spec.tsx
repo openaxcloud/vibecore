@@ -2,18 +2,55 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatConflictRecovery } from './ChatConflictRecovery';
+import { firstIdeaLayout } from '~/lib/chat/first-idea-layout';
 import { firstIdeaDigest } from '~/lib/chat/first-idea-provenance';
 import { chatDraftKey } from '~/lib/persistence/chat-conflict-draft';
 import { observeChatConflict } from '~/lib/persistence/projectIdeMemory';
+import { normalizeProjectPrompt } from '~/utils/prompt-validation';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'fr' } }) }));
+let locale = 'fr';
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: locale } }) }));
 vi.mock('./Markdown', () => ({ Markdown: () => null }));
 vi.mock('~/lib/persistence/projectIdeMemory', () => ({ observeChatConflict: vi.fn() }));
 
 afterEach(() => {
   cleanup();
+  locale = 'fr';
   sessionStorage.clear();
   vi.resetAllMocks();
+});
+
+it.each([
+  ['fr', 'French', 'Créer un carnet\n  de thé'],
+  ['en', 'English', 'Create a notebook\n  for tea'],
+])('recovers the exact first idea layout in %s', async (lang, language, original) => {
+  locale = lang;
+
+  const prefix = '[Language: ' + language + ']\n\n';
+  const validated = normalizeProjectPrompt(original);
+  expect(validated).not.toBe(original);
+
+  const content = prefix + validated;
+
+  const binding = {
+    messageId: 'u',
+    offset: prefix.length,
+    contentSha256: firstIdeaDigest(content, prefix.length),
+    layout: firstIdeaLayout(original, validated),
+  };
+
+  const message = { id: 'u', role: 'user' as const, content };
+  const boundMessage = { ...message, firstIdeaProvenance: binding };
+  HTMLDialogElement.prototype.showModal = vi.fn();
+  vi.mocked(observeChatConflict).mockImplementationOnce((_id, receive) => {
+    receive(lang === 'fr' ? { messages: [boundMessage] } : { messages: [message], firstProjectIdea: binding });
+    return vi.fn();
+  });
+  render(<ChatConflictRecovery host={null} projectId="p" viewerId="me" input="draft" />);
+
+  const box = await screen.findByRole<HTMLTextAreaElement>('textbox', { hidden: true });
+  expect(box.value).toBe('draft\n\n' + original);
+  expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(box.value);
 });
 
 it.each(['French', 'English'])(

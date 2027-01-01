@@ -11,6 +11,7 @@ import {
   writeDraft,
 } from './live-conflict-draft';
 import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
+import { restoreFirstIdeaLayout } from '~/lib/chat/first-idea-layout';
 import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { getPersistenceRuntimeCopy } from '~/lib/i18n/catalogs/persistence-runtime';
 import { chatDraftKey, readChatDraft } from '~/lib/persistence/chat-conflict-draft';
@@ -90,9 +91,15 @@ function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId 
                 ? firstIdeaProvenance
                 : chat.firstProjectIdea;
 
+              const textContent = editableUserText(message.content, message.id, binding);
+
+              const original = matchesFirstIdea(binding, message.id, message.content)
+                ? restoreFirstIdeaLayout(textContent, binding.layout)
+                : undefined;
+
               return [
                 {
-                  text: editableUserText(message.content, message.id, binding),
+                  text: original ?? textContent,
                   id: message.id,
                   content: message.content,
                 },
