@@ -217,7 +217,11 @@ export function DeployPublishCard({
         <input type="hidden" name="provider" value={provider} />
 
         <p className="text-xs text-bolt-elements-textSecondary">
-          {effectiveMode === 'server' ? copy.publish.serverDescription : copy.publish.staticDescription}
+          {effectiveMode === 'server'
+            ? copy.publish.serverDescription
+            : effectiveMode === 'static'
+              ? copy.publish.staticDescription
+              : copy.publish.unknownDescription}
         </p>
 
         <div className="grid gap-3 sm:grid-cols-2">

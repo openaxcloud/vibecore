@@ -200,6 +200,12 @@ it.each([
     render(<DeployPublishCard {...props} onSubmit={onSubmit} />);
 
     const button = screen.getByRole('button', { name });
+    expect(
+      screen.getByText(
+        lang === 'fr' ? 'Le type de publication reste à déterminer.' : 'The deployment type is still undetermined.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/site statique|static site/i)).toBeNull();
     button.focus();
     expect(document.activeElement).toBe(button);
     expect(button.getAttribute('type')).toBe('button');

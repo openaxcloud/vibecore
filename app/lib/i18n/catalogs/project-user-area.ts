@@ -299,6 +299,7 @@ export const projectUserAreaEn = {
         overridden: '(overridden)',
         serverDescription:
           'Runs your app as a managed HTTP service on a durable runtime. Build and start command are auto-detected; your project secrets (including the database URL) are injected automatically.',
+        unknownDescription: 'The deployment type is still undetermined.',
         staticDescription: 'Builds your app and serves the output as a static site.',
         environment: 'Environment',
         customDomain: 'Custom domain',
@@ -686,6 +687,7 @@ export const projectUserAreaFr = {
         overridden: '(remplacé manuellement)',
         serverDescription:
           'Exécute votre application comme un service HTTP géré dans un environnement d’exécution persistant. Les commandes de compilation et de démarrage sont détectées automatiquement ; les secrets du projet, y compris l’URL de la base de données, sont injectés automatiquement.',
+        unknownDescription: 'Le type de publication reste à déterminer.',
         staticDescription: 'Compile votre application et publie le résultat sous forme de site statique.',
         environment: 'Environnement',
         customDomain: 'Domaine personnalisé',
