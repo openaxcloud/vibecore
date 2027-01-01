@@ -123,7 +123,7 @@ describe('projects/new action', () => {
     const response = toResponse(
       await action(
         buildActionArgs({
-          prompt: 'Build a production analytics dashboard',
+          prompt: 'Build  a production analytics dashboard',
           artifactType: 'web',
           provider: 'OpenAI',
           model: 'gpt-4o',
@@ -154,6 +154,7 @@ describe('projects/new action', () => {
     });
 
     const binding = ideStateBody!.state.chat.firstProjectIdea;
+    expect(binding).toHaveProperty('layout', '#  # # # #');
     expect(binding.messageId).toBe(pendingPrompt.id);
     expect(pendingPrompt.prompt.slice(binding.offset)).toBe('Build a production analytics dashboard');
     expect(binding.contentSha256).toMatch(/^[a-f0-9]{64}$/);
