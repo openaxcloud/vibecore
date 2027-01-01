@@ -2969,6 +2969,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       return () => window.removeEventListener('vibecore:agent-task', handler);
     }, [projectIdeMode, insertIntoComposer]);
 
+    const snapshotReads = useSnapshotSession(projectIdeMode ? projectId : undefined, viewerId);
+
     const createSnapshotCommand = useCallback(async () => {
       if (!projectId) {
         return;
@@ -2993,12 +2995,21 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           return;
         }
 
+        const receipt = await response.json();
+
+        if (typeof receipt?.snapshot?.id !== 'string' || !receipt.snapshot.id.trim()) {
+          toast.error(t('chatRenderers.artifact.status.unconfirmed'));
+
+          return;
+        }
+
+        void snapshotReads?.read(true);
         toast.success(t('chat.copy.snapshotCreated_69d5db4f'));
       } catch (error) {
         console.error('Snapshot creation request failed', error);
         toast.error(t('baseChatAst.snapshot.failed'));
       }
-    }, [projectId, t]);
+    }, [projectId, snapshotReads, t]);
 
     const getLastPreviewError = useCallback(() => {
       const state = workbenchStore.previewServerState.get();
@@ -4036,7 +4047,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const [guidedTourOpen, setGuidedTourOpen] = useState(false);
     const [guidedTourStepIndex, setGuidedTourStepIndex] = useState(0);
-    const snapshotReads = useSnapshotSession(projectIdeMode ? projectId : undefined, viewerId);
     const projectSnapshots = useSnapshotHistory(snapshotReads);
 
     /*
@@ -12250,15 +12260,24 @@ function createSnapshotReads(projectId: string) {
         cache: 'no-store',
         signal: request.signal,
       });
-      const result = (await response.json()) as SnapshotPayload & { error?: { code?: string } };
+      const result = (await response.json().catch(() => undefined)) as
+        | (SnapshotPayload & { error?: { code?: string; retryable?: boolean } })
+        | undefined;
 
       if (active !== request || !listeners.size) {
         return undefined;
       }
 
-      if (isPanelAuthError(response.status, result?.error?.code)) {
+      const authError = isPanelAuthError(response.status, result?.error?.code);
+      const terminalStatus = response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
+
+      if (authError || terminalStatus || result?.error?.code === 'PANEL_FORBIDDEN' || result?.error?.retryable === false) {
+        dirty = false;
         publish({ failed: true });
-        window.location.assign(panelAuthRedirectTarget(window.location.href));
+
+        if (authError) {
+          window.location.assign(panelAuthRedirectTarget(window.location.href));
+        }
 
         return undefined;
       }
@@ -12952,7 +12971,8 @@ function ProjectIdeApiServicePanel({
       };
 
       // Require a receipt even if the HTTP status arrived before a truncated body.
-      const needsReceipt = isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments'].includes(panel);
+      const needsReceipt =
+        isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments', 'snapshots'].includes(panel);
       const workflowUnconfirmed = panel === 'workflows' && response.ok && result?.ok !== true && result?.ok !== false;
 
       if (workflowUnconfirmed || !response.ok || result?.ok === false) {
@@ -13058,7 +13078,7 @@ function ProjectIdeApiServicePanel({
         }
 
         if (refresh !== 'refreshed') {
-          await loadPanel({ silent: true });
+          await loadPanel({ silent: true, afterWrite: restoreAcknowledged });
           setError(
             t(
               refresh === 'newer-edits'
@@ -13095,7 +13115,9 @@ function ProjectIdeApiServicePanel({
 
       if (!checkWrite) {
         // A cached Extensions panel can accept a write before its opening GET settles.
-        void loadPanel(panel === 'extensions' ? { silent: true, afterWrite: true } : { silent: true });
+        void loadPanel(
+          panel === 'extensions' || panel === 'snapshots' ? { silent: true, afterWrite: true } : { silent: true },
+        );
       }
 
       return true;
