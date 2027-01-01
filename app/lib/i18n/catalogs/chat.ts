@@ -1797,7 +1797,7 @@ export const chatFr = {
   'chat.copy.closeSaved_40a993da': 'Fermer enregistré',
   'chat.copy.closeTab_296b59cd': "Fermer l'onglet",
   'chat.copy.closeTabSwitcher_0bbc0c95': "Fermer le sélecteur d'onglet",
-  'chat.copy.closeTerminalPanel_9f78d80c': 'Fermer le panneau à bornes',
+  'chat.copy.closeTerminalPanel_9f78d80c': 'Fermer le panneau Terminal',
   'chat.copy.closeThisViewWithoutDeletingFiles_8643fd37':
     "Fermez cette vue sans supprimer de fichiers ni arrêter l'espace de travail.",
   'chat.copy.closeToolsSheet_3df4541f': 'Fermer la fiche outils',
@@ -2322,7 +2322,7 @@ export const chatFr = {
   'chat.copy.permanentlyDeleteThisAccountTheApi_002c6691':
     "Supprimez définitivement ce compte. L'API audite la demande, supprime l'utilisateur et efface cette session.",
   'chat.copy.persistentAgentMemory_46293406': "Mémoire d'agent persistante",
-  'chat.copy.pinnedTerminal_c8fe22f6': 'Borne épinglée',
+  'chat.copy.pinnedTerminal_c8fe22f6': 'Terminal épinglé',
   'chat.copy.pinnedTerminalViews_49687702': 'Vues de terminal épinglées',
   'chat.copy.plainEnvironmentVariablesAddedForThis_0d76b791':
     "Variables d'environnement simples ajoutées pour ce déploiement. Ne collez pas de secrets ici.",
