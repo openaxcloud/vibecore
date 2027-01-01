@@ -220,5 +220,31 @@ for (const viewport of VIEWPORTS) {
     const grown = await measureComposer(page);
 
     expect(grown!.fieldHeight, 'le champ dépasse son maximum').toBeLessThanOrEqual(FIELD_MAX_PX + 2);
+
+    if (viewport.width === 320) {
+      // Le plafond CSS baisse en paysage. La dernière ligne doit rester visible sans nouvelle frappe.
+      await field.press('Control+End');
+      await page.setViewportSize({ width: viewport.height, height: viewport.width });
+      await expect.poll(() => field.evaluate((el) => el.clientHeight)).toBeLessThan(grown!.fieldHeight);
+      await expect
+        .poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+        .toBeLessThanOrEqual(1);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue(saisie);
+
+      // Au retour, les lignes se replient et le champ doit grandir avant la prochaine frappe.
+      const texte = 'Un exemple de texte fictif. '.repeat(3);
+
+      await field.fill(texte);
+      await expect.poll(() => field.evaluate((el) => el.clientHeight)).toBeLessThan(90);
+
+      const hauteurPaysage = await field.evaluate((el) => el.clientHeight);
+
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await expect.poll(() => field.evaluate((el) => el.clientHeight)).toBeGreaterThan(hauteurPaysage);
+      await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue(texte);
+    }
   });
 }
