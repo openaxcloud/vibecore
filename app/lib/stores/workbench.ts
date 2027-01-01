@@ -3088,7 +3088,11 @@ export class WorkbenchStore {
     }
 
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('vibecore:snapshots-changed', { detail: { messageId: input.messageId } }));
+      window.dispatchEvent(
+        new CustomEvent('vibecore:snapshots-changed', {
+          detail: { projectId, messageId: input.messageId, snapshotId: payload.snapshot.id },
+        }),
+      );
     }
 
     return { ok: true, commitSha: payload.commitSha ?? undefined };
