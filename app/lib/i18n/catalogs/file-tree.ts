@@ -61,6 +61,8 @@ export interface FileTreeCopy {
     renameFailed: string;
     duplicated: string;
     duplicateFailed: string;
+    downloadDenied: string;
+    downloadFailed: string;
     copyPathFailed: string;
     revealed: string;
     locked: string;
@@ -81,6 +83,7 @@ export interface FileTreeCopy {
     newFolder: string;
     rename: string;
     duplicate: string;
+    download: string;
     copyPath: string;
     copyRelativePath: string;
     reveal: string;
@@ -210,6 +213,8 @@ export const fileTreeEn: FileTreeCopy = {
     renameFailed: 'Failed to rename {{entityLower}}',
     duplicated: '{{entityTitle}} duplicated',
     copyPathFailed: 'Could not copy the path to the clipboard.',
+    downloadDenied: 'You do not have permission to download this file.',
+    downloadFailed: 'Could not download the saved file.',
     duplicateFailed: 'Failed to duplicate {{entityLower}}',
     revealed: '{{name}} revealed in project files',
     locked: '{{entityTitle}} locked successfully',
@@ -230,6 +235,7 @@ export const fileTreeEn: FileTreeCopy = {
     newFolder: 'New Folder',
     rename: 'Rename',
     duplicate: 'Duplicate',
+    download: 'Download file',
     copyPath: 'Copy path',
     copyRelativePath: 'Copy relative path',
     reveal: 'Reveal in file explorer',
@@ -360,6 +366,8 @@ export const fileTreeFr: FileTreeCopy = {
     renameFailed: 'Impossible de renommer le {{entityLower}}',
     duplicated: '{{entityTitle}} dupliqué',
     copyPathFailed: 'Impossible de copier le chemin dans le presse-papiers.',
+    downloadDenied: 'Vous n’avez pas l’autorisation de télécharger ce fichier.',
+    downloadFailed: 'Impossible de télécharger le fichier enregistré.',
     duplicateFailed: 'Impossible de dupliquer le {{entityLower}}',
     revealed: '{{name}} affiché dans les fichiers du projet',
     locked: '{{entityTitle}} verrouillé avec succès',
@@ -380,6 +388,7 @@ export const fileTreeFr: FileTreeCopy = {
     newFolder: 'Nouveau dossier',
     rename: 'Renommer',
     duplicate: 'Dupliquer',
+    download: 'Télécharger le fichier',
     copyPath: 'Copier le chemin',
     copyRelativePath: 'Copier le chemin relatif',
     reveal: 'Afficher dans l’explorateur',

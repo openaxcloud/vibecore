@@ -1168,6 +1168,32 @@ describe('RemoteKubernetesRuntimeAdapter', () => {
     expect(readAttempts).toBe(3);
   });
 
+  it('requests raw bytes only for explicit downloads and keeps the path separate', async () => {
+    const urls: URL[] = [];
+
+    const adapter = new RemoteKubernetesRuntimeAdapter({
+      baseUrl: 'https://runtime.example.com',
+      authToken: 'token-bin',
+      workspaceId: 'ws-1',
+      fetchImpl: async (input) => {
+        const url = new URL(input.toString());
+        urls.push(url);
+
+        return Response.json(
+          url.searchParams.has('encoding')
+            ? { content: '77u/YWJj', encoding: 'base64' }
+            : { content: 'abc', encoding: 'utf8' },
+        );
+      },
+      WebSocketImpl: FakeWebSocket,
+    });
+
+    const path = 'docs/a & b.txt';
+    expect(await adapter.readFile(path, { encoding: 'base64' })).toEqual({ content: '77u/YWJj', encoding: 'base64' });
+    await adapter.readFile(path);
+    expect(urls.map((url) => Object.fromEntries(url.searchParams))).toEqual([{ path, encoding: 'base64' }, { path }]);
+  });
+
   it('forwards the agent encoding so binary reads are base64 and text reads are utf8', async () => {
     const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]).toString('base64');
 

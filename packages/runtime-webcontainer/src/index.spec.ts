@@ -120,6 +120,21 @@ function createWebContainer(): WebContainerLike & {
 }
 
 describe('WebContainerRuntimeAdapter', () => {
+  it.each(['efbbbf616263', 'efbfbd', 'ff', '00', ''])('exports raw bytes %s before text decoding', async (hex) => {
+    const webcontainer = createWebContainer();
+    const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+    const bytes = Buffer.from(hex, 'hex');
+    await webcontainer.fs.writeFile('test.txt', bytes);
+    expect(await adapter.readFile('test.txt', { encoding: 'base64' })).toEqual({
+      content: bytes.toString('base64'),
+      encoding: 'base64',
+    });
+
+    if (hex === 'efbbbf616263') {
+      expect(await adapter.readFile('test.txt')).toEqual({ content: 'abc', encoding: 'utf8' });
+    }
+  });
+
   it('boots once, preserves file operations, and exposes preview ports', async () => {
     const webcontainer = createWebContainer();
     const adapter = new WebContainerRuntimeAdapter({ webcontainer });

@@ -16804,10 +16804,10 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
   };
 
-  const agentFileRead = async (workspaceId: string, path: string) => {
+  const agentFileRead = async (workspaceId: string, path: string, encoding?: 'base64') => {
     return agentRequest<{ content: string; encoding?: 'utf8' | 'base64' }>(
       workspaceId,
-      `/files/read?path=${encodeURIComponent(path)}`,
+      `/files/read?path=${encodeURIComponent(path)}${encoding === 'base64' ? '&encoding=base64' : ''}`,
     );
   };
 
@@ -19913,9 +19913,14 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
   });
   app.get('/api/runtime/workspaces/:workspaceId/files/read', async (request) => {
     const { workspaceId } = parse(workspaceParams, request.params);
-    const { path } = parse(z.object({ path: z.string().min(1) }), request.query);
+
+    const { path, encoding } = parse(
+      z.object({ path: z.string().min(1), encoding: z.literal('base64').optional() }),
+      request.query,
+    );
+
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:read');
-    const file = await agentFileRead(authorized.workspaceId, path);
+    const file = await agentFileRead(authorized.workspaceId, path, encoding);
 
     return { path, content: file.content, encoding: file.encoding };
   });
