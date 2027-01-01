@@ -4036,7 +4036,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const [guidedTourOpen, setGuidedTourOpen] = useState(false);
     const [guidedTourStepIndex, setGuidedTourStepIndex] = useState(0);
-    const [projectSnapshots, setProjectSnapshots] = useState<ProjectSnapshot[]>([]);
+    const snapshotReads = useSnapshotSession(projectIdeMode ? projectId : undefined, viewerId);
+    const projectSnapshots = useSnapshotHistory(snapshotReads);
 
     /*
      * Backend AI conversation id of the *live* project conversation. The
@@ -5257,66 +5258,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         if (fallbackInterval) {
           window.clearInterval(fallbackInterval);
         }
-      };
-    }, [projectIdeMode, projectId]);
-
-    /*
-     * Snapshots are project-scoped, so they must NOT re-fetch when the workspace
-     * id churns (PENDING→Starting→Running plus heartbeats during provisioning) —
-     * doing so fired the snapshots endpoint dozens of times during startup and
-     * tripped its rate limit (a 429 storm in the console). Keyed on projectId only.
-     */
-    useEffect(() => {
-      if (!projectIdeMode || !projectId) {
-        setProjectSnapshots([]);
-
-        return undefined;
-      }
-
-      let cancelled = false;
-
-      const safeProjectId = projectId;
-
-      async function loadProjectSnapshots() {
-        try {
-          const response = await panneauEnVol.run(`${safeProjectId}:snapshots`, async (signal) => {
-            const result = await fetch(`/api/projects/${safeProjectId}/ide-panel/snapshots`, {
-              headers: { accept: 'application/json' },
-              cache: 'no-store',
-              signal,
-            });
-
-            return { status: result.status, ok: result.ok, corps: await result.json() };
-          });
-
-          const payload = response.corps as { data?: { snapshots?: ProjectSnapshot[] } };
-
-          if (!cancelled && response.ok && Array.isArray(payload?.data?.snapshots)) {
-            setProjectSnapshots([...payload.data.snapshots].reverse());
-          }
-        } catch (reason) {
-          console.warn('Project snapshots unavailable for conversation history', reason);
-        }
-      }
-
-      void loadProjectSnapshots();
-
-      /*
-       * RP-CKPT-04 — un point de restauration vient d'être pris en fin de
-       * tour (workbench) : la liste se recharge, le bloc « Checkpoint made … »
-       * apparaît sous la réponse sans recharger la page.
-       */
-      const handleSnapshotsChanged = snapshotRefreshHandler(safeProjectId, () => {
-        if (!cancelled) {
-          void loadProjectSnapshots();
-        }
-      });
-
-      window.addEventListener('vibecore:snapshots-changed', handleSnapshotsChanged);
-
-      return () => {
-        cancelled = true;
-        window.removeEventListener('vibecore:snapshots-changed', handleSnapshotsChanged);
       };
     }, [projectIdeMode, projectId]);
 
@@ -12141,7 +12082,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           scope={projectIdeMode && projectId ? porteeDeLaDisposition : undefined}
           state={workbenchStore.previewServerState}
         >
-          {baseChat}
+          <SnapshotReadsContext.Provider value={snapshotReads}>{baseChat}</SnapshotReadsContext.Provider>
         </PreviewRecoveryProvider>
         {projectIdeMode && <UnsavedEditorGuard dirty={unsavedFiles.size > 0} t={t} />}
       </Tooltip.Provider>
@@ -12223,20 +12164,199 @@ const PROJECT_PANEL_FETCH_BASE_RETRY_MS = 650;
  */
 const panneauEnVol = createPanelRequest<{ status: number; ok: boolean; corps: unknown }>();
 
-// History and the panel read the same project-wide list across conversations.
-// Wait out a pre-checkpoint GET, then let all listeners join one fresh request.
-function snapshotRefreshHandler(projectId: string, refresh: () => void) {
-  return (event: Event) => {
-    const detail = (event as CustomEvent<{ projectId: string; snapshotId: string }>).detail;
+async function fetchProjectPanel(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  unavailable = () => 'Snapshot request failed',
+) {
+  const method = projectPanelFetchMethod(init);
 
-    if (detail?.projectId !== projectId || !detail.snapshotId) {
+  let lastNetworkError: unknown;
+
+  for (let attempt = 0; attempt < PROJECT_PANEL_FETCH_MAX_ATTEMPTS; attempt += 1) {
+    init?.signal?.throwIfAborted();
+
+    try {
+      const response = await fetch(input, init);
+
+      if (!shouldRetryProjectPanelFetch(response, method, attempt)) {
+        return response;
+      }
+
+      await waitForPanelRetry(projectPanelFetchRetryDelay(response, attempt), init?.signal ?? undefined);
+    } catch (error) {
+      init?.signal?.throwIfAborted();
+      lastNetworkError = error;
+
+      if (!shouldRetryProjectPanelNetworkError(method, attempt)) {
+        throw error;
+      }
+
+      await waitForPanelRetry(projectPanelFetchRetryDelay(undefined, attempt), init?.signal ?? undefined);
+    }
+  }
+
+  throw lastNetworkError instanceof Error ? lastNetworkError : new Error(unavailable());
+}
+
+type SnapshotPayload = {
+  panel: 'snapshots';
+  project: { id: string };
+  status: 'ok' | 'empty';
+  data: { snapshots: ProjectSnapshot[] };
+};
+
+type SnapshotView = {
+  payload?: SnapshotPayload;
+  pending?: boolean;
+  failed?: boolean;
+  loadedAt?: string;
+};
+
+const emptySnapshotView: SnapshotView = {};
+const SnapshotReadsContext = React.createContext<ReturnType<typeof createSnapshotReads> | undefined>(undefined);
+
+// One owner per mounted chat, viewer and project. Never seed from the global
+// panel cache or from a route payload whose viewer cannot be verified.
+function createSnapshotReads(projectId: string) {
+  const listeners = new Set<() => void>();
+  let view = emptySnapshotView;
+  let active: AbortController | undefined;
+  let dirty = false;
+
+  function publish(next: SnapshotView) {
+    view = next;
+
+    for (const notify of listeners) {
+      notify();
+    }
+  }
+
+  async function read(replace = false): Promise<SnapshotPayload | undefined> {
+    if (!listeners.size || (active && !replace)) {
+      return undefined;
+    }
+
+    const previous = active;
+    const request = new AbortController();
+    active = request;
+    previous?.abort();
+    dirty = false;
+    publish({ ...view, pending: true, failed: false });
+
+    try {
+      const response = await fetchProjectPanel(`/api/projects/${encodeURIComponent(projectId)}/ide-panel/snapshots`, {
+        headers: { accept: 'application/json' },
+        cache: 'no-store',
+        signal: request.signal,
+      });
+      const result = (await response.json()) as SnapshotPayload & { error?: { code?: string } };
+
+      if (active !== request || !listeners.size) {
+        return undefined;
+      }
+
+      if (isPanelAuthError(response.status, result?.error?.code)) {
+        publish({ failed: true });
+        window.location.assign(panelAuthRedirectTarget(window.location.href));
+
+        return undefined;
+      }
+
+      if (
+        !response.ok ||
+        result?.panel !== 'snapshots' ||
+        result.project?.id !== projectId ||
+        (result.status !== 'ok' && result.status !== 'empty') ||
+        !Array.isArray(result.data?.snapshots) ||
+        !result.data.snapshots.every((row) => typeof row?.id === 'string' && row.id.trim())
+      ) {
+        throw new Error('Invalid snapshots response');
+      }
+
+      if (!dirty) {
+        publish({ payload: result, loadedAt: new Date().toISOString() });
+
+        return result;
+      }
+    } catch {
+      if (active === request && listeners.size && !dirty) {
+        publish({ ...view, pending: false, failed: true });
+      }
+    } finally {
+      if (active === request) {
+        active = undefined;
+
+        // Consume a burst once, even after rejection. A checkpoint during
+        // the follow-up sets the flag again for the next generation.
+        if (dirty && listeners.size) {
+          void read();
+        }
+      }
+    }
+
+    return undefined;
+  }
+
+  function invalidate(event: Event) {
+    const detail = (event as CustomEvent<{ projectId: string; snapshotId: unknown }>).detail;
+
+    if (detail?.projectId !== projectId || typeof detail.snapshotId !== 'string' || !detail.snapshotId.trim()) {
       return;
     }
 
-    const pending = panneauEnVol.current(`${projectId}:snapshots`);
+    if (active) {
+      dirty = true;
+    } else {
+      void read();
+    }
+  }
 
-    void Promise.resolve(pending).then(refresh, refresh);
-  };
+  function subscribe(notify: () => void) {
+    if (!listeners.size) {
+      window.addEventListener('vibecore:snapshots-changed', invalidate);
+    }
+
+    listeners.add(notify);
+    void read();
+
+    return () => {
+      listeners.delete(notify);
+
+      if (!listeners.size) {
+        window.removeEventListener('vibecore:snapshots-changed', invalidate);
+        dirty = false;
+        const previous = active;
+        active = undefined;
+        previous?.abort();
+        view = { ...view, pending: false };
+      }
+    };
+  }
+
+  return { projectId, subscribe, getSnapshot: () => view, read };
+}
+
+const idleSnapshotReads = {
+  subscribe: () => () => undefined,
+  getSnapshot: () => emptySnapshotView,
+};
+
+function useSnapshotView(reads?: ReturnType<typeof createSnapshotReads>) {
+  const source = reads ?? idleSnapshotReads;
+
+  return React.useSyncExternalStore(source.subscribe, source.getSnapshot, idleSnapshotReads.getSnapshot);
+}
+
+function useSnapshotSession(projectId?: string, viewerId?: string) {
+  // Identity changes replace the whole store, including any pending read.
+  return React.useMemo(() => (projectId ? createSnapshotReads(projectId) : undefined), [projectId, viewerId]);
+}
+
+function useSnapshotHistory(reads?: ReturnType<typeof createSnapshotReads>) {
+  const { payload } = useSnapshotView(reads);
+
+  return React.useMemo(() => [...(payload?.data.snapshots ?? [])].reverse(), [payload]);
 }
 
 const PROJECT_PANEL_SLOW_LOAD_MS = 7000;
@@ -12373,21 +12493,27 @@ function ProjectIdeApiServicePanel({
   const payloadCacheKey = projectId
     ? `${projectId}:${panel}${requestedWorkspaceId ? `:${requestedWorkspaceId}` : ''}`
     : undefined;
-
-  const panelCacheKey = panel === 'snapshots' && projectId ? `${projectId}:snapshots` : payloadCacheKey;
-  const seededCache = readProjectPanelCache(payloadCacheKey);
-  const [payload, setPayload] = useState<any>(() => initialPayload ?? seededCache?.payload);
+  const session = React.useContext(SnapshotReadsContext);
+  const reads = panel === 'snapshots' && session?.projectId === projectId ? session : undefined;
+  const snapshots = useSnapshotView(reads);
+  const seededCache = panel === 'snapshots' ? undefined : readProjectPanelCache(payloadCacheKey);
+  const [panelPayload, setPayload] = useState<any>(() =>
+    panel === 'snapshots' ? undefined : initialPayload ?? seededCache?.payload,
+  );
+  const payload = panel === 'snapshots' ? snapshots.payload : panelPayload;
   const hasCommittedPayloadRef = useRef(Boolean(payload));
 
   useEffect(() => {
     hasCommittedPayloadRef.current = Boolean(payload);
   }, [payload]);
 
-  const [error, setError] = useState<string>();
+  const [panelError, setError] = useState<string>();
+  const error = snapshots.failed ? t('baseChatAst.panel.loadFailed') : panelError;
   const [actionNotice, setActionNotice] = useState<string>();
 
   // A cold settings panel must not offer Tab an export button that the first load will unmount.
-  const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
+  const [panelBusy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
+  const busy = panelBusy || Boolean(snapshots.pending && !payload);
   const captureActionFocus = usePanelActionFocus(busy);
   const publicationRequest = useRef(0);
   const [selectionParams, setSelectionParams] = useSearchParams();
@@ -12412,10 +12538,11 @@ function ProjectIdeApiServicePanel({
   const [createdShareLink, setCreatedShareLink] = useState<string | undefined>();
   const loadingPanelRef = useRef(false);
 
-  const [lastLoadedAt, setLastLoadedAt] = useState<string | undefined>(() =>
+  const [panelLoadedAt, setLastLoadedAt] = useState<string | undefined>(() =>
     initialPayload ? new Date().toISOString() : seededCache?.lastLoadedAt,
   );
 
+  const lastLoadedAt = panel === 'snapshots' ? snapshots.loadedAt : panelLoadedAt;
   const selectedFile = useStore(workbenchStore.selectedFile);
 
   const collaborationRealtime = useProjectCollaboration({
@@ -12443,43 +12570,22 @@ function ProjectIdeApiServicePanel({
     panel === 'integrations' ||
     panel === 'workflows';
 
-  const fetchPanel = useCallback(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const method = projectPanelFetchMethod(init);
-
-    let lastNetworkError: unknown;
-
-    for (let attempt = 0; attempt < PROJECT_PANEL_FETCH_MAX_ATTEMPTS; attempt += 1) {
-      init?.signal?.throwIfAborted();
-
-      try {
-        const response = await fetch(input, init);
-
-        if (!shouldRetryProjectPanelFetch(response, method, attempt)) {
-          return response;
-        }
-
-        await waitForPanelRetry(projectPanelFetchRetryDelay(response, attempt), init?.signal ?? undefined);
-      } catch (error) {
-        init?.signal?.throwIfAborted();
-        lastNetworkError = error;
-
-        if (!shouldRetryProjectPanelNetworkError(method, attempt)) {
-          throw error;
-        }
-
-        await waitForPanelRetry(projectPanelFetchRetryDelay(undefined, attempt), init?.signal ?? undefined);
-      }
-    }
-
-    throw lastNetworkError instanceof Error
-      ? lastNetworkError
-      : new Error(t('chat.copy.unableToReachIdePanelApi_d66f72aa'));
-  }, []);
+  const fetchPanel = useCallback(
+    (input: RequestInfo | URL, init?: RequestInit) =>
+      fetchProjectPanel(input, init, () => t('chat.copy.unableToReachIdePanelApi_d66f72aa')),
+    [],
+  );
 
   const loadPanel = useCallback(
     async (options?: { silent?: boolean; retry?: boolean; afterWrite?: boolean }) => {
       if (!projectId) {
         return undefined;
+      }
+
+      if (panel === 'snapshots') {
+        setError(undefined);
+
+        return reads?.read(options?.retry || options?.afterWrite);
       }
 
       /*
@@ -12492,7 +12598,7 @@ function ProjectIdeApiServicePanel({
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
-        panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
+        panneauEnVol.retry(payloadCacheKey ?? `${projectId}:${panel}`);
       }
 
       if (options?.afterWrite) {
@@ -12500,7 +12606,7 @@ function ProjectIdeApiServicePanel({
          * Replace any poll that started before the mutation. The existing
          * consumers and the submitter await the same fresh GET.
          */
-        panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`);
+        panneauEnVol.retry(payloadCacheKey ?? `${projectId}:${panel}`);
       } else if (loadingPanelRef.current) {
         return undefined;
       }
@@ -12541,12 +12647,12 @@ function ProjectIdeApiServicePanel({
          * de ré-entrance reste : les deux protections ne couvrent pas le même
          * cas.
          */
-        const partage = await panneauEnVol.run(panelCacheKey ?? `${projectId}:${panel}`, async (signal) => {
+        const partage = await panneauEnVol.run(payloadCacheKey ?? `${projectId}:${panel}`, async (signal) => {
           const reponse = await fetchPanel(
             `/api/projects/${projectId}/ide-panel/${panel}${requestedWorkspaceId ? `?workspaceId=${encodeURIComponent(requestedWorkspaceId)}` : ''}`,
             {
               headers: { accept: 'application/json' },
-              ...(panel === 'deployments' || panel === 'extensions' || panel === 'snapshots' || options?.afterWrite
+              ...(panel === 'deployments' || panel === 'extensions' || options?.afterWrite
                 ? { cache: 'no-store' as const }
                 : {}),
               signal,
@@ -12561,7 +12667,7 @@ function ProjectIdeApiServicePanel({
         const result = partage.corps as {
           panel?: string;
           project?: { id?: string };
-          data?: { selectedWorkspaceId?: string; snapshots?: ProjectSnapshot[] };
+          data?: { selectedWorkspaceId?: string };
           error?: { code: string; message: string; retryable: boolean } | string;
           status?: 'ok' | 'empty' | 'error';
         };
@@ -12593,16 +12699,6 @@ function ProjectIdeApiServicePanel({
           if (!options?.silent) {
             setPayload(undefined);
           }
-
-          return undefined;
-        }
-
-        if (
-          panel === 'snapshots' &&
-          options?.silent &&
-          (result.status === 'error' || !Array.isArray(result.data?.snapshots))
-        ) {
-          setError(t('baseChatAst.panel.loadFailed'));
 
           return undefined;
         }
@@ -12652,30 +12748,15 @@ function ProjectIdeApiServicePanel({
 
       return undefined;
     },
-    [fetchPanel, panel, projectId, requestedWorkspaceId, panelCacheKey, payloadCacheKey, t],
+    [fetchPanel, panel, projectId, requestedWorkspaceId, payloadCacheKey, reads, t],
   );
 
   useEffect(() => {
-    if (panel !== 'snapshots' || !projectId) {
-      return undefined;
+    // The shared snapshot subscription starts its own project-only GET.
+    if (panel === 'snapshots') {
+      return;
     }
 
-    let active = true;
-    const refresh = snapshotRefreshHandler(projectId, () => {
-      if (active) {
-        void loadPanel({ silent: true });
-      }
-    });
-
-    window.addEventListener('vibecore:snapshots-changed', refresh);
-
-    return () => {
-      active = false;
-      window.removeEventListener('vibecore:snapshots-changed', refresh);
-    };
-  }, [loadPanel, panel, projectId]);
-
-  useEffect(() => {
     /*
      * Silent (no skeleton) whenever we already have content to show — an SSR
      * payload or a cached payload from a previous visit to this tab — so the
