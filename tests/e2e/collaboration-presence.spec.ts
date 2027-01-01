@@ -118,7 +118,7 @@ for (const lang of ['fr', 'en']) {
         hasTouch: mobile,
       });
 
-      test('presence, activity and simulated invitation feedback', async ({ page }, info) => {
+      test('presence, activity and simulated collaborator addition', async ({ page }, info) => {
         test.setTimeout(180_000);
 
         const zip = new JSZip();
@@ -164,6 +164,11 @@ for (const lang of ['fr', 'en']) {
           if (path.endsWith('/ide-panel/collaborators')) {
             if (request.method() === 'POST') {
               posts.push(request.postData() ?? '');
+
+              if (posts.length === 2) {
+                return route.fulfill({ json: {} });
+              }
+
               return posts.length === 1
                 ? route.fulfill({
                     status: 503,
@@ -187,7 +192,12 @@ for (const lang of ['fr', 'en']) {
                 panel: 'collaborators',
                 status: 'ok',
                 data: {
-                  collaborators: [{ ...alice, id: 'a', roleKey: posts.length === 2 ? 'admin' : 'member' }],
+                  collaborators: [
+                    { ...alice, id: 'a', roleKey: 'member' },
+                    ...(posts.length === 3
+                      ? [{ id: 'b', userId: 'bob', displayName: 'Bob QA', roleKey: 'viewer' }]
+                      : []),
+                  ],
                   presence,
                   activity: [
                     event,
@@ -231,7 +241,7 @@ for (const lang of ['fr', 'en']) {
             .first()
             .click();
         } else {
-          await page.getByRole('link', { name: fr ? /Inviter des collaborateurs/ : /Invite collaborators/ }).click();
+          await page.getByRole('link', { name: fr ? /Ajouter des collaborateurs/ : /Add collaborators/ }).click();
         }
 
         const panel = page.locator('[data-panel="collaborators"][role=region]:visible').first();
@@ -305,35 +315,52 @@ for (const lang of ['fr', 'en']) {
 
         const input = panel.locator('input[name=userId]:not([type=hidden])');
         const form = panel.locator('form').filter({ has: page.locator('[aria-describedby=collaborator-role-help]') });
-        const invite = form.getByRole('button');
+        const add = form.getByRole('button', { name: fr ? 'Ajouter au projet' : 'Add to project' });
+
+        const saved = panel.getByText(fr ? 'Collaborateur ajouté au projet.' : 'Collaborator added to the project.', {
+          exact: true,
+        });
+        await expect(form.locator('#collaborator-identity-help')).toContainText(
+          fr
+            ? 'L’accès est immédiat. L’envoi d’invitations est indisponible.'
+            : 'Access is granted immediately. Invitations are unavailable.',
+        );
         await input.fill('bob@example.test');
         await form.getByRole('combobox').selectOption('viewer');
-        await invite.click();
+        await add.click();
 
         const error = panel.getByRole('alert');
         await expect(error).toContainText(fr ? 'Indisponible' : 'Unavailable');
         await expect(input).toHaveValue('bob@example.test');
+        await expect(form.getByRole('combobox')).toHaveValue('viewer');
+        await expect(saved).toHaveCount(0);
         await unobscured(error);
-        await unobscured(invite);
+        await unobscured(add);
         await page.screenshot({ path: info.outputPath('failure.png') });
 
-        await invite.click();
+        await add.click();
 
-        const saved = panel.getByText(fr ? 'Modifications enregistrées.' : 'Changes saved.', { exact: true });
-        await expect(panel.locator('.bolt-project-collaboration-row').first()).toContainText(
-          fr ? 'Administrateur' : 'Administrator',
+        await expect(error).toContainText(fr ? 'Résultat non confirmé' : 'Result unconfirmed');
+        await expect(saved).toHaveCount(0);
+        await expect(input).toHaveValue('bob@example.test');
+        await expect(form.getByRole('combobox')).toHaveValue('viewer');
+        await add.click();
+        await expect(panel.locator('.bolt-project-collaboration-row').filter({ hasText: 'Bob QA' })).toContainText(
+          fr ? 'Lecteur' : 'Viewer',
         );
+        await expect(input).toHaveValue('');
+        await expect(form.getByRole('combobox')).toHaveValue('member');
         await unobscured(saved);
-        await unobscured(invite);
+        await unobscured(add);
         await page.screenshot({ path: info.outputPath('success.png') });
-        expect(posts).toHaveLength(2);
+        expect(posts).toHaveLength(3);
 
         for (const body of posts) {
           expect(body).toContain('bob@example.test');
           expect(body).toContain('viewer');
         }
 
-        // The readback changed Alice's role, but its divergent HTTP presence cannot replace [].
+        // The readback added Bob, but its divergent HTTP presence cannot replace [].
         await expect(card).toContainText(zero);
         await expect(card).not.toContainText('Alice QA');
         await badge.scrollIntoViewIfNeeded();
