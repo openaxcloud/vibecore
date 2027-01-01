@@ -1846,9 +1846,9 @@ export const Preview = memo(
         return;
       }
 
+      // Finding HTML does not establish that the frame loaded. Preserve the document status.
       if (hasStaticPreview) {
         setPreviewRunFailed(false);
-        setPreviewStatus(t('idePanels.preview.staticReady'));
         setIsStartingPreview(false);
 
         return;
