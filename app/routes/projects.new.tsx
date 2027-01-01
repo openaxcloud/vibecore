@@ -27,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import type { ClientActionFunctionArgs, MetaFunction } from 'react-router';
 import {
   Form,
+  isRouteErrorResponse,
   Link,
   useActionData,
   useLoaderData,
@@ -457,10 +458,43 @@ async function requireFirstOrganization(request: Request) {
 
 type IdeeRelayeeParLeServeur = { idea: string; mode?: string; model?: string; provider?: string };
 
+/*
+ * Resolve the session before touching either one-shot handoff. An organization
+ * alone does not identify the owner of a draft.
+ */
+async function projectIdentity(request: Request) {
+  try {
+    const identity = await apiRequest<{ user?: { id?: string } }>(request, '/auth/me');
+    const id = identity?.user?.id;
+
+    if (typeof id === 'string' && id.trim()) {
+      return id;
+    }
+  } catch (error) {
+    // Preserve login and MFA redirects and definitive permission failures.
+    if (error instanceof Response && error.status < 500 && error.status !== 429 && error.status !== 408) {
+      throw error;
+    }
+
+    if (request.signal.aborted) {
+      throw error;
+    }
+  }
+
+  return null;
+}
+
 export async function loader({ request, context }: EnterpriseLoaderArgs) {
   await requireFirstOrganization(request);
 
-  const identity = await apiRequest<{ user: { id: string } }>(request, '/auth/me').catch(() => null);
+  const userId = await projectIdentity(request);
+
+  if (!userId) {
+    throw Response.json(
+      { code: 'PROJECT_IDENTITY_UNAVAILABLE' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 
   const language = resolveModelApiLanguage(resolveRequestLocale(request).language);
 
@@ -553,7 +587,7 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
     }
   >(
     {
-      userId: identity?.user?.id ?? null,
+      userId,
       modelList: visibleModelList,
       providers: visibleProviders,
       defaultProvider: localizeProviderInfo(
@@ -578,6 +612,10 @@ export async function action({ request, context }: EnterpriseActionArgs) {
   const organization = await requireFirstOrganization(request);
   const language = resolveProjectUserAreaLanguage(resolveRequestLocale(request).language);
   const copy = getProjectCreationCopy(language);
+
+  if (!(await projectIdentity(request))) {
+    return json({ error: copy.errors.identityUnavailable.subtitle }, { status: 503 });
+  }
 
   const body = formObject(await request.formData()) as {
     name?: string;
@@ -1678,7 +1716,11 @@ export function ErrorBoundary() {
   const copy = getProjectCreationCopy(i18n.resolvedLanguage ?? i18n.language);
   const error = useRouteError();
   const descriptor = categorizeProjectsNewError(error);
-  const localizedDescriptor = copy.errors.descriptors[descriptor.kind];
+
+  const localizedDescriptor =
+    isRouteErrorResponse(error) && error.status === 503 && error.data?.code === 'PROJECT_IDENTITY_UNAVAILABLE'
+      ? copy.errors.identityUnavailable
+      : copy.errors.descriptors[descriptor.kind];
 
   const shellDescription =
     descriptor.kind === 'auth'

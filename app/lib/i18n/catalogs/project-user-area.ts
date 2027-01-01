@@ -216,6 +216,10 @@ export const projectUserAreaEn = {
         shellAuth: 'Sign in to create a project.',
         shellQuota: 'Project quota reached.',
         shellUnavailable: 'Project creation is temporarily unavailable.',
+        identityUnavailable: {
+          title: 'We couldn’t verify your session',
+          subtitle: 'Project creation is paused. Try again in a few seconds in this tab.',
+        },
         descriptors: {
           auth: {
             title: 'Sign in to create a project',
@@ -600,6 +604,10 @@ export const projectUserAreaFr = {
         shellAuth: 'Connectez-vous pour créer un projet.',
         shellQuota: 'Le quota de projets est atteint.',
         shellUnavailable: 'La création de projet est temporairement indisponible.',
+        identityUnavailable: {
+          title: 'Vérification de la session indisponible',
+          subtitle: 'La création du projet est suspendue. Réessayez dans quelques secondes dans cet onglet.',
+        },
         descriptors: {
           auth: {
             title: 'Connectez-vous pour créer un projet',

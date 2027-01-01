@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { action } from './projects.new';
+import { action, loader } from './projects.new';
 import { toResponse } from '~/lib/test/rr7-data';
 
 const ORIGINAL_ENV = {
@@ -73,6 +73,115 @@ describe('projects/new action', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([503, 429, 'offline', 'missing id'] as const)('holds both handoffs while identity is %s', async (failure) => {
+    const calls: string[] = [];
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      calls.push(path);
+
+      if (path === '/orgs') {
+        return jsonResponse({ organizations: [{ id: 'org_1' }] });
+      }
+
+      if (failure === 'offline') {
+        throw new TypeError('offline');
+      }
+
+      return jsonResponse({ user: { id: ' ' } }, typeof failure === 'number' ? failure : 200);
+    });
+
+    const args = buildActionArgs({ prompt: 'A synthetic project for review' });
+
+    const request = new Request('http://localhost/projects/new', {
+      headers: { cookie: `ecode_relais_idee=${'x'.repeat(32)}` },
+    });
+
+    const result = await loader({ ...args, request }).catch((error: Response) => error);
+
+    expect(result).toBeInstanceOf(Response);
+
+    if (result instanceof Response) {
+      expect(result.status).toBe(503);
+      expect(result.headers.has('set-cookie')).toBe(false);
+      expect(await result.json()).toEqual({ code: 'PROJECT_IDENTITY_UNAVAILABLE' });
+    }
+
+    const blocked = toResponse(await action(args));
+    expect(blocked.status).toBe(503);
+    expect(args.request.bodyUsed).toBe(false);
+    expect(calls).toEqual(['/orgs', '/auth/me', '/orgs', '/auth/me']);
+  });
+
+  it.each([
+    [401, 'AUTH_REQUIRED', '/login?returnTo=%2Fprojects%2Fnew'],
+    [403, 'MFA_REQUIRED', '/mfa-setup'],
+  ] as const)('preserves the %s session redirect', async (status, code, destination) => {
+    const upstream = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ organizations: [{ id: 'org_1' }] }))
+      .mockResolvedValueOnce(jsonResponse({ code }, status));
+    vi.stubGlobal('fetch', upstream);
+
+    const request = new Request('http://localhost/projects/new', { headers: { accept: 'text/html' } });
+    const result = await loader({ ...buildActionArgs({}), request }).catch((error: Response) => error);
+
+    expect(result).toBeInstanceOf(Response);
+
+    if (result instanceof Response) {
+      expect(result.headers.get('location')).toBe(destination);
+    }
+
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the relay through reload and consumes it only after identity recovers', async () => {
+    const idea = 'Une liste de tâches & idées 🧪';
+
+    let available = false;
+
+    const calls: string[] = [];
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+
+      calls.push(path);
+
+      switch (path) {
+        case '/orgs':
+          return jsonResponse({ organizations: [{ id: 'org_1' }] });
+        case '/auth/me':
+          return available ? jsonResponse({ user: { id: 'fixture' } }) : jsonResponse({}, 503);
+        case '/providers/enabled':
+          return jsonResponse({});
+        case '/idea-relays/consume':
+          return jsonResponse({ idea });
+        default:
+          throw new Error('Unexpected request');
+      }
+    });
+
+    const load = () =>
+      loader({
+        ...buildActionArgs({}),
+        request: new Request('http://localhost/projects/new', {
+          headers: { cookie: `ecode_relais_idee=${'x'.repeat(32)}` },
+        }),
+      });
+
+    await expect(load()).rejects.toMatchObject({ status: 503 });
+    await expect(load()).rejects.toMatchObject({ status: 503 });
+    expect(calls).toEqual(['/orgs', '/auth/me', '/orgs', '/auth/me']);
+    available = true;
+
+    const result = await load();
+
+    expect(result.data.userId).toBe('fixture');
+    expect(result.data.ideeRelayee?.idea).toBe(idea);
+    expect(new Headers(result.init?.headers).get('set-cookie')).toContain('Max-Age=0');
+    expect(calls.filter((path) => path === '/idea-relays/consume')).toHaveLength(1);
+  });
+
   it('queues the initial project prompt in IDE state and redirects with a short URL', async () => {
     let fromAiBody: Record<string, unknown> | undefined;
     let ideStateBody: QueuedPromptBody | undefined;
@@ -81,6 +190,10 @@ describe('projects/new action', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+
+        if (String(input).endsWith('/auth/me')) {
+          return jsonResponse({ user: { id: 'fixture' } });
+        }
 
         if (url === 'https://api.example.com/orgs') {
           return jsonResponse({ organizations: [{ id: 'org_1' }] });
@@ -156,6 +269,10 @@ describe('projects/new action', () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
 
+        if (String(input).endsWith('/auth/me')) {
+          return jsonResponse({ user: { id: 'fixture' } });
+        }
+
         if (url === 'https://api.example.com/orgs') {
           return jsonResponse({ organizations: [{ id: 'org_1' }] });
         }
@@ -200,6 +317,10 @@ describe('projects/new action', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
 
+        if (String(input).endsWith('/auth/me')) {
+          return jsonResponse({ user: { id: 'fixture' } });
+        }
+
         if (url === 'https://api.example.com/orgs') {
           return jsonResponse({ organizations: [{ id: 'org_1' }] });
         }
@@ -238,6 +359,10 @@ describe('projects/new action', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/auth/me')) {
+          return jsonResponse({ user: { id: 'fixture' } });
+        }
+
         if (String(input).endsWith('/orgs')) {
           return jsonResponse({ organizations: [{ id: 'org_1' }] });
         }
@@ -260,6 +385,10 @@ describe('projects/new action', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+
+        if (String(input).endsWith('/auth/me')) {
+          return jsonResponse({ user: { id: 'fixture' } });
+        }
 
         if (url === 'https://api.example.com/orgs') {
           return jsonResponse({ organizations: [{ id: 'org_1' }] });
