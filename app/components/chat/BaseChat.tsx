@@ -11613,7 +11613,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                             type="button"
                             className="bolt-mobile-more-item"
                             data-tone={'tone' in item ? item.tone : undefined}
-                            aria-label={item.title}
                             aria-current={activeMobileOpenTabId === item.id ? 'page' : undefined}
                             data-testid={`tool-item-${item.id}`}
                             onClick={() => activateMobileTool(item.id)}

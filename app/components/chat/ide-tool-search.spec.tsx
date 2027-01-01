@@ -72,6 +72,12 @@ it.each([mobileIdeTabsFr, mobileIdeTabsEn])('routes every mobile panel and a fil
   const view = render(results(''));
   expect(view.getAllByRole('button')).toHaveLength(33);
 
+  // Speech input must be able to target the complete visible text of each card.
+  for (const { id, title, description } of tools) {
+    const name = [title, description].filter(Boolean).join(' ');
+    expect(view.getByRole('button', { name })).toBe(view.getByTestId('tool-item-' + id));
+  }
+
   for (const id of IDE_ADDRESSABLE_PANELS) {
     vi.clearAllMocks();
 
