@@ -607,6 +607,38 @@ describe('panel cache arriving between render and effect', () => {
       headers: { 'content-type': 'application/json' },
     });
 
+  it('recovers an offline read once on reconnect without submitting anything', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const methods: string[] = [];
+
+    const { Panel } = wrapper(async (_input, init) => {
+      methods.push(init?.method ?? 'GET');
+
+      if (!navigator.onLine) {
+        throw new TypeError('offline');
+      }
+
+      return loaded('recovered');
+    });
+
+    try {
+      await mount(<Panel projectId="fixture" panel="secrets" />);
+      await until(() => Boolean(document.querySelector('[role="alert"]')), 5000);
+
+      const attempts = methods.length;
+      online.mockReturnValue(true);
+      await act(async () => {
+        window.dispatchEvent(new Event('online'));
+      });
+      await until(() => Boolean(document.querySelector('[data-attempt="recovered"]')));
+      window.dispatchEvent(new Event('online'));
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      expect(methods).toEqual(Array(attempts + 1).fill('GET'));
+    } finally {
+      online.mockRestore();
+    }
+  });
+
   it('does not expose transient settings controls to Tab before the first response', async () => {
     const response = deferredResponse();
     const { Panel } = wrapper(() => response.promise);
