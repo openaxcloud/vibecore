@@ -1941,18 +1941,59 @@ export const ChatImpl = memo(
       return () => window.removeEventListener('vibecore:plan-approved', onPlanApproved as EventListener);
     }, [reload, isLoading]);
 
-    useEffect(() => {
-      const textarea = textareaRef.current;
-
-      if (textarea) {
+    const sizeTextarea = useCallback(
+      (textarea: HTMLTextAreaElement) => {
         textarea.style.height = 'auto';
 
         const scrollHeight = textarea.scrollHeight;
 
         textarea.style.height = `${Math.min(scrollHeight, TEXTAREA_MAX_HEIGHT)}px`;
         textarea.style.overflowY = scrollHeight > TEXTAREA_MAX_HEIGHT ? 'auto' : 'hidden';
+      },
+      [TEXTAREA_MAX_HEIGHT],
+    );
+
+    useEffect(() => {
+      if (textareaRef.current) {
+        sizeTextarea(textareaRef.current);
       }
-    }, [input, textareaRef]);
+    }, [input, sizeTextarea]);
+
+    useEffect(() => {
+      const field = textareaRef.current;
+
+      if (!projectIdeMode || !field || typeof ResizeObserver === 'undefined') {
+        return undefined;
+      }
+
+      /*
+       * Rotation changes wrapping without an input event. The keyboard can also
+       * lower the CSS height limit while the caret stays on the last line.
+       */
+      let width = field.clientWidth;
+      let frame = 0;
+
+      const observer = new ResizeObserver(() => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          if (field.clientWidth !== width) {
+            width = field.clientWidth;
+            sizeTextarea(field);
+          }
+
+          if (document.activeElement === field && field.selectionStart === field.value.length) {
+            field.scrollTop = field.scrollHeight;
+          }
+        });
+      });
+
+      observer.observe(field);
+
+      return () => {
+        observer.disconnect();
+        cancelAnimationFrame(frame);
+      };
+    }, [projectIdeMode, sizeTextarea]);
 
     /*
      * Phase 0 #6 — framer-motion's `animate(selector, …)` throws when the
