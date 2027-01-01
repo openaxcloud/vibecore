@@ -287,3 +287,53 @@ it('does not resend a repair after the receiver accepted it but the reply was lo
   expect(runtime.writeFile).not.toHaveBeenCalled();
   expect(await readFile(join(directory, 'src/App.tsx'), 'utf8')).toBe(healthyApp);
 });
+
+it('applies the complete filter counter reply and reads both files back from disk', async () => {
+  const files = new Map([
+    [
+      'index.html',
+      '<!doctype html>\n<label>Filtre <input id="filter" /></label>\n<output id="count"></output>\n<script type="module" src="/src/filter.js"></script>\n',
+    ],
+    [
+      'src/filter.js',
+      `const items = ["rose", "iris", "lis"];
+const input = document.querySelector("#filter");
+const count = document.querySelector("#count");
+function update() {
+  const query = input.value.toLowerCase();
+  const matches = items.filter((item) => item.includes(query));
+  count.textContent = String(matches.length);
+}
+input.addEventListener("input", update);
+update();
+`,
+    ],
+  ]);
+  const reply = Array.from(files, ([path, source]) => {
+    return `<boltAction type="file" filePath="${path}">${source}</boltAction>`;
+  }).join('\n');
+  const closed: ActionCallbackData[] = [];
+  const parser = new StreamingMessageParser({
+    callbacks: {
+      onActionOpen: (data) => runner.addAction(data),
+      onActionClose: (data) => closed.push(data),
+    },
+  });
+  parser.parse('isolated-turn', `<boltArtifact id="flowers" title="Fleurs">${reply}</boltArtifact>`);
+  expect(closed).toHaveLength(files.size);
+
+  const confirmed = [];
+  for (const data of closed) {
+    runner.addAction(data);
+    await runner.runAction(data, false);
+    expect(runner.actions.get()[data.actionId].status).toBe('complete');
+    confirmed.push(runner.consumeConfirmedFileWrite(data.actionId)?.filePath);
+  }
+
+  expect(confirmed).toEqual([...files.keys()]);
+  expect(runtime.writeFile).toHaveBeenCalledTimes(files.size);
+  expect(repairs).not.toHaveBeenCalled();
+  for (const [path, source] of files) {
+    expect(await readFile(join(directory, path), 'utf8')).toBe(source);
+  }
+});
