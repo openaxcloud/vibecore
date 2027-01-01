@@ -36,6 +36,17 @@ function renderSections(language: 'en' | 'fr') {
 }
 
 describe('remaining homepage sections i18n', () => {
+  it('formats the same counts and percentage when the language changes', async () => {
+    const i18n = renderSections('fr');
+    const values = () => screen.getAllByTestId(/^text-stat-value-/).map((element) => element.textContent);
+
+    expect(values()).toEqual(['2 M+', '10 M+', '5 Md+', '99,99 %']);
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+    expect(values()).toEqual(['2M+', '10M+', '5B+', '99.99%']);
+  });
+
   it('renders professional French copy while preserving brands, people and technology names', () => {
     renderSections('fr');
 

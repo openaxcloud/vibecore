@@ -1,37 +1,50 @@
 import { Users, Rocket, FileCode2, TrendingUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { resolveMarketingLanguage } from '~/lib/i18n/catalogs/marketing';
+import { formatMarketingExactLandingFeaturesPercent } from '~/lib/i18n/catalogs/marketing-exact-landing-features';
 import {
   getMarketingLandingRemainingCopy,
   type MarketingLandingRemainingKey,
 } from '~/lib/i18n/catalogs/marketing-landing-remaining';
 
-const stats: Array<{ labelKey: MarketingLandingRemainingKey; value: string; icon: ReactNode }> = [
+const stats: Array<{
+  labelKey: MarketingLandingRemainingKey;
+  value: number;
+  format: 'count' | 'percent';
+  icon: ReactNode;
+}> = [
   {
     labelKey: 'marketingLanding.stats.activeDevelopers',
-    value: '2M+',
+    value: 2_000_000,
+    format: 'count',
     icon: <Users className="h-5 w-5" aria-hidden />,
   },
   {
     labelKey: 'marketingLanding.stats.appsDeployed',
-    value: '10M+',
+    value: 10_000_000,
+    format: 'count',
     icon: <Rocket className="h-5 w-5" aria-hidden />,
   },
   {
     labelKey: 'marketingLanding.stats.linesOfCode',
-    value: '5B+',
+    value: 5_000_000_000,
+    format: 'count',
     icon: <FileCode2 className="h-5 w-5" aria-hidden />,
   },
   {
     labelKey: 'marketingLanding.stats.uptimeSla',
-    value: '99.99%',
+    value: 0.9999,
+    format: 'percent',
     icon: <TrendingUp className="h-5 w-5" aria-hidden />,
   },
 ];
 
 export default function LandingStats() {
   const { i18n } = useTranslation();
-  const copy = getMarketingLandingRemainingCopy(i18n.resolvedLanguage ?? i18n.language);
+  const language = resolveMarketingLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const copy = getMarketingLandingRemainingCopy(language);
+  const count = new Intl.NumberFormat(language, { notation: 'compact' });
 
   return (
     <section
@@ -57,7 +70,9 @@ export default function LandingStats() {
                 className="text-4xl font-bold bg-gradient-to-r from-ecode-orange via-ecode-orange-light to-ecode-yellow bg-clip-text text-transparent"
                 data-testid={`text-stat-value-${index}`}
               >
-                {stat.value}
+                {stat.format === 'percent'
+                  ? formatMarketingExactLandingFeaturesPercent(stat.value, language)
+                  : `${count.format(stat.value)}+`}
               </div>
               <div
                 className="mt-1 break-words text-[13px] leading-relaxed text-[var(--ecode-text-muted)]"
