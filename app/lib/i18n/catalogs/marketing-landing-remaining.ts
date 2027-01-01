@@ -2,16 +2,16 @@ import { normalizeSupportedLanguage } from '~/lib/i18n/language';
 
 export const marketingLandingRemainingEn = {
   'marketingLanding.cta.title': 'Ready to build something amazing?',
-  'marketingLanding.cta.description': 'Join more than 2 million developers shipping production apps faster.',
+  'marketingLanding.cta.description': 'Start a project or open one from your dashboard.',
   'marketingLanding.cta.start': 'Start building for free',
   'marketingLanding.cta.plans': 'View enterprise plans',
-  'marketingLanding.stats.activeDevelopers': 'Active developers',
-  'marketingLanding.stats.appsDeployed': 'Apps deployed',
-  'marketingLanding.stats.linesOfCode': 'Lines of code',
-  'marketingLanding.stats.uptimeSla': 'Uptime SLA',
-  'marketingLanding.languages.title': 'Every language, every framework',
-  'marketingLanding.languages.description':
-    'Build with your favorite tools—we support more than 29 languages and all major frameworks.',
+  'marketingLanding.tools.title': 'Project tools',
+  'marketingLanding.tools.files': 'File explorer',
+  'marketingLanding.tools.editor': 'Code editor',
+  'marketingLanding.tools.search': 'Project search',
+  'marketingLanding.tools.branch': 'Git branch name',
+  'marketingLanding.languages.title': 'Languages and frameworks',
+  'marketingLanding.languages.description': 'Explore examples of languages and tools used in software projects.',
   'marketingLanding.testimonials.title': 'Trusted by industry leaders',
   'marketingLanding.testimonials.description': 'See what engineering leaders say about the E-Code platform.',
   'marketingLanding.testimonials.rating': '5 out of 5 stars',
@@ -31,17 +31,17 @@ export type MarketingLandingRemainingCopy = Readonly<Record<MarketingLandingRema
 
 export const marketingLandingRemainingFr: MarketingLandingRemainingCopy = {
   'marketingLanding.cta.title': 'Prêt à créer quelque chose d’exceptionnel ?',
-  'marketingLanding.cta.description':
-    'Rejoignez plus de 2 millions de développeurs qui livrent plus rapidement des applications en production.',
+  'marketingLanding.cta.description': 'Créez un projet ou ouvrez-en un depuis votre tableau de bord.',
   'marketingLanding.cta.start': 'Commencer à créer gratuitement',
   'marketingLanding.cta.plans': 'Voir les offres Entreprise',
-  'marketingLanding.stats.activeDevelopers': 'Développeurs actifs',
-  'marketingLanding.stats.appsDeployed': 'Applications déployées',
-  'marketingLanding.stats.linesOfCode': 'Lignes de code',
-  'marketingLanding.stats.uptimeSla': 'SLA de disponibilité',
-  'marketingLanding.languages.title': 'Tous les langages, tous les frameworks',
+  'marketingLanding.tools.title': 'Outils du projet',
+  'marketingLanding.tools.files': 'Explorateur de fichiers',
+  'marketingLanding.tools.editor': 'Éditeur de code',
+  'marketingLanding.tools.search': 'Recherche dans le projet',
+  'marketingLanding.tools.branch': 'Nom de la branche Git',
+  'marketingLanding.languages.title': 'Langages et frameworks',
   'marketingLanding.languages.description':
-    'Créez avec vos outils préférés : nous prenons en charge plus de 29 langages et tous les principaux frameworks.',
+    'Découvrez des exemples de langages et d’outils utilisés dans les projets logiciels.',
   'marketingLanding.testimonials.title': 'La confiance des leaders du secteur',
   'marketingLanding.testimonials.description':
     'Découvrez ce que les responsables de l’ingénierie disent de la plateforme E-Code.',

@@ -4199,6 +4199,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [statusbarGitBusy, setStatusbarGitBusy] = useState(false);
     const [statusbarGitRemoteUrl, setStatusbarGitRemoteUrl] = useState<string | null | undefined>(undefined);
     const statusbarGitBranch = projectBackendState.git?.branch;
+    const displayedGitBranch = statusbarGitBranch ?? 'main';
 
     const runStatusbarGitSync = useCallback(
       async (intent: 'push' | 'pull') => {
@@ -11674,13 +11675,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 type="button"
                 className="bolt-project-statusbar-pill"
                 aria-label={t('chat.copy.openGitPanelBranchValue0Value1_b3c8a94c', {
-                  value0: projectBackendState.git?.branch ?? 'main',
+                  value0: displayedGitBranch,
                   value1: projectBackendState.git?.ahead ?? 0,
                   value2: projectBackendState.git?.behind ?? 0,
                   value3: statusbarChangedFiles,
                 })}
                 title={t('chat.copy.gitBranchValue0AheadValue1Behind_cbe910c1', {
-                  value0: projectBackendState.git?.branch ?? 'main',
+                  value0: displayedGitBranch,
                   value1: projectBackendState.git?.ahead ?? 0,
                   value2: projectBackendState.git?.behind ?? 0,
                   value3: statusbarChangedFiles,
@@ -11689,7 +11690,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               >
                 <span className="i-ph:git-branch" aria-hidden />
                 <span className="bolt-project-statusbar-label">{t('chat.copy.git_58197788')}</span>
-                <strong>{projectBackendState.git?.branch ?? t('chat.copy.main_b28b7af6')}</strong>
+                <strong>{displayedGitBranch}</strong>
                 {statusbarChangedFiles > 0 ? (
                   <span
                     className="bolt-project-statusbar-count"
@@ -11939,9 +11940,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                         value1: cursorPositions[currentDocument.filePath].column,
                       })
                     : t('chat.copy.ln1Col1_b6c4de39');
+
+                const indentation = t('chat.copy.indentation2Spaces_d1008d4c');
+
                 const editorItems: Array<{ key: string; tier: 1 | 2 | 3 | 4; title: string; value: string }> = [
                   { key: 'cursor', tier: 4, title: t('chat.copy.currentCursorPosition_3b9ed6e5'), value: cursorValue },
-                  { key: 'indent', tier: 2, title: t('chat.copy.indentation2Spaces_d1008d4c'), value: 'Spaces: 2' },
+                  {
+                    key: 'indent',
+                    tier: 2,
+                    title: indentation,
+                    value: language.startsWith('fr') ? indentation : 'Spaces: 2',
+                  },
                   { key: 'encoding', tier: 1, title: t('chat.copy.fileEncodingUtf8_b8734a83'), value: 'UTF-8' },
                   {
                     key: 'language',
@@ -25901,7 +25910,7 @@ function ProjectDeploymentsPanel({
                     <span>{t('chat.copy.branch_1627510b')}</span>
                     <PanelInput
                       name="branch"
-                      placeholder={project.gitDefaultBranch ?? t('chat.copy.main_b28b7af6')}
+                      placeholder={project.gitDefaultBranch ?? 'main'}
                       aria-label={t('chat.copy.deploymentBranch_1e947167')}
                     />
                     <small>{t('chat.copy.defaultsToTheProjectBranchWhen_3964715b')}</small>

@@ -81,10 +81,9 @@ export type ForumCountCopy = CountCopy;
 export const marketingExactLandingForumEn = {
   exactLanding: {
     seo: {
-      title: 'E-Code — Build, ship and scale apps with AI',
-      description:
-        'Create production-ready full-stack applications with AI agents, collaborate in real time and deploy with E-Code.',
-      imageAlt: 'E-Code AI development platform',
+      title: 'E-Code — AI-assisted development workspace',
+      description: 'Describe your app idea, browse project files and edit code in the E-Code workspace.',
+      imageAlt: 'E-Code editor and file explorer in a sample project',
     },
     toast: {
       continueTitle: 'Continue refining',
@@ -102,14 +101,14 @@ export const marketingExactLandingForumEn = {
     },
     hero: {
       badge: 'From idea to preview',
-      titleLineOne: 'Build and deploy',
-      titleLineTwo: 'production apps',
+      titleLineOne: 'Develop your app',
+      titleLineTwo: 'with AI assistance',
       titleLineThree: 'at your pace',
       description: 'Describe your idea, try it in Preview and refine it with the agent.',
       placeholder: 'Describe your app idea in any language…',
       buildNow: 'Build now',
       building: 'Opening the builder…',
-      watchDemo: 'Watch demo ({duration})',
+      watchDemo: 'View the editor',
       viewPricing: 'View pricing',
       examplesTitle: 'Pick an idea to customize',
       moreIdeas: 'More examples',
@@ -301,10 +300,10 @@ export const marketingExactLandingForumEn = {
 export const marketingExactLandingForumFr = {
   exactLanding: {
     seo: {
-      title: 'E-Code — Créez, déployez et faites évoluer vos applications avec l’IA',
+      title: 'E-Code — Espace de développement assisté par IA',
       description:
-        'Créez des applications complètes prêtes pour la production avec des agents IA, collaborez en temps réel et déployez-les avec E-Code.',
-      imageAlt: 'Plateforme de développement E-Code propulsée par l’IA',
+        'Décrivez votre idée d’application, parcourez les fichiers du projet et modifiez le code dans l’espace de travail E-Code.',
+      imageAlt: 'Éditeur et explorateur de fichiers E-Code dans un projet de démonstration',
     },
     toast: {
       continueTitle: 'Continuez à préciser votre idée',
@@ -322,14 +321,14 @@ export const marketingExactLandingForumFr = {
     },
     hero: {
       badge: 'De l’idée à l’aperçu',
-      titleLineOne: 'Créez et déployez',
-      titleLineTwo: 'des applications de production',
+      titleLineOne: 'Développez votre application',
+      titleLineTwo: 'avec l’aide de l’IA',
       titleLineThree: 'à votre rythme',
       description: 'Décrivez votre idée, testez l’aperçu et affinez le résultat avec l’agent.',
       placeholder: 'Décrivez votre idée d’application…',
       buildNow: 'Créer maintenant',
       building: 'Ouverture de l’outil de création…',
-      watchDemo: 'Voir la démo ({duration})',
+      watchDemo: 'Voir l’éditeur',
       viewPricing: 'Voir les tarifs',
       examplesTitle: 'Choisissez une idée à personnaliser',
       moreIdeas: 'Plus d’exemples',

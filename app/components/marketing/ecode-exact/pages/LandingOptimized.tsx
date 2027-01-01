@@ -3,12 +3,12 @@
  *
  * Architecture:
  * - Hero section loads immediately (critical path)
- * - All other sections are lazy-loaded via IntersectionObserver
+ * - The preview anchor mounts immediately and its image loads lazily
  * - Minimal imports in initial bundle
  * - CSS animations instead of JS for below-fold content
  */
 
-import { Sparkles, CheckCircle, PlayCircle, ArrowRight, ChevronRight } from 'lucide-react';
+import { Sparkles, CheckCircle, PanelLeft, ArrowRight, ChevronRight } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildPromptForMode, resolveDemoScrollTarget } from './landing-build-intent';
@@ -26,31 +26,23 @@ import {
   readPersistedModelId,
   readPersistedProvider,
 } from '~/components/marketing/ecode-exact/resolve-preferred-model';
-import {
-  formatLandingDemoLabel,
-  getMarketingExactLandingForumCopy,
-} from '~/lib/i18n/catalogs/marketing-exact-landing-forum';
+import { getMarketingExactLandingForumCopy } from '~/lib/i18n/catalogs/marketing-exact-landing-forum';
 import { scrollToElement, scrollWindowBy } from '~/lib/scroll-to';
 import { daterLeRelais, oublierLeRelais } from '~/utils/idee-relayee';
 import { stashModelHandoff } from '~/utils/model-handoff';
 import { origineDeLApplication } from '~/utils/origine-application';
 import { PROMPT_MAX_CHARS } from '~/utils/prompt-validation';
 
-/*
- * Number of reveal-and-retry attempts the "Watch Demo" CTA makes while the lazy
- * video section mounts, and the delay between them. ~10 * 120ms ≈ 1.2s covers the
- * smooth-scroll + IntersectionObserver + Suspense mount of LandingVideo.
- */
+// Bounded fallback for a temporarily unavailable preview anchor.
 const DEMO_SCROLL_MAX_ATTEMPTS = 10;
 const DEMO_SCROLL_RETRY_MS = 120;
-const DEMO_DURATION_MINUTES = 2;
 const LANDING_DRAFT_KEY = 'ecode.landing.idea-draft';
 
 export default function LandingOptimized() {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const copy = getMarketingExactLandingForumCopy(language).exactLanding;
-  const demoLabel = formatLandingDemoLabel(copy.hero.watchDemo, DEMO_DURATION_MINUTES, language);
+  const demoLabel = copy.hero.watchDemo;
   const [, navigate] = useWouterLocation();
   const { toast } = useEcodeToast();
   const [appDescription, setAppDescription] = useState('');
@@ -268,14 +260,6 @@ export default function LandingOptimized() {
     navigate('/projects/new');
   };
 
-  /*
-   * The #video-demo anchor only exists once the lazy LandingVideo section mounts
-   * via IntersectionObserver, so on first paint a plain getElementById(...) is
-   * null and the demo CTA did nothing. Nudge the page toward the video region to
-   * trip the observer, then retry until the anchor appears (bounded), and scroll
-   * to it. window.scrollBy is a no-op in jsdom, which is fine — the retry logic
-   * itself is unit-tested via resolveDemoScrollTarget.
-   */
   const scrollToVideoDemo = () => {
     const attempt = (attemptsRemaining: number) => {
       const anchor = document.getElementById('video-demo');
@@ -415,7 +399,7 @@ export default function LandingOptimized() {
                   onClick={scrollToVideoDemo}
                   data-testid="button-watch-demo-mobile"
                 >
-                  <PlayCircle className="h-4 w-4 shrink-0 text-ecode-accent" aria-hidden="true" />
+                  <PanelLeft className="h-4 w-4 shrink-0 text-ecode-accent" aria-hidden="true" />
                   <span className="min-w-0 break-words">{demoLabel}</span>
                 </Button>
                 <Button
@@ -457,7 +441,7 @@ export default function LandingOptimized() {
                 onClick={scrollToVideoDemo}
                 data-testid="button-watch-demo"
               >
-                <PlayCircle className="h-4 w-4 shrink-0 text-ecode-accent sm:h-5 sm:w-5" aria-hidden="true" />
+                <PanelLeft className="h-4 w-4 shrink-0 text-ecode-accent sm:h-5 sm:w-5" aria-hidden="true" />
                 <span className="min-w-0 break-words">{demoLabel}</span>
               </Button>
               <Button

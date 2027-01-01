@@ -57,6 +57,7 @@ export interface SocialMetaInput {
    * description propre passent leur propre valeur (déjà traduite).
    */
   imageAlt?: string;
+  image?: { src: string; width: number; height: number; type: string };
 }
 
 export function socialMetaTags({
@@ -65,6 +66,7 @@ export function socialMetaTags({
   path,
   type = 'website',
   imageAlt = title,
+  image = { src: DEFAULT_OG_IMAGE, width: 1200, height: 630, type: 'image/jpeg' },
 }: SocialMetaInput): MetaDescriptor[] {
   const url = path ? canonicalUrl(path) : undefined;
 
@@ -74,10 +76,10 @@ export function socialMetaTags({
     { property: 'og:type', content: type },
     { property: 'og:site_name', content: 'E-Code' },
     ...(url ? [{ property: 'og:url', content: url } as MetaDescriptor] : []),
-    { property: 'og:image', content: DEFAULT_OG_IMAGE },
-    { property: 'og:image:type', content: 'image/jpeg' },
-    { property: 'og:image:width', content: '1200' },
-    { property: 'og:image:height', content: '630' },
+    { property: 'og:image', content: image.src },
+    { property: 'og:image:type', content: image.type },
+    { property: 'og:image:width', content: String(image.width) },
+    { property: 'og:image:height', content: String(image.height) },
     { property: 'og:image:alt', content: imageAlt },
     { name: 'twitter:card', content: 'summary_large_image' },
 
@@ -87,7 +89,7 @@ export function socialMetaTags({
      */
     { name: 'twitter:title', content: title },
     { name: 'twitter:description', content: description },
-    { name: 'twitter:image', content: DEFAULT_OG_IMAGE },
+    { name: 'twitter:image', content: image.src },
     { name: 'twitter:image:alt', content: imageAlt },
     ...(url ? [{ tagName: 'link', rel: 'canonical', href: url } as unknown as MetaDescriptor] : []),
   ];

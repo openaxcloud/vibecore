@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import LandingCta from './LandingCTA';
 import LandingLanguages from './LandingLanguages';
-import LandingStats from './LandingStats';
 import LandingTestimonials from './LandingTestimonials';
+import LandingTools from './LandingTools';
 import {
   getMarketingLandingRemainingCopy,
   marketingLandingRemainingEn,
@@ -25,7 +25,7 @@ function renderSections(language: 'en' | 'fr') {
     <I18nextProvider i18n={i18n}>
       <MemoryRouter>
         <LandingCta />
-        <LandingStats />
+        <LandingTools />
         <LandingLanguages />
         <LandingTestimonials />
       </MemoryRouter>
@@ -36,13 +36,34 @@ function renderSections(language: 'en' | 'fr') {
 }
 
 describe('remaining homepage sections i18n', () => {
+  it('lists project tools without audience, deployment or uptime claims in both languages', async () => {
+    const i18n = renderSections('fr');
+    const tools = () => screen.getByTestId('section-tools');
+    const labels = () => Array.from(tools().querySelectorAll('li'), (item) => item.textContent);
+
+    expect(labels()).toEqual([
+      'Explorateur de fichiers',
+      'Éditeur de code',
+      'Recherche dans le projet',
+      'Nom de la branche Git',
+    ]);
+    expect(tools().textContent).not.toMatch(/\d|%|SLA/u);
+    expect(screen.getByTestId('section-cta').textContent).not.toMatch(/million/iu);
+
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+    expect(labels()).toEqual(['File explorer', 'Code editor', 'Project search', 'Git branch name']);
+    expect(tools().textContent).not.toMatch(/\d|%|SLA/u);
+    expect(screen.getByTestId('section-cta').textContent).not.toMatch(/million/iu);
+  });
+
   it('renders professional French copy while preserving brands, people and technology names', () => {
     renderSections('fr');
 
     expect(screen.getByRole('heading', { name: 'Prêt à créer quelque chose d’exceptionnel ?' })).toBeTruthy();
-    expect(screen.getByText('Développeurs actifs')).toBeTruthy();
-    expect(screen.getByText('Applications déployées')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Tous les langages, tous les frameworks' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Outils du projet' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Langages et frameworks' })).toBeTruthy();
     expect(screen.getByText('TypeScript')).toBeTruthy();
     expect(screen.getByText('Kubernetes')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'La confiance des leaders du secteur' })).toBeTruthy();
@@ -66,8 +87,8 @@ describe('remaining homepage sections i18n', () => {
     });
 
     expect(screen.getByRole('heading', { name: 'Ready to build something amazing?' })).toBeTruthy();
-    expect(screen.getByText('Active developers')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Every language, every framework' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Project tools' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Languages and frameworks' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Trusted by industry leaders' })).toBeTruthy();
     expect(screen.getAllByRole('img', { name: '5 out of 5 stars' })).toHaveLength(3);
   });
