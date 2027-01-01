@@ -204,3 +204,23 @@ describe('texte sur fond de couleur — décision du 01/10', () => {
     expect(fautifs).toEqual([]);
   });
 });
+
+describe('IDE — Exécuter / Run et Réessayer / Retry', () => {
+  const normal = CSS.match(/^\.bolt-project-run-button \{([^}]*background:[^}]*)\}/m)?.[1] ?? '';
+  const survol = CSS.match(/^\.bolt-project-run-button:hover \{([^}]*)\}/m)?.[1] ?? '';
+
+  it.each([
+    ['repos', normal],
+    ['survol', survol],
+  ])('garde le texte lisible aux deux extrémités du dégradé au %s', (_, bloc) => {
+    const encre = (bloc + normal).match(/^\s*color:\s*([^\s;!]+)/m)?.[1] ?? '';
+    const fond = bloc.match(/background:\s*linear-gradient\(([^;]+)\)/)?.[1] ?? '';
+    const couleurs = Array.from(fond.matchAll(/hsl\(([^)]+)\)/g), ([, hsl]) => hsl.replace(/,\s*/g, ' '));
+
+    expect(couleurs).toHaveLength(2);
+
+    for (const couleur of couleurs) {
+      expect.soft(contraste(encre, couleur), `${encre} sur ${couleur}`).toBeGreaterThanOrEqual(AA);
+    }
+  });
+});
