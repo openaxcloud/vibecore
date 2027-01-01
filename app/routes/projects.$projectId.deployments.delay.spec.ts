@@ -53,3 +53,26 @@ for (const [language, reason, timeout] of [
     expect(await stalled).toMatchObject({ data: { detected: { mode: 'unknown', pending: true, reason: timeout } } });
   });
 }
+
+it.each([
+  ['fr', 'Impossible de déterminer comment déployer cette application.'],
+  ['en', 'Could not detect how this app should deploy.'],
+])('normalizes malformed successes to a settled unknown target in %s', async (lang, reason) => {
+  for (const body of [
+    '',
+    'not json',
+    'null',
+    '[]',
+    '{}',
+    '{"mode":"static"}',
+    '{"mode":"other","framework":"vite","reason":"bad"}',
+    '{"mode":"static","framework":"vite","reason":"bad","pending":true}',
+    '{"mode":"server","framework":"node","reason":42}',
+    '{"mode":"static","framework":"vite","reason":"bad","reasonCode":"WORKSPACE_PENDING"}',
+  ]) {
+    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'content-type': 'application/json' } }));
+    expect(await detect(lang)).toMatchObject({
+      data: { detected: { mode: 'unknown', reason, pending: false } },
+    });
+  }
+});

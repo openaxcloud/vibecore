@@ -7,7 +7,8 @@ import {
 } from './projects.$projectId.deployments.view';
 import { AppShell } from '~/components/dashboard/SaaSLayout';
 import { UserAreaRouteErrorBoundary } from '~/components/dashboard/UserAreaRouteError';
-import type { DeployDetect, DeployRateCard } from '~/components/deploy/DeployPublishCard';
+import type { DeployRateCard } from '~/components/deploy/DeployPublishCard';
+import { parseDeployDetection } from '~/components/deploy/deploy-detection';
 import {
   apiErrorMessage,
   apiRequest,
@@ -81,11 +82,18 @@ export const loader = async (args: EnterpriseLoaderArgs) => {
       const workspaceId = url.searchParams.get('workspace')?.trim();
       const query = workspaceId ? `?${new URLSearchParams({ workspaceId })}` : '';
 
-      const detected = await apiRequest<DeployDetect>(
-        args.request,
-        `/projects/${projectId}/deployments/detect${query}`,
-        { signal: AbortSignal.any([args.request.signal, deadline]) },
-      );
+      const response = await apiRequest<unknown>(args.request, `/projects/${projectId}/deployments/detect${query}`, {
+        signal: AbortSignal.any([args.request.signal, deadline]),
+      });
+
+      const detected = parseDeployDetection(response);
+
+      if (!detected) {
+        return json({
+          invalidDetection: true,
+          detected: { mode: 'unknown', framework: 'unknown', reason: copy.publish.detectionFailed, pending: false },
+        });
+      }
 
       return json({ detected });
     } catch (error) {

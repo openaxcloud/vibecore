@@ -72,4 +72,37 @@ for (const [language, ready, publishing, failed, historical, unknown] of [
       expect(heading()).toBe(unknown);
     }
   });
+
+  it(`requires an identified target even after reload in ${language}`, () => {
+    const preview = { ...receipt, url: 'http://receipt.invalid/', environment: 'preview' };
+    const view = render(<PublicationReplit {...props} deployments={[preview]} />);
+    expect(heading()).toBe(ready);
+
+    const badge = () => screen.getByTestId('publication-pastille').textContent;
+
+    for (const environment of [undefined, '', 'PRODUCTION', 'other', 'production']) {
+      const row = { ...preview, environment };
+      view.rerender(<PublicationReplit {...props} deployments={[row]} currentDeployment={row} />);
+      expect(heading()).toBe(unknown);
+      expect(badge()).toBe(unknown);
+      expect(screen.queryByTestId('publication-etapes')).toBeNull();
+    }
+
+    for (const row of [
+      { ...receipt, environment: undefined },
+      { ...receipt, id: 'other' },
+      { ...receipt, environment: 'preview' },
+      { ...receipt, provider: 'different' },
+      { ...receipt, projectId: 'different' },
+      { ...receipt, workspaceId: 'different' },
+    ]) {
+      view.rerender(<PublicationReplit {...props} deployments={[receipt]} currentDeployment={row} />);
+      expect(heading()).toBe(unknown);
+      expect(badge()).toBe(unknown);
+      expect(screen.queryByTestId('publication-etapes')).toBeNull();
+    }
+    view.unmount();
+    render(<PublicationReplit {...props} deployments={[{ ...preview }]} currentDeployment={{ ...preview }} />);
+    expect(heading()).toBe(ready);
+  });
 }

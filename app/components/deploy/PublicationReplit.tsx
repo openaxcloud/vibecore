@@ -53,11 +53,13 @@ export interface DemandeDeReparation {
   cible: CibleDeReparation;
 }
 
+type ScopedDeployment = Deploiement & { projectId?: string; workspaceId?: string };
+
 export interface PublicationReplitProps {
-  deployments: readonly Deploiement[];
+  deployments: readonly ScopedDeployment[];
 
   /** Undefined before a submission, null until its receipt is confirmed. */
-  currentDeployment?: Deploiement | null;
+  currentDeployment?: ScopedDeployment | null;
   selectPublication?: (id: string) => void;
   busy?: boolean;
   language?: string | null;
@@ -243,7 +245,24 @@ export const PublicationReplit = memo(
       dernier?.status !== 'READY' || typeof dernier.url !== 'string' || dernier.url.trim() !== domaines[0];
 
     const missingLink = dernier?.status === 'READY' && previousPublication;
-    const unconfirmed = currentDeployment === null || missingLink;
+    const selectedRow = deployments[selectedIndex];
+
+    const identifiedReceipt =
+      validPublicationId(dernier?.id) &&
+      (dernier.environment === 'preview' ||
+        dernier.environment === 'staging' ||
+        dernier.environment === 'production') &&
+      selectedRow?.status === 'READY' &&
+      selectedRow.environment === dernier.environment &&
+      selectedRow.provider === dernier.provider &&
+      selectedRow.projectId === dernier.projectId &&
+      selectedRow.workspaceId === dernier.workspaceId &&
+      selectedRow.url === dernier.url &&
+      deployments.filter((row) => row.id === dernier.id).length === 1;
+
+    const unconfirmed =
+      currentDeployment === null || missingLink || (dernier?.status === 'READY' && !identifiedReceipt);
+
     const gabarits = useMemo(() => gabaritsDisponibles(carteTarifaire), [carteTarifaire]);
 
     const retryButton = useRef<HTMLButtonElement>(null);
@@ -291,17 +310,7 @@ export const PublicationReplit = memo(
         return copy['publication.selectedVersion'];
       }
 
-      const latest = deployments[0];
-
-      if (
-        !previousPublication &&
-        validPublicationId(dernier?.id) &&
-        selectedIndex === 0 &&
-        !deployments.slice(1).some((row) => row.id === dernier.id) &&
-        latest.status === 'READY' &&
-        latest.environment === dernier.environment &&
-        latest.url === dernier.url
-      ) {
+      if (!previousPublication && identifiedReceipt && selectedIndex === 0) {
         return copy['publication.status.live'];
       }
 
@@ -316,7 +325,7 @@ export const PublicationReplit = memo(
       onRepublier && onAction && !enCours && target.geste === 'redeploy' && target.deploymentId === dernier?.id,
     );
 
-    const pastille = missingLink ? 'aucun' : etatDePastille(dernier);
+    const pastille = unconfirmed ? 'aucun' : etatDePastille(dernier);
 
     const cible = dernier?.environment;
     const currentLabel = pastille === 'live' && (cible === 'production' || cible === 'preview') ? cible : pastille;
@@ -578,7 +587,7 @@ export const PublicationReplit = memo(
                   </div>
                 </header>
 
-                <BarreDesEtapes etapes={etapes} copy={copy} />
+                {!unconfirmed && <BarreDesEtapes etapes={etapes} copy={copy} />}
 
                 {avis ? (
                   <p
@@ -742,7 +751,7 @@ export const PublicationReplit = memo(
                 </span>
               }
             >
-              {dernier?.status === 'FAILED' || dernier?.status === 'READY' ? (
+              {dernier?.status === 'FAILED' || (dernier?.status === 'READY' && !unconfirmed) ? (
                 <p className="bolt-publication-quand">{resumeDePublication(dernier)}</p>
               ) : null}
               {(!dernier || (missingLink && !domaines.length)) && (
