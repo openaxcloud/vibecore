@@ -213,7 +213,7 @@ export function Chat({
 }) {
   renderLogger.trace('Chat');
 
-  const { ready, initialMessages, storeMessageHistory, importChat, exportChat } = useChatHistory();
+  const { ready, initialMessages, clearProjectHistory, storeMessageHistory, importChat, exportChat } = useChatHistory();
   const route = useLoaderData<{ id?: string }>();
   const title = useStore(description);
   const canActivate = useEditorCompositionHandoff(ready);
@@ -247,6 +247,7 @@ export function Chat({
       description={title}
       initialMessages={initialMessages}
       exportChat={exportChat}
+      clearProjectHistory={clearProjectHistory}
       storeMessageHistory={storeMessageHistory}
       importChat={importChat}
     />
@@ -300,6 +301,7 @@ interface ChatProps {
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
   initialMessages: Message[];
+  clearProjectHistory: ReturnType<typeof useChatHistory>['clearProjectHistory'];
   storeMessageHistory: (messages: Message[], canClear?: () => boolean) => Promise<void>;
   importChat: (description: string, messages: Message[]) => Promise<void>;
   exportChat: () => void;
@@ -317,6 +319,7 @@ export const ChatImpl = memo(
     initialIdePanels,
     description,
     initialMessages,
+    clearProjectHistory,
     storeMessageHistory,
     importChat,
     exportChat,
@@ -2954,6 +2957,8 @@ export const ChatImpl = memo(
 
           const resetGeneration = generationDuFilRef.current;
 
+          let persisted: Promise<boolean>;
+
           const stillEmpty = () =>
             resetGeneration === generationDuFilRef.current &&
             acceptedGeneration.current !== resetGeneration &&
@@ -2982,7 +2987,7 @@ export const ChatImpl = memo(
 
                 return saveProjectIdeMemory(projectId, {
                   chat: {
-                    id: `project:${projectId}`,
+                    id: memory.chat?.id ?? `project:${projectId}`,
                     description: description ?? copy['chatClient.project.agent'],
                     conversations: [
                       ...(memory.chat?.conversations ?? []),
@@ -3024,12 +3029,18 @@ export const ChatImpl = memo(
              * metadata-only patch would union the old messages into the new id.
              * The asynchronous archive above must never clear a later turn.
              */
-            void saveProjectIdeMemory(projectId, {
-              chat: emptyThread,
-            }).catch((error) => {
-              logger.error('Failed to reset project memory', error);
-              toast.error(copy['chatClient.history.resetFailed']);
-            });
+            persisted = Promise.all([
+              saveProjectIdeMemory(projectId, { chat: { ...emptyThread, archivedMessages: [] } }),
+              clearProjectHistory(emptyThread.metadata),
+            ]).then(
+              () => resetGeneration === generationDuFilRef.current,
+              (error) => {
+                logger.error('Failed to reset project memory', error);
+                toast.error(copy['chatClient.history.resetFailed']);
+
+                return false;
+              },
+            );
 
             /*
              * OUVRIR UNE CONVERSATION NEUVE, tout de suite.
@@ -3045,25 +3056,28 @@ export const ChatImpl = memo(
             pendingPersistRef.current = null;
 
             /*
-             * La copie IndexedDB est écrite APRÈS la conversation neuve : elle porte
-             * l'identifiant courant, et c'est celui-là qui doit être le neuf
-             * — dans la mémoire de projet comme dans IndexedDB.
+             * The empty row is already queued. Only refresh its metadata if
+             * creation succeeded and no accepted turn has superseded the reset.
              */
             ensureProjectAiConversation()
               .catch((error) => {
                 logStore.logError('Failed to open a fresh project AI conversation', error);
               })
-              .then(() => (stillEmpty() ? persistMessageHistory([], stillEmpty) : undefined))
+              .then((id) => (id && stillEmpty() ? persistMessageHistory([], stillEmpty) : undefined))
               .catch((error) => {
                 logger.error('Failed to reset chat history', error);
                 toast.error(copy['chatClient.history.resetFailed']);
               });
           } else {
             pendingPersistRef.current = null;
-            persistMessageHistory([]).catch((error) => {
-              logger.error('Failed to reset chat history', error);
-              toast.error(copy['chatClient.history.resetFailed']);
-            });
+            persisted = persistMessageHistory([])
+              .then(() => true)
+              .catch((error) => {
+                logger.error('Failed to reset chat history', error);
+                toast.error(copy['chatClient.history.resetFailed']);
+
+                return false;
+              });
           }
 
           setStopRequested(false);
@@ -3071,6 +3085,8 @@ export const ChatImpl = memo(
           resetEnhancer();
           setInput('');
           setData(undefined);
+
+          return persisted;
         }}
         designScheme={designScheme}
         setDesignScheme={setDesignScheme}

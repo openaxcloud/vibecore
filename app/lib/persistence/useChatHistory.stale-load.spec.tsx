@@ -82,6 +82,85 @@ describe('isolated actual history hook navigation race', () => {
     mocks.saveProjectIdeMemory.mockResolvedValue(undefined);
   });
   afterEach(cleanup);
+  it.each([undefined, 'new'])('does not recover the previous server thread after a clear with id %s', async (id) => {
+    mocks.loaderData = { projectId: 'A' };
+    mocks.getProjectIdeMemory.mockResolvedValue({ chat: { id: 'project:A', messages: [] } });
+    vi.mocked(getMessages).mockResolvedValueOnce({
+      id: 'project:A',
+      timestamp: new Date().toISOString(),
+      messages: [],
+      metadata: id ? { aiConversationId: id } : {},
+      historyCleared: true,
+    });
+
+    const view = renderHook(() => useChatHistory());
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(view.result.current.initialMessages).toEqual([]);
+    expect(chatMetadata.get()?.aiConversationId).toBe(id);
+    expect(mocks.completerFilSiVide).not.toHaveBeenCalled();
+  });
+
+  it('waits for the empty row, invalidates older writes and ignores late recovery even without an id', async () => {
+    mocks.loaderData = { projectId: 'A' };
+
+    const memory = { chat: { id: 'branch-A', messages: [] } };
+    mocks.getProjectIdeMemory.mockResolvedValue(memory);
+    mocks.getProjectIdeMemorySync.mockReturnValue(memory);
+
+    const view = renderHook(() => useChatHistory());
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+
+    const [, , restore, , adopt] = mocks.completerFilSiVide.mock.calls[0];
+    const old = Promise.withResolvers<void>();
+    const clear = Promise.withResolvers<void>();
+    mocks.setMessages.mockClear().mockReturnValueOnce(old.promise).mockReturnValueOnce(clear.promise);
+    mocks.saveProjectIdeMemory.mockClear();
+    chatId.set(undefined);
+
+    const messages = [{ id: 'a', role: 'user' as const, content: 'old' }];
+    const pending = view.result.current.storeMessageHistory(messages);
+    const done = vi.fn();
+
+    await act(async () => {
+      void view.result.current.clearProjectHistory({}).then(done);
+      old.resolve();
+      await pending;
+      adopt('old');
+      restore(messages);
+    });
+
+    expect(mocks.setMessages.mock.calls[1]).toMatchObject([
+      expect.anything(),
+      'branch-A',
+      [],
+      undefined,
+      expect.anything(),
+      undefined,
+      {},
+      true,
+    ]);
+    expect(done).not.toHaveBeenCalled();
+    expect(mocks.saveProjectIdeMemory).not.toHaveBeenCalled();
+    expect(view.result.current.initialMessages).toEqual([]);
+    expect(chatMetadata.get()?.aiConversationId).toBeUndefined();
+    clear.resolve();
+    await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  });
+
+  it('propagates a rejected reset transaction to the confirmation action', async () => {
+    mocks.loaderData = { projectId: 'A' };
+    mocks.getProjectIdeMemory.mockResolvedValue({ chat: { id: 'branch-A', messages: [] } });
+
+    const view = renderHook(() => useChatHistory());
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+
+    const error = new Error('synthetic abort');
+    mocks.setMessages.mockRejectedValueOnce(error);
+    await act(async () => {
+      await expect(view.result.current.clearProjectHistory({})).rejects.toBe(error);
+    });
+  });
+
   it.each(['owner', 'other'])(
     'keeps an empty server history after a conflict only for the affected viewer (%s)',
     async (viewerId) => {

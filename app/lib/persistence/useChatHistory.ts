@@ -42,6 +42,7 @@ export interface ChatHistoryItem {
   messages: Message[];
   timestamp: string;
   metadata?: IChatMetadata;
+  historyCleared?: boolean;
 }
 
 const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
@@ -147,6 +148,8 @@ export function useChatHistory() {
   const { id: mixedId, projectId, viewerId } = useLoaderData<{ id?: string; projectId?: string; viewerId?: string }>();
   const [searchParams] = useSearchParams();
 
+  const resetRevision = useRef(0);
+
   // Toastify only checks active IDs. The global three-slot queue can also hold duplicates.
   const pendingSaveNotices = useRef(new Set<string>());
 
@@ -165,6 +168,8 @@ export function useChatHistory() {
   useEffect(() => {
     let active = true;
 
+    const loadedRevision = resetRevision.current;
+
     if (!db && !projectId) {
       setReady(true);
 
@@ -182,7 +187,7 @@ export function useChatHistory() {
     if (projectId) {
       getProjectIdeMemory(projectId)
         .then(async (memory) => {
-          if (!active) {
+          if (!active || loadedRevision !== resetRevision.current) {
             return;
           }
 
@@ -207,7 +212,7 @@ export function useChatHistory() {
               ? await getMessages(db, projectChatId).catch(() => undefined as unknown as ChatHistoryItem | undefined)
               : undefined;
 
-          if (!active) {
+          if (!active || loadedRevision !== resetRevision.current) {
             return;
           }
 
@@ -227,18 +232,22 @@ export function useChatHistory() {
            * Délibérément après le rendu et non devant : un serveur lent doit
            * retarder le COMPLÉMENT du fil, jamais son affichage.
            */
-          if (!emptyAfterConflict) {
+          /*
+           * An explicit clear is authoritative even before the new server id exists.
+           * An ordinary empty cache must still be eligible for server recovery.
+           */
+          if (!emptyAfterConflict && !storedMessages?.historyCleared) {
             void completerFilSiVide(
               messages,
               projectId,
               (messages) => {
-                if (active) {
+                if (active && loadedRevision === resetRevision.current) {
                   setInitialMessages(messages);
                 }
               },
               undefined,
               (conversationId) => {
-                if (active) {
+                if (active && loadedRevision === resetRevision.current) {
                   adopterLaConversationServeur(projectId, conversationId);
                 }
               },
@@ -271,12 +280,12 @@ export function useChatHistory() {
             );
           }
 
-          if (active) {
+          if (active && loadedRevision === resetRevision.current) {
             setReady(true);
           }
         })
         .catch((error) => {
-          if (!active) {
+          if (!active || loadedRevision !== resetRevision.current) {
             return;
           }
 
@@ -539,7 +548,25 @@ ${value.content}
         toast.error(message);
       }
     },
+    clearProjectHistory: async (metadata: IChatMetadata) => {
+      if (!projectId || !db) {
+        throw Object.assign(new Error(), { code: 'CHAT_RESET_STORAGE_UNAVAILABLE' });
+      }
+
+      resetRevision.current++;
+      setArchivedMessages([]);
+
+      /*
+       * Queue the transaction now, before any later send can write its own row.
+       * setMessages resolves on transaction completion. Its next nonempty put
+       * replaces the marker as well as the transcript.
+       */
+      const id = getProjectIdeMemorySync(projectId)?.chat?.id ?? `project:${projectId}`;
+      await setMessages(db, id, [], urlId, description.get(), undefined, metadata, true);
+    },
     storeMessageHistory: async (messages: Message[], canClear?: () => boolean) => {
+      const revision = resetRevision.current;
+
       if (!db && !projectId) {
         return;
       }
@@ -600,6 +627,7 @@ ${value.content}
               readDescription() ?? copy['chatHistory.fallback.projectAssistant'],
               undefined,
               readMetadata(),
+              Boolean(canClear),
             ).catch((error) => {
               logSafeChatHistoryError(safeError('chatHistory.error.persistProjectMemory', error));
             });
@@ -609,7 +637,7 @@ ${value.content}
            * A turn can be accepted while the IndexedDB transaction is pending.
            * The reset already cleared project memory before creating the thread.
            */
-          if (canClear && !canClear()) {
+          if (revision !== resetRevision.current || (canClear && !canClear())) {
             return;
           }
 
@@ -621,7 +649,7 @@ ${value.content}
               metadata: readMetadata(),
               messages: [],
               clearMessages: true,
-              archivedMessages,
+              archivedMessages: canClear ? [] : archivedMessages,
             },
           }).catch(reportSaveFailure);
         }
@@ -696,7 +724,7 @@ ${value.content}
         );
       }
 
-      if (projectId) {
+      if (projectId && revision === resetRevision.current) {
         await saveProjectIdeMemory(projectId, {
           chat: {
             id: finalChatId,

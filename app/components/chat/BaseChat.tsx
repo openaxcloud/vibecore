@@ -2344,7 +2344,7 @@ interface BaseChatProps {
   onProjectAgentExecutionModeChange?: (mode: string) => void;
   append?: (message: Message) => void;
   onRewindToMessage?: (messageId: string) => void;
-  resetChat?: () => void;
+  resetChat?: () => Promise<boolean>;
   designScheme?: DesignScheme;
   setDesignScheme?: (scheme: DesignScheme) => void;
   selectedElement?: ElementInfo | null;
@@ -8069,11 +8069,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setConfirmClearHistoryOpen(true);
     }, [messages]);
 
-    const confirmClearProjectConversation = useCallback(() => {
+    const confirmClearProjectConversation = useCallback(async () => {
       setConfirmClearHistoryOpen(false);
-      resetChat?.();
-      toast.success(t('chat.copy.historyCleared_5a2d82b8'));
-    }, [resetChat]);
+
+      if (await resetChat?.()) {
+        toast.success(t('chat.copy.historyCleared_5a2d82b8'));
+      }
+    }, [resetChat, t]);
 
     const exportProjectConversation = useCallback(() => {
       const currentMessages = messages ?? [];

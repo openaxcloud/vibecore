@@ -138,6 +138,7 @@ export async function setMessages(
   description?: string,
   timestamp?: string,
   metadata?: IChatMetadata,
+  historyCleared = false,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readwrite');
@@ -155,6 +156,7 @@ export async function setMessages(
       description,
       timestamp: timestamp ?? new Date().toISOString(),
       metadata,
+      ...(historyCleared && !messages.length ? { historyCleared: true } : {}),
     });
 
     /*

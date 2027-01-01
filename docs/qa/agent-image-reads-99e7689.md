@@ -151,3 +151,27 @@ Le banc temporaire Chromium utilise le vrai ChatBox et les rappels extraits des 
 Ces essais ne montent pas l’IDE complet. Ils ne vérifient ni le service de stockage distant, ni la réponse du modèle, ni les appareils physiques. La réouverture porte sur les deux stockages locaux dans le navigateur.
 
 ESLint sur les cinq fichiers TypeScript modifiés et TypeScript web sans émission passent. Les deux commandes exactes de validation des catalogues et de contrôle des sources de `i18n:check` passent avec 19 296 clés concordantes en français et en anglais, sans changement de référence.
+
+## Rechargement complet pendant l’ouverture du fil
+
+Sur `e2fcdbc2587736ec3c81f2a7efc26eafe3fdcbcb`, le rechargement réel de la page après la notification de succès rétablissait le message synthétique `local` et l’identifiant `old` depuis IndexedDB. La mémoire du projet contenait déjà une liste vide. Le test avait confirmé l’effacement, suspendu la création, puis soumis `next` et `b.png` avant de recharger sans libérer la création.
+
+La confirmation lance maintenant la transaction IndexedDB sans attendre de nouvel identifiant. La notification de succès attend la fin de cette transaction et la sauvegarde de la mémoire du projet. Une ligne vide marquée `historyCleared` interdit la recherche automatique du dernier fil serveur. Une ligne vide ordinaire conserve son mécanisme de récupération. Le prochain enregistrement non vide remplace le marqueur. Les lectures et sauvegardes parties avant la remise à zéro ne peuvent plus réintroduire l'ancien fil dans le hook. Le rafraîchissement ultérieur de l’identifiant reste soumis au contrôle de génération et d’acceptation.
+
+### Banc hors ligne
+
+Le banc temporaire reprend les rappels de confirmation, d’effacement, de préparation, d’envoi et de persistance extraits des sources et monte ChatBox. Il utilise le module de mémoire du projet, localStorage et IndexedDB natif. Playwright recharge le document avec `page.reload()`, puis remonte le vrai hook `useChatHistory` dans le nouveau contexte JavaScript. Le routage, les réponses réseau, la récupération serveur et append sont des doubles. Aucun modèle ni serveur réel n’est sollicité.
+
+Les quatre configurations combinent français et anglais, écran tactile émulé de 390 × 844 et bureau de 1440 × 844. Les données proviennent uniquement du banc.
+
+| Vérification | Résultat |
+| --- | --- |
+| Rechargement immédiat juste après confirmation, puis essai distinct après notification avec envoi en attente | Fil vide, aucun ancien identifiant, aucun repli sur le dernier fil serveur |
+| Retrait de b.png, annulation de préparation, arrêt, quota refusé ou création en erreur | Aucun append, saisie conservée avant rechargement, ancien fil absent après rechargement |
+| Acceptation, nouvelle tentative après quota ou modification du brouillon pendant l’attente | Le nouveau message seul est restauré avec le nouvel identifiant |
+| Notification de fin de transaction retardée | Aucun succès anticipé. La confirmation tardive conserve le nouveau brouillon, y compris si un envoi a entre-temps été accepté |
+| Transaction IndexedDB réellement annulée | Erreur visible et aucune notification de succès |
+
+La vérification du brouillon et des images porte sur le composeur en cours d’utilisation. Elle ne garantit pas la restauration d’un fichier sélectionné après fermeture de la page. Le banc ne monte pas l’IDE entier et ne vérifie ni appareils physiques ni stockage distant.
+
+Le bilan local compte 104 essais Chromium réussis. Les 36 cas de rechargement du composeur et les 16 vérifications de confirmation ou d’erreur incluent 48 rechargements réels et 4 annulations de transaction. Les 52 autres essais couvrent les régressions du composeur et des premiers tours. Les 21 suites Vitest totalisent 242 tests réussis. ESLint sur les cinq fichiers TypeScript et TypeScript web sans émission passent. Les scripts exacts de `i18n:check`, exécutés directement, valident 19 296 clés concordantes et le contrôle des sources sans modification des seuils.
