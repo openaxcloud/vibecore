@@ -10,6 +10,7 @@ export function createPanelRequest<T>() {
   const pending = new Map<string, () => void>();
 
   return {
+    current: flights.current,
     run(key: string, load: (signal: AbortSignal) => Promise<T>): Promise<T> {
       return flights.run(
         key,
