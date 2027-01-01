@@ -1,3 +1,12 @@
+import type { IChatMetadata } from '~/lib/persistence/db';
+
+export function emptyProjectThread(current: IChatMetadata | undefined) {
+  const metadata = { ...current };
+  delete metadata.aiConversationId;
+
+  return { metadata, messages: [], clearMessages: true };
+}
+
 interface ConversationTarget {
   generation: number;
   operation: AbortController | null;

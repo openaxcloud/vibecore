@@ -198,6 +198,34 @@ describe('la restauration d’un projet consulte la banque serveur', () => {
     );
   });
 
+  it.each(['pending', 'accepted', 'replaced'])('reset during IndexedDB write with a %s turn', async (state) => {
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    const transaction = Promise.withResolvers<undefined>();
+    mocks.setMessages.mockReturnValueOnce(transaction.promise);
+    mocks.saveProjectIdeMemory.mockClear();
+
+    let generation = 1;
+    let accepted: number | undefined;
+
+    const save = result.current.storeMessageHistory([], () => generation === 1 && accepted !== generation);
+
+    expect(mocks.setMessages).toHaveBeenCalled();
+    expect(mocks.saveProjectIdeMemory).not.toHaveBeenCalled();
+
+    if (state === 'accepted') {
+      accepted = generation;
+    } else if (state === 'replaced') {
+      generation++;
+    }
+
+    transaction.resolve(undefined);
+    await save;
+
+    expect(mocks.saveProjectIdeMemory).toHaveBeenCalledTimes(state === 'pending' ? 1 : 0);
+  });
+
   /*
    * CONV-001 (moitié DUPLICATION) — LA MOITIÉ QUI SE PERD.
    *

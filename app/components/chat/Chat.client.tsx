@@ -40,7 +40,7 @@ import { useSettings } from '~/lib/hooks/useSettings';
 import { useSendPreparation } from './useSendPreparation';
 import { useImageReads } from './useImageReads';
 import { chatMetadata, description, useChatHistory } from '~/lib/persistence';
-import { getProjectIdeMemory, saveProjectIdeMemory } from '~/lib/persistence/projectIdeMemory';
+import { getProjectIdeMemory, getProjectIdeMemorySync, saveProjectIdeMemory } from '~/lib/persistence/projectIdeMemory';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -78,7 +78,7 @@ import { supabaseConnection } from '~/lib/stores/supabase';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
 import type { LlmErrorAlertType } from '~/types/actions';
 import { partagerLaCreation } from './creation-partagee';
-import { dispatchAfterCreation } from './active-conversation';
+import { dispatchAfterCreation, emptyProjectThread } from './active-conversation';
 import { fautIlAdopterLaTranscriptionRestauree } from './late-stored-transcript';
 import { projectAiMessagesToChatMessages, type ProjectAiMessagesResponse } from './projectAiTranscript';
 import { PendingComposerShell } from './PendingComposerShell';
@@ -300,7 +300,7 @@ interface ChatProps {
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
   initialMessages: Message[];
-  storeMessageHistory: (messages: Message[]) => Promise<void>;
+  storeMessageHistory: (messages: Message[], canClear?: () => boolean) => Promise<void>;
   importChat: (description: string, messages: Message[]) => Promise<void>;
   exportChat: () => void;
   description?: string;
@@ -575,7 +575,7 @@ export const ChatImpl = memo(
      */
     const isLoadingRef = useRef(false);
     const handledCompletionsRef = useRef(0);
-    const pendingPersistRef = useRef<Message[] | null>(null);
+    const pendingPersistRef = useRef<[Message[], (() => boolean)?] | null>(null);
     const persistInFlightRef = useRef<Promise<void> | null>(null);
     const rangPersistanceRef = useRef(0);
 
@@ -591,6 +591,7 @@ export const ChatImpl = memo(
      * synchronise plus.
      */
     const generationDuFilRef = useRef(0);
+    const acceptedGeneration = useRef<number>();
     const creationDeConversationRef = useRef<Promise<string> | null>(null);
     const creationScope = useRef(0);
     const filVideParLUtilisateurRef = useRef(false);
@@ -851,8 +852,8 @@ export const ChatImpl = memo(
     };
 
     const persistMessageHistory = useCallback(
-      (nextMessages: Message[]) => {
-        pendingPersistRef.current = nextMessages.map(publicMessage);
+      (nextMessages: Message[], canClear?: () => boolean) => {
+        pendingPersistRef.current = [nextMessages.map(publicMessage), canClear];
 
         if (persistInFlightRef.current) {
           return persistInFlightRef.current;
@@ -860,9 +861,13 @@ export const ChatImpl = memo(
 
         const drainPendingSaves = async () => {
           while (pendingPersistRef.current) {
-            const snapshot = pendingPersistRef.current;
+            const [snapshot, stillCurrent] = pendingPersistRef.current;
             const generation = generationDuFilRef.current;
             pendingPersistRef.current = null;
+
+            if (stillCurrent && !stillCurrent()) {
+              continue;
+            }
 
             /*
              * TROIS HYPOTHÈSES, LE MÊME PROFIL OBSERVABLE.
@@ -893,7 +898,7 @@ export const ChatImpl = memo(
             journal('local', 'entree');
 
             try {
-              await storeMessageHistory(snapshot);
+              await storeMessageHistory(snapshot, stillCurrent);
               journal('local', 'sortie', { dureeMs: Date.now() - departLocal });
             } catch (erreur) {
               journal('local', 'rejet', { dureeMs: Date.now() - departLocal, erreur: String(erreur).slice(0, 200) });
@@ -928,7 +933,7 @@ export const ChatImpl = memo(
             persistInFlightRef.current = null;
 
             if (pendingPersistRef.current) {
-              void persistMessageHistory(pendingPersistRef.current);
+              void persistMessageHistory(...pendingPersistRef.current);
             }
           });
 
@@ -1497,6 +1502,9 @@ export const ChatImpl = memo(
               operation.abort();
               return undefined;
             }
+
+            // Only a validated dispatch supersedes the reset, even before React publishes messages.
+            acceptedGeneration.current = generationDuFilRef.current;
 
             return append(...args);
           },
@@ -2948,17 +2956,20 @@ export const ChatImpl = memo(
 
           const stillEmpty = () =>
             resetGeneration === generationDuFilRef.current &&
-            !sendPreparation.isPending() &&
-            !submittedPrompt.current &&
+            acceptedGeneration.current !== resetGeneration &&
             !latestMessagesRef.current.length;
 
           if (projectIdeMode && projectId) {
-            getProjectIdeMemory(projectId)
+            // Avoid fetching an old transcript back into the cache during reset.
+            const snapshot = getProjectIdeMemorySync(projectId);
+            const archive = snapshot ? Promise.resolve(snapshot) : getProjectIdeMemory(projectId);
+
+            archive
               .then((memory) => {
                 const currentMessages = messages.filter((message) => !message.annotations?.includes('no-store'));
 
                 if (!currentMessages.length || resetGeneration !== generationDuFilRef.current) {
-                  return;
+                  return undefined;
                 }
 
                 const now = new Date().toISOString();
@@ -2969,11 +2980,10 @@ export const ChatImpl = memo(
                     ? crypto.randomUUID()
                     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-                void saveProjectIdeMemory(projectId, {
+                return saveProjectIdeMemory(projectId, {
                   chat: {
                     id: `project:${projectId}`,
                     description: description ?? copy['chatClient.project.agent'],
-                    ...(stillEmpty() ? { messages: [], clearMessages: true } : {}),
                     conversations: [
                       ...(memory.chat?.conversations ?? []),
                       {
@@ -3005,19 +3015,21 @@ export const ChatImpl = memo(
           latestMessagesRef.current = [];
 
           if (projectIdeMode && projectId) {
-            const currentMetadata = chatMetadata.get();
+            const emptyThread = emptyProjectThread(chatMetadata.get());
+            previousConversation.current = undefined;
+            chatMetadata.set(emptyThread.metadata);
 
-            if (currentMetadata?.aiConversationId) {
-              const nextMetadata = { ...currentMetadata };
-              delete nextMetadata.aiConversationId;
-              previousConversation.current = undefined;
-              chatMetadata.set(nextMetadata);
-              void saveProjectIdeMemory(projectId, {
-                chat: {
-                  metadata: nextMetadata,
-                },
-              });
-            }
+            /*
+             * Replace the active transcript synchronously in the local cache. A
+             * metadata-only patch would union the old messages into the new id.
+             * The asynchronous archive above must never clear a later turn.
+             */
+            void saveProjectIdeMemory(projectId, {
+              chat: emptyThread,
+            }).catch((error) => {
+              logger.error('Failed to reset project memory', error);
+              toast.error(copy['chatClient.history.resetFailed']);
+            });
 
             /*
              * OUVRIR UNE CONVERSATION NEUVE, tout de suite.
@@ -3033,7 +3045,7 @@ export const ChatImpl = memo(
             pendingPersistRef.current = null;
 
             /*
-             * Le fil vide est écrit APRÈS la conversation neuve : il porte
+             * La copie IndexedDB est écrite APRÈS la conversation neuve : elle porte
              * l'identifiant courant, et c'est celui-là qui doit être le neuf
              * — dans la mémoire de projet comme dans IndexedDB.
              */
@@ -3041,7 +3053,7 @@ export const ChatImpl = memo(
               .catch((error) => {
                 logStore.logError('Failed to open a fresh project AI conversation', error);
               })
-              .then(() => (stillEmpty() ? persistMessageHistory([]) : undefined))
+              .then(() => (stillEmpty() ? persistMessageHistory([], stillEmpty) : undefined))
               .catch((error) => {
                 logger.error('Failed to reset chat history', error);
                 toast.error(copy['chatClient.history.resetFailed']);

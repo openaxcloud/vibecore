@@ -539,7 +539,7 @@ ${value.content}
         toast.error(message);
       }
     },
-    storeMessageHistory: async (messages: Message[]) => {
+    storeMessageHistory: async (messages: Message[], canClear?: () => boolean) => {
       if (!db && !projectId) {
         return;
       }
@@ -603,6 +603,14 @@ ${value.content}
             ).catch((error) => {
               logSafeChatHistoryError(safeError('chatHistory.error.persistProjectMemory', error));
             });
+          }
+
+          /*
+           * A turn can be accepted while the IndexedDB transaction is pending.
+           * The reset already cleared project memory before creating the thread.
+           */
+          if (canClear && !canClear()) {
+            return;
           }
 
           await saveProjectIdeMemory(projectId, {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { dispatchAfterCreation } from './active-conversation';
+import { dispatchAfterCreation, emptyProjectThread } from './active-conversation';
 import { partagerLaCreation } from './creation-partagee';
 
 function setup() {
@@ -99,5 +99,53 @@ describe('dispatch after conversation creation', () => {
       () => append(message, options),
     );
     expect(append).toHaveBeenCalledExactlyOnceWith(message, options);
+  });
+});
+
+describe('reset before conversation creation', () => {
+  it.each([false, true])('reopens only the active thread when dispatch is accepted = %s', async (accepted) => {
+    const memory = await import('~/lib/persistence/projectIdeMemory');
+    const id = 'reset-test';
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ ideState: null })),
+    );
+    memory.setProjectIdeMemorySaveDebounceMsForTest(0);
+
+    try {
+      const previous = { aiConversationId: 'old', selectedModel: 'test' };
+      const old = { id: 'a', role: 'user' as const, content: 'before' };
+      const next = { id: 'b', role: 'user' as const, content: 'after' };
+      await memory.saveProjectIdeMemory(id, { chat: { metadata: previous, messages: [old] } });
+
+      const thread = emptyProjectThread(previous);
+      await memory.saveProjectIdeMemory(id, { chat: thread });
+      expect(previous.aiConversationId).toBe('old');
+      expect(thread.metadata).toEqual({ selectedModel: 'test' });
+      await memory.saveProjectIdeMemory(id, { chat: { metadata: { ...thread.metadata, aiConversationId: 'new' } } });
+
+      if (accepted) {
+        await memory.saveProjectIdeMemory(id, { chat: { messages: [next] } });
+      }
+
+      await memory.saveProjectIdeMemory(id, {
+        chat: { conversations: [{ id: 'archive', title: 'test', createdAt: '1', updatedAt: '1', messages: [old] }] },
+      });
+      memory.clearProjectIdeMemoryCacheForTest(id);
+
+      const { chat } = await memory.getProjectIdeMemory(id);
+      expect(chat?.messages).toEqual(accepted ? [next] : []);
+      expect(chat?.metadata?.aiConversationId).toBe('new');
+      expect(chat?.conversations?.[0].messages).toEqual([old]);
+    } finally {
+      memory.clearProjectIdeMemoryCacheForTest();
+      vi.unstubAllGlobals();
+    }
   });
 });

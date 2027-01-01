@@ -124,3 +124,30 @@ Les 13 scénarios suivants ont été exécutés en français et anglais, au clav
 Les 18 suites ciblées totalisent 163 tests réussis. Les trois suites supplémentaires couvrent le garde d’envoi et les chemins réels de restauration de l’historique avec des doubles de stockage. Les tests de barre d’outils exercent également deux validations dans un même lot React. ESLint et TypeScript web passent. Les deux scripts de `i18n:check` exécutés directement valident 19 296 clés concordantes et la référence de source inchangée.
 
 Le remplacement des métadonnées a été injecté dans le banc navigateur. Les tests du hook d’historique vérifient séparément son alimentation du store. La navigation complète dans l’IDE, le transport du SDK après append, les appareils physiques et la CI distante ne font pas partie de cette preuve locale.
+
+## Persistance du fil après effacement et préparation interrompue
+
+Sur `83c24720800b01a1e093575ddcf03d42e2394988`, le banc a reproduit le cas suivant en français sur mobile émulé. Le fil contient le texte synthétique `local`. Après confirmation de l’effacement, la création reste suspendue. On joint `b.png` au texte `next`, on valide, on libère la lecture de l’archive, puis on bloque le quota et on libère la création. Aucun append et aucune écriture vide. Le module réel de mémoire restitue `local` sous le nouvel identifiant `new`.
+
+Le reset remplace désormais les messages actifs par une liste vide en même temps qu’il retire l’ancien identifiant. L’archivage ne touche plus aux messages actifs. La génération est marquée acceptée après les contrôles du fil, du quota et de la sélection, juste avant append. Ce point constate l’acceptation par le composeur, sans présumer du succès du transport. Le garde de l’écriture vide est revérifié à la sortie de la file puis après l’attente IndexedDB. Une préparation en cours n’empêche plus l’effacement.
+
+### Protocole de vérification locale
+
+Le banc temporaire Chromium utilise le vrai ChatBox et les rappels extraits des sources du composeur. Les quatre configurations combinent français et anglais, écran tactile émulé de 390 × 844 et clavier de bureau de 1440 × 844. Les fichiers sont synthétiques. Les réponses réseau, le quota et append sont simulés hors ligne.
+
+| Scénario après reset | Résultat vérifié à la réouverture |
+| --- | --- |
+| Quota refusé, annulation par bouton, arrêt ou échec de création | Aucun append, fil actif vide, saisie et b.png conservés |
+| Retrait de b.png pendant la création | Aucun append, fil actif vide, texte conservé sans image |
+| Acceptation directe ou nouvelle tentative après levée du refus | Un seul append avec b.png, seul le nouveau message figure dans le fil actif |
+| Saisie d’un autre texte et ajout de c.png pendant la préparation | Le premier message accepté reste seul dans le fil. Le nouveau brouillon et son image restent disponibles |
+| Lecture de l’archive libérée après acceptation | L’ancien message apparaît uniquement dans l’archive. Le nouveau reste actif |
+
+- 36 essais avec lecture d’archive différée, module `projectIdeMemory` réel, vidage du cache applicatif et relecture depuis localStorage. La copie IndexedDB est simulée dans cette série.
+- 32 essais avec archive en cache, file de persistance et corps de `storeMessageHistory` extraits des sources, module `db.ts` réel et IndexedDB natif Chromium. Les huit cas hors lecture différée ferment et rouvrent la base, vérifient les messages ainsi que le nouvel identifiant quand la création aboutit, et relisent aussi la mémoire du projet.
+- 52 essais de régression sur les doubles validations, changements de fil, retraits, annulation, quota, brouillons et premiers tours.
+- 20 suites Vitest, 220 tests. Deux cas rouvrent la mémoire du projet avec et sans acceptation. Trois cas suspendent l’écriture IndexedDB du hook réel, puis vérifient le comportement en cas de préparation, acceptation ou remplacement de génération.
+
+Ces essais ne montent pas l’IDE complet. Ils ne vérifient ni le service de stockage distant, ni la réponse du modèle, ni les appareils physiques. La réouverture porte sur les deux stockages locaux dans le navigateur.
+
+ESLint sur les cinq fichiers TypeScript modifiés et TypeScript web sans émission passent. Les deux commandes exactes de validation des catalogues et de contrôle des sources de `i18n:check` passent avec 19 296 clés concordantes en français et en anglais, sans changement de référence.
