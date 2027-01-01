@@ -7793,6 +7793,12 @@ body :where(.lucide, svg[data-lucide]) {
   max-width: min(100%, var(--chat-max-width));
 }
 
+/* Keep the reading width stable when the first streamed reply starts to
+ * overflow. Only the inner scrollport needs space for a native scrollbar. */
+.bolt-project-agent-scroll:not(.bolt-responsive-ide-mobile *) > :has(> .bolt-project-agent-transcript) {
+  scrollbar-gutter: stable;
+}
+
 .bolt-project-agent-transcript {
   min-width: 0;
 
