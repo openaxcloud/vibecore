@@ -110,7 +110,7 @@ async function mount(
 
   const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
   const container = document.createElement('div');
-  document.body.append(container);
+  document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => root!.render(<Panel data={data} projectId="fixture" onSubmit={onSubmit} busy={false} />));
 
@@ -140,11 +140,19 @@ for (const language of ['en', 'fr'] as const) {
       const cards = container.querySelectorAll<HTMLButtonElement>('[data-testid^="button-connect-"]');
       const linked: string[] = [];
 
+      expect(cards).toHaveLength(32);
+
       for (const card of cards) {
         await act(async () => card.click());
 
         const config = container.querySelector('[data-testid="dialog-integration-config"]')!;
         const link = config.querySelector('a[href="/settings/connections"]');
+
+        // Only Slack and GitHub have legacy records in this fixture.
+        if (!['button-connect-slack', 'button-connect-github'].includes(card.dataset.testid!)) {
+          expect(config.textContent).toContain(t('baseChatAst.status.notConnected'));
+          expect(card.closest('article')?.querySelector('[data-status]')).toBeNull();
+        }
 
         if (link) {
           linked.push(card.dataset.testid!.slice('button-connect-'.length));
