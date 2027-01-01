@@ -14,7 +14,7 @@ const powerValue: AgentPowerControlsValue = {
   highPowerModel: false,
   extendedThinking: false,
   turboMode: false,
-  buildTier: 'economy',
+  buildTier: 'power',
 };
 
 function withLocale(language: 'en' | 'fr', node: React.ReactNode) {
@@ -41,9 +41,26 @@ describe('chat controls i18n', () => {
     expect(trigger.getAttribute('aria-describedby')).toBe(screen.getByTestId('agent-mode-hint').id);
     fireEvent.click(trigger);
     expect(screen.getByRole('dialog').textContent).toContain(advice);
+    fireEvent.click(screen.getByTestId('feuille-entree-avance'));
+
+    const turbo = screen.getByTestId('agent-switch-turbo');
+    expect(turbo.hasAttribute('disabled')).toBe(true);
+    expect(turbo.textContent).toContain('Max');
+    expect(turbo.title).toContain('Max');
     fireEvent.keyDown(trigger, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('uses the displayed mode names in the French Lite hint', () => {
+    render(
+      withLocale(
+        'fr',
+        <AgentPowerControls variant="compact" value={{ ...powerValue, buildTier: 'lite' }} onChange={vi.fn()} />,
+      ),
+    );
+
+    expect(screen.getByTestId('agent-mode-hint').textContent).toMatch(/Lite.*Power ou Max/u);
   });
 
   it('renders agent power controls, long hints, and costs in French', () => {
