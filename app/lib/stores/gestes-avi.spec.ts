@@ -54,6 +54,7 @@ describe('les gestes qui NE DOIVENT PAS arreter le serveur', () => {
       'app/lib/runtime/ProjectWorkspaceProvider.tsx',
       'app/components/chat/BaseChat.tsx',
       'app/components/workbench/Workbench.client.tsx',
+      'app/components/project-ide/DesktopPreviewRunButton.tsx',
       'app/routes/projects.$projectId.ide.tsx',
       'app/lib/stores/workbench.ts',
     ];
@@ -82,12 +83,18 @@ describe('le geste qui DOIT arreter le serveur', () => {
   });
 
   it('les trois boutons Run/Stop declarent bien `utilisateur`', () => {
+    expect(lire('app/routes/projects.$projectId.ide.tsx')).toMatch(
+      /<DesktopPreviewRunButton\s+projectId=\{projectId\}/,
+    );
+
     for (const f of [
       'app/components/chat/BaseChat.tsx',
       'app/components/workbench/Workbench.client.tsx',
-      'app/routes/projects.$projectId.ide.tsx',
+      'app/components/project-ide/DesktopPreviewRunButton.tsx',
     ]) {
-      expect(lire(f), `${f} : le bouton Stop doit declarer l'intention`).toContain("raison: 'utilisateur'");
+      expect(lire(f), `${f} : le bouton Stop doit declarer l'intention`).toMatch(
+        /workbenchStore\.stopPreviewServer\(\{\s*raison: 'utilisateur'\s*\}\)/,
+      );
     }
   });
 });
