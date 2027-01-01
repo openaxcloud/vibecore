@@ -40,6 +40,7 @@ import { IdeaGallery, useIdeaPicker } from '~/components/IdeaGallery';
 import { AppShell, TemplateGallery } from '~/components/dashboard/SaaSLayout';
 import { readPersistedModelId } from '~/components/marketing/ecode-exact/resolve-preferred-model';
 import { ToggleGroup, ToggleGroupItem } from '~/components/ui';
+import { firstIdeaLayout } from '~/lib/chat/first-idea-layout';
 import { firstIdeaDigest } from '~/lib/chat/first-idea-provenance';
 import { consignePremierProjet } from '~/lib/common/prompts/premier-projet';
 import {
@@ -360,6 +361,7 @@ async function queueProjectPrompt(
   projectId: string,
   pendingPrompt: PendingProjectPrompt,
   offset: number,
+  layout: string | undefined,
 ) {
   await apiRequest(request, `/projects/${projectId}/ide-state`, {
     method: 'PUT',
@@ -369,6 +371,7 @@ async function queueProjectPrompt(
           pendingPrompt,
           firstProjectIdea: {
             messageId: pendingPrompt.id,
+            layout,
             offset,
             contentSha256: firstIdeaDigest(pendingPrompt.prompt, offset),
           },
@@ -766,7 +769,13 @@ export async function action({ request, context }: EnterpriseActionArgs) {
     };
 
     try {
-      await queueProjectPrompt(request, result.project.id, pendingPrompt, generationPrompt.length - prompt.length);
+      await queueProjectPrompt(
+        request,
+        result.project.id,
+        pendingPrompt,
+        generationPrompt.length - prompt.length,
+        firstIdeaLayout(body.prompt, prompt),
+      );
     } catch (error) {
       console.error('Initial project prompt queueing failed:', error);
       promptQueueError = copy.errors.promptQueueFailed;
