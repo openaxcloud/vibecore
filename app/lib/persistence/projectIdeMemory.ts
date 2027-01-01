@@ -1769,6 +1769,20 @@ async function persistWithRetry(scope: string): Promise<void> {
         throw error;
       }
 
+      /*
+       * Keep the existing per-workspace queue while offline. On reconnect the loop
+       * re-reads pendingDirty, including tab changes made during the outage.
+       */
+      if (
+        dirty.ui?.activeWorkspacePanel &&
+        error instanceof TypeError &&
+        globalThis.window?.navigator.onLine === false
+      ) {
+        await new Promise<void>((resolve) => window.addEventListener('online', () => resolve(), { once: true }));
+        attempt -= 1;
+        continue;
+      }
+
       lastError = error;
     }
 
