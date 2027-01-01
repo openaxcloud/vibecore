@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 const { JSDOM }: { JSDOM: new (html: string) => { window: Window & typeof globalThis } } = createRequire(
   import.meta.url,
 )('jsdom');
-import { PanelButton, PanelEmptyState } from '../../../app/components/project-ide/PanelPrimitives';
+import { PanelButton, PanelEmptyState, PanelInput } from '../../../app/components/project-ide/PanelPrimitives';
 import { chatEn, chatFr } from '../../../app/lib/i18n/catalogs/chat';
 import { baseChatAstEn, baseChatAstFr } from '../../../app/lib/i18n/catalogs/base-chat-ast';
 
@@ -89,6 +89,9 @@ for (const lang of ['fr', 'en']) {
     useState: React.useState,
     PanelButton,
     PanelEmptyState,
+    PanelInput,
+    ConfirmSubmitForm: () => null,
+    PhraseAvecCode: () => null,
     t,
     useTranslation: () => ({ t, i18n: { language: lang } }),
     forbidden,
@@ -144,24 +147,35 @@ for (const lang of ['fr', 'en']) {
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
   }
+  assert.equal(input.getAttribute('aria-label'), fr ? 'Rechercher un flux de travail' : 'Search for a workflow');
+  const disclosure = 'article > header > button';
+  assert.equal(all(disclosure + '[aria-expanded=false]').length, 3);
+  const toggle = () => (one('[data-testid=workflow-item-1] > header > button') as HTMLButtonElement).click();
+  act(toggle);
+  assert.equal(one(disclosure + '[aria-expanded=true]').textContent, 'Zulu');
+  assert.equal(all('.bolt-project-workflow-details').length, 1);
+  act(toggle);
+  assert.equal(all(disclosure + '[aria-expanded=false]').length, 3);
+  assert.equal(all('.bolt-project-workflow-details').length, 0);
   search('LpH');
   assert.deepEqual(names(), ['Alpha']);
+  assert.deepEqual(texts('h2'), []);
   search('BeT');
   assert.deepEqual(names(), ['Beta']);
+  assert.deepEqual(texts('h2'), []);
   search('absent');
   assert.deepEqual(names(), []);
-  console.log(lang, 'same empty messages on no match', JSON.stringify(texts('h2')) === JSON.stringify(empty));
+  assert.deepEqual(texts('h2'), [
+    fr ? 'Aucun flux de travail ne correspond à votre recherche.' : 'No workflows match your search.',
+  ]);
+  assert.equal(all('[role=status]').length, 1);
   search(' Beta ');
-  console.log(lang, 'padded query', names());
+  assert.deepEqual(names(), ['Beta']);
+  assert.equal(all('[role=status]').length, 0);
+  search('   ');
+  assert.deepEqual(names(), ['Alpha', 'Beta', 'Zulu']);
   search('');
   assert.deepEqual(names(), ['Alpha', 'Beta', 'Zulu']);
-  console.log(
-    lang,
-    'explicit search label',
-    input.labels?.[0]?.textContent || input.getAttribute('aria-label') || input.getAttribute('aria-labelledby'),
-    'aria-expanded',
-    all('article header button[aria-expanded]').length,
-  );
   render([], false, t('baseChatAst.panel.loadFailedHttp', { status: 503 }));
   assert.equal(
     one('[role=alert] span').textContent,

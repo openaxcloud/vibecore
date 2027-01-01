@@ -22258,10 +22258,12 @@ function ProjectWorkflowsPanel({ data, onSubmit, busy }: { data: any; onSubmit: 
   // Replit parity: every workflow is COLLAPSED by default (chevron to expand).
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
+  const searchTerm = query.trim().toLowerCase();
+  const searching = searchTerm.length > 0 && workflows.length > 0;
   const filtered = workflows.filter((workflow: any) =>
     String(workflow.name ?? '')
       .toLowerCase()
-      .includes(query.toLowerCase()),
+      .includes(searchTerm),
   );
 
   const agentWorkflows = filtered.filter((workflow: any) => workflow.isGenerated);
@@ -22270,6 +22272,10 @@ function ProjectWorkflowsPanel({ data, onSubmit, busy }: { data: any; onSubmit: 
   const workspace = data.workspace;
 
   function WorkflowSection({ title, items, empty }: { title: string; items: any[]; empty: string }) {
+    if (searching && !items.length) {
+      return null;
+    }
+
     return (
       <section className="bolt-project-workflows-section">
         <h4>{title}</h4>
@@ -22290,7 +22296,7 @@ function ProjectWorkflowsPanel({ data, onSubmit, busy }: { data: any; onSubmit: 
     return (
       <article className="bolt-project-workflow-card" data-testid={`workflow-item-${workflow.id}`}>
         <header>
-          <button type="button" onClick={() => setExpandedId(expanded ? null : workflow.id)}>
+          <button type="button" aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : workflow.id)}>
             <span className={expanded ? 'i-ph:caret-down' : 'i-ph:caret-right'} aria-hidden />
             <strong>{workflow.name}</strong>
           </button>
@@ -22731,6 +22737,7 @@ function ProjectWorkflowsPanel({ data, onSubmit, busy }: { data: any; onSubmit: 
         <label>
           <span className="i-ph:magnifying-glass" aria-hidden />
           <input
+            aria-label={t('baseChatAst.workflows.search')}
             placeholder={t('chat.copy.searchForAWorkflow_77008afd')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -22761,6 +22768,11 @@ function ProjectWorkflowsPanel({ data, onSubmit, busy }: { data: any; onSubmit: 
         </form>
       )}
 
+      {searching && !filtered.length && (
+        <div role="status">
+          <PanelEmptyState icon="i-ph:magnifying-glass" title={t('baseChatAst.workflows.noResults')} />
+        </div>
+      )}
       <WorkflowSection
         title={t('chat.copy.agentWorkflows_fb8c5af7')}
         items={agentWorkflows}

@@ -1,21 +1,29 @@
-# Listes Workflows FR et EN
+# Correctif des listes Workflows FR et EN
 
-Candidat `85cc591a0a79674e965e7a46a765f369af13ea93`. Qualification partielle avec réserves. Depuis la racine, lancer `node_modules/.bin/tsx docs/qa/workflows-85cc591a/check.ts` avec les dépendances locales. Exécution réussie en FR et EN sous Node 24.19.0. Le contrôle TypeScript ciblé du script passe également.
+Le candidat initial est `85cc591a0a79674e965e7a46a765f369af13ea93`. La preuve antérieure aux corrections est conservée au commit `79b39e6faebd726ef1c8f09755ecad891022bcb4`.
 
-## Résultats
+## Reproduction hors ligne
 
-- Trois lignes fictives. Alpha apparaît chez les agents, Beta puis Zulu dans la liste personnelle. Titres, badges, nombres de tâches, modes, libellés de recherche, de configuration, de création et d’exécution vérifiés dans les deux langues. Lien de configuration vers /docs inspecté sans navigation. Détails et formulaire de création fermés. Exécution désactivée pour Zulu et pour toutes les lignes en état occupé.
-- Les fragments LpH et BeT isolent respectivement Alpha et Beta. Effacer le champ restaure les trois lignes.
-- Liste vide explicite avec les deux sections et leurs messages localisés. Erreur initiale HTTP 503 simulée sans données avec identifiant de projet fictif. Alerte localisée et seul bouton Réessayer / Retry, sans liste, recherche ni formulaire. Aucune relance.
+Depuis la racine de cette branche avec les dépendances locales, sous Node 24.19.0, lancer la commande suivante.
 
-## Réserves reproduites dans les deux langues
+```sh
+node_modules/.bin/tsx docs/qa/workflows-85cc591a/check.ts
+```
 
-1. Une recherche « absent » sur les trois lignes annonce « Aucun flux de travail d’agent. » et « Aucun flux de travail personnalisé. » ou « No agent workflows yet. » et « No custom workflows yet. ». Ces textes sont identiques au vide initial et peuvent laisser croire que les listes sont vierges. La section sans correspondance fait aussi cela lors d’un filtrage partiel. Voir ProjectWorkflowsPanel dans app/components/chat/BaseChat.tsx, lignes 22261–22280 et 22763–22772.
-2. Les espaces de bord sont significatifs. « Beta » entouré d’un espace de chaque côté ne donne aucun résultat. Limite ergonomique, aucune exigence de normalisation présumée.
-3. Le label du champ ne contient qu’une icône masquée aux aides techniques. Le seul texte indicatif est le placeholder. Les trois boutons de dépliage sont nommés mais aucun ne porte aria-expanded. Voir les lignes 22293 et 22731–22738. Aucune vérification avec lecteur d’écran.
+Résultat observé et attendu en sortie avec code 0.
 
-## Portée
+```text
+fr OK
+en OK
+```
 
-Le script extrait par AST le composant privé, les conditions de rendu du conteneur et son alerte. Il raccorde directement la branche de contenu au composant. Il utilise les primitives réelles et les catalogues du candidat avec un adaptateur local pour les pluriels et les paramètres. Les réserves sont imprimées comme observations et ne font pas échouer les assertions positives.
+## Vérifications
 
-Seule la saisie de recherche produit des événements dans jsdom. Aucune création, exécution, soumission, connexion, requête applicative ou modification de droits. Aucun test du chargement réseau, de la récupération effective, du moteur i18n complet, des styles, du rendu mobile ou du produit intégré. Aucun changement produit.
+- Une liste réellement vide conserve ses deux sections et leurs messages d’origine. Sur trois lignes fictives, la recherche « absent » donne un seul message de statut, « Aucun flux de travail ne correspond à votre recherche. » ou « No workflows match your search. ». Pour un résultat partiel, seule la section correspondante reste visible.
+- Les fragments LpH et BeT isolent Alpha et Beta. Les espaces périphériques de « Beta » sont ignorés pour le filtre sans réécriture de la saisie. Une recherche composée uniquement d’espaces ou effacée rétablit les trois lignes.
+- Le champ porte le nom « Rechercher un flux de travail » ou « Search for a workflow ». Les trois boutons de dépliage annoncent initialement aria-expanded=false. Ouvrir puis refermer la fiche fictive Zulu fait passer cet attribut à true puis à false en accord avec les détails affichés.
+- Tri, titres, badges, compteurs, modes, contrôles et lien de documentation sont vérifiés. L’erreur initiale HTTP 503 simulée sans données montre une alerte localisée et le seul bouton Réessayer / Retry. Aucune relance.
+
+## Limites
+
+Le script extrait par AST le composant privé et les branches de présentation du conteneur. Il utilise jsdom, les primitives du panneau et les catalogues du dépôt avec un adaptateur de traduction local. Les composants de confirmation et de texte avec code sont neutralisés dans le banc. Seuls la saisie et le dépliage de fiche sont sollicités. Aucun réseau applicatif, compte, stockage, changement de droits, envoi de formulaire ou lancement de workflow. Le test ne certifie ni le rendu visuel intégré, ni un lecteur d’écran, ni le backend.
