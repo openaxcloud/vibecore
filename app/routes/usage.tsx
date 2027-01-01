@@ -22,7 +22,7 @@ import {
   billingDisplayName,
   billingEn,
   billingFr,
-  formatBillingCurrency,
+  formatReportedAmount,
   formatBillingDate,
   formatBillingNumber,
   formatMeasuredQuantity,
@@ -35,8 +35,16 @@ type OrgMember = { userId: string; role?: string; email?: string; name?: string 
 type MemberLimitsData = { limits: MemberLimit[]; members: OrgMember[] } | null;
 type UsageEvent = { id: string; type: string; quantity: number; createdAt?: string };
 type QuotaOverride = { id: string; key: string; limit: number; reason?: string; expiresAt?: string };
-type BreakdownCategory = { key: string; label: string; unit: string; quantity: number; costCents: number };
+type BreakdownCategory = {
+  currency?: string | null;
+  key: string;
+  label: string;
+  unit: string;
+  quantity: number;
+  costCents: number;
+};
 type Breakdown = {
+  currency?: string | null;
   creditsEnabled: boolean;
   shadow: boolean;
   periodStart: string;
@@ -174,7 +182,7 @@ export default function UsagePage() {
   const revalidator = useRevalidator();
   const retrying = revalidator.state !== 'idle';
   const savingLimit = navigation.state !== 'idle' && navigation.formData?.get('intent') === 'member-limit';
-  const money = (cents: number) => formatBillingCurrency(cents, 'EUR', data.language);
+  const money = (cents: number, currency?: string | null) => formatReportedAmount(cents, currency, data.language);
   const limitFor = (userId: string) => memberLimits?.limits.find((limit) => limit.userId === userId)?.limitCents;
   const actionSuccess = actionData?.successKey ? t(actionData.successKey) : undefined;
   const actionError = actionData?.errorKey ? t(actionData.errorKey) : undefined;
@@ -279,7 +287,7 @@ export default function UsagePage() {
                 <span className="text-xs text-bolt-elements-textSecondary">{t('usage.breakdown.unknown')}</span>
               )}
               <span className="text-sm font-semibold text-bolt-elements-textPrimary">
-                {money(breakdown.totalCents)}
+                {money(breakdown.totalCents, breakdown.currency)}
               </span>
             </div>
           </div>
@@ -313,7 +321,9 @@ export default function UsagePage() {
                     </span>
                     <span className="text-bolt-elements-textSecondary">
                       {quantityWithUnit(category.quantity, category.unit)} ·{' '}
-                      <span className="font-medium text-bolt-elements-textPrimary">{money(category.costCents)}</span>
+                      <span className="font-medium text-bolt-elements-textPrimary">
+                        {money(category.costCents, category.currency)}
+                      </span>
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-bolt-elements-background-depth-3">

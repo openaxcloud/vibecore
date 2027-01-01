@@ -8,6 +8,7 @@ export const billingEn = {
   'paymentMethod.meta.title': 'Payment method - E-Code',
   'downgrade.meta.title': 'Downgrade - E-Code',
   'billing.common.unavailable': 'Unavailable',
+  'billing.currency.unknown': '{value} (currency unknown)',
   'billing.history.partial': 'Partial history. The total for this period is unavailable.',
   'billing.history.noPeriod': 'Billing period unavailable. Events cannot be assigned to a period.',
   'billing.label.databaseStorage': 'Database storage (GiB-months)',
@@ -138,8 +139,7 @@ export const billingEn = {
   'billing.alert.updatePayment': 'Update payment method',
   'billing.alert.accessLimited': 'Billing is available only to organization owners or billing administrators.',
   'billing.credits.title': 'Credits & usage',
-  'billing.credits.description':
-    'Included credits, packs and agent usage. Amounts displayed in EUR without conversion. Source currency unconfirmed.',
+  'billing.credits.description': 'Included credits, packs and agent usage.',
   'billing.credits.preview': 'Preview (not charged)',
   'billing.credits.loading': 'Loading credits and usage',
   'billing.credits.errorTitle': 'Credits and usage could not load',
@@ -232,8 +232,7 @@ export const billingEn = {
     'Quota totals remain available, but the resource breakdown is hidden to avoid showing incomplete costs.',
   'usage.breakdown.title': 'Spend by resource',
   'usage.breakdown.projected': 'Projected (not charged)',
-  'usage.breakdown.scope':
-    'Organization total without a breakdown by project. Displayed in EUR without conversion. Source currency unconfirmed.',
+  'usage.breakdown.scope': 'Organization total without a breakdown by project.',
   'usage.breakdown.unknown': 'Metered estimate · billing status unknown',
   'usage.breakdown.period': 'Usage from {start} to {end} (UTC).',
   'usage.breakdown.emptyTitle': 'No metered spend yet',
@@ -357,6 +356,7 @@ export const billingFr = {
   'paymentMethod.meta.title': 'Moyen de paiement - E-Code',
   'downgrade.meta.title': 'Changer de formule - E-Code',
   'billing.common.unavailable': 'Indisponible',
+  'billing.currency.unknown': '{value} (devise indéterminée)',
   'billing.history.partial': 'Historique partiel. Le total de cette période est indisponible.',
   'billing.history.noPeriod':
     'Période de facturation indisponible. Impossible de rattacher les événements à une période.',
@@ -490,8 +490,7 @@ export const billingFr = {
   'billing.alert.accessLimited':
     'La facturation est réservée aux propriétaires et aux administrateurs de facturation de l’organisation.',
   'billing.credits.title': 'Crédits et utilisation',
-  'billing.credits.description':
-    'Crédits inclus, packs et utilisation de l’agent. Montants affichés en EUR sans conversion. Devise source non confirmée.',
+  'billing.credits.description': 'Crédits inclus, packs et utilisation de l’agent.',
   'billing.credits.preview': 'Aperçu (non facturé)',
   'billing.credits.loading': 'Chargement des crédits et de l’utilisation',
   'billing.credits.errorTitle': 'Impossible de charger les crédits et l’utilisation',
@@ -590,8 +589,7 @@ export const billingFr = {
     'Les totaux des quotas restent disponibles, mais la ventilation par ressource est masquée pour éviter d’afficher des coûts incomplets.',
   'usage.breakdown.title': 'Dépenses par ressource',
   'usage.breakdown.projected': 'Projection (non facturée)',
-  'usage.breakdown.scope':
-    'Total de l’organisation sans ventilation par projet. Affichage en EUR sans conversion. Devise source non confirmée.',
+  'usage.breakdown.scope': 'Total de l’organisation sans ventilation par projet.',
   'usage.breakdown.unknown': 'Estimation selon l’usage · statut de facturation indéterminé',
   'usage.breakdown.period': 'Utilisation du {start} au {end} (UTC).',
   'usage.breakdown.emptyTitle': 'Aucune dépense mesurée',
@@ -869,6 +867,34 @@ export function formatBillingCurrency(
     minimumFractionDigits: maximumFractionDigits,
     maximumFractionDigits,
   }).format(cents / 100);
+}
+
+// Read-only amounts are stored in hundredths. Never fall back to a checkout currency.
+export function formatReportedAmount(
+  cents: number | null | undefined,
+  currency: string | null | undefined,
+  language: SupportedLanguage,
+): string {
+  if (typeof cents !== 'number' || !Number.isSafeInteger(cents)) {
+    return billingMessage(language, 'billing.common.unavailable');
+  }
+
+  const code = typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+
+  if (code === 'USD' || code === 'EUR') {
+    return new Intl.NumberFormat(localeFor(language), {
+      style: 'currency',
+      currency: code,
+      currencyDisplay: 'code',
+    }).format(cents / 100);
+  }
+
+  const value = new Intl.NumberFormat(localeFor(language), {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
+
+  return billingMessage(language, 'billing.currency.unknown', { value });
 }
 
 export function formatMeasuredQuantity(value: number, language: SupportedLanguage): string {

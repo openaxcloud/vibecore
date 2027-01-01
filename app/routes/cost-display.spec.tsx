@@ -92,7 +92,32 @@ describe.each(['fr', 'en'] as const)('cost display %s', (language) => {
   });
 
   it('flags the unverified currency of credit balances', () => {
-    expect(show(BillingPage, {})).toMatch(/EUR (sans|without) conversion/);
+    const content = show(BillingPage, {});
+    expect(content).toMatch(/devise indéterminée|currency unknown/);
+    expect(content).not.toMatch(/€4\.00|4,00\s*€/);
+  });
+
+  it('localizes the reported wallet currency without applying it to the plan', () => {
+    const content = show(BillingPage, { credits: { ...credits, currency: 'usd', paygSpentCents: 125 } });
+    expect(content).toMatch(language === 'fr' ? /4,00\s*USD/ : /USD\s*4\.00/);
+    expect(content).toMatch(language === 'fr' ? /1,25\s*USD/ : /USD\s*1\.25/);
+    expect(content).toMatch(/devise indéterminée|currency unknown/);
+  });
+
+  it('keeps category currencies distinct from an unknown total', () => {
+    const content = show(UsagePage, {
+      breakdown: {
+        ...breakdown,
+        currency: null,
+        categories: [
+          { key: 'database', quantity: 40 / 30, unit: 'GiB-months', currency: 'USD', costCents: 4 },
+          { key: 'agent', quantity: 1, unit: 'checkpoints', currency: null, costCents: 1927 },
+        ],
+      },
+    });
+    expect(content).toMatch(language === 'fr' ? /0,04\s*USD/ : /USD\s*0\.04/);
+    expect(content).toMatch(/19[,.]31 \(devise indéterminée\)|19[,.]31 \(currency unknown\)/);
+    expect(content).not.toMatch(/€|EUR/);
   });
 
   it('keeps an explicit zero with a known period', () => {
@@ -169,7 +194,8 @@ describe.each(['fr', 'en'] as const)('cost display %s', (language) => {
     const content = show(UsagePage, { breakdown: { ...breakdown, shadow } });
 
     expect(content).toMatch(/19[,.]31/);
-    expect(content).toMatch(/EUR (sans|without) conversion/);
+    expect(content).toMatch(/devise indéterminée|currency unknown/);
+    expect(content).not.toMatch(/€|EUR|USD/);
     expect(content).toMatch(/par projet|by project/);
     expect(content).toMatch(shadow ? /non facturée|not charged/ : /indéterminé|unknown/);
   });

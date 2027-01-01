@@ -1,13 +1,15 @@
 import { hashPassword } from '@vibecore/auth';
 import { describe, expect, it } from 'vitest';
 
-import { buildApiApp } from '../app.js';
-import type { EmailProvider } from '../email.js';
-import { meterDatabaseStorage, meterObjectStorage } from '../metering-service.js';
-import { TestApiStore } from './test-api-store.js';
+import { buildApiApp } from './app.js';
+import type { EmailProvider } from './email.js';
+import { meterDatabaseStorage, meterObjectStorage } from './metering-service.js';
+import { TestApiStore } from './tests/test-api-store.js';
 
 class QuietEmailProvider implements EmailProvider {
-  async send() {}
+  async send() {
+    throw new Error('Unexpected email in a read-only usage test');
+  }
 }
 
 async function setup() {
@@ -85,8 +87,63 @@ describe('GET /orgs/:orgId/usage/breakdown', () => {
     expect(byKey.database).toMatchObject({ quantity: 2, costCents: 6 });
 
     expect(body.totalCents).toBe(42 + 2 + 15 + 6);
+    expect(body.currency).toBeNull();
+    expect(byKey.agent.currency).toBeNull();
+    expect(byKey.objectStorage.currency).toBe('USD');
     expect(typeof body.periodStart).toBe('string');
     expect(body.creditsEnabled).toBe(false);
+  });
+
+  it('reads the wallet currency only when a wallet exists', async () => {
+    const { app, store, org, token } = await setup();
+
+    const read = async () =>
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/orgs/${org.id}/credits`,
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json();
+
+    expect((await read()).currency).toBeNull();
+    expect(await store.getCreditWallet(org.id)).toBeUndefined();
+
+    const wallet = await store.ensureCreditWallet(org.id);
+
+    expect((await read()).currency).toBe('usd');
+    wallet.currency = 'eur';
+    expect((await read()).currency).toBe('eur');
+    await app.close();
+  });
+
+  it('keeps forty daily fractions at four cents per storage category', async () => {
+    const { app, store, org, token } = await setup();
+    const input = { organizationId: org.id, nowMs: Date.now(), shadow: true };
+
+    for (let slice = 1; slice <= 41; slice++) {
+      await meterObjectStorage(store, { ...input, gibMonths: 1 / 30 });
+      await meterDatabaseStorage(store, { ...input, billableGib: 1, monthFraction: 1 / 30 });
+
+      if (slice < 39) {
+        continue;
+      }
+
+      const response = await app.inject({
+        method: 'GET',
+        url: `/orgs/${org.id}/usage/breakdown`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      const cents = slice === 41 ? 5 : 4;
+
+      expect(response.json()).toMatchObject({ currency: 'USD', totalCents: 2 * cents, partial: false });
+      expect(response.json().categories.slice(-2)).toEqual([
+        expect.objectContaining({ currency: 'USD', costCents: cents }),
+        expect.objectContaining({ currency: 'USD', costCents: cents }),
+      ]);
+    }
+    await app.close();
   });
 
   it('uses exact storage slices and rounds only their estimates, leaving quota quantities intact', async () => {

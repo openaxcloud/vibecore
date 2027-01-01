@@ -67,7 +67,6 @@ import {
   availableMachineSizes,
   machineSizeFromCard,
   billingPlans,
-  ceilCents,
   computeAgentCallBilling,
   computeAiCostCents,
   computeUnitsCents,
@@ -550,6 +549,7 @@ import {
   type RecoveryBinding,
 } from './private-git-recovery.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
+import { estimateCents, MeasurementSum } from './usage-estimate.js';
 import { monthlyUsagePeriodStart } from './usage-period.js';
 import { WorkspaceAdmissionClient, type WorkspaceAdmission } from './workspace-admission.js';
 import {
@@ -32718,6 +32718,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     return {
       creditsEnabled: process.env.BILLING_CREDITS_ENABLED === 'true',
       shadow: process.env.BILLING_CREDITS_SHADOW === 'true',
+      currency: wallet?.currency ?? null,
       balanceCents: wallet?.balanceCents ?? 0,
       packBalanceCents: packTotal,
       totalAvailableCents: (wallet?.balanceCents ?? 0) + packTotal,
@@ -37408,17 +37409,19 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const agentCents = checkpoints.reduce((a, c) => a + Math.max(0, num(c.creditCents)), 0);
 
     // Workspace compute — sum exact compute units from event metadata.
-    let computeUnits = 0;
+    const computeUnits = new MeasurementSum();
+
     let runtimeMinutes = 0;
 
     // Object storage — GiB-months + transfer.
-    let objGiBMonths = 0;
-    let transferGib = 0;
-    let classAOps = 0;
-    let classBOps = 0;
+    const objGiBMonths = new MeasurementSum();
+    const transferGib = new MeasurementSum();
+    const classAOps = new MeasurementSum();
+    const classBOps = new MeasurementSum();
 
     // Database — storage GiB-months + active hours.
-    let dbGiBMonths = 0;
+    const dbGiBMonths = new MeasurementSum();
+
     let dbActiveHours = 0;
 
     // Deployments — count of metered deployment slices.
@@ -37427,20 +37430,20 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     for (const e of events) {
       switch (e.type) {
         case 'workspaces.runtimeMinutes':
-          computeUnits += num(metaOf(e).computeUnits);
+          computeUnits.add(num(metaOf(e).computeUnits));
           runtimeMinutes += num(e.quantity);
           break;
         case 'storage.objectGiBMonths': {
           // Never infer a measured fraction from the rounded integer quota.
           const meta = metaOf(e);
-          objGiBMonths += num(meta.gibMonths);
-          transferGib += num(meta.transferGib ?? 0);
-          classAOps += num(meta.classAOps ?? 0);
-          classBOps += num(meta.classBOps ?? 0);
+          objGiBMonths.add(num(meta.gibMonths));
+          transferGib.add(num(meta.transferGib ?? 0));
+          classAOps.add(num(meta.classAOps ?? 0));
+          classBOps.add(num(meta.classBOps ?? 0));
           break;
         }
         case 'database.storageGiBMonths':
-          dbGiBMonths += num(metaOf(e).gibMonths);
+          dbGiBMonths.add(num(metaOf(e).gibMonths));
           break;
         case 'database.activeHours':
           dbActiveHours += num(e.quantity);
@@ -37454,14 +37457,22 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     }
 
     // Round once per resource for the period, as specified by compute-pricing.
-    const computeCents = ceilCents(computeUnitsCents(computeUnits));
-    const objectCents = ceilCents(objectStorageCents({ gibMonths: objGiBMonths, transferGib, classAOps, classBOps }));
-    const dbCents = ceilCents(databaseStorageCents(dbGiBMonths));
+    const computeCents = estimateCents(computeUnitsCents(computeUnits.value));
+    const objectCents = estimateCents(
+      objectStorageCents({
+        gibMonths: objGiBMonths.value,
+        transferGib: transferGib.value,
+        classAOps: classAOps.value,
+        classBOps: classBOps.value,
+      }),
+    );
+    const dbCents = estimateCents(databaseStorageCents(dbGiBMonths.value));
     const locale = transactionalLocaleForRequest(request);
 
     const categories = [
       {
         key: 'agent',
+        currency: null,
         label: appPublicCopy('USAGE_AGENT', locale),
         unit: appPublicCopy('USAGE_UNIT_CHECKPOINTS', locale),
         quantity: checkpoints.length,
@@ -37469,13 +37480,15 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       },
       {
         key: 'compute',
+        currency: 'USD',
         label: appPublicCopy('USAGE_WORKSPACE_COMPUTE', locale),
         unit: appPublicCopy('USAGE_UNIT_COMPUTE', locale),
-        quantity: computeUnits,
+        quantity: computeUnits.value,
         costCents: computeCents,
       },
       {
         key: 'deployments',
+        currency: null,
         label: appPublicCopy('USAGE_DEPLOYMENTS', locale),
         unit: appPublicCopy('USAGE_UNIT_DEPLOYS', locale),
         quantity: deployCount,
@@ -37483,16 +37496,18 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       },
       {
         key: 'objectStorage',
+        currency: 'USD',
         label: appPublicCopy('USAGE_OBJECT_STORAGE', locale),
         unit: appPublicCopy('USAGE_UNIT_GIB_MONTHS', locale),
-        quantity: objGiBMonths,
+        quantity: objGiBMonths.value,
         costCents: objectCents,
       },
       {
         key: 'database',
+        currency: 'USD',
         label: appPublicCopy('USAGE_DATABASE', locale),
         unit: appPublicCopy('USAGE_UNIT_GIB_MONTHS', locale),
-        quantity: dbGiBMonths,
+        quantity: dbGiBMonths.value,
         costCents: dbCents,
       },
     ];
@@ -37502,6 +37517,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       shadow: process.env.BILLING_CREDITS_SHADOW === 'true',
       periodStart: periodStart.toISOString(),
       periodEnd: nowIso,
+
+      // Only compute-pricing has a documented USD rate. Checkpoints carry no currency.
+      currency: !partial && agentCents === 0 && computeCents + objectCents + dbCents > 0 ? 'USD' : null,
       partial,
       categories: partial ? [] : categories,
       totalCents: partial ? null : categories.reduce((a, c) => a + c.costCents, 0),
