@@ -4083,6 +4083,64 @@ describe('SaaS API', () => {
     await app.close();
   });
 
+  it('adds an existing member by email and reads the same collaborator back from the panel', async () => {
+    const store = new TestApiStore();
+    const emailProvider = new TestEmailProvider();
+    const app = await buildTestApiApp({ store, emailProvider });
+
+    try {
+      const owner = await register(app, { email: 'collab-owner@example.com', organizationName: 'Collab Org' });
+      const viewer = await register(app, { email: 'collab-viewer@example.com' });
+      await store.addMember({ organizationId: owner.organization.id, userId: viewer.user.id, roleKey: 'viewer' });
+
+      const headers = { authorization: `Bearer ${owner.token}` };
+
+      const create = await app.inject({
+        method: 'POST',
+        url: `/orgs/${owner.organization.id}/projects/from-template`,
+        headers,
+        payload: { name: 'Realtime App', templateName: 'react-basic-starter' },
+      });
+      expect(create.statusCode).toBe(201);
+
+      const projectId = create.json().project.id as string;
+
+      const readPanel = async () => {
+        const panel = await app.inject({ method: 'GET', url: `/projects/${projectId}/collaboration`, headers });
+        expect(panel.statusCode).toBe(200);
+
+        return panel.json().collaborators as Array<{ id: string; userId: string; roleKey: string }>;
+      };
+
+      expect((await readPanel()).filter((row) => row.userId === viewer.user.id)).toHaveLength(0);
+
+      const messageCount = emailProvider.messages.length;
+
+      const added = await app.inject({
+        method: 'POST',
+        url: `/projects/${projectId}/collaborators`,
+        headers,
+        payload: { email: viewer.user.email, roleKey: 'viewer' },
+      });
+      expect(added.statusCode).toBe(201);
+
+      const collaborator = added.json().collaborator;
+      expect(collaborator).toMatchObject({
+        id: expect.any(String),
+        projectId,
+        userId: viewer.user.id,
+        roleKey: 'viewer',
+      });
+
+      const rows = (await readPanel()).filter((row) => row.userId === viewer.user.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ id: collaborator.id, userId: viewer.user.id, roleKey: 'viewer' });
+      expect(emailProvider.messages).toHaveLength(messageCount);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('supports realtime collaboration presence, edits, comments, terminal permissions and cleanup', async () => {
     const store = new TestApiStore();
     const app = await buildTestApiApp({ store });
