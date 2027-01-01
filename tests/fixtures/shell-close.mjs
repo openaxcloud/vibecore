@@ -174,12 +174,22 @@ async function verify(browser, scenario) {
   await page.close();
 }
 
+const scenarios = ['pinned', 'normal', 'shared'];
+const scenarioName = process.argv[2];
+
+if (scenarioName !== undefined) {
+  assert.ok(scenarios.includes(scenarioName), 'Unknown Shell close scenario');
+}
+
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+
+// Allow Chromium to shut down before the outer Playwright process deadline.
+const deadline = scenarioName ? setTimeout(() => void browser.close(), 100_000) : undefined;
 
 let failed = false;
 
 try {
-  for (const scenario of ['pinned', 'normal', 'shared']) {
+  for (const scenario of scenarioName ? [scenarioName] : scenarios) {
     try {
       await verify(browser, scenario);
       console.log('PASS', scenario);
@@ -189,6 +199,7 @@ try {
     }
   }
 } finally {
+  clearTimeout(deadline);
   await browser.close();
 }
 
