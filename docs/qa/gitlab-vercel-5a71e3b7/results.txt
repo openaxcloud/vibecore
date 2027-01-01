@@ -1,0 +1,9 @@
+ ✓ app/components/@settings/shared/connectors/gitlab-vercel.local.spec.tsx > local connectors > renders both account destinations with matching settings tabs 131ms
+ ✓ app/components/@settings/shared/connectors/gitlab-vercel.local.spec.tsx > local connectors > starts GitLab authorization and stops at the intercepted popup 149ms
+ ✓ app/components/@settings/shared/connectors/gitlab-vercel.local.spec.tsx > local connectors > forwards the synthetic Vercel form without completing account creation 90ms
+ ✓ app/components/@settings/shared/connectors/gitlab-vercel.local.spec.tsx > local connectors > parses a Vercel identity only from an injected in-memory response 2ms
+ ✓ app/components/chat/integration-sync-honesty.spec.tsx > Sync UI en > links only supported project cards to account connections without submitting a form 282ms
+ ✓ app/components/chat/integration-sync-honesty.spec.tsx > Sync UI fr > links only supported project cards to account connections without submitting a form 190ms
+ Test Files  2 passed (2)
+      Tests  6 passed | 18 skipped (24)
+   Duration  6.83s (transform 2.71s, setup 85ms, collect 1.92s, tests 849ms, environment 1.41s, prepare 258ms)
