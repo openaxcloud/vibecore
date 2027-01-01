@@ -7,6 +7,7 @@ import { AsyncPanelError, AsyncPanelSkeleton } from '~/components/dashboard/Asyn
 import { ActivityList, AppShell, LinkButton, StatGrid } from '~/components/dashboard/SaaSLayout';
 import { Button } from '~/components/ui/Button';
 import { EmptyState } from '~/components/ui/EmptyState';
+import { billingHistory, type HistoryEvent } from '~/lib/billing-history';
 import {
   apiRequest,
   firstOrganization,
@@ -26,19 +27,24 @@ import {
   formatBillingCurrency,
   formatBillingDate,
   formatBillingNumber,
+  formatMeasuredQuantity,
+  formatReportedAmount,
+  reportedCurrency,
   type BillingMessageKey,
 } from '~/lib/i18n/catalogs/billing';
 import type { SupportedLanguage } from '~/lib/i18n/language';
 import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 
 type BillingData = {
-  plan: { key: string; name: string; monthlyCents: number };
+  plan: { key: string; name: string; monthlyCents: number; currency?: string | null };
   subscription?: { status?: string; currentPeriodEnd?: string | null } | null;
-  usage: Array<{ id: string; type: string; quantity: number; createdAt?: string }>;
+  usage: HistoryEvent[];
+  usagePartial?: boolean;
   upgradePrompts: Array<{ planKey: string; name: string }>;
 };
 
 type CreditsData = {
+  currency?: string | null;
   creditsEnabled: boolean;
   shadow: boolean;
   balanceCents: number;
@@ -132,11 +138,13 @@ const SPEND_TONE_BAR: Record<SpendTone, string> = {
 };
 
 function SpendUsageIndicator({
+  currency,
   spentCents,
   capCents,
   thresholds,
   language,
 }: {
+  currency?: string | null;
   spentCents?: number;
   capCents: number | null;
   thresholds: number[];
@@ -159,8 +167,8 @@ function SpendUsageIndicator({
       <div className="flex items-center justify-between text-xs text-bolt-elements-textSecondary">
         <span>
           {t('billing.spend.used', {
-            spent: formatEuro(spentCents, language),
-            cap: formatEuro(capCents ?? 0, language),
+            spent: formatReportedAmount(spentCents, currency, language),
+            cap: formatReportedAmount(capCents, currency, language),
           })}
         </span>
         <span className={tone === 'ok' ? '' : 'text-bolt-elements-textPrimary'}>{pct}%</span>
@@ -228,7 +236,7 @@ export async function loader({ request }: EnterpriseLoaderArgs) {
         credits: creditsResult.credits,
         creditsUnavailable: creditsResult.unavailable,
         billing: {
-          plan: { key: 'unavailable', name: 'Unavailable', monthlyCents: 0 },
+          plan: { key: 'unavailable', name: 'Unavailable', monthlyCents: 0, currency: null },
           subscription: null,
           usage: [],
           upgradePrompts: [],
@@ -416,6 +424,9 @@ export default function BillingPage() {
 
   const actionSuccess = actionData?.successKey ? t(actionData.successKey) : undefined;
   const money = (cents: number) => formatEuro(cents, language);
+  const limitCurrency = reportedCurrency(credits.currency) ?? t('billing.currency.unspecified');
+  const creditAmount = (cents: number) => formatReportedAmount(cents, credits.currency, language);
+  const monthlyPrice = formatReportedAmount(billing.plan.monthlyCents, billing.plan.currency, language);
   const date = (value: string) => formatBillingDate(value, language);
   const dateTime = (value: string) => formatBillingDate(value, language, true);
   const planName = billingDisplayLabel(billing.plan.key || billing.plan.name, language);
@@ -449,17 +460,41 @@ export default function BillingPage() {
     monthlyGrantCents > 0 ? Math.max(0, Math.min(monthlyGrantCents, monthlyGrantCents - credits.balanceCents)) : 0;
   const cycleLabel =
     credits.periodStart && credits.periodEnd ? `${date(credits.periodStart)} – ${date(credits.periodEnd)} (UTC)` : null;
+
+  const history = billingHistory(billing, credits);
+
+  const historyNotice =
+    history.status === 'unavailable'
+      ? t('billing.history.noPeriod')
+      : history.status === 'partial'
+        ? t('billing.history.partial')
+        : null;
+  const historyQuantity = (event: HistoryEvent) => {
+    const storage = event.type === 'storage.objectGiBMonths' || event.type === 'database.storageGiBMonths';
+    const hours = event.type === 'database.activeHours';
+    const exact = storage ? event.metadata?.gibMonths : hours ? event.metadata?.hours : event.quantity;
+
+    if (typeof exact === 'number' && Number.isFinite(exact) && exact >= 0) {
+      return formatMeasuredQuantity(exact, language);
+    }
+
+    if ((storage || hours) && exact === undefined && Number.isFinite(event.quantity) && event.quantity >= 0) {
+      return t('billing.history.rounded', { value: formatBillingNumber(event.quantity, language) });
+    }
+
+    return t('billing.common.unavailable');
+  };
   const usageStat = {
     label: t('billing.stats.usageEvents'),
-    value: formatBillingNumber(billing.usage.length, language),
-    detail: t('billing.stats.usageEventsDetail'),
+    value: historyNotice ? t('billing.common.unavailable') : formatBillingNumber(history.events.length, language),
+    detail: historyNotice ?? t('billing.stats.usageEventsDetail'),
     icon: TrendingUp,
   };
   const overviewStats = [
     {
       label: t('billing.stats.currentPlan'),
       value: planName,
-      detail: t('billing.stats.currentPlanDetail', { amount: money(billing.plan.monthlyCents) }),
+      detail: t('billing.stats.currentPlanDetail', { amount: monthlyPrice }),
       icon: CreditCard,
     },
     {
@@ -481,28 +516,31 @@ export default function BillingPage() {
   const creditStats = [
     {
       label: t('billing.stats.creditBalance'),
-      value: money(credits.balanceCents),
+      value: creditAmount(credits.balanceCents),
       detail:
         monthlyGrantCents > 0
-          ? t('billing.stats.includedUsed', { used: money(includedUsedCents), total: money(monthlyGrantCents) })
+          ? t('billing.stats.includedUsed', {
+              used: creditAmount(includedUsedCents),
+              total: creditAmount(monthlyGrantCents),
+            })
           : t('billing.stats.monthlyCredits'),
       icon: CreditCard,
     },
     {
       label: t('billing.stats.creditPacks'),
-      value: money(credits.packBalanceCents),
+      value: creditAmount(credits.packBalanceCents),
       detail: t('billing.stats.packsDetail'),
       icon: CreditCard,
     },
     {
       label: t('billing.stats.totalAvailable'),
-      value: money(credits.totalAvailableCents),
+      value: creditAmount(credits.totalAvailableCents),
       detail: t('billing.stats.totalDetail'),
       icon: TrendingUp,
     },
     {
       label: t('billing.stats.budgetCap'),
-      value: credits.budgetCapCents != null ? money(credits.budgetCapCents) : t('billing.common.none'),
+      value: credits.budgetCapCents != null ? creditAmount(credits.budgetCapCents) : t('billing.common.none'),
       detail: t('billing.stats.budgetCapDetail'),
       icon: FileText,
     },
@@ -518,13 +556,13 @@ export default function BillingPage() {
           },
           {
             label: t('billing.mobile.monthlyPrice'),
-            value: money(billing.plan.monthlyCents),
+            value: monthlyPrice,
             detail: t('billing.common.perMonth'),
           },
         ]),
     {
       label: t('billing.mobile.availableBalance'),
-      value: creditsUnavailable ? t('billing.common.unavailable') : money(credits.totalAvailableCents),
+      value: creditsUnavailable ? t('billing.common.unavailable') : creditAmount(credits.totalAvailableCents),
       detail: t(creditsUnavailable ? 'billing.mobile.balanceUnavailable' : 'billing.mobile.creditsAndPacks'),
     },
     {
@@ -532,7 +570,7 @@ export default function BillingPage() {
       value: creditsUnavailable
         ? t('billing.common.unavailable')
         : credits.budgetCapCents != null
-          ? money(credits.budgetCapCents)
+          ? creditAmount(credits.budgetCapCents)
           : t('billing.common.noLimit'),
       detail: t(creditsUnavailable ? 'billing.mobile.limitUnavailable' : 'billing.mobile.payg'),
     },
@@ -544,7 +582,7 @@ export default function BillingPage() {
      */
     {
       label: t('billing.stats.creditPacks'),
-      value: creditsUnavailable ? t('billing.common.unavailable') : money(credits.packBalanceCents),
+      value: creditsUnavailable ? t('billing.common.unavailable') : creditAmount(credits.packBalanceCents),
       detail: t('billing.stats.packsDetail'),
     },
     ...(billingAccessLimited ? [] : [usageStat]),
@@ -679,6 +717,7 @@ export default function BillingPage() {
                   </p>
                 ) : null}
                 <SpendUsageIndicator
+                  currency={credits.currency}
                   spentCents={
                     credits.periodStart && Date.parse(credits.periodStart) > 0 ? credits.paygSpentCents : undefined
                   }
@@ -695,7 +734,7 @@ export default function BillingPage() {
                 </div>
                 <Form method="post" className="flex flex-wrap items-center gap-2">
                   <input type="hidden" name="intent" value="set-limits" />
-                  <span className="text-sm text-bolt-elements-textSecondary">€</span>
+                  <span className="text-sm text-bolt-elements-textSecondary">{limitCurrency}</span>
                   <input
                     type="number"
                     name="budgetCapDollars"
@@ -703,7 +742,7 @@ export default function BillingPage() {
                     step="any"
                     defaultValue={credits.budgetCapCents != null ? (credits.budgetCapCents / 100).toString() : ''}
                     placeholder={t('billing.spend.noCapPlaceholder')}
-                    aria-label={t('billing.spend.limitAria')}
+                    aria-label={t('billing.spend.limitAria', { currency: limitCurrency })}
                     title={t('billing.spend.limitTitle')}
                     className="h-[44px] w-40 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-[16px] text-bolt-elements-textPrimary sm:text-sm"
                   />
@@ -711,7 +750,7 @@ export default function BillingPage() {
                     {t('billing.spend.incrementHint')}
                   </span>
                   <span className="w-full text-sm text-bolt-elements-textSecondary sm:ml-2 sm:w-auto">
-                    {t('billing.spend.hardStop')}
+                    {t('billing.spend.hardStop', { currency: limitCurrency })}
                   </span>
                   <input
                     type="number"
@@ -722,7 +761,7 @@ export default function BillingPage() {
                       credits.serviceShutdownCents != null ? (credits.serviceShutdownCents / 100).toString() : ''
                     }
                     placeholder={t('billing.spend.noHardStopPlaceholder')}
-                    aria-label={t('billing.spend.shutdownAria')}
+                    aria-label={t('billing.spend.shutdownAria', { currency: limitCurrency })}
                     title={t('billing.spend.shutdownTitle')}
                     className="h-[44px] w-40 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-[16px] text-bolt-elements-textPrimary sm:text-sm"
                   />
@@ -824,7 +863,7 @@ export default function BillingPage() {
                         key={pack.id}
                         className="flex flex-wrap items-center justify-between gap-2 text-xs text-bolt-elements-textSecondary"
                       >
-                        <span>{t('billing.packs.remaining', { amount: money(pack.remainingCents) })}</span>
+                        <span>{t('billing.packs.remaining', { amount: creditAmount(pack.remainingCents) })}</span>
                         <span>
                           {pack.expiresAt
                             ? t('billing.packs.expires', { date: date(pack.expiresAt) })
@@ -843,7 +882,7 @@ export default function BillingPage() {
                   <p className="mb-2 text-xs text-bolt-elements-textSecondary">{t('billing.history.recorded')}</p>
                   <ActivityList
                     items={credits.ledger.slice(0, 8).map((entry) => ({
-                      title: `${entry.deltaCents >= 0 ? '+' : '-'}${money(Math.abs(entry.deltaCents))} — ${billingDisplayLabel(entry.kind, language)}`,
+                      title: `${entry.deltaCents >= 0 ? '+' : '-'}${creditAmount(Math.abs(entry.deltaCents))} — ${billingDisplayLabel(entry.kind, language)}`,
                       detail: `${entry.reason ? billingLedgerReason(entry.reason, language) : ''}${
                         entry.createdAt ? ` · ${dateTime(entry.createdAt)}` : ''
                       }`,
@@ -859,7 +898,7 @@ export default function BillingPage() {
                 {credits.checkpoints.length ? (
                   <ActivityList
                     items={credits.checkpoints.slice(0, 8).map((cp) => ({
-                      title: `${money(cp.creditCents)} — ${billingDisplayLabel(cp.buildTier, language)}${
+                      title: `${formatReportedAmount(cp.creditCents, null, language)} — ${billingDisplayLabel(cp.buildTier, language)}${
                         cp.highPowerModel ? ` · ${t('billing.label.highPowerModel')}` : ''
                       }${cp.extendedThinking ? ` · ${t('billing.label.extendedThinking')}` : ''}${
                         cp.turboMode ? ` · ${t('billing.label.turbo')}` : ''
@@ -911,16 +950,18 @@ export default function BillingPage() {
             </Form>
           </div>
         ) : null}
-        {billingAccessLimited ? null : billing.usage.length ? (
+        {billingAccessLimited ? null : history.events.length ? (
           <ActivityList
-            items={billing.usage.slice(0, 8).map((event) => ({
+            items={history.events.slice(0, 8).map((event) => ({
               title: billingDisplayLabel(event.type, language),
-              detail: `${formatBillingNumber(event.quantity, language)} · ${
+              detail: `${historyQuantity(event)} · ${
                 event.createdAt ? dateTime(event.createdAt) : t('billing.common.recorded')
               }`,
               icon: TrendingUp,
             }))}
           />
+        ) : historyNotice ? (
+          <p className="text-sm text-bolt-elements-textSecondary">{historyNotice}</p>
         ) : (
           <EmptyState
             variant="compact"

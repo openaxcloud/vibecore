@@ -141,7 +141,14 @@ export async function meterObjectStorage(
     organizationId: input.organizationId,
     type: 'storage.objectGiBMonths',
     quantity: Math.ceil(input.gibMonths ?? 0),
-    metadata: { transferGib: input.transferGib, classAOps: input.classAOps, classBOps: input.classBOps },
+
+    // Keep the integer quota counter separate from the measured volume.
+    metadata: {
+      gibMonths: input.gibMonths ?? 0,
+      transferGib: input.transferGib,
+      classAOps: input.classAOps,
+      classBOps: input.classBOps,
+    },
   });
   return charge(store, {
     organizationId: input.organizationId,
@@ -244,6 +251,7 @@ export async function meterDatabaseCompute(
     organizationId: input.organizationId,
     type: 'database.activeHours',
     quantity: Math.ceil(input.hours),
+    metadata: { hours: input.hours },
   });
   return charge(store, {
     organizationId: input.organizationId,
@@ -282,7 +290,7 @@ export async function meterDatabaseStorage(
     organizationId: input.organizationId,
     type: 'database.storageGiBMonths',
     quantity: Math.ceil(gibMonths),
-    metadata: { billableGib },
+    metadata: { billableGib, gibMonths },
   });
 
   const result = await charge(store, {
