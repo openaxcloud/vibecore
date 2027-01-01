@@ -1116,13 +1116,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
       throw workspaceAgentError('pathNotRegularFile', { statusCode: 400, code: 'EINVAL' });
     }
 
-    /*
-     * Read the raw bytes (NOT utf8) so binary files (images/fonts/wasm) survive
-     * the round-trip. utf8-decoding a binary buffer replaces every invalid byte
-     * sequence with U+FFFD, irreversibly corrupting it. Detect binary git-style
-     * (a NUL byte in the first ~8KB) and base64-encode those; text stays utf8 so
-     * the common code-read path is byte-identical to before.
-     */
+    // Classify raw bytes before UTF-8 decoding can replace malformed sequences with U+FFFD.
     const buffer = await readFile(realPath).catch(rethrowFsError);
 
     if (isBinaryBuffer(buffer)) {

@@ -963,6 +963,31 @@ describe('workspace-agent', () => {
     expect(Array.from(Buffer.from(body.content, 'base64'))).toEqual(Array.from(pngBytes));
   });
 
+  it.each([
+    { bytes: Buffer.from([0xff, 0xfe, 0x80, 0x41]), encoding: 'base64' },
+    { bytes: Buffer.from('\uFEFFété 😀 �\r\n'), encoding: 'utf8' },
+    { bytes: Buffer.from('//6AQQ=='), encoding: 'utf8' },
+  ] as const)('reads and rewrites $encoding bytes exactly (case %#)', async ({ bytes, encoding }) => {
+    const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
+    const headers = { authorization: `Bearer ${token}` };
+    const path = 'été.bin';
+    await writeFile(join(root, path), bytes);
+
+    const read = await app.inject({ method: 'GET', url: `/files/read?path=${encodeURIComponent(path)}`, headers });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toEqual({ path, content: bytes.toString(encoding), encoding, size: bytes.length });
+
+    const write = await app.inject({
+      method: 'POST',
+      url: '/files/write',
+      headers,
+      payload: { path: 'copie.bin', content: read.json().content, encoding: read.json().encoding },
+    });
+    expect(write.statusCode).toBe(200);
+    expect(await readFile(join(root, 'copie.bin'))).toEqual(bytes);
+    await app.close();
+  });
+
   it('returns 404 (not 500) when reading a missing file', async () => {
     const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
     const headers = { authorization: `Bearer ${token}` };
