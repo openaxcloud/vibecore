@@ -478,6 +478,10 @@ export default function BillingPage() {
       icon: FileText,
     },
   ];
+
+  const totalUnavailable = creditsUnavailable || !Number.isFinite(credits.totalAvailableCents);
+  const totalLabel = totalUnavailable ? t('billing.common.unavailable') : money(credits.totalAvailableCents);
+
   const creditStats = [
     {
       label: t('billing.stats.creditBalance'),
@@ -496,8 +500,8 @@ export default function BillingPage() {
     },
     {
       label: t('billing.stats.totalAvailable'),
-      value: money(credits.totalAvailableCents),
-      detail: t('billing.stats.totalDetail'),
+      value: totalLabel,
+      detail: t(totalUnavailable ? 'billing.mobile.balanceUnavailable' : 'billing.stats.totalDetail'),
       icon: TrendingUp,
     },
     {
@@ -524,8 +528,8 @@ export default function BillingPage() {
         ]),
     {
       label: t('billing.mobile.availableBalance'),
-      value: creditsUnavailable ? t('billing.common.unavailable') : money(credits.totalAvailableCents),
-      detail: t(creditsUnavailable ? 'billing.mobile.balanceUnavailable' : 'billing.mobile.creditsAndPacks'),
+      value: totalLabel,
+      detail: t(totalUnavailable ? 'billing.mobile.balanceUnavailable' : 'billing.mobile.creditsAndPacks'),
     },
     {
       label: t('billing.mobile.spendLimit'),
