@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CLE_DATE,
   CLE_IDEE,
@@ -6,6 +6,10 @@ import {
   daterLeRelais,
   DUREE_DE_VALIDITE_MS,
   lireIdeeRelayee,
+  markHomeReview,
+  readHomeReview,
+  editHomeReview,
+  clearHomeReview,
 } from './idee-relayee';
 
 /*
@@ -80,5 +84,44 @@ describe('idée relayée de l’accueil', () => {
     daterLeRelais(r, MAINTENANT);
 
     expect(lireIdeeRelayee(r, MAINTENANT)).toBeNull();
+  });
+});
+
+describe('confirmation de l’idée de l’accueil', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function startReview() {
+    const storage = rangement({ [CLE_IDEE]: 'Cuisine', [CLE_INTENTION]: '1' });
+    daterLeRelais(storage, MAINTENANT);
+    vi.stubGlobal('sessionStorage', storage);
+    expect(lireIdeeRelayee(storage, MAINTENANT)).toBe('Cuisine');
+    markHomeReview();
+    expect(lireIdeeRelayee(storage, MAINTENANT)).toBeNull();
+    expect(readHomeReview('a', 'one', MAINTENANT)).toBe('Cuisine');
+    expect(storage.getItem(CLE_INTENTION)).toBeNull();
+  }
+
+  it('garde les éditions au rechargement sans renouveler le délai', () => {
+    startReview();
+    editHomeReview('a', 'one', 'Menu');
+    expect(readHomeReview('a', 'one', MAINTENANT + 10)).toBe('Menu');
+    expect(readHomeReview('a', 'one', MAINTENANT + DUREE_DE_VALIDITE_MS + 1)).toBeNull();
+  });
+
+  it.each([
+    ['b', 'one'],
+    ['a', 'two'],
+  ])('oublie le texte en changeant de compte ou d’entrée (%s, %s)', (owner, entry) => {
+    startReview();
+    expect(readHomeReview(owner, entry, MAINTENANT)).toBeNull();
+    expect(readHomeReview('a', 'one', MAINTENANT)).toBeNull();
+  });
+
+  it('ne restaure rien après confirmation', () => {
+    startReview();
+    clearHomeReview();
+    expect(readHomeReview('a', 'one', MAINTENANT)).toBeNull();
   });
 });

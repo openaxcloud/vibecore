@@ -24,6 +24,7 @@ import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { translateServerMessage } from '~/lib/i18n/server';
 import { invalidateRuntimeToken } from '~/lib/runtime/RuntimeAdapterProvider';
 import { espaceDuClientDejaConnecte } from '~/lib/session-ouverte.server';
+import { markHomeReview } from '~/utils/idee-relayee';
 import { origineDeLApplication } from '~/utils/origine-application';
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
@@ -257,6 +258,7 @@ export async function action({ request }: EnterpriseActionArgs) {
       return json(
         {
           ...feedback,
+          ...(error.status >= 500 ? { interrupted: true } : {}),
           code,
           mfaRequired,
           email: typeof body.email === 'string' ? body.email : '',
@@ -323,6 +325,7 @@ export default function LoginPage() {
 
   const loginActionData = actionData as
     | {
+        interrupted?: boolean;
         errorCode?: LoginFeedbackCode;
         errorParams?: { count: number };
         code?: string;
@@ -332,6 +335,15 @@ export default function LoginPage() {
         rememberMe?: boolean;
       }
     | undefined;
+
+  useEffect(() => {
+    if (
+      loaderData?.returnTo === '/projects/new' &&
+      (loginActionData?.interrupted || loginActionData?.errorCode === 'AUTH_LOGIN_UNAVAILABLE')
+    ) {
+      markHomeReview();
+    }
+  }, [loaderData?.returnTo, loginActionData]);
 
   const oauthProviderLabel = loaderData?.oauth
     ? (({ github: 'GitHub', google: 'Google', microsoft: 'Microsoft Entra ID' } as const)[
