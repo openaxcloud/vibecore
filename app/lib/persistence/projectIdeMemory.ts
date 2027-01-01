@@ -218,6 +218,7 @@ export interface ProjectIdeMemory {
 
 type IdeStateEnvelope = {
   ideState?: {
+    projectId?: string;
     state?: ProjectIdeMemory;
     version?: number;
     updatedAt?: string;
@@ -1244,9 +1245,10 @@ type Chat = NonNullable<ProjectIdeMemory['chat']>;
  */
 const unseenHistory = new Map<string, ProjectIdeMemory>();
 const blockedChats = new Set<string>();
-const recoveryListeners = new Map<string, (draft: Chat) => void>();
+type RecoverChat = (draft: Chat, confirmedUserIds?: ReadonlySet<string>) => void;
+const recoveryListeners = new Map<string, RecoverChat>();
 
-export function observeChatConflict(projectId: string, recover: (draft: Chat) => void) {
+export function observeChatConflict(projectId: string, recover: RecoverChat) {
   recoveryListeners.set(projectId, recover);
 
   return () => {
@@ -1256,16 +1258,57 @@ export function observeChatConflict(projectId: string, recover: (draft: Chat) =>
   };
 }
 
-function refuseChatWrite(scope: string, draft: Chat, snapshot: ProjectIdeMemory) {
+function refuseChatWrite(scope: string, draft: Chat, snapshot: ProjectIdeMemory, directReceipt: boolean) {
   blockedChats.add(scope);
   pendingDirty.delete(scope);
   unseenHistory.delete(scope);
   memoryCache.set(scope, snapshot);
   writeLocalProjectIdeMemory(scope, snapshot);
-  recoveryListeners.get(scope)?.({
+  const recover = recoveryListeners.get(scope);
+  const recovery = {
     ...draft,
     firstProjectIdea: draft.firstProjectIdea ?? snapshot.chat?.firstProjectIdea,
-  });
+  };
+
+  const server = snapshot.chat;
+  const conversationId = draft.metadata?.aiConversationId;
+
+  // Only a direct 412 can attest the IDE bytes. unseenHistory may include local merges.
+  if (
+    directReceipt &&
+    typeof draft.id === 'string' &&
+    draft.id.trim() &&
+    server &&
+    draft.id === server.id &&
+    typeof conversationId === 'string' &&
+    conversationId.trim() &&
+    conversationId === server.metadata?.aiConversationId &&
+    Array.isArray(server.messages)
+  ) {
+    const confirmed = new Set<string>();
+    const local = draft.messages ?? [];
+    const remote = server.messages;
+
+    for (const message of local) {
+      if (message.role !== 'user' || typeof message.id !== 'string' || !message.id.trim()) {
+        continue;
+      }
+
+      const matches = remote.filter((item) => item?.id === message.id);
+
+      if (
+        matches.length === 1 &&
+        sameMessage(message, matches[0]) &&
+        local.filter((item) => item.id === message.id).length === 1
+      ) {
+        confirmed.add(message.id);
+      }
+    }
+
+    recover?.(recovery, confirmed);
+  } else {
+    recover?.(recovery);
+  }
 
   return chatConflictError();
 }
@@ -1419,7 +1462,12 @@ function continuation(short: Message, long: Message) {
   );
 }
 
-function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: ProjectIdeMemory): ProjectIdeMemory {
+function rebaseChatAutosave(
+  scope: string,
+  dirty: ProjectIdeMemory,
+  remote: ProjectIdeMemory,
+  directReceipt = false,
+): ProjectIdeMemory {
   const chat = dirty.chat;
   const local = chat?.messages;
   const base = acknowledgedMessages.get(scope);
@@ -1430,7 +1478,7 @@ function rebaseChatAutosave(scope: string, dirty: ProjectIdeMemory, remote: Proj
     return dirty;
   }
 
-  const conflict = () => refuseChatWrite(scope, chat, remote);
+  const conflict = () => refuseChatWrite(scope, chat, remote, directReceipt);
 
   if (
     (chat.id && server?.id && chat.id !== server.id) ||
@@ -1661,7 +1709,12 @@ async function persistWithRetry(scope: string): Promise<void> {
           unseenHistory.set(scope, snapshot);
 
           const requested = rendererPatch.get(current) ?? current;
-          const rebased = rebaseChatAutosave(scope, requested, snapshot);
+          const directReceipt =
+            serverEnvelope.ideState?.projectId === scope &&
+            serverEnvelope.ideState.version === serverVersion &&
+            Number.isSafeInteger(serverVersion) &&
+            serverVersion >= 0;
+          const rebased = rebaseChatAutosave(scope, requested, snapshot, directReceipt);
 
           const merged = mergeProjectIdeMemory(snapshot, rebased);
           entreesFaisantAutorite.add(scope);

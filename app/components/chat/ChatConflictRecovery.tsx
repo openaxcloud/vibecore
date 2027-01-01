@@ -8,12 +8,22 @@ import { getPersistenceRuntimeCopy } from '~/lib/i18n/catalogs/persistence-runti
 import { chatDraftKey, readChatDraft } from '~/lib/persistence/chat-conflict-draft';
 import { observeChatConflict } from '~/lib/persistence/projectIdeMemory';
 
+export type PromptAck = {
+  projectId: string;
+  viewerId: string;
+  conversationId: string;
+  messageId: string;
+  content: string;
+};
+
 export function ChatConflictRecovery({
+  ack,
   host,
   projectId,
   viewerId,
   input,
 }: {
+  ack?: PromptAck;
   host: HTMLDivElement | null;
   projectId: string;
   viewerId?: string;
@@ -26,15 +36,28 @@ export function ChatConflictRecovery({
   const composer = useRef(input);
   composer.current = input;
 
+  const latestAck = useRef(ack);
+  const reconcile = useRef<(receipt: PromptAck) => void>();
+
+  useEffect(() => {
+    latestAck.current = ack;
+
+    if (ack) {
+      reconcile.current?.(ack);
+    }
+  }, [ack]);
+
   const [blocked, setBlocked] = useState(false);
 
   const [stored, setStored] = useState(false);
   const [draft, setDraft] = useState(() => readChatDraft(key));
+  const visibleDraft = useRef(draft);
+  visibleDraft.current = draft;
 
   useEffect(
     () =>
-      observeChatConflict(projectId, (chat) => {
-        const text = (chat.messages ?? []).flatMap((message) => {
+      observeChatConflict(projectId, (chat, confirmed) => {
+        const text = (chat.messages ?? []).flatMap<{ text: string; id?: string; content?: string }>((message) => {
           if (typeof message.content !== 'string') {
             return [];
           }
@@ -46,29 +69,78 @@ export function ChatConflictRecovery({
               ? firstIdeaProvenance
               : chat.firstProjectIdea;
 
-            return [editableUserText(message.content, message.id, binding)];
+            return [
+              {
+                text: editableUserText(message.content, message.id, binding),
+                id: message.id,
+                content: message.content,
+              },
+            ];
           }
 
           if (message.role === 'assistant') {
-            return [stripInternalAgentScaffolding(message.content)];
+            return [{ text: stripInternalAgentScaffolding(message.content) }];
           }
 
           return [];
         });
 
-        const local = [composer.current, ...text].filter(Boolean).join('\n\n');
-        setDraft(local);
+        // Keep the old string opaque. Never infer an identity for it or the composer.
+        const inputAtConflict = composer.current;
+        const conversationId = chat.metadata?.aiConversationId;
+        const previous = visibleDraft.current;
+        const format = (omit?: string) =>
+          [previous, inputAtConflict, ...text.filter((part) => !omit || part.id !== omit).map((part) => part.text)]
+            .filter(Boolean)
+            .join('\n\n');
+
+        const local = format();
+        const save = (value: string, expected: string | null | undefined) => {
+          setDraft(value);
+
+          try {
+            if (key && expected !== undefined && sessionStorage.getItem(key) === expected) {
+              sessionStorage.setItem(key, value);
+              setStored(true);
+
+              return true;
+            }
+          } catch {
+            // The dialog remains available even when storage is full.
+          }
+
+          setStored(false);
+
+          return false;
+        };
+
         setBlocked(true);
 
-        // Never submit the draft, or use it as authoritative history after reload.
-        try {
-          if (key) {
-            sessionStorage.setItem(key, local);
-            setStored(true);
-          }
-        } catch {
-          /* Available in this dialog even when storage is full. */
+        // Transcript sync may finish after the refused IDE save. Only reconcile
+        // this in-memory conflict, never strings recovered on a subsequent mount.
+        const matches = (receipt: PromptAck) =>
+          viewerId &&
+          receipt.viewerId === viewerId &&
+          receipt.projectId === projectId &&
+          receipt.conversationId === conversationId &&
+          confirmed?.has(receipt.messageId) &&
+          text.some((part) => part.id === receipt.messageId && part.content === receipt.content);
+
+        const current = latestAck.current;
+
+        if (current && matches(current)) {
+          save(format(current.messageId), previous);
+
+          return;
         }
+
+        const written = save(local, previous);
+        reconcile.current = (receipt) => {
+          if (matches(receipt)) {
+            reconcile.current = undefined;
+            save(format(receipt.messageId), written ? local : undefined);
+          }
+        };
       }),
     [projectId, key],
   );
