@@ -2460,7 +2460,21 @@ test.describe('chrome de l’IDE sur téléphone — 390', () => {
     const detailDuPoint = page.getByTestId('fin-de-tour-point-detail');
 
     await expect(detailDuPoint).toContainText('Page de contact');
-    await expect(detailDuPoint).toContainText(/2026/u);
+
+    // L'instantané fait foi, même si le navigateur et le serveur ne sont pas dans la même année.
+    const { createdAt } = (await instantane.json()).snapshot;
+
+    const dateAttendue = await page.evaluate((iso: string) => {
+      const date = new Date(iso);
+      const fr = document.documentElement.lang === 'fr';
+      const locale = fr ? 'fr-FR' : 'en-US';
+      const jour = date.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' });
+      const heure = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', hour12: !fr });
+
+      return fr ? `${jour} à ${heure}` : `${jour} at ${heure}`;
+    }, createdAt);
+
+    await expect(detailDuPoint.locator('.bolt-fin-de-tour-date')).toHaveText(dateAttendue);
     await expect(page.getByTestId('fin-de-tour-rollback')).toBeVisible();
     await expect(page.getByTestId('fin-de-tour-changes')).toBeVisible();
 
