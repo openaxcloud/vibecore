@@ -82,6 +82,14 @@ describe('limite assumée de ce garde', () => {
 });
 
 it('explicit Retry invalidates the same workspace-scoped request as load', () => {
-  expect(SOURCE).toContain('panneauEnVol.retry(panelCacheKey ?? `${projectId}:${panel}`)');
+  const load = SOURCE.split('const loadPanel')[1]!;
+  const retry = load.slice(load.indexOf('if (options?.retry)'), load.indexOf('if (options?.afterWrite)'));
+  const key = 'payloadCacheKey ?? `${projectId}:${panel}`';
+
+  expect(SOURCE.replace(/\s+/g, ' ')).toContain(
+    "const payloadCacheKey = projectId ? `${projectId}:${panel}${requestedWorkspaceId ? `:${requestedWorkspaceId}` : ''}`",
+  );
+  expect(retry).toContain(`panneauEnVol.retry(${key})`);
+  expect(load).toContain(`panneauEnVol.run(${key},`);
   expect(SOURCE).not.toContain('panneauEnVol.retry(`${projectId}:${panel}`)');
 });

@@ -135,7 +135,7 @@ describe('file-only restore submit and editor refresh', () => {
     const f = fixture();
     f.refresh.mockResolvedValueOnce('newer-edits');
     await expect(f.run()).resolves.toBe(false);
-    expect(f.loadPanel).toHaveBeenCalledExactlyOnceWith({ silent: true });
+    expect(f.loadPanel).toHaveBeenCalledExactlyOnceWith({ silent: true, afterWrite: true });
     expect(f.setError).toHaveBeenLastCalledWith('baseChatAst.panel.snapshotRestoredNewerEdits');
     expect(f.setActionNotice).not.toHaveBeenCalledWith('success');
     expect(f.release).toHaveBeenCalledOnce();
