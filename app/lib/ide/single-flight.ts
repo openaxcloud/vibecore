@@ -25,6 +25,8 @@ export interface SingleFlight<T> {
   /** Exécute `fn` — ou rend la promesse déjà en vol pour la même clé. */
   run(key: string, fn: () => Promise<T>): Promise<T>;
 
+  current(key: string): Promise<T> | undefined;
+
   /** Nombre d'appels actuellement en vol (tests et diagnostic). */
   readonly size: number;
 }
@@ -114,6 +116,7 @@ export function createSingleFlight<T>(options: SingleFlightOptions = {}): Single
 
       return promise;
     },
+    current: (key) => inFlight.get(key),
     get size() {
       return inFlight.size;
     },
