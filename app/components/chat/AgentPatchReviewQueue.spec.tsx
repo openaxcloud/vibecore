@@ -261,3 +261,99 @@ describe('conversation status', () => {
     expect(workbenchStore.retryAutomaticAgentPatchProposals).not.toHaveBeenCalled();
   });
 });
+
+describe('Patch attempt history', () => {
+  function failure(id: string, overrides: Partial<AgentPatchProposal> = {}) {
+    return proposal({
+      id,
+      messageId: 'turn-' + id,
+      relativePath: 'src/App.test.tsx',
+      filePath: '/home/project/src/App.test.tsx',
+      error: 'Missing import',
+      missingImport: { filePath: 'src/App.test.tsx', importSpecifier: './App' },
+      validationDiagnostic: {
+        scope: 'file',
+        stageKey: 'workbenchRuntime.patch.stage.validation',
+        reasonKey: 'workbenchRuntime.patch.reason.import',
+      },
+      ...overrides,
+    });
+  }
+
+  it.each(['en', 'fr'] as const)('counts proposals and keeps independent retries in %s', async (language) => {
+    const eight = Array.from({ length: 8 }, (_, index) => proposal({ id: String(index), relativePath: index + '.ts' }));
+    const byId = Object.fromEntries([...eight, failure('a'), failure('a')].map((row) => [row.id, row]));
+    const first = renderQueue(Object.values(byId), true, language);
+    expect(screen.getByRole('status').textContent).toMatch(/^9 /);
+    first.unmount();
+
+    const { container } = renderQueue([...Object.values(byId), failure('b')], true, language);
+    expect(screen.getByRole('status').textContent).toMatch(/^10 /);
+    fireEvent.click(container.querySelector('summary')!);
+
+    const cards = await screen.findAllByRole('article');
+    expect(cards).toHaveLength(9);
+    expect(screen.getAllByText('src/App.test.tsx')).toHaveLength(1);
+    expect(screen.getAllByText('Missing import')).toHaveLength(1);
+    expect(screen.getByText(language === 'fr' ? '2 tentatives identiques' : '2 identical attempts')).toBeTruthy();
+
+    const card = screen.getByText('src/App.test.tsx').closest('article')!;
+    expect(card.querySelectorAll('details')).toHaveLength(2);
+    expect(card.querySelectorAll('time')).toHaveLength(2);
+
+    const buttons = card.querySelectorAll('button');
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[1]);
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).toHaveBeenCalledExactlyOnceWith(['b']);
+  });
+
+  it.each([
+    { originalContent: 'different' },
+    { proposedContent: 'different' },
+    { filePath: '/another/src/App.test.tsx' },
+    { missingImport: undefined },
+    { missingImport: { filePath: 'src/App.test.tsx', importSpecifier: './Other' } },
+    { validationDiagnostic: undefined },
+    { stopped: true },
+    { status: 'pending', relueDeLaBase: true },
+    { error: 'Another error' },
+  ] satisfies Partial<AgentPatchProposal>[])('separates distinct or uncertain attempts %j', (change) => {
+    const { container } = renderQueue([failure('a'), failure('b', change)]);
+    expect(container.querySelectorAll('article')).toHaveLength(2);
+    expect(container.querySelectorAll('time')).toHaveLength(2);
+  });
+
+  it('keeps a hidden historical failure signalled even when its detail is grouped', async () => {
+    const latest = failure('new', { createdAt: '2026-10-23T00:00:00Z' });
+    const older = failure('old');
+    render(
+      <I18nextProvider i18n={createI18nInstance('en')}>
+        <AgentPatchReviewQueue
+          conversation
+          proposals={[latest, older]}
+          buildMessages={[
+            { id: latest.messageId, role: 'assistant', content: 'Current' },
+            { id: older.messageId, role: 'assistant', content: 'Earlier', annotations: ['hidden'] },
+          ]}
+        />
+      </I18nextProvider>,
+    );
+    expect(screen.getByRole('status').textContent).toBe('Some changes need review.');
+    fireEvent.click(screen.getByRole('button'));
+
+    const card = await screen.findByRole('article');
+    expect(card.querySelector('[data-message-id="turn-new"]')?.textContent).toContain('Attempt 2 failed');
+    expect(card.querySelector('[data-message-id="turn-old"]')?.textContent).toContain('Attempt 1 failed');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry these changes' }));
+    expect(workbenchStore.retryAutomaticAgentPatchProposals).toHaveBeenCalledExactlyOnceWith(['new', 'old']);
+  });
+
+  it('keeps restored failures separate when both diagnostics were lost', () => {
+    const restored = { relueDeLaBase: true, validationDiagnostic: undefined, missingImport: undefined };
+    const { container } = renderQueue([failure('a', restored), failure('b', restored)]);
+    expect(container.querySelectorAll('article')).toHaveLength(2);
+    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(screen.getByText(/Attempt 1 /)).toBeTruthy();
+    expect(screen.getByText(/Attempt 2 /)).toBeTruthy();
+  });
+});
