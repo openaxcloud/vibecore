@@ -2,6 +2,7 @@
 import { discardInitialProjectArchiveExcept, initialArchiveProject } from './lib/ide/initial-project-archive';
 import { useStore } from '@nanostores/react';
 import EcodeBootMark from './components/brand/EcodeBootMark';
+import { ideEntryRecoveryScript } from './lib/ide-entry-recovery';
 import { StartupCatalogueRecovery } from './components/StartupCatalogueRecovery';
 import type { LinksFunction, MetaFunction } from 'react-router';
 import {
@@ -693,6 +694,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <body className="h-full w-full">
         {children}
         {location.pathname === '/' ? <HomepageScrollRestoration /> : <ScrollRestoration />}
+        {!dataRouterState?.errors && /^\/projects\/[^/]+\/ide\/?$/.test(location.pathname) ? (
+          <script dangerouslySetInnerHTML={{ __html: ideEntryRecoveryScript }} />
+        ) : null}
         <Scripts />
       </body>
     </html>

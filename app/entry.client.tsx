@@ -47,6 +47,8 @@ const lang = document.documentElement.lang;
 
 cablerLeChargeurDeSecours();
 
+// Transfer the SSR retry button to the bounded catalogue loader, even after a slow entry.
+document.dispatchEvent(new Event('ecode:entry-ready'));
 startCatalogueHydration(() => chargerLesCataloguesDuDocument(lang, window.location.pathname), demarrer);
 
 function demarrer() {

@@ -15,6 +15,16 @@ describe('React Router document hydration contract', () => {
     expect(clientEntrySource).toContain('hydrateRoot(document, <HydratedRouter />)');
   });
 
+  it('arms IDE recovery before module loading and hands it off before catalogue startup', () => {
+    const recovery = rootSource.indexOf('__html: ideEntryRecoveryScript');
+    const handoff = clientEntrySource.indexOf("document.dispatchEvent(new Event('ecode:entry-ready'))");
+
+    expect(recovery).toBeGreaterThan(rootSource.indexOf('<body'));
+    expect(recovery).toBeLessThan(rootSource.indexOf('<Scripts />'));
+    expect(handoff).toBeGreaterThan(-1);
+    expect(handoff).toBeLessThan(clientEntrySource.indexOf('startCatalogueHydration(() =>'));
+  });
+
   it('applies the persisted theme before paint while deferring layout preferences until hydration', () => {
     const inlineThemeStart = rootSource.indexOf('const inlineThemeCode');
     const inlineThemeEnd = rootSource.indexOf('\n`;', inlineThemeStart);
