@@ -11,6 +11,7 @@ import {
 } from '~/lib/hooks/useAgentModeSettings';
 import { estimateAgentPowerCents } from './agentPowerEstimate';
 import { APIKeyManager } from './APIKeyManager';
+import { ComposerAgentMenus } from './ComposerAgentMenus';
 import { ChatBoxModeDropdown } from './ChatBoxModeDropdown';
 import { ComposerMentionsOverlay } from './ComposerMentionsOverlay';
 import { ComposerSlashOverlay } from './ComposerSlashOverlay';
@@ -899,11 +900,11 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         <div className="bolt-chatbox-toolbar" data-vc-composer-toolbar>
           <div className="bolt-chatbox-toolbar-primary">
             {props.projectIdeMode ? (
-              <>
+              <ComposerAgentMenus>
                 {agentModeControl}
                 {agentPowerControl ? <span className="bolt-composer-chip-divider" aria-hidden /> : null}
                 {agentPowerControl}
-              </>
+              </ComposerAgentMenus>
             ) : (
               <>
                 {attachControl}

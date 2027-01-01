@@ -96,6 +96,7 @@ async function stable(locator: import('@playwright/test').Locator) {
 test('clavier levé (fenêtre de mise en page rétrécie, comme iOS 26) : socle couvert, zone de saisie visible', async ({
   page,
   request,
+  browserName,
 }) => {
   test.setTimeout(120_000);
 
@@ -190,6 +191,119 @@ test('clavier levé (fenêtre de mise en page rétrécie, comme iOS 26) : socle 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('html')).not.toHaveAttribute('data-vc-clavier', 'ouvert');
   await expect(socle).toBeVisible();
+
+  /*
+   * Un brouillon long ne doit évincer ni Envoyer ni les suggestions. Le
+   * rectangle seul ne suffit pas : un ancêtre peut rogner le bouton focalisé.
+   */
+  const champ = composeur.locator('textarea');
+  const envoi = composeur.locator('.bolt-composer-send-button');
+  const debut = page.locator('.bolt-mobile-agent-start-state');
+  const derniere = debut.locator('.bolt-mobile-agent-start-actions button').last();
+  const brouillon = Array.from({ length: 10 }, (_, index) => `Test ${index}`).join('\n');
+
+  const accessible = (bouton: import('@playwright/test').Locator) =>
+    bouton.evaluate((element) => {
+      const { left, right, top, bottom, height } = element.getBoundingClientRect();
+
+      return (
+        height >= 44 &&
+        [top + 2, bottom - 2].every((y) => element.contains(document.elementFromPoint((left + right) / 2, y)))
+      );
+    });
+
+  const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : undefined;
+
+  await champ.fill(brouillon);
+
+  for (const [width, height, clavier] of [
+    [667, 375, false],
+    [667, 180, true],
+    [667, 375, false],
+    [844, 390, false],
+    [390, 844, false],
+    [390, 362, true],
+
+    // Rotation directe, sans mesure de repos en paysage.
+    [667, 180, true],
+    [667, 375, false],
+
+    // Le clavier reprend ici seulement 140 px.
+    [568, 320, false],
+    [568, 180, true],
+    [568, 320, false],
+    [481, 320, false],
+  ] as const) {
+    const cote = width === 481 || width === 667 ? 47 : 0;
+
+    await cdp?.send('Emulation.setSafeAreaInsetsOverride', {
+      insets: { left: cote, right: cote, top: width === 390 ? 44 : 0, bottom: width === 390 ? 34 : 21 },
+    });
+    await page.setViewportSize({ width, height });
+
+    if (clavier) {
+      await expect(page.locator('html')).toHaveAttribute('data-vc-clavier', 'ouvert');
+    } else {
+      await expect(page.locator('html')).not.toHaveAttribute('data-vc-clavier', 'ouvert');
+    }
+
+    await expect(socle).toBeVisible({ visible: !clavier });
+    await stable(composeur);
+    await expect(champ).toBeFocused();
+    await expect(champ).toHaveValue(brouillon);
+    await expect.poll(() => accessible(envoi)).toBe(true);
+    await debut.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await expect.poll(() => accessible(derniere)).toBe(true);
+    await debut.evaluate((element) => element.scrollTo(0, 0));
+    await page.keyboard.press('Shift+Tab');
+    await expect(derniere).toBeFocused();
+    await expect.poll(() => accessible(derniere)).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(champ).toBeFocused();
+    await expect(champ).toHaveValue(brouillon);
+    await expect.poll(() => accessible(envoi)).toBe(true);
+  }
+
+  // À 481 px les six commandes doivent tenir entre les deux marges de 47 px.
+  const commandes = composeur.locator('.bolt-chatbox-toolbar button:visible');
+
+  await expect(commandes).toHaveCount(6);
+  await expect
+    .poll(() =>
+      commandes.evaluateAll((boutons) => {
+        const cadres = boutons.map((bouton) => bouton.getBoundingClientRect());
+
+        return cadres.every(
+          ({ left, width, height, top, right }, index) =>
+            width >= 44 &&
+            height >= 44 &&
+            (index === 0 || left >= cadres[index - 1].right) &&
+            [left + 2, right - 2].every((x) => boutons[index].contains(document.elementFromPoint(x, top + height / 2))),
+        );
+      }),
+    )
+    .toBe(true);
+
+  const mode = composeur.locator('.bolt-chatbox-mode-trigger');
+  const puissance = composeur.locator('.bolt-composer-chip').first();
+
+  if (await page.evaluate(() => navigator.maxTouchPoints > 0)) {
+    await mode.tap();
+  } else {
+    await mode.click();
+  }
+
+  await expect(mode).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.bolt-chatbox-mode-menu')).toBeVisible();
+  await mode.press('Enter');
+  await expect(mode).toHaveAttribute('aria-expanded', 'false');
+  await puissance.press('Enter');
+  await expect(puissance).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.bolt-agent-power-popover')).toBeVisible();
+  await puissance.press('Enter');
+  await expect(puissance).toHaveAttribute('aria-expanded', 'false');
+  await expect(champ).toHaveValue(brouillon);
+  await cdp?.detach();
 });
 
 /*

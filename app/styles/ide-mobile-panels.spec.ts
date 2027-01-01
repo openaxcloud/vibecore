@@ -412,8 +412,8 @@ describe('9. captures iPhone 06/09 11:03–11:04 : clavier levé, carte d’acti
     expect(BASE_CHAT).toMatch(
       /import \{[^}]*clavierProbablementOuvert,[^}]*retrecissementDeLaVue,[^}]*\} from '\.\/visual-viewport-bottom';/u,
     );
-    expect(BASE_CHAT).toContain(
-      'if (clavierProbablementOuvert(retrecissementDeLaVue(repos.hauteur, vue ?? undefined))) {',
+    expect(BASE_CHAT).toMatch(
+      /if \(\s*clavierProbablementOuvert\(retrecissementDeLaVue\(repos\.hauteur, vue \?\? undefined\)\) \|\|\s*clavierEnPaysageCourt\(repos, height, dejaOuvert\)\s*\) \{/u,
     );
     expect(BASE_CHAT).toContain("document.documentElement.setAttribute('data-vc-clavier', 'ouvert');");
     expect(BASE_CHAT.match(/document\.documentElement\.removeAttribute\('data-vc-clavier'\)/g)?.length).toBe(2);

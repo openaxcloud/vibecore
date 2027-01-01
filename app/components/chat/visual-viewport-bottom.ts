@@ -96,6 +96,16 @@ export interface HauteurDeRepos {
   hauteur: number;
 }
 
+/**
+ * En paysage court, le clavier peut ne prendre que 140 px sur 320. Et si
+ * l'on tourne le téléphone clavier levé, la nouvelle référence est déjà
+ * réduite. On conserve alors l'état jusqu'au retour à une hauteur normale.
+ * Une vue courte seule ne suffit pas, ni les 87 px de la barre du navigateur.
+ */
+export function clavierEnPaysageCourt(repos: HauteurDeRepos, hauteurVisible: number, dejaOuvert: boolean): boolean {
+  return repos.largeur > 480 && hauteurVisible <= 230 && (dejaOuvert || repos.hauteur - hauteurVisible >= 100);
+}
+
 export function suivreHauteurDeRepos(
   precedente: HauteurDeRepos | undefined,
   largeur: number,
