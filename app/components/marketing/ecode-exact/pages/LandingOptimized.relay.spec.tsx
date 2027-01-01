@@ -4,12 +4,16 @@ import type { PropsWithChildren } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import LandingOptimized from './LandingOptimized';
 
-const { toast, navigate } = vi.hoisted(() => ({ toast: vi.fn(), navigate: vi.fn() }));
+const { toast, navigate, scenario } = vi.hoisted(() => ({
+  toast: vi.fn(),
+  navigate: vi.fn(),
+  scenario: { language: 'fr', origin: '#app', mode: 'full-app' },
+}));
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'fr' } }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: scenario.language } }) }));
 
 // Use a fragment so jsdom can observe the assignment without leaving the test document.
-vi.mock('~/utils/origine-application', () => ({ origineDeLApplication: () => '#app' }));
+vi.mock('~/utils/origine-application', () => ({ origineDeLApplication: () => scenario.origin }));
 vi.mock('~/components/IdeaGallery', () => ({ IdeaGallery: () => null, useIdeaPicker: () => ({}) }));
 vi.mock('~/components/marketing/ecode-exact/landing/DeferredSections', () => ({ DeferredSections: () => null }));
 vi.mock('~/components/marketing/ecode-exact/EcodeExactShell', () => ({
@@ -27,17 +31,18 @@ vi.mock('~/components/marketing/ecode-exact/EcodeExactLandingControls', () => ({
     open ? (
       <button
         onClick={() => {
-          onSelectMode('full-app');
-          onSelectMode('full-app');
+          onSelectMode(scenario.mode);
+          onSelectMode(scenario.mode);
         }}
       >
-        Full app
+        Select mode
       </button>
     ) : null,
 }));
 
 afterEach(() => {
   cleanup();
+  Object.assign(scenario, { language: 'fr', origin: '#app', mode: 'full-app' });
   sessionStorage.clear();
   window.history.replaceState(null, '', window.location.pathname);
   vi.unstubAllGlobals();
@@ -46,7 +51,7 @@ afterEach(() => {
 
 function submit() {
   fireEvent.click(screen.getByTestId('button-build-now'));
-  fireEvent.click(screen.getByText('Full app'));
+  fireEvent.click(screen.getByText('Select mode'));
 }
 
 it.each([502, 429, 'transport', 'negative', 'malformed'])(
@@ -102,3 +107,31 @@ it.each([502, 429, 'transport', 'negative', 'malformed'])(
     expect(sessionStorage.getItem('pendingAppDescription')).toBeNull();
   },
 );
+
+it.each([
+  ['fr', 'full-app', 'Idée conservée pour la suite', 'Si nécessaire, connectez-vous pour créer votre application.'],
+  ['fr', 'design-first', 'Idée conservée pour la suite', 'Si nécessaire, connectez-vous pour créer votre prototype.'],
+  ['en', 'full-app', 'Idea saved for the next step', 'Sign in if prompted to create your app.'],
+  ['en', 'design-first', 'Idea saved for the next step', 'Sign in if prompted to create your prototype.'],
+])('avoids announcing progress before sign-in (%s, %s)', (language, mode, title, description) => {
+  Object.assign(scenario, { language, mode, origin: '' });
+
+  const post = vi.fn();
+  vi.stubGlobal('fetch', post);
+
+  let route = '/test/home';
+  navigate.mockImplementationOnce(() => {
+    route = '/test/login';
+  });
+
+  render(<LandingOptimized />);
+  fireEvent.change(screen.getByTestId('input-app-description'), { target: { value: 'Synthetic garden planner' } });
+  submit();
+
+  expect(route).toBe('/test/login');
+  expect(navigate).toHaveBeenCalledWith('/projects/new');
+  expect(post).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledTimes(1);
+  expect(toast.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
+  expect(toast).toHaveBeenCalledWith({ title, description });
+});

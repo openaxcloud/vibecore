@@ -89,9 +89,9 @@ export const marketingExactLandingForumEn = {
     toast: {
       continueTitle: 'Continue refining',
       continueDescription: 'Take your time to refine your app description.',
-      setupTitle: 'Setting up your project…',
-      setupDesignDescription: 'Opening the builder to create your design prototype.',
-      setupFullDescription: 'Opening the builder to generate your full application.',
+      setupTitle: 'Idea saved for the next step',
+      setupDesignDescription: 'Sign in if prompted to create your prototype.',
+      setupFullDescription: 'Sign in if prompted to create your app.',
       storageWarningTitle: 'Project handoff is unavailable',
       storageWarningDescription:
         'The builder will still open, but your browser requires you to enter the app description again.',
@@ -309,9 +309,9 @@ export const marketingExactLandingForumFr = {
     toast: {
       continueTitle: 'Continuez à préciser votre idée',
       continueDescription: 'Prenez le temps d’affiner la description de votre application.',
-      setupTitle: 'Préparation de votre projet…',
-      setupDesignDescription: 'Ouverture de l’outil pour créer votre prototype de design.',
-      setupFullDescription: 'Ouverture de l’outil pour générer votre application complète.',
+      setupTitle: 'Idée conservée pour la suite',
+      setupDesignDescription: 'Si nécessaire, connectez-vous pour créer votre prototype.',
+      setupFullDescription: 'Si nécessaire, connectez-vous pour créer votre application.',
       storageWarningTitle: 'Le transfert du projet est indisponible',
       storageWarningDescription:
         'L’outil de création va tout de même s’ouvrir, mais votre navigateur vous demandera de saisir à nouveau la description de l’application.',
