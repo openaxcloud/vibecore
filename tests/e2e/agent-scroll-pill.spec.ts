@@ -433,17 +433,21 @@ test.describe('pilule « descendre au dernier message »', () => {
       const scrollport = await viewport.boundingBox();
       expect(scrollport).not.toBeNull();
       expect(scrollport!.height).toBe(before!.height);
-      expect(boite!.y).toBeGreaterThanOrEqual(scrollport!.y);
-      expect(boite!.y + boite!.height).toBeLessThanOrEqual(scrollport!.y + scrollport!.height);
 
-      const sidesReachTranscript = await viewport.evaluate(
-        (port, y) => {
-          const bounds = port.getBoundingClientRect();
+      const bottom = scrollport!.y + scrollport!.height;
 
-          return [bounds.left + 12, bounds.right - 12].every((x) => port.contains(document.elementFromPoint(x, y)));
-        },
-        boite!.y + boite!.height / 2,
-      );
+      // Leave the reading area clear, including the button's keyboard focus ring.
+      expect(boite!.y).toBeGreaterThanOrEqual(bottom + 2);
+
+      const composer = await page.locator('.bolt-project-agent-composer').boundingBox();
+      expect(composer).not.toBeNull();
+      expect(boite!.y + boite!.height).toBeLessThanOrEqual(composer!.y);
+
+      const sidesReachTranscript = await viewport.evaluate((port, y) => {
+        const bounds = port.getBoundingClientRect();
+
+        return [bounds.left + 12, bounds.right - 12].every((x) => port.contains(document.elementFromPoint(x, y)));
+      }, bottom - 22);
       expect(sidesReachTranscript).toBe(true);
 
       expect(atteignable.dansLaFenetre, 'la pastille est rendue hors de la fenêtre').toBe(true);
