@@ -16269,7 +16269,13 @@ function ProjectIdePanelContent({
     const collaborators = data.collaborators ?? [];
     const presence = dedupeCollaborationPresence(data.presence ?? []);
     const comments = data.comments ?? [];
-    const activity = data.activity ?? [];
+
+    // ProjectActivity.id identifies a record. Preserve API order and keep unkeyed entries separate.
+    type FeedEvent = { id?: string; action: string; actorUserId?: string; createdAt?: string };
+
+    const events: FeedEvent[] = data.activity ?? [];
+    const byId = new Map(events.map((event, index) => [event.id || index, event]));
+    const activity = Array.from(byId.values()).slice(-8);
     const shareLinks = data.shareLinks ?? [];
     const terminalPermissions = data.terminalPermissions ?? {};
     const aiConversation = data.aiConversation ?? { shared: false, mode: 'comment' };
@@ -16547,17 +16553,20 @@ function ProjectIdePanelContent({
             </div>
           </div>
           <PanelRows
-            rows={activity.slice(-8).map((event: any) => [
-              formatProjectActivityAction(t, event.action),
-              event.actorUserId
-                ? t('baseChatAst.collaboration.by', {
-                    user: libellePersonne({
-                      userId: event.actorUserId,
-                      repli: t('baseChatAst.collaboration.participantUnknown'),
-                    }),
-                  })
-                : t('baseChatAst.collaboration.system'),
-            ])}
+            rowKeys={activity.map((event) => event.id)}
+            rows={activity.map((event) => {
+              const actor = event.actorUserId
+                ? t('baseChatAst.collaboration.by', { user: t('baseChatAst.collaboration.participantUnknown') })
+                : t('baseChatAst.collaboration.system');
+              const time =
+                event.createdAt &&
+                formatBaseChatAstDateTime(language, event.createdAt, {
+                  dateStyle: 'short',
+                  timeStyle: 'medium',
+                });
+
+              return [formatProjectActivityAction(t, event.action), time ? `${actor} · ${time}` : actor];
+            })}
             empty={t('baseChatAst.collaboration.noActivity')}
           />
         </section>
@@ -26016,7 +26025,17 @@ function ProjectDeploymentAction({
   );
 }
 
-function PanelRows({ rows, events, empty }: { rows: any[]; events?: any[]; empty?: string }) {
+function PanelRows({
+  rows,
+  rowKeys,
+  events,
+  empty,
+}: {
+  rows: any[];
+  rowKeys?: (string | undefined)[];
+  events?: any[];
+  empty?: string;
+}) {
   const { t, i18n } = useTranslation();
   const language = resolvedBaseChatLanguage(i18n);
 
@@ -26044,7 +26063,7 @@ function PanelRows({ rows, events, empty }: { rows: any[]; events?: any[]; empty
     <div className="bolt-panel-rows overflow-hidden rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2">
       {normalized.map(([title, detail], index) => (
         <div
-          key={`${title}-${index}`}
+          key={rowKeys?.[index] || `${title}-${index}`}
           className="bolt-panel-row border-b border-bolt-elements-borderColor px-4 py-3 last:border-b-0"
         >
           <div className="bolt-panel-row-title text-sm font-medium text-bolt-elements-textPrimary">{title}</div>

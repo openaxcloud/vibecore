@@ -2678,9 +2678,9 @@ export const chatFr = {
   'chat.copy.verification_03128bed': 'Vérification',
   'chat.copy.viewChat_7dd435d1': 'Afficher le chat',
   'chat.copy.viewerCanInspectTheProjectMember_a3f28012':
-    "Le spectateur peut inspecter le projet, le membre peut le modifier, l'administrateur peut gérer les collaborateurs. Le propriétaire est réservé aux transferts de propriété du projet.",
+    "Le lecteur peut inspecter le projet, le membre peut le modifier, l'administrateur peut gérer les collaborateurs. Le propriétaire est réservé aux transferts de propriété du projet.",
   'chat.copy.viewerReadOnlyAccessMemberEdit_85ee87ee':
-    "Visionneuse : accès en lecture seule. Membre : modifier et commenter. Administrateur : gérer l'accès au projet. Propriétaire : accès au niveau de la propriété.",
+    "Lecteur : accès en lecture seule. Membre : modifier et commenter. Administrateur : gérer l'accès au projet. Propriétaire : accès au niveau de la propriété.",
   'chat.copy.visibleIdentityUsedByCommentsAudit_b250290b':
     "Identité visible utilisée par les commentaires, les événements d'audit et les surfaces de collaboration.",
   'chat.copy.viteApiUrl_c5db039c': 'VITE_API_URL',

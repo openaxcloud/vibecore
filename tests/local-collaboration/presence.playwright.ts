@@ -16,13 +16,26 @@ async function unobscured(element: Locator) {
     .toBe(true);
 }
 
+const event = {
+  id: 'event-private-a',
+  action: 'project.collaborator.add',
+  actorUserId: 'caaaaaaaaaaaaaaaaaaaaaaaa',
+  createdAt: '2027-01-01T07:31:05Z',
+};
+
 for (const lang of ['fr', 'en']) {
   for (const width of [390, 1440]) {
     const mobile = width === 390;
     const fr = lang === 'fr';
 
     test.describe(lang + ' ' + width, () => {
-      test.use({ locale: lang, viewport: { width, height: 900 }, isMobile: mobile, hasTouch: mobile });
+      test.use({
+        locale: lang,
+        timezoneId: 'UTC',
+        viewport: { width, height: 900 },
+        isMobile: mobile,
+        hasTouch: mobile,
+      });
 
       test('presence, activity and simulated invitation feedback', async ({ page, baseURL }, info) => {
         const origin = 'http://127.0.0.1:23340';
@@ -96,7 +109,12 @@ for (const lang of ['fr', 'en']) {
                 data: {
                   collaborators: [{ ...alice, id: 'a', roleKey: posts.length === 2 ? 'admin' : 'member' }],
                   presence,
-                  activity: [{ action: 'project.collaborator.add', actorUserId: 'alice' }],
+                  activity: [
+                    event,
+                    { ...event, id: 'event-private-b' },
+                    { ...event, id: 'event-private-c', actorUserId: undefined, createdAt: '2027-01-01T07:31:45Z' },
+                    event,
+                  ],
                   comments: [],
                   shareLinks: [],
                   terminalPermissions: {},
@@ -164,6 +182,23 @@ for (const lang of ['fr', 'en']) {
           .toMatch(/^rgb/);
         await expect(panel).toContainText(fr ? 'Collaborateur ajouté' : 'Collaborator added');
         await expect(panel).not.toContainText('/ add');
+
+        const viewer = fr ? 'Lecteur' : 'Viewer';
+        const roles = panel.locator('[aria-describedby=collaborator-role-help]');
+        await expect(roles.locator('option[value=viewer]')).toHaveText(viewer);
+        await expect(roles).toHaveAttribute('title', fr ? /Le lecteur / : /Viewer /);
+        await expect(panel.locator('#collaborator-role-help')).toContainText(viewer);
+
+        const feed = panel.locator('.bolt-project-collaboration-card').last();
+        const details = feed.locator('.bolt-panel-row-detail');
+        const unknown = fr ? /Par Participant inconnu.*07:31:05/ : /By Unknown participant.*7:31:05\sAM/;
+        await expect(details).toHaveText([unknown, unknown, fr ? /Système.*07:31:45/ : /System.*7:31:45\sAM/]);
+        await expect(feed).not.toContainText(event.actorUserId);
+        await expect(feed).not.toContainText('event-private-');
+        await details.last().scrollIntoViewIfNeeded();
+        await unobscured(details.last());
+        expect(await feed.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await badge.scrollIntoViewIfNeeded();
         await unobscured(badge);
         await expect(card.locator('.bolt-project-collaboration-header p')).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: info.outputPath('offline.png') });
