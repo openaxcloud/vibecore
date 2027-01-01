@@ -151,7 +151,7 @@ export function DeployPublishCard({
           <div id={detectionHelpId} className="grid gap-2">
             <p className="flex items-start gap-2 text-xs text-[var(--status-error-text)]">
               <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>
+              <span className="vc-managed-publish-reason">
                 {detected?.reason?.trim() ||
                   (detected?.pending ? copy.publish.detecting : copy.publish.detectionFailed)}
               </span>

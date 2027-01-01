@@ -16744,6 +16744,12 @@ body :where(.lucide, svg[data-lucide]) {
   border-right: 0;
 }
 
+/* Long, unbroken diagnostics must not set the grid's minimum width. */
+.vc-managed-publish-reason {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .bolt-project-deploy-tool .bolt-project-domain-card-header {
   flex-wrap: wrap;
 }
@@ -23807,6 +23813,15 @@ body:has(.bolt-project-statusbar)
     padding: var(--vc-mobile-panel-gutter-tight) var(--vc-mobile-panel-gutter)
       calc(var(--mobile-nav-height) + var(--vc-mobile-panel-gutter) + env(safe-area-inset-bottom, 0px)) !important;
     scroll-padding: var(--vc-mobile-panel-gutter);
+  }
+
+  /* Match the existing bottom padding when tabbing through Manage, including Other providers. */
+  html:not([data-vc-clavier='ouvert'])
+    .bolt-responsive-ide-mobile
+    .bolt-workbench-mobile-service
+    .bolt-project-service-panel[data-panel='deployments']
+    > .min-h-0:has(.vc-managed-publish-form) {
+    scroll-padding-bottom: calc(var(--vc-mobile-shell-bottom) + var(--vc-mobile-panel-gutter));
   }
 
   .bolt-responsive-ide-mobile
