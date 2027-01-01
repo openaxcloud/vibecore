@@ -73,6 +73,56 @@ export interface FileSearchOptions {
   resultLimit?: number;
 }
 
+/**
+ * Literal search keeps the existing whole-line lowercase semantics (including
+ * contextual forms like final sigma). Both offsets refer to the original UTF-16
+ * text, even when a match covers only part of an expansion such as İ → i + ◌̇.
+ */
+export function createLiteralSearchMatcher(query: string, caseSensitive = false) {
+  const needle = caseSensitive ? query : query.toLowerCase();
+
+  return (line: string): { start: number; length: number } | null => {
+    const text = caseSensitive ? line : line.toLowerCase();
+    const index = text.indexOf(needle);
+
+    if (index < 0) {
+      return null;
+    }
+
+    if (text.length === line.length || !needle.length) {
+      return { start: index, length: needle.length };
+    }
+
+    /*
+     * Only walk matching lines whose length changed. Round partial matches
+     * outwards to include the original character, without a per-line index map.
+     */
+    let start = index;
+    let end = index + needle.length;
+    let offset = 0;
+
+    for (const character of line) {
+      if (offset >= end) {
+        break;
+      }
+
+      const width = character.toLowerCase().length;
+
+      if (width !== character.length) {
+        if (start >= offset) {
+          start = Math.max(offset, start - (width - character.length));
+        }
+
+        end = Math.max(offset + character.length, end - (width - character.length));
+      }
+
+      offset += character.length;
+    }
+
+    return { start, length: end - start };
+  };
+}
+
 export interface CommandRequest {
   command: string;
   args?: string[];

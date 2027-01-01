@@ -1,5 +1,6 @@
 import {
   RuntimeError,
+  createLiteralSearchMatcher,
   normalizeShellCommandRequest,
   type CommandEvent,
   type CommandRequest,
@@ -836,7 +837,7 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
   async #searchByReadingFiles(query: string, options: FileSearchOptions): Promise<FileSearchMatch[]> {
     const matches: FileSearchMatch[] = [];
     const isRegex = options.isRegex === true;
-    const needle = options.caseSensitive ? query : query.toLowerCase();
+    const findLiteral = createLiteralSearchMatcher(query, options.caseSensitive);
     const resultLimit = typeof options.resultLimit === 'number' ? options.resultLimit : Infinity;
 
     /*
@@ -863,7 +864,6 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
         }
 
         const line = lines[index];
-        const haystack = options.caseSensitive ? line : line.toLowerCase();
 
         /*
          * matcher is built with the global flag and reused across lines; reset
@@ -874,15 +874,15 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
         }
 
         const match = matcher?.exec(line);
-        const column = matcher ? (match?.index ?? -1) : haystack.indexOf(needle);
+        const hit = matcher ? match && { start: match.index, length: match[0].length } : findLiteral(line);
 
-        if (column >= 0) {
+        if (hit) {
           matches.push({
             path,
             lineNumber: index + 1,
             line,
-            startColumn: column,
-            endColumn: column + (match?.[0].length ?? query.length),
+            startColumn: hit.start,
+            endColumn: hit.start + hit.length,
           });
         }
       }
