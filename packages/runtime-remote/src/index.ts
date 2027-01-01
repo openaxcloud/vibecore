@@ -691,10 +691,20 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
   }
 
   async searchFiles(query: string, options: FileSearchOptions = {}): Promise<FileSearchMatch[]> {
-    return this.#request<FileSearchMatch[]>(`/workspaces/${this.#requireWorkspaceId()}/files/search`, {
+    const matches = await this.#request<FileSearchMatch[]>(`/workspaces/${this.#requireWorkspaceId()}/files/search`, {
       method: 'POST',
       body: JSON.stringify({ query, options }),
     });
+
+    /*
+     * HTTP columns are one-based. The IDE uses zero-based UTF-16 offsets
+     * with an exclusive end, while line numbers stay one-based.
+     */
+    return matches.map((match) => ({
+      ...match,
+      startColumn: match.startColumn - 1,
+      endColumn: match.endColumn - 1,
+    }));
   }
 
   async watchFiles(paths: string[], onChange: (change: FileChange) => void): Promise<() => void> {
