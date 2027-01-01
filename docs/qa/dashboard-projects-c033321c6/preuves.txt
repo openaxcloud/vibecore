@@ -1,0 +1,10 @@
+ ✓ src/dashboard-project-lifecycle.spec.ts (1 test) 3524ms
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+ ✓ app/lib/dashboard-projects.spec.ts (9 tests) 136ms
+ ✓ app/components/dashboard/ProjectCardMenu.router.spec.tsx (1 test) 625ms
+ ✓ app/components/dashboard/ProjectGrid.lifecycle.spec.tsx (1 test) 678ms
+ Test Files  3 passed (3)
+      Tests  11 passed (11)
+app/components/dashboard/ProjectGrid.lifecycle.spec.tsx 0
+services/api/src/dashboard-project-lifecycle.spec.ts 0
