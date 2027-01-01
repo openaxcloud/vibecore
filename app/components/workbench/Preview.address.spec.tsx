@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { atom } from 'nanostores';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Preview } from './Preview';
@@ -82,4 +82,59 @@ it('rejects unreadable, out-of-scope and opaque documents', () => {
     },
   });
   expect(currentPreviewAddress(frame, base)).toBeUndefined();
+});
+
+it('tracks pushState and replaceState without changing the frame src or patching history', () => {
+  vi.useFakeTimers();
+
+  try {
+    const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+    const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+    const input = view.getByTitle('idePanels.preview.url') as HTMLInputElement;
+    const src = frame.src;
+    const history = frame.contentWindow!.history;
+    const push = history.pushState;
+    const replace = history.replaceState;
+    fireEvent.load(frame);
+
+    history.pushState(null, '', '/one?x=1#item');
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(input.value).toBe(`${window.location.origin}/one?x=1#item`);
+    history.replaceState(null, '', '/two?x=2#item');
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(input.value).toBe(`${window.location.origin}/two?x=2#item`);
+    expect(frame.src).toBe(src);
+    expect(history.pushState).toBe(push);
+    expect(history.replaceState).toBe(replace);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('clears an unreadable address, blocks stale actions and recovers on a readable load', () => {
+  const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+  const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  const input = view.getByTitle('idePanels.preview.url') as HTMLInputElement;
+
+  const actions = ['back', 'forward', 'refresh', 'copyUrl', 'openBrowser'].map(
+    (name) => view.getByTitle(`idePanels.preview.${name}`) as HTMLButtonElement,
+  );
+
+  const documentAccess = vi.spyOn(frame, 'contentDocument', 'get').mockReturnValue(null);
+  fireEvent.load(frame);
+  expect(input.value).toBe('');
+  expect(input.placeholder).toBe('idePanels.preview.addressUnavailable');
+  expect(input.disabled).toBe(false);
+  expect(actions.every((button) => button.disabled)).toBe(true);
+  fireEvent.click(actions[4]);
+  expect(window.open).not.toHaveBeenCalled();
+  documentAccess.mockRestore();
+  fireEvent.load(frame);
+  expect(input.value).toBe(`${window.location.origin}/`);
+  expect(actions.every((button) => !button.disabled)).toBe(true);
 });

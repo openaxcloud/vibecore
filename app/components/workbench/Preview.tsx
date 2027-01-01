@@ -806,6 +806,7 @@ export const Preview = memo(
 
     const [displayPath, setDisplayPath] = useState('/');
     const [addressDraft, setAddressDraft] = useState<string>();
+    const [addressUnavailable, setAddressUnavailable] = useState(false);
     const [currentAddress, setCurrentAddress] = useState('/');
     const [iframeUrl, setIframeUrl] = useState<string | undefined>();
     const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -999,7 +1000,9 @@ export const Preview = memo(
 
     const lastPreviewableFilesSignature = useRef(previewableFilesSignature);
 
-    const addressInput = addressDraft ?? currentAddress;
+    const unavailable = Boolean(activePreview && addressUnavailable);
+    const unavailableLabel = unavailable ? t('idePanels.preview.addressUnavailable') : undefined;
+    const addressInput = addressDraft ?? (unavailable ? '' : currentAddress);
 
     const visiblePreviewUrl =
       iframeUrl ??
@@ -1196,13 +1199,16 @@ export const Preview = memo(
     );
 
     const copyPreviewUrl = useCallback(async () => {
-      if (!visiblePreviewUrl) {
+      const current = activePreview && currentPreviewAddress(iframeRef.current, activePreview.baseUrl);
+
+      if (!current) {
+        setAddressUnavailable(true);
         return;
       }
 
-      await navigator.clipboard?.writeText(currentAddress);
+      await navigator.clipboard?.writeText(current.href);
       toast.success(t('idePanels.preview.urlCopied'));
-    }, [currentAddress, t, visiblePreviewUrl]);
+    }, [activePreview, t]);
 
     const handleInspectorElementSelect = useCallback(
       (element: ElementInfo) => {
@@ -1917,6 +1923,7 @@ export const Preview = memo(
 
       const syncAddress = () => {
         const current = currentPreviewAddress(frame, previewBase);
+        setAddressUnavailable(!current);
 
         if (!current) {
           return false;
@@ -1938,8 +1945,23 @@ export const Preview = memo(
         listeners = new AbortController();
 
         const options = { signal: listeners.signal };
-        frame.contentWindow?.addEventListener('popstate', syncAddress, options);
-        frame.contentWindow?.addEventListener('hashchange', syncAddress, options);
+        const view = frame.contentDocument?.defaultView;
+        view?.addEventListener('popstate', syncAddress, options);
+        view?.addEventListener('hashchange', syncAddress, options);
+
+        /*
+         * pushState and replaceState fire neither event. Observe the browser's
+         * entry change when available, otherwise sample the readable document.
+         * Never replace the app's history methods.
+         */
+        const navigation = (view as (Window & { navigation?: EventTarget }) | null | undefined)?.navigation;
+
+        if (navigation?.addEventListener) {
+          navigation.addEventListener('currententrychange', syncAddress, options);
+        } else {
+          const timer = window.setInterval(syncAddress, 350);
+          listeners.signal.addEventListener('abort', () => window.clearInterval(timer));
+        }
       };
 
       frame.addEventListener('load', observeDocument);
@@ -1952,32 +1974,22 @@ export const Preview = memo(
     }, [previewBase, projectId, isDeviceModeOn, showDeviceFrameInPreview]);
 
     const navigatePreviewHistory = (direction: 'back' | 'forward') => {
+      const frame = iframeRef.current;
+
+      if (!previewBase || !currentPreviewAddress(frame, previewBase)) {
+        setAddressUnavailable(true);
+        return;
+      }
+
       try {
-        iframeRef.current?.contentWindow?.history[direction]();
+        frame?.contentDocument?.defaultView?.history[direction]();
       } catch {
-        // Cross-origin previews can block direct history access. In that case the click is safely ignored.
+        setAddressUnavailable(true);
       }
     };
 
-    /*
-     * A cross-origin preview (external URL) blocks contentWindow.history access,
-     * so Back/Forward would silently no-op. Detect that and disable the controls
-     * with an explanatory tooltip instead of pretending they work.
-     */
-    const previewHistoryUnavailable = useMemo(() => {
-      if (typeof window === 'undefined' || !iframeUrl) {
-        return false;
-      }
-
-      try {
-        return new URL(iframeUrl, window.location.href).origin !== window.location.origin;
-      } catch {
-        return false;
-      }
-    }, [iframeUrl]);
-
     const resolveAddressInput = () => {
-      if (!activePreview) {
+      if (!activePreview || (unavailable && !addressInput.trim())) {
         return;
       }
 
@@ -1995,8 +2007,9 @@ export const Preview = memo(
       const frame = iframeRef.current;
       const current = currentPreviewAddress(frame, activePreview.baseUrl);
 
-      if (current && resolution.iframeUrl === iframeUrl && !resolution.crossOrigin && current.href !== iframeUrl) {
-        frame?.contentWindow?.location.assign(iframeUrl);
+      if (frame && resolution.iframeUrl === iframeUrl && !resolution.crossOrigin && current?.href !== iframeUrl) {
+        // Reapply the submitted src on the parent element, even if its previous document is inaccessible.
+        frame.src = resolution.iframeUrl;
       }
 
       setIframeUrl(resolution.iframeUrl);
@@ -2488,7 +2501,13 @@ export const Preview = memo(
          * deny it window.opener access to this origin and strip the Referer.
          */
         const current = currentPreviewAddress(iframeRef.current, activePreview.baseUrl);
-        window.open(current?.href ?? activePreview.baseUrl, '_blank', 'noopener,noreferrer');
+
+        if (!current) {
+          setAddressUnavailable(true);
+          return;
+        }
+
+        window.open(current.href, '_blank', 'noopener,noreferrer');
       }
     };
 
@@ -2965,22 +2984,19 @@ export const Preview = memo(
             <IconButton
               icon="i-ph:arrow-left"
               onClick={() => navigatePreviewHistory('back')}
-              disabled={previewHistoryUnavailable}
-              title={
-                previewHistoryUnavailable ? t('idePanels.preview.historyUnavailable') : t('idePanels.preview.back')
-              }
+              disabled={unavailable}
+              title={unavailable ? t('idePanels.preview.historyUnavailable') : t('idePanels.preview.back')}
             />
             <IconButton
               icon="i-ph:arrow-right"
               onClick={() => navigatePreviewHistory('forward')}
-              disabled={previewHistoryUnavailable}
-              title={
-                previewHistoryUnavailable ? t('idePanels.preview.historyUnavailable') : t('idePanels.preview.forward')
-              }
+              disabled={unavailable}
+              title={unavailable ? t('idePanels.preview.historyUnavailable') : t('idePanels.preview.forward')}
             />
             <IconButton
               icon="i-ph:arrow-clockwise"
               onClick={() => reloadPreview()}
+              disabled={unavailable}
               title={t('idePanels.preview.refresh')}
             />
             <IconButton
@@ -3012,23 +3028,24 @@ export const Preview = memo(
             <button
               type="button"
               className="bolt-preview-url-text"
-              aria-label={t('idePanels.preview.url')}
+              aria-label={unavailableLabel ?? t('idePanels.preview.url')}
               disabled={!activePreview}
               onClick={() => {
                 setAdresseEnEdition(true);
                 window.requestAnimationFrame(() => inputRef.current?.focus());
               }}
             >
-              {addressInput}
+              {unavailableLabel ?? addressInput}
             </button>
             <input
               title={t('idePanels.preview.url')}
-              aria-label={t('idePanels.preview.url')}
+              aria-label={unavailableLabel ?? t('idePanels.preview.url')}
               data-vc-tooltip={t('idePanels.preview.url')}
               ref={inputRef}
               className="w-full bg-transparent outline-none"
               type="text"
               value={addressInput}
+              placeholder={unavailableLabel}
               onChange={(event) => {
                 setAddressDraft(event.target.value);
               }}
@@ -3047,7 +3064,7 @@ export const Preview = memo(
             <button
               type="button"
               className="bolt-preview-toolbar-button bolt-preview-copy-url"
-              disabled={!visiblePreviewUrl}
+              disabled={!visiblePreviewUrl || unavailable}
               onClick={() => void copyPreviewUrl()}
               title={t('idePanels.preview.copyUrl')}
               aria-label={t('idePanels.preview.copyUrl')}
@@ -3144,7 +3161,7 @@ export const Preview = memo(
               type="button"
               className="bolt-preview-toolbar-button bolt-preview-open-external"
               onClick={openInNewTab}
-              disabled={!activePreview}
+              disabled={!activePreview || unavailable}
               title={t('idePanels.preview.openBrowser')}
               aria-label={t('idePanels.preview.openBrowser')}
               data-vc-tooltip={t('idePanels.preview.openBrowser')}
@@ -3194,7 +3211,7 @@ export const Preview = memo(
                       <span className="i-ph:browser" aria-hidden />
                     </div>
                     <div className="bolt-preview-window-menu-actions">
-                      <button onClick={openInNewTab}>
+                      <button onClick={openInNewTab} disabled={!activePreview || unavailable}>
                         <span className="i-ph:arrow-square-out" aria-hidden />
                         <strong>{t('idePanels.preview.newTab')}</strong>
                       </button>
