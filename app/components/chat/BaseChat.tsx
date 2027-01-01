@@ -21399,6 +21399,7 @@ function ProjectAgentStudioPanel({
   const missingHistory = missingProposals || missingRepairs || missingConsensus;
   const unknown = t('baseChatAst.status.unknown');
   const branchCount = conversations.length;
+  const memoryUnavailable = !projectId ? t('chat.copy.studioNoProject') : memoryError ? unknown : null;
 
   const metrics = [
     [
@@ -21441,9 +21442,7 @@ function ProjectAgentStudioPanel({
         ? memory.enabled
           ? t('baseChatAst.agentStudio.memoryEnabled')
           : t('baseChatAst.agentStudio.memoryDisabled')
-        : memoryError
-          ? unknown
-          : t('chat.copy.loading_33ce4174'),
+        : (memoryUnavailable ?? t('chat.copy.loading_33ce4174')),
     ],
   ] as const;
 
@@ -21636,8 +21635,8 @@ function ProjectAgentStudioPanel({
         aria-label={t('chat.copy.agentMemory_bcf5354f')}
       >
         <PanelSectionTitle className="mb-2">{t('chat.copy.agentMemory_bcf5354f')}</PanelSectionTitle>
-        {memoryError ? (
-          <p className="text-sm text-bolt-elements-textSecondary">{unknown}</p>
+        {memoryUnavailable ? (
+          <p className="text-sm text-bolt-elements-textSecondary">{memoryUnavailable}</p>
         ) : !memory ? (
           <p className="text-sm text-bolt-elements-textSecondary">{t('chat.copy.loadingAgentMemory_947414eb')}</p>
         ) : memory.recent.length === 0 ? (

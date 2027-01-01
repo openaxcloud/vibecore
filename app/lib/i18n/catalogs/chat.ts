@@ -509,6 +509,7 @@ export const chatEn = {
   'chat.copy.liveWorkspaceShellRuntimeFilesProcesses_b135207c':
     'Live workspace shell, runtime files, processes, ports, project environment and SSH checks for',
   'chat.copy.loadingAgentMemory_947414eb': 'Loading agent memory…',
+  'chat.copy.studioNoProject': 'No project selected.',
   'chat.copy.loadingChart_f9755ad2': 'Loading chart...',
   'chat.copy.loadingTerminal_641ac822': 'Loading terminal...',
   'chat.copy.loadingTheVote_56f791d9': 'Loading the vote…',
@@ -577,8 +578,7 @@ export const chatEn = {
   'chat.copy.noActivityMatchesTheCurrentFilters_b352e1bf':
     'No events to display. Check the filters or refresh the activity list.',
   'chat.copy.noAgentMemoriesRecordedForThis_538bbffe': 'No agent memories recorded for this project yet.',
-  'chat.copy.noAiChangesAreWaitingFor_625a8e45':
-    'No AI changes are waiting for review. Accepted and rejected changes are applied automatically.',
+  'chat.copy.noAiChangesAreWaitingFor_625a8e45': 'No AI changes are waiting for review.',
   'chat.copy.noApiKeysCreated_f68337b0': 'No API keys created',
   'chat.copy.noArchivedConversationBranchesForThis_d64f39a6': 'No archived conversation branches for this project yet.',
   'chat.copy.noBillingLimitsReturnedByApi_68d00609': 'No billing limits set.',
@@ -2137,6 +2137,7 @@ export const chatFr = {
   'chat.copy.liveWorkspaceShellRuntimeFilesProcesses_b135207c':
     'Shell actif de l’espace de travail, fichiers de l’environnement d’exécution, processus, ports, environnement du projet et contrôles SSH pour',
   'chat.copy.loadingAgentMemory_947414eb': "Chargement de la mémoire de l'agent…",
+  'chat.copy.studioNoProject': 'Aucun projet sélectionné.',
   'chat.copy.loadingChart_f9755ad2': 'Chargement du graphique...',
   'chat.copy.loadingTerminal_641ac822': 'Chargement du terminal...',
   'chat.copy.loadingTheVote_56f791d9': 'Chargement du vote…',
@@ -2207,8 +2208,7 @@ export const chatFr = {
     'Aucun événement à afficher. Vérifiez les filtres ou actualisez la liste.',
   'chat.copy.noAgentMemoriesRecordedForThis_538bbffe':
     "Aucun souvenir d'agent enregistré pour ce projet pour l'instant.",
-  'chat.copy.noAiChangesAreWaitingFor_625a8e45':
-    'Aucune modification de l’IA n’est en attente d’examen. Les modifications acceptées et rejetées sont appliquées automatiquement.',
+  'chat.copy.noAiChangesAreWaitingFor_625a8e45': 'Aucune modification de l’IA n’est en attente d’examen.',
   'chat.copy.noApiKeysCreated_f68337b0': 'Aucune clé API créée',
   'chat.copy.noArchivedConversationBranchesForThis_d64f39a6':
     "Aucune branche de conversation archivée pour ce projet pour l'instant.",
@@ -3190,7 +3190,7 @@ export const chatFr = {
   'chat.copy.recorded_d5383ea7': 'Enregistré',
   'chat.copy.recordedByBackend_4908e1dc': 'Enregistré par le service applicatif',
   'chat.copy.refresh_56e3badc': 'Actualiser',
-  'chat.copy.refreshing_505dddc9': 'Rafraîchissant',
+  'chat.copy.refreshing_505dddc9': 'Actualisation en cours…',
   'chat.copy.refreshMetrics_d4cc03bc': 'Actualiser les métriques',
   'chat.copy.regexSearch_012ab8b4': "Recherche d'expressions régulières",
   'chat.copy.reload_cce71553': 'Recharger',
