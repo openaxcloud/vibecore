@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Preview, PreviewNotRunningState } from './Preview';
 import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
 import { createI18nInstance } from '~/lib/i18n/runtime';
+import { getProjectIdeMemory } from '~/lib/persistence/projectIdeMemory';
 import { workspaceEvents } from '~/lib/runtime/workspace-events';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { captureAndUploadThumbnail } from '~/lib/thumbnail-capture';
@@ -39,7 +40,7 @@ vi.mock('~/lib/stores/workbench', () => ({
 
 const translations = vi.hoisted(() => ({ language: 'en', catalog: {} as Record<string, string> }));
 vi.mock('~/lib/thumbnail-capture', () => ({ captureAndUploadThumbnail: vi.fn() }));
-vi.mock('react-toastify', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
+vi.mock('react-toastify', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
@@ -505,18 +506,27 @@ it('isolates console history when the mounted preview changes projects', async (
 });
 
 it.each([
-  ['fr', 'failed'],
-  ['fr', 'pending'],
-  ['en', 'failed'],
-  ['en', 'pending'],
-] as const)('keeps automatic thumbnails quiet in %s but reports a manual failure (%s)', async (language, status) => {
+  ['fr', ['stored']],
+  ['fr', ['failed', 'stored']],
+  ['fr', ['failed', 'failed', 'failed']],
+  ['fr', ['pending', 'pending', 'pending']],
+  ['en', ['failed', 'failed', 'failed']],
+  ['en', ['pending', 'pending', 'pending']],
+] as const)('keeps automatic thumbnails quiet in %s but reports a manual failure (%j)', async (language, statuses) => {
   const catalog = language === 'fr' ? idePanelsFr : idePanelsEn;
   translations.language = language;
   translations.catalog = catalog;
 
-  const refresh = vi.fn(async () => Response.json({ status, reason: 'internal-capture-detail' }));
+  const refresh = vi.fn();
+
+  for (const status of statuses) {
+    refresh.mockResolvedValueOnce(Response.json({ status, reason: 'internal-capture-detail' }));
+  }
+
   vi.stubGlobal('fetch', refresh);
   workbenchStore.previews.set([{ port: 5173, ready: true, serving: true, baseUrl: 'https://fixture.invalid' }]);
+
+  vi.mocked(getProjectIdeMemory).mockResolvedValueOnce({});
 
   const view = render(<Preview projectId="fixture" setSelectedElement={() => undefined} autoStart={false} />);
   const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
@@ -525,10 +535,12 @@ it.each([
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10_000);
   });
-  expect(refresh).toHaveBeenCalledTimes(3);
+  expect(refresh).toHaveBeenCalledTimes(statuses.length);
   expect(refresh).toHaveBeenCalledWith('/api/projects/fixture/thumbnail/refresh', expect.anything());
   expect(toast.info).not.toHaveBeenCalled();
   expect(toast.error).not.toHaveBeenCalled();
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(view.container.textContent).not.toContain(catalog['idePanels.preview.thumbnailUnconfirmed']);
   expect(view.container.textContent).not.toContain('internal-capture-detail');
 
   vi.mocked(captureAndUploadThumbnail).mockRejectedValueOnce(new Error('manual failure'));
