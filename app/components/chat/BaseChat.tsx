@@ -403,6 +403,7 @@ import {
   deploymentStatusLabel,
 } from '~/routes/projects.$projectId.deployments.view';
 import { useDeployPanelSession } from '~/components/deploy/useDeployPanelSession';
+import { cnameDisplayName } from '~/components/deploy/cname-display-name';
 import { useProjectDomains } from '~/components/deploy/useProjectDomains';
 import { PublicationReplit, type DemandeDeReparation } from '~/components/deploy/PublicationReplit';
 import {
@@ -16710,13 +16711,13 @@ function DomainVerificationCard({
   const language = resolvedBaseChatLanguage(i18n);
   const txtName = `_vibecore.${domain.domain}`;
   const txtValue = `vibecore-domain-verification=${domain.verificationToken}`;
-  const rootName = domain.domain.split('.').length === 2 ? '@' : domain.domain.split('.')[0];
+  const cnameName = cnameDisplayName(domain.domain);
 
   const records = [
     { type: 'TXT', name: txtName, value: txtValue, state: t('baseChatAst.status.required') },
     {
       type: 'CNAME',
-      name: rootName === '@' ? 'www' : rootName,
+      name: cnameName,
       value: deploymentHost ?? t('baseChatAst.domain.waitingDeployment'),
       state: deploymentHost ? t('baseChatAst.status.routing') : t('baseChatAst.status.blocked'),
     },
@@ -16802,6 +16803,8 @@ function DomainVerificationCard({
           </div>
         ))}
       </div>
+
+      {cnameName === domain.domain ? <p>{t('projectDomains.dns.cnameFqdn')}</p> : null}
 
       <div className="bolt-project-domain-actions">
         <form onSubmit={onSubmit}>
