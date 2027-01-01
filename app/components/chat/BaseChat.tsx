@@ -207,6 +207,7 @@ import {
   useLayoutHandoffEffect,
 } from './ide-layout-handoff';
 import { creerGardeDeRestauration } from './project-ide-restore-guard';
+import { restoreMissingPngTab } from './restore-png-tab';
 import { projectSelectionToPersist } from './project-selection-to-persist';
 import {
   chargementMemoireProjetEnEchec,
@@ -4314,6 +4315,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const [projectLayoutReadyFor, setProjectLayoutReadyFor] = useState<string | undefined>(undefined);
     const gardeDeRestauration = useRef(creerGardeDeRestauration());
     const pendingProjectSelectedFile = useRef<string | undefined>(undefined);
+    const restoredPngPath = useRef<string>();
     const freshProjectLayout = useRef<string>();
     const restoredProjectSelectionScope = useRef<{ projectId: string; workspaceId?: string } | undefined>(undefined);
     const scrollUpdateFrame = useRef<number | null>(null);
@@ -5077,6 +5079,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       gardeDeRestauration.current.oublier();
       freshProjectLayout.current = undefined;
       restoredProjectSelectionScope.current = undefined;
+      restoredPngPath.current = undefined;
       pendingProjectSelectedFile.current = undefined;
     }, [projectIdeMode, projectId]);
 
@@ -5661,6 +5664,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               pendingProjectSelectedFile.current = undefined;
             } else {
               pendingProjectSelectedFile.current = ui.selectedFile;
+
+              // A remounted desktop shell may already own the restored tree.
+              restoredPngPath.current = !useMobileIde && /\.png$/i.test(ui.selectedFile) ? ui.selectedFile : undefined;
             }
           }
 
@@ -5722,6 +5728,70 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       workbenchStore.setSelectedFile(resolvedPendingFile);
       pendingProjectSelectedFile.current = undefined;
     }, [projectFiles, projectIdeMode]);
+
+    useEffect(() => {
+      const missing = restoredPngPath.current;
+      const scope = restoredProjectSelectionScope.current;
+
+      // The first automatic selection can precede the complete file list and the saved layout.
+      if (
+        !missing ||
+        !projectId ||
+        !projectIdeMode ||
+        useMobileIde ||
+        !filesHydrated ||
+        projectLayoutReadyFor !== projectId ||
+        scope?.projectId !== projectId ||
+        scope.workspaceId !== currentWorkspaceId ||
+        !currentDocument ||
+        projectFiles[currentDocument.filePath]?.type !== 'file'
+      ) {
+        return;
+      }
+
+      if (pendingProjectSelectedFile.current !== missing || projectFiles[missing] || unsavedFiles.has(missing)) {
+        return;
+      }
+
+      const recover = (leaf: IdePaneLeaf) => {
+        const repair = restoreMissingPngTab(leaf.tabs, leaf.activeTabId, missing, currentDocument.filePath);
+
+        return repair ? { ...leaf, ...repair } : leaf;
+      };
+
+      const docked = findLeaf(paneTree, activePaneId);
+      const pane = docked ?? findFloatingLeaf(floatingPanes, activePaneId);
+
+      // Wait for the actual tab, and recheck it in the updater if URL navigation cloned the pane.
+      if (!pane || recover(pane) === pane) {
+        return;
+      }
+
+      restoredPngPath.current = undefined;
+      pendingProjectSelectedFile.current = undefined;
+
+      if (docked) {
+        setPaneTree((tree) => updateLeaf(tree, activePaneId, recover));
+      } else {
+        setFloatingPanes((entries) =>
+          entries.map((entry) => (entry.pane.id === activePaneId ? { ...entry, pane: recover(entry.pane) } : entry)),
+        );
+      }
+    }, [
+      activePaneId,
+      currentDocument,
+      currentWorkspaceId,
+      filesHydrated,
+      floatingPanes,
+      paneTree,
+      projectFiles,
+      projectId,
+      projectIdeMode,
+      projectLayoutReadyFor,
+      setPaneTree,
+      unsavedFiles,
+      useMobileIde,
+    ]);
 
     useEffect(() => {
       if (!projectIdeMode || !rightPanelOpen) {
