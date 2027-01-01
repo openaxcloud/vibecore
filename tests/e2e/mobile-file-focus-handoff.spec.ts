@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import JSZip from 'jszip';
 
 async function openFilesWithHistoryPending(page: Page, baseURL: string, staleHistoryLocale?: 'fr' | 'en', width = 768) {
@@ -21,9 +21,12 @@ async function openFilesWithHistoryPending(page: Page, baseURL: string, staleHis
 
   const { project } = await created.json();
 
+  const headers = { authorization: `Bearer ${token}` };
+  const root = `${api}/projects/${project.id}`;
+  const statePath = `/api/projects/${project.id}/ide-state`;
+  const writes: number[] = [];
+
   if (staleHistoryLocale) {
-    const headers = { authorization: `Bearer ${token}` };
-    const root = `${api}/projects/${project.id}`;
     const zip = new JSZip();
     zip.file('README.md', 'FIRST-CONTENT');
     zip.file('other.txt', 'SECOND-CONTENT');
@@ -55,10 +58,34 @@ async function openFilesWithHistoryPending(page: Page, baseURL: string, staleHis
   });
 
   let waiting = false;
+  let competing = false;
+
+  page.on('response', (response) => {
+    const request = response.request();
+
+    if (request.method() === 'PUT' && new URL(response.url()).pathname === statePath && request.headers()['if-match']) {
+      writes.push(response.status());
+    }
+  });
+
   await page.route(`**/api/projects/${project.id}/ide-state*`, async (route) => {
     if (route.request().method() === 'GET') {
       waiting = true;
       await gate;
+    } else if (
+      staleHistoryLocale &&
+      !competing &&
+      route.request().method() === 'PUT' &&
+      route.request().headers()['if-match']
+    ) {
+      // Advance the real server version before the first conditional write reaches it.
+      competing = true;
+
+      const concurrent = await page.request.put(`${root}/ide-state`, {
+        headers,
+        data: { state: { ui: { selectedFile: '/home/project/other.txt' } } },
+      });
+      expect(concurrent.ok()).toBe(true);
     }
 
     await route.continue();
@@ -74,7 +101,7 @@ async function openFilesWithHistoryPending(page: Page, baseURL: string, staleHis
     await file.waitFor({ state: 'visible' });
     await expect.poll(() => waiting).toBe(true);
 
-    return { file, release };
+    return { file, release, writes, root, headers, projectId: project.id as string };
   } catch (error) {
     release();
     throw error;
@@ -139,7 +166,13 @@ test('opening README during startup keeps the first editable node through keyboa
 for (const width of [768, 1440]) {
   for (const language of ['fr', 'en'] as const) {
     test(`late history keeps both keyboard writes in README — ${language}, ${width}px`, async ({ page, baseURL }) => {
-      const { file, release } = await openFilesWithHistoryPending(page, baseURL!, language, width);
+      const { file, release, writes, root, headers, projectId } = await openFilesWithHistoryPending(
+        page,
+        baseURL!,
+        language,
+        width,
+      );
+
       const mobile = width === 768;
 
       const editor = page
@@ -174,10 +207,49 @@ for (const width of [768, 1440]) {
 
         if (!mobile) {
           await expect(editor).toHaveText('FIRST-CONTENT keyboard-run-marker');
-          return;
+        } else {
+          expect.soft(await editor.textContent()).toBe('FIRST-CONTENT keyboard-run-marker');
         }
 
-        expect.soft(await editor.textContent()).toBe('FIRST-CONTENT keyboard-run-marker');
+        const saves: Response[] = [];
+        page.on('response', (response) => {
+          if (
+            response.request().method() === 'POST' &&
+            new URL(response.url()).pathname === `/api/projects/${projectId}/files/import/zip`
+          ) {
+            saves.push(response);
+          }
+        });
+        await page.keyboard.press('Control+s');
+        await expect.poll(() => writes.length).toBeGreaterThanOrEqual(2);
+        expect(writes[0]).toBe(412);
+        expect([200, 204]).toContain(writes[1]);
+
+        // Keep the archive and both UI readbacks diagnostic even if the save never arrives.
+        await expect
+          .configure({ soft: true })
+          .poll(() => saves.length, { message: 'Expected a project file save receipt' })
+          .toBe(1);
+
+        for (const receipt of saves) {
+          expect(receipt.status()).toBe(200);
+
+          const { editorSave } = await receipt.json();
+          const { sourceVersion, editorSessionId, zipBase64 } = receipt.request().postDataJSON();
+          expect(editorSave).toMatchObject({ projectId, sessionId: editorSessionId, path: 'README.md' });
+          expect(editorSave.version).toBeGreaterThan(sourceVersion);
+
+          const sent = await JSZip.loadAsync(zipBase64, { base64: true });
+          expect(Object.keys(sent.files)).toEqual(['README.md']);
+          expect(await sent.file('README.md')?.async('string')).toBe('FIRST-CONTENT keyboard-run-marker');
+        }
+
+        const exported = await page.request.get(`${root}/export/zip`, { headers });
+        expect(exported.status()).toBe(200);
+
+        const archive = await JSZip.loadAsync((await exported.json()).archive.base64, { base64: true });
+        expect.soft(await archive.file('README.md')?.async('string')).toBe('FIRST-CONTENT keyboard-run-marker');
+        expect.soft(await archive.file('other.txt')?.async('string')).toBe('SECOND-CONTENT');
       } finally {
         release();
       }
@@ -186,10 +258,21 @@ for (const width of [768, 1440]) {
         [/^other\.txt/, 'SECOND-CONTENT'],
         [/^README\.md/, 'FIRST-CONTENT keyboard-run-marker'],
       ] as const) {
-        await page.goBack({ waitUntil: 'commit' });
-        await page.getByTestId('mobile-files-panel').getByRole('button', { name }).press('Enter');
+        if (mobile) {
+          await page.goBack({ waitUntil: 'commit' });
+          await page.getByTestId('mobile-files-panel').getByRole('button', { name }).press('Enter');
+        } else {
+          await page.locator('.bolt-file-tree-name:visible').filter({ hasText: name }).first().click();
+        }
+
         await expect(editor).toContainText(content.split(' ')[0]);
-        expect.soft(await editor.textContent()).toBe(content);
+
+        if (mobile) {
+          expect.soft(await editor.textContent()).toBe(content);
+        } else {
+          // Monaco renders spaces as non-breaking spaces.
+          expect(await editor.textContent().then((text) => text?.replaceAll('\u00a0', ' '))).toBe(content);
+        }
       }
     });
   }
