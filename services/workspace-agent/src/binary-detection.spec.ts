@@ -14,6 +14,22 @@ describe('isBinaryBuffer', () => {
     expect(isBinaryBuffer(Buffer.from('héllo — 日本語 😀 café', 'utf8'))).toBe(false);
   });
 
+  it.each([
+    [0xff, 0xfe, 0x80, 0x41],
+    [0xc0, 0xaf],
+    [0xed, 0xa0, 0x80],
+    [0xf4, 0x90, 0x80, 0x80],
+    [0xe2, 0x82],
+  ])('detects malformed UTF-8 without NUL bytes (case %#)', (...bytes) => {
+    expect(isBinaryBuffer(Buffer.from(bytes))).toBe(true);
+  });
+
+  it('validates the whole file without splitting a character at the NUL sniff boundary', () => {
+    const prefix = Buffer.alloc(8191, 0x61);
+    expect(isBinaryBuffer(Buffer.concat([prefix, Buffer.from('😀�')]))).toBe(false);
+    expect(isBinaryBuffer(Buffer.concat([prefix, Buffer.from('abc'), Buffer.from([0xff])]))).toBe(true);
+  });
+
   it('treats an empty buffer as not binary', () => {
     expect(isBinaryBuffer(Buffer.alloc(0))).toBe(false);
   });
