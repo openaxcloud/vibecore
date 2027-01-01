@@ -45,6 +45,14 @@ test('l’idée tapée sur l’accueil survit à l’inscription et devient le p
   const suffixe = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const idee = `Carnet de recettes ${suffixe} avec recherche par ingrédient`;
 
+  const creations: string[] = [];
+
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/projects/new')) {
+      creations.push(request.url());
+    }
+  });
+
   await decrireSonIdee(page, idee);
 
   // L'inconnu passe par la connexion — le lien d'inscription doit garder la destination.
@@ -86,6 +94,8 @@ test('l’idée tapée sur l’accueil survit à l’inscription et devient le p
     timeout: 5_000,
   });
   await expect(page).toHaveURL(new RegExp(`carnet-de-recettes-${suffixe}`), { timeout: 90_000 });
+
+  expect(creations).toHaveLength(1);
 
   const reste = await page.evaluate(() => sessionStorage.getItem('pendingAppDescription'));
 
