@@ -288,6 +288,13 @@ function ProjectDatabaseWorkbench({ projectId, initialData }: DatabaseWorkbenchP
     }
   }
 
+  // Keep the latest settled list when a table read revalidates it without calling loadDatabases.
+  useEffect(() => {
+    if (fetcher.state === 'idle') {
+      dataBeforeRequestRef.current = data;
+    }
+  }, [data, fetcher.state]);
+
   useEffect(() => {
     if (loadedBaseRef.current === base) {
       return;
