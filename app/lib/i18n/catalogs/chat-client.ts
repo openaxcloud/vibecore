@@ -3,6 +3,7 @@ import { normalizeSupportedLanguage } from '~/lib/i18n/language';
 export const chatClientEn = {
   'chatClient.project.agent': 'Project agent',
   'chatClient.project.conversation': 'Project conversation',
+  'chatClient.send.prepareFailed': 'Could not open the conversation. Please try again.',
   'chatClient.history.saveFailed': 'Could not save the conversation history. Try again.',
   'chatClient.history.resetFailed': 'Could not reset the conversation history. Try again.',
   'chatClient.history.loadFailed': 'Could not load your conversation history. Try again.',
@@ -58,6 +59,7 @@ export type ChatClientCopy = Readonly<Record<ChatClientKey, string>>;
 export const chatClientFr: ChatClientCopy = {
   'chatClient.project.agent': 'Agent du projet',
   'chatClient.project.conversation': 'Conversation du projet',
+  'chatClient.send.prepareFailed': 'Impossible d’ouvrir la conversation. Réessayez.',
   'chatClient.history.saveFailed': 'Impossible d’enregistrer l’historique de la conversation. Réessayez.',
   'chatClient.history.resetFailed': 'Impossible de réinitialiser l’historique de la conversation. Réessayez.',
   'chatClient.history.loadFailed': 'Impossible de charger l’historique de votre conversation. Réessayez.',

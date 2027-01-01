@@ -1,7 +1,7 @@
 /* eslint-disable import/order */
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from 'react-toastify';
+import type { useImageReads } from './useImageReads';
 import { ClientOnly } from 'remix-utils/client-only';
 import { AgentPowerControls, type AgentModeAvailability, type AgentPowerControlsValue } from './AgentPowerControls';
 import {
@@ -70,6 +70,7 @@ interface ChatBoxProps {
   TEXTAREA_MIN_HEIGHT: number;
   TEXTAREA_MAX_HEIGHT: number;
   isStreaming: boolean;
+  cancelPendingSend?: () => void;
   handleSendMessage: (event: React.UIEvent, messageInput?: string) => void;
   isListening: boolean;
   dictationPhase?: PhaseDictee;
@@ -79,12 +80,11 @@ interface ChatBoxProps {
   exportChat?: () => void;
   qrModalOpen: boolean;
   setQrModalOpen: (open: boolean) => void;
+  imageReads: Pick<ReturnType<typeof useImageReads>, 'add' | 'busy' | 'blocksSend' | 'cancel' | 'remove'>;
   handleFileUpload: () => void;
   setProvider?: ((provider: ProviderInfo) => void) | undefined;
   model?: string | undefined;
   setModel?: ((model: string) => void) | undefined;
-  setUploadedFiles?: React.Dispatch<React.SetStateAction<File[]>> | undefined;
-  setImageDataList?: React.Dispatch<React.SetStateAction<string[]>> | undefined;
   handleInputChange?: ((event: React.ChangeEvent<HTMLTextAreaElement>) => void) | undefined;
   handleStop?: (() => void) | undefined;
   enhancingPrompt?: boolean | undefined;
@@ -149,9 +149,11 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
    */
   const showSendButton = hasComposerPayload || props.isStreaming || props.isListening;
 
-  const isSendButtonDisabled = props.isStreaming
-    ? !props.handleStop
-    : !props.providerList?.length || !hasComposerPayload;
+  const isSendButtonDisabled =
+    !!props.cancelPendingSend ||
+    (props.isStreaming
+      ? !props.handleStop
+      : props.imageReads.busy || !props.providerList?.length || !hasComposerPayload);
 
   const settingsToggleTitle = props.projectIdeMode
     ? props.isModelSettingsCollapsed
@@ -185,28 +187,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
     const files = Array.from(event.dataTransfer.files);
     files.forEach((file) => {
       if (file.type.startsWith('image/')) {
-        const reader = new FileReader();
-
-        reader.onload = (loadEvent) => {
-          const base64Image = loadEvent.target?.result as string;
-
-          /*
-           * Functional updaters: dropping several images at once spins up
-           * one FileReader per file, and each `onload` fires asynchronously.
-           * Spreading a render-time snapshot (`props.uploadedFiles`) would
-           * make every async callback start from the same stale array and
-           * clobber the others, so only the last image survived. Updating
-           * from the live `prev` accumulates all dropped images.
-           */
-          props.setUploadedFiles?.((prev) => [...prev, file]);
-          props.setImageDataList?.((prev) => [...prev, base64Image]);
-        };
-
-        reader.onerror = () => {
-          console.error('Failed to read dropped file:', file.name, reader.error);
-          toast.error(getChatBoxDroppedImageError(language, reader.error));
-        };
-        reader.readAsDataURL(file);
+        void props.imageReads.add(file, getChatBoxDroppedImageError(language));
       }
     });
   };
@@ -709,25 +690,31 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
        * discoverable. ClientOnly because the estimate + persisted state are
        * client-side.
        */}
+      {props.cancelPendingSend && (
+        <div role="status" className="flex flex-wrap items-center gap-2 px-2 text-sm">
+          {copy['chatBox.send.preparing']}
+          <button type="button" className="underline" onClick={props.cancelPendingSend}>
+            {copy['chatBox.send.cancel']}
+          </button>
+        </div>
+      )}
+      {props.imageReads.busy && (
+        <div role="status" className="flex flex-wrap items-center gap-2 px-2 text-sm">
+          {copy['chatBox.attachments.preparing']}
+          <button type="button" className="underline" onClick={props.imageReads.cancel}>
+            {copy['chatBox.attachments.cancel']}
+          </button>
+        </div>
+      )}
       <FilePreview
         files={props.uploadedFiles}
         imageDataList={props.imageDataList}
         onRemove={(index) => {
-          props.setUploadedFiles?.(props.uploadedFiles.filter((_, i) => i !== index));
-          props.setImageDataList?.(props.imageDataList.filter((_, i) => i !== index));
+          props.imageReads.remove(index);
           attachmentButtonRef.current?.focus({ preventScroll: true });
         }}
       />
-      <ClientOnly>
-        {() => (
-          <ScreenshotStateManager
-            setUploadedFiles={props.setUploadedFiles}
-            setImageDataList={props.setImageDataList}
-            uploadedFiles={props.uploadedFiles}
-            imageDataList={props.imageDataList}
-          />
-        )}
-      </ClientOnly>
+      <ClientOnly>{() => <ScreenshotStateManager add={props.imageReads.add} />}</ClientOnly>
       {props.selectedElement && (
         <div className="mx-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg rounded-b-none border border-b-0 border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textPrimary sm:flex-nowrap">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 lowercase">
@@ -817,12 +804,18 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
 
                 event.preventDefault();
 
+                if (props.cancelPendingSend) {
+                  return;
+                }
+
                 if (props.isStreaming) {
                   props.handleStop?.();
                   return;
                 }
 
-                props.handleSendMessage?.(event);
+                if (!props.imageReads.blocksSend()) {
+                  props.handleSendMessage?.(event);
+                }
               }
             }}
             value={props.input}
@@ -875,7 +868,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               {() => (
                 <SendButton
                   show={showSendButton}
-                  isStreaming={props.isStreaming}
+                  isStreaming={props.isStreaming && !props.cancelPendingSend}
                   disabled={isSendButtonDisabled}
                   onClick={(event) => {
                     if (props.isStreaming) {
@@ -937,7 +930,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 {() => (
                   <SendButton
                     show={showSendButton}
-                    isStreaming={props.isStreaming}
+                    isStreaming={props.isStreaming && !props.cancelPendingSend}
                     disabled={isSendButtonDisabled}
                     variant="toolbar"
                     onClick={(event) => {

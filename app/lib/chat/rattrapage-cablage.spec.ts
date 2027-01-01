@@ -60,9 +60,11 @@ describe('câblage du rattrapage à la reprise', () => {
     );
 
     expect(corps).toContain('...(requestBody ?? {}),');
-    expect(corps.indexOf('backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId')).toBeGreaterThan(
-      corps.indexOf('...(requestBody ?? {}),'),
-    );
+    expect(source).not.toContain('backendAiConversationIdRef');
+    expect(source).toContain('const existingConversationId = chatMetadata.get()?.aiConversationId;');
+    expect(
+      corps.indexOf('conversationId: projectIdeMode ? chatMetadata.get()?.aiConversationId : undefined'),
+    ).toBeGreaterThan(corps.indexOf('...(requestBody ?? {}),'));
   });
 
   it('chaque envoi d’un message utilisateur attend la création de la conversation', () => {
@@ -74,7 +76,12 @@ describe('câblage du rattrapage à la reprise', () => {
     expect(fin).toBeGreaterThan(debut);
 
     const wrapper = source.slice(debut, fin);
-    expect(wrapper).toMatch(/=> \{\s*await ensureProjectAiConversation\(\)/);
+    expect(wrapper).toContain('return dispatchAfterCreation(');
+    expect(wrapper).toContain('generation: generationDuFilRef.current');
+    expect(wrapper).toContain('return await ensureProjectAiConversation();');
+    expect(wrapper.indexOf('return await ensureProjectAiConversation();')).toBeLessThan(
+      wrapper.indexOf('return append(...args);'),
+    );
     expect(wrapper).toContain('return append(...args);');
     expect(source.match(/\bappend\(\s*\{[^{}]*?\brole:\s*'user'/g) ?? []).toEqual([]);
     expect(source.match(/\benvoyer\(\s*\{[^{}]*?\brole:\s*'user'/g)).toHaveLength(4);

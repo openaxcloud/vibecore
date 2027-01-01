@@ -1,13 +1,13 @@
 import { firstIdeaDigest, matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 /* eslint-disable import/order */
 import { useChat } from '@ai-sdk/react';
-import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
+import type { TextUIPart, FileUIPart } from '@ai-sdk/ui-utils';
 import { useStore } from '@nanostores/react';
-import { useSearchParams } from 'react-router';
+import { useLoaderData, useSearchParams } from 'react-router';
 import { generateId, type Message } from 'ai';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
@@ -20,7 +20,7 @@ import {
 import { latestStreamTerminal } from '~/lib/runtime/stream-terminal';
 import { processStreamSnapshot } from '~/lib/chat/finalize-stream-message';
 import { formatClientAstResidualCopy, getClientAstResidualCopy } from '~/lib/i18n/catalogs/client-ast-residual';
-import { formatChatClientCopy, getChatClientCopy } from '~/lib/i18n/catalogs/chat-client';
+import { getChatClientCopy } from '~/lib/i18n/catalogs/chat-client';
 import {
   caracteresDuFil,
   evenementPersistance,
@@ -37,8 +37,10 @@ import { canAutomaticallyReplayPrompt } from '~/lib/chat/pending-prompt-budget';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
+import { useSendPreparation } from './useSendPreparation';
+import { useImageReads } from './useImageReads';
 import { chatMetadata, description, useChatHistory } from '~/lib/persistence';
-import { getProjectIdeMemory, saveProjectIdeMemory } from '~/lib/persistence/projectIdeMemory';
+import { getProjectIdeMemory, getProjectIdeMemorySync, saveProjectIdeMemory } from '~/lib/persistence/projectIdeMemory';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -76,6 +78,7 @@ import { supabaseConnection } from '~/lib/stores/supabase';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
 import type { LlmErrorAlertType } from '~/types/actions';
 import { partagerLaCreation } from './creation-partagee';
+import { dispatchAfterCreation, emptyProjectThread } from './active-conversation';
 import { fautIlAdopterLaTranscriptionRestauree } from './late-stored-transcript';
 import { projectAiMessagesToChatMessages, type ProjectAiMessagesResponse } from './projectAiTranscript';
 import { PendingComposerShell } from './PendingComposerShell';
@@ -210,7 +213,8 @@ export function Chat({
 }) {
   renderLogger.trace('Chat');
 
-  const { ready, initialMessages, storeMessageHistory, importChat, exportChat } = useChatHistory();
+  const { ready, initialMessages, clearProjectHistory, storeMessageHistory, importChat, exportChat } = useChatHistory();
+  const route = useLoaderData<{ id?: string }>();
   const title = useStore(description);
   const canActivate = useEditorCompositionHandoff(ready);
 
@@ -233,6 +237,7 @@ export function Chat({
 
   return (
     <ChatImpl
+      routeChatId={route?.id}
       viewerId={viewerId}
       forceWorkbench={forceWorkbench}
       projectIdeMode={projectIdeMode}
@@ -242,6 +247,7 @@ export function Chat({
       description={title}
       initialMessages={initialMessages}
       exportChat={exportChat}
+      clearProjectHistory={clearProjectHistory}
       storeMessageHistory={storeMessageHistory}
       importChat={importChat}
     />
@@ -287,6 +293,7 @@ const processSampledMessages = createSampler(
 );
 
 interface ChatProps {
+  routeChatId?: string;
   forceWorkbench?: boolean;
   projectIdeMode?: boolean;
   projectId?: string;
@@ -294,7 +301,8 @@ interface ChatProps {
   projectUrl?: string;
   initialIdePanels?: Record<string, unknown>;
   initialMessages: Message[];
-  storeMessageHistory: (messages: Message[]) => Promise<void>;
+  clearProjectHistory: ReturnType<typeof useChatHistory>['clearProjectHistory'];
+  storeMessageHistory: (messages: Message[], canClear?: () => boolean) => Promise<void>;
   importChat: (description: string, messages: Message[]) => Promise<void>;
   exportChat: () => void;
   description?: string;
@@ -302,6 +310,7 @@ interface ChatProps {
 
 export const ChatImpl = memo(
   ({
+    routeChatId,
     forceWorkbench = false,
     projectIdeMode = false,
     projectId,
@@ -310,6 +319,7 @@ export const ChatImpl = memo(
     initialIdePanels,
     description,
     initialMessages,
+    clearProjectHistory,
     storeMessageHistory,
     importChat,
     exportChat,
@@ -325,13 +335,18 @@ export const ChatImpl = memo(
     const composerRevision = useRef(0);
     const [draftHost, setDraftHost] = useState<HTMLDivElement | null>(null);
     const [chatStarted, setChatStarted] = useState(initialMessages.length > 0);
-    const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
-    const [imageDataList, setImageDataList] = useState<string[]>([]);
+    const draftImages = useImageReads(JSON.stringify([projectId, viewerId, routeChatId]), language);
+    const discardImages = draftImages.discard;
     const [searchParams, setSearchParams] = useSearchParams();
     const [fakeLoading, setFakeLoading] = useState(false);
     const preparation = useRef<AbortController | null>(null);
+    const sendPreparation = useSendPreparation();
 
-    useEffect(() => () => preparation.current?.abort(), [projectId]);
+    const abandonImageDraft = useCallback(() => {
+      preparation.current?.abort();
+      setFakeLoading(false);
+      discardImages();
+    }, [discardImages]);
 
     const [stopRequested, setStopRequested] = useState(false);
     const [pendingEdit, setPendingEdit] = useState<{ messageId: string; text: string }>();
@@ -347,6 +362,20 @@ export const ChatImpl = memo(
      * quand l'identifiant de conversation arrivait après le premier rendu.
      */
     const metadataAiConversationId = useStore(chatMetadata)?.aiConversationId;
+    const previousConversation = useRef(metadataAiConversationId);
+
+    useLayoutEffect(() => {
+      // Assigning the first backend id to a new thread is not a thread switch.
+      if (projectIdeMode && previousConversation.current && previousConversation.current !== metadataAiConversationId) {
+        generationDuFilRef.current += 1;
+        creationScope.current += 1;
+        creationDeConversationRef.current = null;
+        submittedPrompt.current = undefined;
+        abandonImageDraft();
+      }
+
+      previousConversation.current = metadataAiConversationId;
+    }, [metadataAiConversationId, projectIdeMode, abandonImageDraft]);
 
     const files = useStore(workbenchStore.files);
     const filesHydrated = useStore(workbenchStore.filesHydrated);
@@ -549,7 +578,7 @@ export const ChatImpl = memo(
      */
     const isLoadingRef = useRef(false);
     const handledCompletionsRef = useRef(0);
-    const pendingPersistRef = useRef<Message[] | null>(null);
+    const pendingPersistRef = useRef<[Message[], (() => boolean)?] | null>(null);
     const persistInFlightRef = useRef<Promise<void> | null>(null);
     const rangPersistanceRef = useRef(0);
 
@@ -565,11 +594,20 @@ export const ChatImpl = memo(
      * synchronise plus.
      */
     const generationDuFilRef = useRef(0);
+    const acceptedGeneration = useRef<number>();
     const creationDeConversationRef = useRef<Promise<string> | null>(null);
+    const creationScope = useRef(0);
     const filVideParLUtilisateurRef = useRef(false);
 
-    const backendAiConversationIdRef = useRef<string | undefined>(
-      projectIdeMode ? chatMetadata.get()?.aiConversationId : undefined,
+    useLayoutEffect(
+      () => () => {
+        preparation.current?.abort();
+        preparation.current = null;
+        generationDuFilRef.current += 1;
+        creationScope.current += 1;
+        creationDeConversationRef.current = null;
+      },
+      [discardImages],
     );
 
     /*
@@ -621,10 +659,9 @@ export const ChatImpl = memo(
         return undefined;
       }
 
-      const existingConversationId = backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId;
+      const existingConversationId = chatMetadata.get()?.aiConversationId;
 
       if (existingConversationId) {
-        backendAiConversationIdRef.current = existingConversationId;
         return existingConversationId;
       }
 
@@ -634,6 +671,8 @@ export const ChatImpl = memo(
        * (voir `creation-partagee.ts`).
        */
       return partagerLaCreation(creationDeConversationRef, async () => {
+        const scope = creationScope.current;
+
         const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai/conversations`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -655,14 +694,21 @@ export const ChatImpl = memo(
           throw Object.assign(new Error(), { code: 'CHAT_CONVERSATION_ID_MISSING' });
         }
 
+        // A different scope can detach this request while the POST is pending.
+        if (creationScope.current !== scope || chatMetadata.get()?.aiConversationId) {
+          return conversationId;
+        }
+
         const nextMetadata = { ...(chatMetadata.get() ?? {}), aiConversationId: conversationId };
         chatMetadata.set(nextMetadata);
-        backendAiConversationIdRef.current = conversationId;
 
         await saveProjectIdeMemory(projectId, {
           chat: {
             metadata: nextMetadata,
           },
+        }).catch((error) => {
+          logger.warn('Conversation metadata was not persisted', error);
+          toast.error(copy['chatClient.history.saveFailed']);
         });
 
         return conversationId;
@@ -694,7 +740,11 @@ export const ChatImpl = memo(
         try {
           const conversationId = await ensureProjectAiConversation();
 
-          if (!conversationId || generation !== generationDuFilRef.current) {
+          if (
+            !conversationId ||
+            generation !== generationDuFilRef.current ||
+            conversationId !== chatMetadata.get()?.aiConversationId
+          ) {
             return;
           }
 
@@ -805,8 +855,8 @@ export const ChatImpl = memo(
     };
 
     const persistMessageHistory = useCallback(
-      (nextMessages: Message[]) => {
-        pendingPersistRef.current = nextMessages.map(publicMessage);
+      (nextMessages: Message[], canClear?: () => boolean) => {
+        pendingPersistRef.current = [nextMessages.map(publicMessage), canClear];
 
         if (persistInFlightRef.current) {
           return persistInFlightRef.current;
@@ -814,9 +864,13 @@ export const ChatImpl = memo(
 
         const drainPendingSaves = async () => {
           while (pendingPersistRef.current) {
-            const snapshot = pendingPersistRef.current;
+            const [snapshot, stillCurrent] = pendingPersistRef.current;
             const generation = generationDuFilRef.current;
             pendingPersistRef.current = null;
+
+            if (stillCurrent && !stillCurrent()) {
+              continue;
+            }
 
             /*
              * TROIS HYPOTHÈSES, LE MÊME PROFIL OBSERVABLE.
@@ -847,7 +901,7 @@ export const ChatImpl = memo(
             journal('local', 'entree');
 
             try {
-              await storeMessageHistory(snapshot);
+              await storeMessageHistory(snapshot, stillCurrent);
               journal('local', 'sortie', { dureeMs: Date.now() - departLocal });
             } catch (erreur) {
               journal('local', 'rejet', { dureeMs: Date.now() - departLocal, erreur: String(erreur).slice(0, 200) });
@@ -882,7 +936,7 @@ export const ChatImpl = memo(
             persistInFlightRef.current = null;
 
             if (pendingPersistRef.current) {
-              void persistMessageHistory(pendingPersistRef.current);
+              void persistMessageHistory(...pendingPersistRef.current);
             }
           });
 
@@ -916,15 +970,6 @@ export const ChatImpl = memo(
         },
       },
       maxLLMSteps: mcpSettings.maxLLMSteps,
-
-      /*
-       * Le fil auquel appartient ce tour. Le serveur s'en sert pour écrire LA
-       * DEMANDE en base dès la réception, avant tout appel au modèle — sans
-       * quoi un onglet suspendu fait disparaître jusqu'à la question posée
-       * (mesuré en production le 2026-09-23). L'identifiant du message est
-       * ajouté au moment de l'envoi : il change à chaque tour.
-       */
-      ...(backendAiConversationIdRef.current ? { conversationId: backendAiConversationIdRef.current } : {}),
 
       /*
        * Power controls + Plan toggle, now actually sent to the server so they
@@ -1046,14 +1091,12 @@ export const ChatImpl = memo(
             /*
              * LU AU MOMENT DE L'ENVOI, PAS AU RENDU. Le serveur n'écrit la demande
              * et la réponse en base (#581, #609) que s'il connaît la conversation.
-             * `chatRequestBodyBase` la lit au dernier rendu : mesuré en production
+             * Une lecture au dernier rendu arrivait trop tôt : mesuré en production
              * le 2026-09-30, le premier message d'un projet partait avec
              * `conversationId: null`, et le serveur, allé au bout du tour après une
              * coupure, n'écrivait RIEN — sans le dire.
              */
-            ...((backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId)
-              ? { conversationId: backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId }
-              : {}),
+            conversationId: projectIdeMode ? chatMetadata.get()?.aiConversationId : undefined,
           },
           '/api/chat',
         );
@@ -1222,7 +1265,7 @@ export const ChatImpl = memo(
           const messageComplet = latestMessagesRef.current.find((candidate) => candidate.id === message.id) ?? message;
 
           if (leTourAEcritDesFichiers(messageComplet)) {
-            const conversationId = backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId;
+            const conversationId = chatMetadata.get()?.aiConversationId;
             const fil = latestMessagesRef.current;
             const position = fil.findIndex((candidate) => candidate.id === message.id);
 
@@ -1381,7 +1424,7 @@ export const ChatImpl = memo(
       enabled: Boolean(projectIdeMode && projectId),
       projectId,
       isLoading,
-      conversationId: () => backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId,
+      conversationId: () => chatMetadata.get()?.aiConversationId,
       messages: () => latestMessagesRef.current,
       appliquer: (fil) => {
         recoveredAssistantId.current = fil.findLast((item) => item.role === 'assistant')?.id;
@@ -1415,17 +1458,62 @@ export const ChatImpl = memo(
      * au serveur où écrire la demande et la réponse. Sans cette attente, le
      * PREMIER message d'un projet part sans conversation (mesuré le 2026-09-30).
      * La création est dédoublonnée (`creationDeConversationRef`) et ne coûte
-     * qu'une fois ; si elle échoue, on envoie quand même — comme avant.
+     * qu’une fois. Le composeur conserve la sélection tant que le fil n’est pas prêt.
      */
     const envoyer = useCallback(
-      async (...args: Parameters<typeof append>) => {
-        await ensureProjectAiConversation().catch((erreur) => {
-          logger.warn('conversation non créée avant l’envoi', (erreur as Error)?.message);
-        });
+      (message: Parameters<typeof append>[0], options?: Parameters<typeof append>[1], commit?: () => boolean) => {
+        const args: Parameters<typeof append> = [message, options];
 
-        return append(...args);
+        // Automatic project prompts have no composer preparation of their own.
+        if (!preparation.current || preparation.current.signal.aborted) {
+          preparation.current = new AbortController();
+        }
+
+        const operation = preparation.current;
+
+        return dispatchAfterCreation(
+          () => ({
+            generation: generationDuFilRef.current,
+            operation: preparation.current,
+            id: projectIdeMode ? chatMetadata.get()?.aiConversationId : undefined,
+          }),
+          async () => {
+            try {
+              return await ensureProjectAiConversation();
+            } catch (erreur) {
+              if (!operation.signal.aborted) {
+                logger.warn('conversation non créée avant l’envoi', (erreur as Error)?.message);
+                toast.error(copy['chatClient.send.prepareFailed']);
+                operation.abort();
+              }
+
+              return undefined;
+            }
+          },
+          async () => {
+            if (projectIdeMode && demarrageRefusePourQuotaStore.get()) {
+              toast.warning(getEcrituresEnAttenteCopy(language)['ecrituresEnAttente.quotaAvantEnvoi'], {
+                toastId: 'quota-avant-envoi',
+                autoClose: 12000,
+              });
+              operation.abort();
+
+              return undefined;
+            }
+
+            if (commit && !commit()) {
+              operation.abort();
+              return undefined;
+            }
+
+            // Only a validated dispatch supersedes the reset, even before React publishes messages.
+            acceptedGeneration.current = generationDuFilRef.current;
+
+            return append(...args);
+          },
+        );
       },
-      [append, ensureProjectAiConversation],
+      [append, ensureProjectAiConversation, projectIdeMode, language, copy],
     );
 
     useEffect(() => {
@@ -1464,7 +1552,7 @@ export const ChatImpl = memo(
       hasMessages: initialMessages.length > 0 || messages.length > 0,
       conversationId: metadataAiConversationId,
       generationDuFil: () => generationDuFilRef.current,
-      resolveConversationId: () => backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId,
+      resolveConversationId: () => chatMetadata.get()?.aiConversationId,
       loadTranscript: async (currentProjectId, conversationId) => {
         const response = await fetch(
           `/api/projects/${encodeURIComponent(currentProjectId)}/ai/conversations/${encodeURIComponent(
@@ -1559,13 +1647,15 @@ export const ChatImpl = memo(
     useEffect(() => {
       let current = true;
 
+      const generation = generationDuFilRef.current;
+
       processSampledMessages({
         messages,
         initialMessages,
         isLoading,
         parseMessages,
         persistMessageHistory,
-        isCurrent: () => current,
+        isCurrent: () => current && generation === generationDuFilRef.current,
       });
 
       return () => {
@@ -1962,6 +2052,8 @@ export const ChatImpl = memo(
     useEffect(() => {
       let cancelled = false;
 
+      const generation = generationDuFilRef.current;
+
       if (!projectIdeMode || !projectId) {
         return () => {
           cancelled = true;
@@ -1970,7 +2062,7 @@ export const ChatImpl = memo(
 
       getProjectIdeMemory(projectId)
         .then(async (memory) => {
-          if (cancelled) {
+          if (cancelled || generation !== generationDuFilRef.current) {
             return;
           }
 
@@ -2066,7 +2158,11 @@ export const ChatImpl = memo(
           const verifiedIdea = matchesFirstIdea(firstIdea, pendingPrompt.id, prompt) ? firstIdea : undefined;
 
           // Preserve the manual fallback, but never restart a bounded run as Auto on reload.
-          if (!(await canAutomaticallyReplayPrompt(projectId)) || cancelled) {
+          if (
+            !(await canAutomaticallyReplayPrompt(projectId)) ||
+            cancelled ||
+            generation !== generationDuFilRef.current
+          ) {
             return;
           }
 
@@ -2270,37 +2366,21 @@ export const ChatImpl = memo(
       return parts;
     };
 
-    // Helper function to convert File[] to Attachment[] for AI SDK
-    const filesToAttachments = (files: File[]): Promise<Attachment[] | undefined> => {
-      const reads = files.map((file) => {
-        const reader = new FileReader();
-
-        const result = new Promise<Attachment | undefined>((resolve) => {
-          reader.onloadend = () => resolve({ name: file.name, contentType: file.type, url: reader.result as string });
-
-          reader.onerror = () => {
-            toast.error(formatChatClientCopy(copy['chatClient.attachment.readFailed'], { name: file.name }));
-            resolve(undefined);
-          };
-        });
-
-        // A synchronous failure to start reading must leave the unsent attachment in the composer.
-        reader.readAsDataURL(file);
-
-        return result;
-      });
-
-      return Promise.all(reads).then((attachments) => {
-        const readable = attachments.filter((attachment): attachment is Attachment => attachment !== undefined);
-
-        return readable.length > 0 ? readable : undefined;
-      });
-    };
-
-    const sendMessage = async (_event: React.UIEvent, messageInput?: string, userText?: string) => {
+    const sendMessage = async (
+      _event: React.UIEvent,
+      messageInput?: string,
+      userText?: string,
+      onAccepted?: () => void,
+    ) => {
       const messageContent = messageInput || input;
 
-      if (!messageContent?.trim()) {
+      if (sendPreparation.isPending()) {
+        return;
+      }
+
+      const selection = draftImages.snapshot();
+
+      if (!selection || !messageContent?.trim()) {
         return;
       }
 
@@ -2333,287 +2413,309 @@ export const ChatImpl = memo(
         return;
       }
 
-      setStopRequested(false);
-      setPendingEdit(undefined);
+      const reservation = sendPreparation.reserve(selection);
 
-      resetEnhancer();
-
-      if (sendDecision === 'reset-and-send') {
-        stop();
-        setFakeLoading(false);
-        chatStore.setKey('aborted', false);
-
-        // fall through — post the new message instead of losing it to a stuck flag.
+      if (!reservation) {
+        return;
       }
 
-      /*
-       * A later turn can clear the shared aborted flag. Never let a stale
-       * selection, download or file read launch a request for that turn.
-       */
-      preparation.current?.abort();
+      const { operation, release } = reservation;
+      const { signal } = operation;
+      const sentRevision = ++composerRevision.current;
 
-      const operation = new AbortController();
+      preparation.current?.abort();
       preparation.current = operation;
 
-      const { signal } = operation;
+      const commit = () => {
+        if (!reservation.accept()) {
+          return false;
+        }
 
-      let finalMessageContent = messageContent;
+        if (sentRevision === composerRevision.current) {
+          onAccepted?.();
+        }
 
-      if (selectedElement) {
-        console.log('Selected Element:', selectedElement);
+        return true;
+      };
 
-        const elementInfo = `<div class=\"__boltSelectedElement__\" data-element='${JSON.stringify(selectedElement)}'>${JSON.stringify(`${selectedElement.displayText}`)}</div>`;
-        finalMessageContent = messageContent + elementInfo;
-      }
+      try {
+        setStopRequested(false);
+        setPendingEdit(undefined);
 
-      runAnimation();
+        resetEnhancer();
 
-      /*
-       * A reopened project hydrates its transcript ASYNCHRONOUSLY (backend fetch
-       * → setMessages + setChatStarted, see the hydrateBackendTranscript effect).
-       * If the user sends during/just-after hydration while the `chatStarted`
-       * flag is transiently still false, the old `!chatStarted` guard routed the
-       * send into the homepage starter-template / new-chat branch — which
-       * OVERWRITES the live transcript with synthetic messages and finishes via
-       * reload() instead of append(). Post-reload that path produced ZERO
-       * `POST /api/chat` (deterministic repro), silently losing the edit: the
-       * "reopened project won't accept edits" bug. Key the branch off LIVE state
-       * (any hydrated message, or any project-IDE session) so a reopened
-       * conversation always append()s to `/api/chat`.
-       */
-      const conversationStarted = chatStarted || messages.length > 0 || projectIdeMode;
+        if (sendDecision === 'reset-and-send') {
+          stop();
+          setFakeLoading(false);
+          chatStore.setKey('aborted', false);
 
-      // Fail-loud: one line per submit so the exact branch + state is visible in the console.
-      console.info(
-        `[send] projectIdeMode=${projectIdeMode} chatStarted=${chatStarted} conversationStarted=${conversationStarted} ` +
-          `messages=${messages.length} initial=${initialMessages.length} isLoading=${isLoading} decision=${sendDecision}`,
-      );
+          // fall through — post the new message instead of losing it to a stuck flag.
+        }
 
-      if (!conversationStarted) {
-        console.info('[send] branch=starter-template/new-chat (reload, no append)');
-        setFakeLoading(true);
+        let finalMessageContent = messageContent;
 
-        chatStore.setKey('aborted', false);
+        if (selectedElement) {
+          console.log('Selected Element:', selectedElement);
 
-        if (autoSelectTemplate) {
-          const selection = await selectStarterTemplate({
-            message: finalMessageContent,
-            model,
-            provider,
-            signal,
-            explicitModelSelected: Boolean(lireChoix()[agentPower?.buildTier ?? 'power']),
-          }).catch(() => {
-            if (!signal.aborted) {
-              toast.warning(copy['chatClient.starter.importFailed']);
+          const elementInfo = `<div class=\"__boltSelectedElement__\" data-element='${JSON.stringify(selectedElement)}'>${JSON.stringify(`${selectedElement.displayText}`)}</div>`;
+          finalMessageContent = messageContent + elementInfo;
+        }
+
+        runAnimation();
+
+        /*
+         * A reopened project hydrates its transcript ASYNCHRONOUSLY (backend fetch
+         * → setMessages + setChatStarted, see the hydrateBackendTranscript effect).
+         * If the user sends during/just-after hydration while the `chatStarted`
+         * flag is transiently still false, the old `!chatStarted` guard routed the
+         * send into the homepage starter-template / new-chat branch — which
+         * OVERWRITES the live transcript with synthetic messages and finishes via
+         * reload() instead of append(). Post-reload that path produced ZERO
+         * `POST /api/chat` (deterministic repro), silently losing the edit: the
+         * "reopened project won't accept edits" bug. Key the branch off LIVE state
+         * (any hydrated message, or any project-IDE session) so a reopened
+         * conversation always append()s to `/api/chat`.
+         */
+        const conversationStarted = chatStarted || messages.length > 0 || projectIdeMode;
+
+        // Fail-loud: one line per submit so the exact branch + state is visible in the console.
+        console.info(
+          `[send] projectIdeMode=${projectIdeMode} chatStarted=${chatStarted} conversationStarted=${conversationStarted} ` +
+            `messages=${messages.length} initial=${initialMessages.length} isLoading=${isLoading} decision=${sendDecision}`,
+        );
+
+        if (!conversationStarted) {
+          const firstRevision = composerRevision.current;
+
+          const finishFirstTurn = () => {
+            if (firstRevision === composerRevision.current) {
+              setInput('');
+              Cookies.remove(PROMPT_COOKIE_KEY);
+              resetEnhancer();
+              textareaRef.current?.blur();
             }
 
-            return { template: 'blank', title: '' };
-          });
+            setFakeLoading(false);
+          };
+
+          console.info('[send] branch=starter-template/new-chat (reload, no append)');
+          setFakeLoading(true);
+
+          chatStore.setKey('aborted', false);
+
+          if (autoSelectTemplate) {
+            const starter = await selectStarterTemplate({
+              message: finalMessageContent,
+              model,
+              provider,
+              signal,
+              explicitModelSelected: Boolean(lireChoix()[agentPower?.buildTier ?? 'power']),
+            }).catch(() => {
+              if (!signal.aborted) {
+                toast.warning(copy['chatClient.starter.importFailed']);
+              }
+
+              return { template: 'blank', title: '' };
+            });
+
+            if (signal.aborted || chatStore.get().aborted) {
+              return;
+            }
+
+            const { template, title } = starter;
+
+            if (template !== 'blank') {
+              const temResp = await getTemplates(template, title, signal).catch((e) => {
+                if (signal.aborted) {
+                  return null;
+                }
+
+                if (e.message.includes('rate limit')) {
+                  toast.warning(copy['chatClient.starter.rateLimited']);
+                } else {
+                  toast.warning(copy['chatClient.starter.importFailed']);
+                }
+
+                return null;
+              });
+
+              if (temResp) {
+                if (signal.aborted || chatStore.get().aborted) {
+                  return;
+                }
+
+                if (!commit()) {
+                  setFakeLoading(false);
+                  return;
+                }
+
+                const { assistantMessage, userMessage } = temResp;
+                const userMessageText = finalMessageContent;
+
+                setMessages([
+                  {
+                    id: `1-${new Date().getTime()}`,
+                    role: 'user',
+                    content: userMessageText,
+                    parts: createMessageParts(userMessageText, selection.images),
+                    ...selection.options,
+                  },
+                  {
+                    id: `2-${new Date().getTime()}`,
+                    role: 'assistant',
+                    content: assistantMessage,
+                  },
+                  {
+                    id: `3-${new Date().getTime()}`,
+                    role: 'user',
+                    content: userMessage,
+                    annotations: ['hidden'],
+                  },
+                ]);
+
+                reload(selection.options);
+                finishFirstTurn();
+
+                return;
+              }
+            }
+          }
+
+          if (signal.aborted) {
+            return;
+          }
+
+          // If autoSelectTemplate is disabled or template selection failed, proceed with normal message
+          const userMessageText = finalMessageContent;
 
           if (signal.aborted || chatStore.get().aborted) {
             return;
           }
 
-          const { template, title } = selection;
-
-          if (template !== 'blank') {
-            const temResp = await getTemplates(template, title, signal).catch((e) => {
-              if (signal.aborted) {
-                return null;
-              }
-
-              if (e.message.includes('rate limit')) {
-                toast.warning(copy['chatClient.starter.rateLimited']);
-              } else {
-                toast.warning(copy['chatClient.starter.importFailed']);
-              }
-
-              return null;
-            });
-
-            if (temResp) {
-              const reloadOptions =
-                uploadedFiles.length > 0
-                  ? { experimental_attachments: await filesToAttachments(uploadedFiles) }
-                  : undefined;
-
-              if (signal.aborted || chatStore.get().aborted) {
-                return;
-              }
-
-              const { assistantMessage, userMessage } = temResp;
-              const userMessageText = finalMessageContent;
-
-              setMessages([
-                {
-                  id: `1-${new Date().getTime()}`,
-                  role: 'user',
-                  content: userMessageText,
-                  parts: createMessageParts(userMessageText, imageDataList),
-                },
-                {
-                  id: `2-${new Date().getTime()}`,
-                  role: 'assistant',
-                  content: assistantMessage,
-                },
-                {
-                  id: `3-${new Date().getTime()}`,
-                  role: 'user',
-                  content: userMessage,
-                  annotations: ['hidden'],
-                },
-              ]);
-
-              reload(reloadOptions);
-              setInput('');
-              Cookies.remove(PROMPT_COOKIE_KEY);
-
-              setUploadedFiles([]);
-              setImageDataList([]);
-
-              resetEnhancer();
-
-              textareaRef.current?.blur();
-              setFakeLoading(false);
-
-              return;
-            }
+          if (!commit()) {
+            setFakeLoading(false);
+            return;
           }
-        }
 
-        if (signal.aborted) {
+          setMessages([
+            {
+              id: `${new Date().getTime()}`,
+              role: 'user',
+              content: userMessageText,
+              parts: createMessageParts(userMessageText, selection.images),
+              ...selection.options,
+            },
+          ]);
+          reload(selection.options);
+          finishFirstTurn();
+
           return;
         }
 
-        // If autoSelectTemplate is disabled or template selection failed, proceed with normal message
-        const userMessageText = finalMessageContent;
-        const attachments = uploadedFiles.length > 0 ? await filesToAttachments(uploadedFiles) : undefined;
+        const messageId = generateId();
+        const modifiedFiles = workbenchStore.getModifiedFiles();
+
+        const messageText =
+          modifiedFiles === undefined
+            ? finalMessageContent
+            : filesToArtifacts(modifiedFiles, `${Date.now()}`, language) + finalMessageContent;
 
         /*
-         * Stop pressed during the (possibly slow) template selection / attachment
-         * read above must cancel the generation rather than fire it after the fact.
+         * Only the composer knows where its generated instructions end.
+         * Bind that boundary to the exact stored bytes and message identity.
          */
-        if (signal.aborted || chatStore.get().aborted) {
-          return;
-        }
+        const offset =
+          userText !== undefined && messageContent.endsWith(userText)
+            ? messageText.length - finalMessageContent.length + messageContent.length - userText.length
+            : 0;
+        const provenance =
+          offset > 0
+            ? { firstIdeaProvenance: { messageId, offset, contentSha256: firstIdeaDigest(messageText, offset) } }
+            : {};
 
-        setMessages([
-          {
-            id: `${new Date().getTime()}`,
-            role: 'user',
-            content: userMessageText,
-            parts: createMessageParts(userMessageText, imageDataList),
-            experimental_attachments: attachments,
-          },
-        ]);
-        reload(attachments ? { experimental_attachments: attachments } : undefined);
-        setFakeLoading(false);
-        setInput('');
-        Cookies.remove(PROMPT_COOKIE_KEY);
+        const parts = createMessageParts(messageText, selection.images);
+        const attachmentOptions = selection.options;
 
-        setUploadedFiles([]);
-        setImageDataList([]);
-
-        resetEnhancer();
-
-        textareaRef.current?.blur();
-
-        return;
-      }
-
-      // The SDK retains the transport error after transcript recovery. Keep the repaired reply on the next send.
-      if (error != null && messages.at(-1)?.id !== recoveredAssistantId.current) {
-        setMessages(messages.slice(0, -1));
-      }
-
-      const messageId = generateId();
-      submittedPrompt.current = projectId
-        ? {
-            projectId,
-            text: userText ?? messageContent,
-            messageId,
-            firstInProject: !messages.some((message) => message.role === 'user'),
+        const commitAppend = () => {
+          if (!commit()) {
+            return false;
           }
-        : undefined;
 
-      const sentRevision = ++composerRevision.current;
-      const modifiedFiles = workbenchStore.getModifiedFiles();
+          // The SDK retains the transport error after transcript recovery. Keep the repaired reply on the next send.
+          if (error != null && messages.at(-1)?.id !== recoveredAssistantId.current) {
+            setMessages(messages.slice(0, -1));
+          }
 
-      const messageText =
-        modifiedFiles === undefined
-          ? finalMessageContent
-          : filesToArtifacts(modifiedFiles, `${Date.now()}`, language) + finalMessageContent;
+          submittedPrompt.current = projectId
+            ? {
+                projectId,
+                text: userText ?? messageContent,
+                messageId,
+                firstInProject: !messages.some((message) => message.role === 'user'),
+              }
+            : undefined;
 
-      /*
-       * Only the composer knows where its generated instructions end.
-       * Bind that boundary to the exact stored bytes and message identity.
-       */
-      const offset =
-        userText !== undefined && messageContent.endsWith(userText)
-          ? messageText.length - finalMessageContent.length + messageContent.length - userText.length
-          : 0;
-      const provenance =
-        offset > 0
-          ? { firstIdeaProvenance: { messageId, offset, contentSha256: firstIdeaDigest(messageText, offset) } }
-          : {};
+          resetEnhancer();
+          chatStore.setKey('aborted', false);
 
-      const parts = createMessageParts(messageText, imageDataList);
-      const pendingAttachments = uploadedFiles.length > 0 ? filesToAttachments(uploadedFiles) : undefined;
+          return true;
+        };
 
-      // All file reads have started. Reserve this selection before the next draft can add files.
-      setUploadedFiles([]);
-      setImageDataList([]);
-      resetEnhancer();
+        if (modifiedFiles !== undefined) {
+          console.info(
+            `[send] branch=append (with modified-files artifact) → POST /api/chat, messages=${messages.length}`,
+          );
+          await envoyer(
+            {
+              id: messageId,
+              role: 'user',
+              content: messageText,
+              ...provenance,
+              parts,
+            },
+            attachmentOptions,
+            commitAppend,
+          );
 
-      chatStore.setKey('aborted', false);
+          if (!signal.aborted && composerRevision.current === sentRevision) {
+            workbenchStore.resetAllFileModifications();
+          }
+        } else {
+          console.info(`[send] branch=append (plain) → POST /api/chat, messages=${messages.length}`);
+          await envoyer(
+            {
+              id: messageId,
+              role: 'user',
+              content: messageText,
+              ...provenance,
+              parts,
+            },
+            attachmentOptions,
+            commitAppend,
+          );
+        }
 
-      const attachmentOptions = pendingAttachments ? { experimental_attachments: await pendingAttachments } : undefined;
+        // append settles at the end of the stream. The user may already be drafting another message.
+        if (!signal.aborted && composerRevision.current === sentRevision) {
+          setInput('');
 
-      if (signal.aborted) {
-        return;
-      }
+          if (!projectId) {
+            Cookies.remove(PROMPT_COOKIE_KEY);
+          }
 
-      if (modifiedFiles !== undefined) {
-        console.info(
-          `[send] branch=append (with modified-files artifact) → POST /api/chat, messages=${messages.length}`,
-        );
-        await envoyer(
-          {
-            id: messageId,
-            role: 'user',
-            content: messageText,
-            ...provenance,
-            parts,
-          },
-          attachmentOptions,
-        );
-
+          textareaRef.current?.blur();
+        }
+      } catch (error) {
         if (!signal.aborted) {
-          workbenchStore.resetAllFileModifications();
+          logger.error('Message dispatch failed', error);
+          toast.error(copy['chatClient.error.title.request']);
         }
-      } else {
-        console.info(`[send] branch=append (plain) → POST /api/chat, messages=${messages.length}`);
-        await envoyer(
-          {
-            id: messageId,
-            role: 'user',
-            content: messageText,
-            ...provenance,
-            parts,
-          },
-          attachmentOptions,
-        );
-      }
+      } finally {
+        release();
 
-      // append settles at the end of the stream. The user may already be drafting another message.
-      if (!signal.aborted && composerRevision.current === sentRevision) {
-        setInput('');
-
-        if (!projectId) {
-          Cookies.remove(PROMPT_COOKIE_KEY);
+        if (preparation.current === operation) {
+          setFakeLoading(false);
         }
-
-        textareaRef.current?.blur();
       }
     };
 
@@ -2698,11 +2800,12 @@ export const ChatImpl = memo(
           return;
         }
 
+        abandonImageDraft();
         setMessages(truncated);
         void persistMessageHistory(truncated);
         void reload();
       },
-      [isLoading, messages, setMessages, persistMessageHistory, reload],
+      [isLoading, messages, setMessages, persistMessageHistory, reload, abandonImageDraft],
     );
 
     // Editing is a draft operation. Only an explicit send adds a new turn.
@@ -2747,13 +2850,14 @@ export const ChatImpl = memo(
           return;
         }
 
+        abandonImageDraft();
         draftFromHistory(text);
       };
 
       window.addEventListener('vibecore:edit-message', onEdit);
 
       return () => window.removeEventListener('vibecore:edit-message', onEdit);
-    }, [isLoading, fakeLoading, input, draftFromHistory]);
+    }, [isLoading, fakeLoading, input, draftFromHistory, abandonImageDraft]);
 
     const chatView = (
       <BaseChat
@@ -2778,6 +2882,14 @@ export const ChatImpl = memo(
         enhancingPrompt={enhancingPrompt}
         promptEnhanced={promptEnhanced}
         sendMessage={sendMessage}
+        cancelPendingSend={
+          sendPreparation.pending
+            ? () => {
+                sendPreparation.cancel();
+                setFakeLoading(false);
+              }
+            : undefined
+        }
         model={model}
         setModel={handleModelChange}
         provider={provider}
@@ -2822,10 +2934,7 @@ export const ChatImpl = memo(
             apiKeys,
           );
         }}
-        uploadedFiles={uploadedFiles}
-        setUploadedFiles={setUploadedFiles}
-        imageDataList={imageDataList}
-        setImageDataList={setImageDataList}
+        draftImages={draftImages}
         actionAlert={actionAlert}
         clearAlert={() => workbenchStore.clearAlert()}
         supabaseAlert={supabaseAlert}
@@ -2842,13 +2951,30 @@ export const ChatImpl = memo(
         append={append}
         onRewindToMessage={handleRewindToMessage}
         resetChat={() => {
+          abandonImageDraft();
+          generationDuFilRef.current += 1;
+          submittedPrompt.current = undefined;
+
+          const resetGeneration = generationDuFilRef.current;
+
+          let persisted: Promise<boolean>;
+
+          const stillEmpty = () =>
+            resetGeneration === generationDuFilRef.current &&
+            acceptedGeneration.current !== resetGeneration &&
+            !latestMessagesRef.current.length;
+
           if (projectIdeMode && projectId) {
-            getProjectIdeMemory(projectId)
+            // Avoid fetching an old transcript back into the cache during reset.
+            const snapshot = getProjectIdeMemorySync(projectId);
+            const archive = snapshot ? Promise.resolve(snapshot) : getProjectIdeMemory(projectId);
+
+            archive
               .then((memory) => {
                 const currentMessages = messages.filter((message) => !message.annotations?.includes('no-store'));
 
-                if (!currentMessages.length) {
-                  return;
+                if (!currentMessages.length || resetGeneration !== generationDuFilRef.current) {
+                  return undefined;
                 }
 
                 const now = new Date().toISOString();
@@ -2859,12 +2985,10 @@ export const ChatImpl = memo(
                     ? crypto.randomUUID()
                     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-                void saveProjectIdeMemory(projectId, {
+                return saveProjectIdeMemory(projectId, {
                   chat: {
-                    id: `project:${projectId}`,
+                    id: memory.chat?.id ?? `project:${projectId}`,
                     description: description ?? copy['chatClient.project.agent'],
-                    messages: [],
-                    clearMessages: true,
                     conversations: [
                       ...(memory.chat?.conversations ?? []),
                       {
@@ -2892,24 +3016,31 @@ export const ChatImpl = memo(
           filVideParLUtilisateurRef.current = true;
           annulerRattrapage();
           terminalRecovery.cancel();
-          generationDuFilRef.current += 1;
           setMessages([]);
           latestMessagesRef.current = [];
-          backendAiConversationIdRef.current = undefined;
 
           if (projectIdeMode && projectId) {
-            const currentMetadata = chatMetadata.get();
+            const emptyThread = emptyProjectThread(chatMetadata.get());
+            previousConversation.current = undefined;
+            chatMetadata.set(emptyThread.metadata);
 
-            if (currentMetadata?.aiConversationId) {
-              const nextMetadata = { ...currentMetadata };
-              delete nextMetadata.aiConversationId;
-              chatMetadata.set(nextMetadata);
-              void saveProjectIdeMemory(projectId, {
-                chat: {
-                  metadata: nextMetadata,
-                },
-              });
-            }
+            /*
+             * Replace the active transcript synchronously in the local cache. A
+             * metadata-only patch would union the old messages into the new id.
+             * The asynchronous archive above must never clear a later turn.
+             */
+            persisted = Promise.all([
+              saveProjectIdeMemory(projectId, { chat: { ...emptyThread, archivedMessages: [] } }),
+              clearProjectHistory(emptyThread.metadata),
+            ]).then(
+              () => resetGeneration === generationDuFilRef.current,
+              (error) => {
+                logger.error('Failed to reset project memory', error);
+                toast.error(copy['chatClient.history.resetFailed']);
+
+                return false;
+              },
+            );
 
             /*
              * OUVRIR UNE CONVERSATION NEUVE, tout de suite.
@@ -2925,25 +3056,28 @@ export const ChatImpl = memo(
             pendingPersistRef.current = null;
 
             /*
-             * Le fil vide est écrit APRÈS la conversation neuve : il porte
-             * l'identifiant courant, et c'est celui-là qui doit être le neuf
-             * — dans la mémoire de projet comme dans IndexedDB.
+             * The empty row is already queued. Only refresh its metadata if
+             * creation succeeded and no accepted turn has superseded the reset.
              */
             ensureProjectAiConversation()
               .catch((error) => {
                 logStore.logError('Failed to open a fresh project AI conversation', error);
               })
-              .then(() => persistMessageHistory([]))
+              .then((id) => (id && stillEmpty() ? persistMessageHistory([], stillEmpty) : undefined))
               .catch((error) => {
                 logger.error('Failed to reset chat history', error);
                 toast.error(copy['chatClient.history.resetFailed']);
               });
           } else {
             pendingPersistRef.current = null;
-            persistMessageHistory([]).catch((error) => {
-              logger.error('Failed to reset chat history', error);
-              toast.error(copy['chatClient.history.resetFailed']);
-            });
+            persisted = persistMessageHistory([])
+              .then(() => true)
+              .catch((error) => {
+                logger.error('Failed to reset chat history', error);
+                toast.error(copy['chatClient.history.resetFailed']);
+
+                return false;
+              });
           }
 
           setStopRequested(false);
@@ -2951,6 +3085,8 @@ export const ChatImpl = memo(
           resetEnhancer();
           setInput('');
           setData(undefined);
+
+          return persisted;
         }}
         designScheme={designScheme}
         setDesignScheme={setDesignScheme}

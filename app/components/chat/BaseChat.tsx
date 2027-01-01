@@ -112,14 +112,8 @@ import { AppliedFilesNoticeDock } from './AppliedFilesNoticeDock';
 import { AvisEcrituresEnAttente } from '~/components/chat/AvisEcrituresEnAttente';
 import { getEcrituresEnAttenteCopy } from '~/lib/i18n/catalogs/ecritures-en-attente';
 import { demarrageRefusePourQuotaStore } from '~/lib/runtime/ecritures-en-attente';
-import {
-  MAX_IMAGE_ATTACHMENTS,
-  PNG_HEADER_SCAN_BYTES,
-  decideImageAttachment,
-  planImageReencode,
-  pngHasAlpha,
-  renderImageToCanvas,
-} from './image-attachments';
+import { PNG_HEADER_SCAN_BYTES, planImageReencode, pngHasAlpha, renderImageToCanvas } from './image-attachments';
+import { useImageReads } from './useImageReads';
 import { clearComposerDraft, composerDraftScope, createComposerDraftWriter, readComposerDraft } from './composer-draft';
 import {
   composerHandoffScope,
@@ -2328,15 +2322,13 @@ interface BaseChatProps {
   setProvider?: (provider: ProviderInfo) => void;
   providerList?: ProviderInfo[];
   handleStop?: () => void;
-  sendMessage?: (event: React.UIEvent, messageInput?: string, userText?: string) => void;
+  cancelPendingSend?: () => void;
+  sendMessage?: (event: React.UIEvent, messageInput?: string, userText?: string, onAccepted?: () => void) => void;
   handleInputChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   enhancePrompt?: () => void;
   importChat?: (description: string, messages: Message[]) => Promise<void>;
   exportChat?: () => void;
-  uploadedFiles?: File[];
-  setUploadedFiles?: React.Dispatch<React.SetStateAction<File[]>>;
-  imageDataList?: string[];
-  setImageDataList?: React.Dispatch<React.SetStateAction<string[]>>;
+  draftImages?: ReturnType<typeof useImageReads>;
   actionAlert?: ActionAlert;
   clearAlert?: () => void;
   supabaseAlert?: SupabaseAlert;
@@ -2353,7 +2345,7 @@ interface BaseChatProps {
   onProjectAgentExecutionModeChange?: (mode: string) => void;
   append?: (message: Message) => void;
   onRewindToMessage?: (messageId: string) => void;
-  resetChat?: () => void;
+  resetChat?: () => Promise<boolean>;
   designScheme?: DesignScheme;
   setDesignScheme?: (scheme: DesignScheme) => void;
   selectedElement?: ElementInfo | null;
@@ -2394,13 +2386,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       // promptEnhanced,
       enhancePrompt,
       sendMessage,
+      cancelPendingSend,
       handleStop,
       importChat,
       exportChat,
-      uploadedFiles = [],
-      setUploadedFiles,
-      imageDataList = [],
-      setImageDataList,
+      draftImages,
       messages,
       description,
       actionAlert,
@@ -7677,6 +7667,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setPhaseDictee('repos');
     };
 
+    const shellImages = useImageReads(JSON.stringify([projectId, viewerId]), language);
+    const imageReads = draftImages ?? shellImages;
+
     const handleSendMessage = (event: React.UIEvent, messageInput?: string) => {
       /*
        * BUG-QA0928-RUNTIME-ID-PROJET — démarrage refusé pour quota : l'agent ne
@@ -7691,6 +7684,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         toast.warning(avertissement, { toastId: 'quota-avant-envoi', autoClose: 12000 });
 
+        return;
+      }
+
+      if (imageReads.blocksSend()) {
         return;
       }
 
@@ -7715,11 +7712,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             mentionedSymbols,
           });
 
-          sendMessage(event, agentMessage, rawMessage);
+          sendMessage(event, agentMessage, rawMessage, onAccepted);
         } else {
-          sendMessage(event, messageInput);
+          sendMessage(event, messageInput, undefined, onAccepted);
         }
+      }
 
+      function onAccepted() {
         setSelectedElement?.(null);
 
         // An actual send consumes the composer draft — drop pending debounced writes too.
@@ -7820,42 +7819,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      * and attaches the file.
      */
     const attachImageFile = (file: File, source: 'selected' | 'pasted') => {
-      const decision = decideImageAttachment({
-        fileSizeBytes: file.size,
-        fileType: file.type,
-        currentAttachmentCount: uploadedFiles.length,
-        language,
-      });
-
-      if (decision.action === 'reject') {
-        toast.error(decision.message);
-
-        return;
-      }
-
-      void optimizeImageFile(file).then((processedFile) => {
-        if (!processedFile) {
-          toast.error(t('baseChatAst.images.decodeFailed', { file: file.name }));
-
-          return;
-        }
-
-        const reader = new FileReader();
-
-        reader.onload = (event) => {
-          const base64Image = event.target?.result as string;
-          setUploadedFiles?.((files) => (files.length < MAX_IMAGE_ATTACHMENTS ? [...files, processedFile] : files));
-          setImageDataList?.((images) => (images.length < MAX_IMAGE_ATTACHMENTS ? [...images, base64Image] : images));
-        };
-
-        reader.onerror = () => {
-          console.error(`Failed to read ${source} file:`, processedFile.name, reader.error);
-          toast.error(
-            t(source === 'selected' ? 'baseChatAst.images.readSelectedFailed' : 'baseChatAst.images.readPastedFailed'),
-          );
-        };
-        reader.readAsDataURL(processedFile);
-      });
+      void imageReads.add(
+        file,
+        t(source === 'selected' ? 'baseChatAst.images.readSelectedFailed' : 'baseChatAst.images.readPastedFailed'),
+        optimizeImageFile,
+        t('baseChatAst.images.decodeFailed', { file: file.name }),
+      );
     };
 
     const handleFileUpload = () => {
@@ -7901,6 +7870,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         setConversationHistoryOpen(false);
 
         if (projectId && checkpoint.conversationId !== `project:${projectId}`) {
+          imageReads.discard();
+
           const currentMemory = await getProjectIdeMemory(projectId, currentWorkspaceId).catch(() => undefined);
           await saveProjectIdeMemory(
             projectId,
@@ -7973,7 +7944,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         window.requestAnimationFrame(tryFocus);
       },
-      [projectId, currentWorkspaceId],
+      [projectId, currentWorkspaceId, imageReads.discard],
     );
 
     const openCheckpointChanges = useCallback(
@@ -8104,11 +8075,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setConfirmClearHistoryOpen(true);
     }, [messages]);
 
-    const confirmClearProjectConversation = useCallback(() => {
+    const confirmClearProjectConversation = useCallback(async () => {
       setConfirmClearHistoryOpen(false);
-      resetChat?.();
-      toast.success(t('chat.copy.historyCleared_5a2d82b8'));
-    }, [resetChat]);
+
+      if (await resetChat?.()) {
+        toast.success(t('chat.copy.historyCleared_5a2d82b8'));
+      }
+    }, [resetChat, t]);
 
     const exportProjectConversation = useCallback(() => {
       const currentMessages = messages ?? [];
@@ -8751,10 +8724,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 isModelLoading={isModelLoading}
                 modelError={modelError}
                 onApiKeysChange={onApiKeysChange}
-                uploadedFiles={uploadedFiles}
-                setUploadedFiles={setUploadedFiles}
-                imageDataList={imageDataList}
-                setImageDataList={setImageDataList}
+                uploadedFiles={imageReads.files}
+                imageDataList={imageReads.images}
                 textareaRef={textareaRef}
                 input={input}
                 handleInputChange={handleInputChange}
@@ -8764,6 +8735,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 isStreaming={isStreaming}
                 handleStop={handleStop}
                 handleSendMessage={handleSendMessage}
+                cancelPendingSend={cancelPendingSend}
                 enhancingPrompt={enhancingPrompt}
                 enhancePrompt={enhancePrompt}
                 isListening={isListening}
@@ -8774,6 +8746,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 exportChat={exportChat}
                 qrModalOpen={qrModalOpen}
                 setQrModalOpen={setQrModalOpen}
+                imageReads={imageReads}
                 handleFileUpload={handleFileUpload}
                 chatMode={chatMode}
                 setChatMode={setChatMode}

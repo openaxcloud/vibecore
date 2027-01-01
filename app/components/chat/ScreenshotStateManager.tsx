@@ -1,33 +1,23 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 
-interface ScreenshotStateManagerProps {
-  setUploadedFiles?: (files: File[]) => void;
-  setImageDataList?: (dataList: string[]) => void;
-  uploadedFiles: File[];
-  imageDataList: string[];
+type AttachScreenshot = (file: File, failure: string) => Promise<boolean>;
+
+declare global {
+  interface Window {
+    __BOLT_ATTACH_SCREENSHOT__?: AttachScreenshot;
+  }
 }
 
-export const ScreenshotStateManager = ({
-  setUploadedFiles,
-  setImageDataList,
-  uploadedFiles,
-  imageDataList,
-}: ScreenshotStateManagerProps) => {
-  useEffect(() => {
-    if (setUploadedFiles && setImageDataList) {
-      (window as any).__BOLT_SET_UPLOADED_FILES__ = setUploadedFiles;
-      (window as any).__BOLT_SET_IMAGE_DATA_LIST__ = setImageDataList;
-      (window as any).__BOLT_UPLOADED_FILES__ = uploadedFiles;
-      (window as any).__BOLT_IMAGE_DATA_LIST__ = imageDataList;
-    }
+export const ScreenshotStateManager = ({ add }: { add: AttachScreenshot }) => {
+  useLayoutEffect(() => {
+    window.__BOLT_ATTACH_SCREENSHOT__ = add;
 
     return () => {
-      delete (window as any).__BOLT_SET_UPLOADED_FILES__;
-      delete (window as any).__BOLT_SET_IMAGE_DATA_LIST__;
-      delete (window as any).__BOLT_UPLOADED_FILES__;
-      delete (window as any).__BOLT_IMAGE_DATA_LIST__;
+      if (window.__BOLT_ATTACH_SCREENSHOT__ === add) {
+        delete window.__BOLT_ATTACH_SCREENSHOT__;
+      }
     };
-  }, [setUploadedFiles, setImageDataList, uploadedFiles, imageDataList]);
+  }, [add]);
 
   return null;
 };

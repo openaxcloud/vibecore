@@ -47,7 +47,17 @@ describe('câblage des écritures en attente', () => {
   it('l’envoi à l’agent consulte le drapeau AVANT de lancer quoi que ce soit', () => {
     const chat = lire('../../components/chat/Chat.client.tsx');
     const envoi = position(chat, 'const sendMessage = async (');
-    const garde = position(chat, 'if (projectIdeMode && demarrageRefusePourQuotaStore.get())');
+    const quota = 'if (projectIdeMode && demarrageRefusePourQuotaStore.get())';
+    const garde = envoi + position(chat.slice(envoi), quota);
+    const validation = chat.slice(position(chat, 'const envoyer = useCallback('), envoi);
+
+    expect(position(validation, 'return await ensureProjectAiConversation();')).toBeLessThan(
+      position(validation, quota),
+    );
+    expect(position(validation, quota)).toBeLessThan(position(validation, 'if (commit && !commit())'));
+    expect(position(validation, 'if (commit && !commit())')).toBeLessThan(
+      position(validation, 'return append(...args);'),
+    );
 
     expect(garde).toBeGreaterThan(envoi);
     expect(garde).toBeLessThan(position(chat.slice(envoi), 'runAnimation();') + envoi);
@@ -72,13 +82,24 @@ describe('câblage des écritures en attente', () => {
     const corps = suite.slice(0, position(suite, '\n    };'));
     const garde = position(corps, 'if (projectIdeMode && demarrageRefusePourQuotaStore.get()) {');
 
-    const refus = position(corps, 'return;');
-    const envoiProjet = position(corps, 'sendMessage(event, agentMessage, rawMessage);');
-    const envoiSimple = position(corps, 'sendMessage(event, messageInput);');
+    const blocQuota = corps.slice(garde, garde + position(corps.slice(garde), '\n      }'));
+    const refus = garde + position(blocQuota, 'return;');
+    const images = position(corps, 'if (imageReads.blocksSend()) {');
+    const blocImages = corps.slice(images, images + position(corps.slice(images), '\n      }'));
+    const refusImages = images + position(blocImages, 'return;');
+    const envoiProjet = position(corps, 'sendMessage(event, agentMessage, rawMessage, onAccepted);');
+    const envoiSimple = position(corps, 'sendMessage(event, messageInput, undefined, onAccepted);');
+    const acceptation = position(corps, 'function onAccepted() {');
     const annulation = position(corps, 'composerDraftWriter.cancel();');
 
+    expect(acceptation).toBeLessThan(annulation);
+    expect(corps.match(/onAccepted/g)).toHaveLength(3);
+
+    expect(position(corps, 'return;')).toBe(refus);
     expect(garde).toBeLessThan(refus);
-    expect(refus).toBeLessThan(Math.min(envoiProjet, envoiSimple));
+    expect(refus).toBeLessThan(images);
+    expect(images).toBeLessThan(refusImages);
+    expect(refusImages).toBeLessThan(Math.min(envoiProjet, envoiSimple));
     expect(Math.max(envoiProjet, envoiSimple)).toBeLessThan(annulation);
     expect(annulation).toBeLessThan(position(corps, 'clearComposerDraft(draftScope);'));
   });

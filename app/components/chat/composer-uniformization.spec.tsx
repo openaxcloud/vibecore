@@ -16,12 +16,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { renderHook, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentPowerControls, type AgentPowerControlsValue } from './AgentPowerControls';
 import { ChatBox } from './ChatBox';
+import { useImageReads } from './useImageReads';
 
 vi.mock('remix-utils/client-only', () => ({
   ClientOnly: ({ children }: { children: () => React.ReactNode }) => <>{children()}</>,
@@ -81,9 +82,8 @@ const baseProps: ChatBoxTestProps = {
   chatStarted: true,
   qrModalOpen: false,
   setQrModalOpen: vi.fn(),
+  imageReads: { remove: vi.fn(), add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
   handleFileUpload: vi.fn(),
-  setUploadedFiles: vi.fn(),
-  setImageDataList: vi.fn(),
   handleInputChange: vi.fn(),
   handleStop: vi.fn(),
   enhancingPrompt: false,
@@ -188,12 +188,8 @@ describe('UNIF-04 — drag & drop sur la coque (C4)', () => {
   });
 
   it('déposer une image ajoute bien le fichier (comportement conservé)', async () => {
-    const setUploadedFiles = vi.fn();
-    const setImageDataList = vi.fn();
-
-    const { container } = render(
-      <ChatBox {...baseProps} setUploadedFiles={setUploadedFiles} setImageDataList={setImageDataList} />,
-    );
+    const { result } = renderHook(() => useImageReads('test', 'fr'));
+    const { container } = render(<ChatBox {...baseProps} imageReads={result.current} />);
 
     const shell = container.querySelector('.bolt-chatbox-input-shell') as HTMLElement;
     const file = new File(['fake-png-bytes'], 'capture.png', { type: 'image/png' });
@@ -202,10 +198,7 @@ describe('UNIF-04 — drag & drop sur la coque (C4)', () => {
 
     expect(shell.getAttribute('data-dragover')).toBeNull();
 
-    // FileReader.onload est asynchrone : on attend le tick suivant.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    expect(setUploadedFiles).toHaveBeenCalledTimes(1);
-    expect(setImageDataList).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(result.current.files).toEqual([file]));
+    expect(result.current.images).toEqual(['data:image/png;base64,' + btoa('fake-png-bytes')]);
   });
 });
