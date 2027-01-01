@@ -147,6 +147,14 @@ $code-font-size: 13px;
     }
   }
 
+  // Tight nested lists put text directly in the item, outside the paragraph wrapping rule.
+  li li {
+    @include not-inside-actions {
+      // Preserve the intrinsic width of tables inside the item.
+      overflow-wrap: break-word;
+    }
+  }
+
   li {
     @include not-inside-actions {
       & + li {
