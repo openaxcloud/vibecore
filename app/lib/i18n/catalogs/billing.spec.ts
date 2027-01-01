@@ -9,6 +9,7 @@ import {
   formatBillingCurrency,
   formatBillingDate,
   formatBillingNumber,
+  formatReportedAmount,
 } from './billing';
 
 describe('billing translation catalog', () => {
@@ -39,6 +40,16 @@ describe('billing translation catalog', () => {
     expect(billingLedgerReason('rollover cap exceeded', 'fr')).toBe('Plafond de report dépassé');
     expect(billingLedgerReason('pro 2026-08 grant', 'fr')).toBe('Attribution de crédits Pro pour août 2026');
     expect(billingLedgerReason('Ajustement demandé par Avi', 'fr')).toBe('Ajustement demandé par Avi');
+  });
+
+  it('requires an explicit supported currency and an integer amount for read-only costs', () => {
+    for (const currency of [null, undefined, '', '???', 'ZZZ']) {
+      expect(formatReportedAmount(4, currency, 'en')).toBe('0.04 (currency unknown)');
+      expect(formatReportedAmount(4, currency, 'fr')).toBe('0,04 (devise indéterminée)');
+    }
+    expect(formatReportedAmount(4, 'usd', 'en')).toMatch(/^USD\s*0\.04$/);
+    expect(formatReportedAmount(4, 'EUR', 'fr')).toMatch(/^0,04\s*EUR$/);
+    expect(formatReportedAmount(null, 'usd', 'en')).toBe('Unavailable');
   });
 
   it('formats French numbers, UTC dates and the actual currency without conversion', () => {

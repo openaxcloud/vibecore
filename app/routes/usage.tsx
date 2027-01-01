@@ -22,26 +22,37 @@ import {
   billingDisplayName,
   billingEn,
   billingFr,
-  formatBillingCurrency,
+  formatReportedAmount,
+  reportedCurrency,
   formatBillingDate,
   formatBillingNumber,
+  formatMeasuredQuantity,
   type BillingMessageKey,
 } from '~/lib/i18n/catalogs/billing';
 import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 
-type MemberLimit = { userId: string; limitCents: number };
+type MemberLimit = { userId: string; limitCents: number; currency?: string | null };
 type OrgMember = { userId: string; role?: string; email?: string; name?: string };
 type MemberLimitsData = { limits: MemberLimit[]; members: OrgMember[] } | null;
 type UsageEvent = { id: string; type: string; quantity: number; createdAt?: string };
 type QuotaOverride = { id: string; key: string; limit: number; reason?: string; expiresAt?: string };
-type BreakdownCategory = { key: string; label: string; unit: string; quantity: number; costCents: number };
+type BreakdownCategory = {
+  currency?: string | null;
+  key: string;
+  label: string;
+  unit: string;
+  quantity: number;
+  costCents: number;
+};
 type Breakdown = {
+  currency?: string | null;
   creditsEnabled: boolean;
   shadow: boolean;
   periodStart: string;
   periodEnd: string;
   categories: BreakdownCategory[];
-  totalCents: number;
+  partial?: boolean;
+  totalCents: number | null;
   runtimeMinutes: number;
   dbActiveHours: number;
 } | null;
@@ -172,8 +183,8 @@ export default function UsagePage() {
   const revalidator = useRevalidator();
   const retrying = revalidator.state !== 'idle';
   const savingLimit = navigation.state !== 'idle' && navigation.formData?.get('intent') === 'member-limit';
-  const money = (cents: number) => formatBillingCurrency(cents, 'EUR', data.language);
-  const limitFor = (userId: string) => memberLimits?.limits.find((limit) => limit.userId === userId)?.limitCents;
+  const money = (cents: number, currency?: string | null) => formatReportedAmount(cents, currency, data.language);
+  const limitFor = (userId: string) => memberLimits?.limits.find((limit) => limit.userId === userId);
   const actionSuccess = actionData?.successKey ? t(actionData.successKey) : undefined;
   const actionError = actionData?.errorKey ? t(actionData.errorKey) : undefined;
   const actionErrorRef = useRef<HTMLDivElement>(null);
@@ -195,7 +206,7 @@ export default function UsagePage() {
   const memberLabel = (member: OrgMember, index: number) =>
     member.name?.trim() || member.email?.trim() || t('usage.members.memberNumber', { count: index + 1 });
   const quantityWithUnit = (quantity: number, unit: string) => {
-    const value = formatBillingNumber(quantity, data.language);
+    const value = formatMeasuredQuantity(quantity, data.language);
 
     switch (unit.trim().toLowerCase()) {
       case 'minute':
@@ -244,7 +255,11 @@ export default function UsagePage() {
 
   return (
     <AppShell title={t('usage.page.title')} description={t('usage.page.description')}>
-      {data.breakdownUnavailable || invalidBreakdown ? (
+      {breakdown?.partial ? (
+        <p role="status" className="mb-6 text-sm text-bolt-elements-textSecondary">
+          {t('usage.breakdown.partial')}
+        </p>
+      ) : data.breakdownUnavailable || invalidBreakdown ? (
         retrying ? (
           <AsyncPanelSkeleton label={t('usage.breakdown.loading')} rows={4} className="mb-6" />
         ) : (
@@ -256,6 +271,7 @@ export default function UsagePage() {
           />
         )
       ) : breakdown &&
+        typeof breakdown.totalCents === 'number' &&
         (breakdown.totalCents !== 0 ||
           breakdown.categories.some((category) => category.quantity !== 0 || category.costCents !== 0) ||
           breakdown.runtimeMinutes > 0 ||
@@ -272,7 +288,7 @@ export default function UsagePage() {
                 <span className="text-xs text-bolt-elements-textSecondary">{t('usage.breakdown.unknown')}</span>
               )}
               <span className="text-sm font-semibold text-bolt-elements-textPrimary">
-                {money(breakdown.totalCents)}
+                {money(breakdown.totalCents, breakdown.currency)}
               </span>
             </div>
           </div>
@@ -293,7 +309,9 @@ export default function UsagePage() {
               const Icon = iconFor[category.key] ?? Activity;
 
               const percent =
-                breakdown.totalCents > 0 ? Math.round((category.costCents / breakdown.totalCents) * 100) : 0;
+                breakdown.totalCents != null && breakdown.totalCents > 0
+                  ? Math.round((category.costCents / breakdown.totalCents) * 100)
+                  : 0;
 
               return (
                 <li key={category.key} className="flex flex-col gap-1">
@@ -304,7 +322,9 @@ export default function UsagePage() {
                     </span>
                     <span className="text-bolt-elements-textSecondary">
                       {quantityWithUnit(category.quantity, category.unit)} ·{' '}
-                      <span className="font-medium text-bolt-elements-textPrimary">{money(category.costCents)}</span>
+                      <span className="font-medium text-bolt-elements-textPrimary">
+                        {money(category.costCents, category.currency)}
+                      </span>
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-bolt-elements-background-depth-3">
@@ -526,7 +546,9 @@ export default function UsagePage() {
           ) : null}
           <ul className="flex flex-col gap-2">
             {memberLimits.members.map((member, memberIndex) => {
-              const current = limitFor(member.userId);
+              const limit = limitFor(member.userId);
+              const current = limit?.limitCents;
+              const currency = reportedCurrency(limit?.currency) ?? t('billing.currency.unspecified');
               const displayMember = memberLabel(member, memberIndex);
 
               return (
@@ -540,14 +562,14 @@ export default function UsagePage() {
                     ) : null}
                     <span className="ml-2 text-xs text-bolt-elements-textSecondary">
                       {current != null
-                        ? t('usage.members.currentLimit', { amount: money(current) })
+                        ? t('usage.members.currentLimit', { amount: money(current, limit?.currency) })
                         : t('usage.members.noLimit')}
                     </span>
                   </span>
                   <Form method="post" className="flex flex-wrap items-center gap-1.5">
                     <input type="hidden" name="intent" value="member-limit" />
                     <input type="hidden" name="userId" value={member.userId} />
-                    <span className="text-sm text-bolt-elements-textSecondary">€</span>
+                    <span className="text-sm text-bolt-elements-textSecondary">{currency}</span>
                     <input
                       type="number"
                       name="limitDollars"
@@ -555,7 +577,7 @@ export default function UsagePage() {
                       step="any"
                       defaultValue={current != null ? (current / 100).toString() : ''}
                       placeholder={t('usage.members.placeholder')}
-                      aria-label={t('usage.members.limitAria', { member: displayMember })}
+                      aria-label={t('usage.members.limitAria', { member: displayMember, currency })}
                       className="min-h-[44px] w-32 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-[16px] text-bolt-elements-textPrimary sm:text-sm"
                     />
                     <Button type="submit" variant="outline" disabled={savingLimit} className="min-h-[44px]">
