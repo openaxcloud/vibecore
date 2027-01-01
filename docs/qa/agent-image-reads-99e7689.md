@@ -37,3 +37,36 @@ node_modules/.bin/vitest run app/components/chat/{ChatBox.toolbar.spec.tsx,ChatB
 Les 63 tests des cinq suites passent. ESLint sur les huit fichiers TypeScript, la compilation isolée des modules modifiés, la vérification du diff et le contrôle web `tsc --project tsconfig.web.json --noEmit` passent également.
 
 Deux liens absents dans `node_modules` ont été rétablis vers les dépendances locales prévues par le verrouillage pnpm, `qrcode-generator@1.5.2` et `packages/security`. Le contrôle TypeScript et les cinq suites ont été relancés après cette réparation locale. Aucun manifeste ni fichier de verrouillage n’a changé.
+
+## Contre-vérification de la PR 1200
+
+Point de départ vérifié sur la branche et la référence de PR avant modification, `ce9d5e174aca07815a8c71fb008590051f87e06b`.
+
+Le composeur utilise désormais une seule liste de paires fichier et URL de données. Chaque retrait vise l’entrée affichée. L’envoi construit les deux représentations à partir de la même sélection, sans rouvrir les fichiers. Une remise à zéro invalide les opérations en cours, y compris un sélecteur ouvert avant la remise à zéro. Remplacer le texte par un message de l’historique abandonne les images du brouillon précédent. La confirmation qui ajoute du texte à un brouillon existant reste une opération d’ajout.
+
+### Essais locaux
+
+Chromium 154, français et anglais, clavier 1440 × 844 et tactile émulé 390 × 844. Les quatre passages utilisent le composant ChatBox, SendButton, le sélecteur et FilePreview. Le banc compile les fonctions de BaseChat et Chat.client directement depuis les fichiers modifiés, notamment `handleSendMessage`, `sendMessage`, le traitement de `vibecore:edit-message` et le rappel `resetChat`. Il remplace les panneaux annexes, la mémoire de projet, la sélection du modèle de projet, le formatage de la consigne et les transports par des doubles locaux. Les appels à `envoyer` et `reload` sont capturés en mémoire. Les données sont des chaînes factices et des PNG de 2 × 2 pixels.
+
+| Action | Résultat vérifié |
+| --- | --- |
+| Envoi par Entrée ou bouton avec quota refusé | Avertissement, zéro envoi, texte inchangé, aucun appel d’effacement du brouillon |
+| Lecture suspendue avec texte saisi | Bouton désactivé, Entrée sans effet, refus également vérifié en appelant directement l’enveloppe, zéro effacement |
+| Quota refusé et lecture en cours simultanément | L’enveloppe affiche le refus de quota avant de quitter |
+| Remise à zéro dans le même projet puis libération d’une lecture tardive | Aucun retour de l’image prête ou tardive |
+| Remplacement depuis l’historique puis libération d’une lecture tardive | Le texte historique est envoyé une fois, sans pièce jointe |
+| Première lecture en échec | Le texte et l’image prête restent présents, aucune soumission supplémentaire |
+| Toute nouvelle lecture forcée en échec après l’aperçu | L’envoi autorisé réussit sans relire le fichier. Les octets de la partie image et de la pièce jointe concordent |
+| Premier tour simple et premier tour avec modèle de projet différé | L’envoi reprend uniquement la sélection initiale. Le texte et l’image ajoutés pendant l’attente restent dans le composeur |
+| Remise à zéro avant réponse du sélecteur de modèle | Aucun rechargement tardif |
+| Annulation puis dépôt de cinq images et retrait | Aucune image annulée, compteur limité à 4/4, trois aperçus après retrait |
+
+Le test Vitest de retrait termine la lecture B et retire A dans le même lot React, avec le gestionnaire issu du rendu antérieur. Il vérifie le nom et les octets de B. Le test de câblage du quota vérifie séparément le retour dans chacun des deux gardes et leur ordre avant l’envoi et l’effacement du brouillon.
+
+Le banc ne monte pas tout l’IDE. Il ne teste ni l’accès réel à l’écran, ni un dialogue natif, ni le backend, ni la persistance distante, ni le rendu CSS complet. Le navigateur fonctionne hors ligne.
+
+```bash
+node_modules/.bin/vitest run app/lib/runtime/ecritures-en-attente-cablage.spec.ts app/components/chat/{ChatBox.toolbar.spec.tsx,ChatBox.i18n.spec.tsx,composer-uniformization.spec.tsx,image-attachments.spec.ts,useImageReads.spec.tsx,late-stored-transcript.spec.ts,fin-de-tour-cablage.spec.ts,FilePreview.spec.tsx,Messages.parsed-projection.spec.tsx,composer-draft.spec.ts} app/components/workbench/ScreenshotSelector.i18n.spec.tsx --maxWorkers=2 --minWorkers=1
+```
+
+Résultat local de la contre-vérification — 118 tests réussis dans 12 suites, ESLint sans erreur sur les 11 fichiers TypeScript modifiés, contrôle web `tsc --project tsconfig.web.json --noEmit` et `git diff --check` réussis.

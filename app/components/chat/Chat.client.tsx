@@ -1,13 +1,13 @@
 import { firstIdeaDigest, matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 /* eslint-disable import/order */
 import { useChat } from '@ai-sdk/react';
-import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
+import type { TextUIPart, FileUIPart } from '@ai-sdk/ui-utils';
 import { useStore } from '@nanostores/react';
-import { useSearchParams } from 'react-router';
+import { useLoaderData, useSearchParams } from 'react-router';
 import { generateId, type Message } from 'ai';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
@@ -20,7 +20,7 @@ import {
 import { latestStreamTerminal } from '~/lib/runtime/stream-terminal';
 import { processStreamSnapshot } from '~/lib/chat/finalize-stream-message';
 import { formatClientAstResidualCopy, getClientAstResidualCopy } from '~/lib/i18n/catalogs/client-ast-residual';
-import { formatChatClientCopy, getChatClientCopy } from '~/lib/i18n/catalogs/chat-client';
+import { getChatClientCopy } from '~/lib/i18n/catalogs/chat-client';
 import {
   caracteresDuFil,
   evenementPersistance,
@@ -37,6 +37,7 @@ import { canAutomaticallyReplayPrompt } from '~/lib/chat/pending-prompt-budget';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
+import { useImageReads } from './useImageReads';
 import { chatMetadata, description, useChatHistory } from '~/lib/persistence';
 import { getProjectIdeMemory, saveProjectIdeMemory } from '~/lib/persistence/projectIdeMemory';
 import { chatStore } from '~/lib/stores/chat';
@@ -211,6 +212,7 @@ export function Chat({
   renderLogger.trace('Chat');
 
   const { ready, initialMessages, storeMessageHistory, importChat, exportChat } = useChatHistory();
+  const route = useLoaderData<{ id?: string }>();
   const title = useStore(description);
   const canActivate = useEditorCompositionHandoff(ready);
 
@@ -233,6 +235,7 @@ export function Chat({
 
   return (
     <ChatImpl
+      routeChatId={route?.id}
       viewerId={viewerId}
       forceWorkbench={forceWorkbench}
       projectIdeMode={projectIdeMode}
@@ -287,6 +290,7 @@ const processSampledMessages = createSampler(
 );
 
 interface ChatProps {
+  routeChatId?: string;
   forceWorkbench?: boolean;
   projectIdeMode?: boolean;
   projectId?: string;
@@ -302,6 +306,7 @@ interface ChatProps {
 
 export const ChatImpl = memo(
   ({
+    routeChatId,
     forceWorkbench = false,
     projectIdeMode = false,
     projectId,
@@ -325,13 +330,19 @@ export const ChatImpl = memo(
     const composerRevision = useRef(0);
     const [draftHost, setDraftHost] = useState<HTMLDivElement | null>(null);
     const [chatStarted, setChatStarted] = useState(initialMessages.length > 0);
-    const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
-    const [imageDataList, setImageDataList] = useState<string[]>([]);
+    const draftImages = useImageReads(JSON.stringify([projectId, viewerId, routeChatId]), language);
+    const discardImages = draftImages.discard;
     const [searchParams, setSearchParams] = useSearchParams();
     const [fakeLoading, setFakeLoading] = useState(false);
     const preparation = useRef<AbortController | null>(null);
 
-    useEffect(() => () => preparation.current?.abort(), [projectId]);
+    useLayoutEffect(() => () => preparation.current?.abort(), [discardImages]);
+
+    const abandonImageDraft = useCallback(() => {
+      preparation.current?.abort();
+      setFakeLoading(false);
+      discardImages();
+    }, [discardImages]);
 
     const [stopRequested, setStopRequested] = useState(false);
     const [pendingEdit, setPendingEdit] = useState<{ messageId: string; text: string }>();
@@ -347,6 +358,16 @@ export const ChatImpl = memo(
      * quand l'identifiant de conversation arrivait après le premier rendu.
      */
     const metadataAiConversationId = useStore(chatMetadata)?.aiConversationId;
+    const previousConversation = useRef(metadataAiConversationId);
+
+    useLayoutEffect(() => {
+      // Assigning the first backend id to a new thread is not a thread switch.
+      if (projectIdeMode && previousConversation.current && previousConversation.current !== metadataAiConversationId) {
+        abandonImageDraft();
+      }
+
+      previousConversation.current = metadataAiConversationId;
+    }, [metadataAiConversationId, projectIdeMode, abandonImageDraft]);
 
     const files = useStore(workbenchStore.files);
     const filesHydrated = useStore(workbenchStore.filesHydrated);
@@ -2270,37 +2291,12 @@ export const ChatImpl = memo(
       return parts;
     };
 
-    // Helper function to convert File[] to Attachment[] for AI SDK
-    const filesToAttachments = (files: File[]): Promise<Attachment[] | undefined> => {
-      const reads = files.map((file) => {
-        const reader = new FileReader();
-
-        const result = new Promise<Attachment | undefined>((resolve) => {
-          reader.onloadend = () => resolve({ name: file.name, contentType: file.type, url: reader.result as string });
-
-          reader.onerror = () => {
-            toast.error(formatChatClientCopy(copy['chatClient.attachment.readFailed'], { name: file.name }));
-            resolve(undefined);
-          };
-        });
-
-        // A synchronous failure to start reading must leave the unsent attachment in the composer.
-        reader.readAsDataURL(file);
-
-        return result;
-      });
-
-      return Promise.all(reads).then((attachments) => {
-        const readable = attachments.filter((attachment): attachment is Attachment => attachment !== undefined);
-
-        return readable.length > 0 ? readable : undefined;
-      });
-    };
-
     const sendMessage = async (_event: React.UIEvent, messageInput?: string, userText?: string) => {
       const messageContent = messageInput || input;
 
-      if (!messageContent?.trim()) {
+      const selection = draftImages.snapshot();
+
+      if (!selection || !messageContent?.trim()) {
         return;
       }
 
@@ -2390,13 +2386,26 @@ export const ChatImpl = memo(
       );
 
       if (!conversationStarted) {
+        const firstRevision = composerRevision.current;
+
+        const finishFirstTurn = () => {
+          if (firstRevision === composerRevision.current) {
+            setInput('');
+            Cookies.remove(PROMPT_COOKIE_KEY);
+            resetEnhancer();
+            textareaRef.current?.blur();
+          }
+
+          setFakeLoading(false);
+        };
+
         console.info('[send] branch=starter-template/new-chat (reload, no append)');
         setFakeLoading(true);
 
         chatStore.setKey('aborted', false);
 
         if (autoSelectTemplate) {
-          const selection = await selectStarterTemplate({
+          const starter = await selectStarterTemplate({
             message: finalMessageContent,
             model,
             provider,
@@ -2414,7 +2423,7 @@ export const ChatImpl = memo(
             return;
           }
 
-          const { template, title } = selection;
+          const { template, title } = starter;
 
           if (template !== 'blank') {
             const temResp = await getTemplates(template, title, signal).catch((e) => {
@@ -2432,12 +2441,12 @@ export const ChatImpl = memo(
             });
 
             if (temResp) {
-              const reloadOptions =
-                uploadedFiles.length > 0
-                  ? { experimental_attachments: await filesToAttachments(uploadedFiles) }
-                  : undefined;
-
               if (signal.aborted || chatStore.get().aborted) {
+                return;
+              }
+
+              if (!selection.consume()) {
+                setFakeLoading(false);
                 return;
               }
 
@@ -2449,7 +2458,8 @@ export const ChatImpl = memo(
                   id: `1-${new Date().getTime()}`,
                   role: 'user',
                   content: userMessageText,
-                  parts: createMessageParts(userMessageText, imageDataList),
+                  parts: createMessageParts(userMessageText, selection.images),
+                  ...selection.options,
                 },
                 {
                   id: `2-${new Date().getTime()}`,
@@ -2464,17 +2474,8 @@ export const ChatImpl = memo(
                 },
               ]);
 
-              reload(reloadOptions);
-              setInput('');
-              Cookies.remove(PROMPT_COOKIE_KEY);
-
-              setUploadedFiles([]);
-              setImageDataList([]);
-
-              resetEnhancer();
-
-              textareaRef.current?.blur();
-              setFakeLoading(false);
+              reload(selection.options);
+              finishFirstTurn();
 
               return;
             }
@@ -2487,13 +2488,13 @@ export const ChatImpl = memo(
 
         // If autoSelectTemplate is disabled or template selection failed, proceed with normal message
         const userMessageText = finalMessageContent;
-        const attachments = uploadedFiles.length > 0 ? await filesToAttachments(uploadedFiles) : undefined;
 
-        /*
-         * Stop pressed during the (possibly slow) template selection / attachment
-         * read above must cancel the generation rather than fire it after the fact.
-         */
         if (signal.aborted || chatStore.get().aborted) {
+          return;
+        }
+
+        if (!selection.consume()) {
+          setFakeLoading(false);
           return;
         }
 
@@ -2502,21 +2503,12 @@ export const ChatImpl = memo(
             id: `${new Date().getTime()}`,
             role: 'user',
             content: userMessageText,
-            parts: createMessageParts(userMessageText, imageDataList),
-            experimental_attachments: attachments,
+            parts: createMessageParts(userMessageText, selection.images),
+            ...selection.options,
           },
         ]);
-        reload(attachments ? { experimental_attachments: attachments } : undefined);
-        setFakeLoading(false);
-        setInput('');
-        Cookies.remove(PROMPT_COOKIE_KEY);
-
-        setUploadedFiles([]);
-        setImageDataList([]);
-
-        resetEnhancer();
-
-        textareaRef.current?.blur();
+        reload(selection.options);
+        finishFirstTurn();
 
         return;
       }
@@ -2557,21 +2549,15 @@ export const ChatImpl = memo(
           ? { firstIdeaProvenance: { messageId, offset, contentSha256: firstIdeaDigest(messageText, offset) } }
           : {};
 
-      const parts = createMessageParts(messageText, imageDataList);
-      const pendingAttachments = uploadedFiles.length > 0 ? filesToAttachments(uploadedFiles) : undefined;
+      const parts = createMessageParts(messageText, selection.images);
+      const attachmentOptions = selection.options;
 
-      // All file reads have started. Reserve this selection before the next draft can add files.
-      setUploadedFiles([]);
-      setImageDataList([]);
-      resetEnhancer();
-
-      chatStore.setKey('aborted', false);
-
-      const attachmentOptions = pendingAttachments ? { experimental_attachments: await pendingAttachments } : undefined;
-
-      if (signal.aborted) {
+      if (signal.aborted || !selection.consume()) {
         return;
       }
+
+      resetEnhancer();
+      chatStore.setKey('aborted', false);
 
       if (modifiedFiles !== undefined) {
         console.info(
@@ -2698,11 +2684,12 @@ export const ChatImpl = memo(
           return;
         }
 
+        abandonImageDraft();
         setMessages(truncated);
         void persistMessageHistory(truncated);
         void reload();
       },
-      [isLoading, messages, setMessages, persistMessageHistory, reload],
+      [isLoading, messages, setMessages, persistMessageHistory, reload, abandonImageDraft],
     );
 
     // Editing is a draft operation. Only an explicit send adds a new turn.
@@ -2747,13 +2734,14 @@ export const ChatImpl = memo(
           return;
         }
 
+        abandonImageDraft();
         draftFromHistory(text);
       };
 
       window.addEventListener('vibecore:edit-message', onEdit);
 
       return () => window.removeEventListener('vibecore:edit-message', onEdit);
-    }, [isLoading, fakeLoading, input, draftFromHistory]);
+    }, [isLoading, fakeLoading, input, draftFromHistory, abandonImageDraft]);
 
     const chatView = (
       <BaseChat
@@ -2822,10 +2810,7 @@ export const ChatImpl = memo(
             apiKeys,
           );
         }}
-        uploadedFiles={uploadedFiles}
-        setUploadedFiles={setUploadedFiles}
-        imageDataList={imageDataList}
-        setImageDataList={setImageDataList}
+        draftImages={draftImages}
         actionAlert={actionAlert}
         clearAlert={() => workbenchStore.clearAlert()}
         supabaseAlert={supabaseAlert}
@@ -2842,6 +2827,8 @@ export const ChatImpl = memo(
         append={append}
         onRewindToMessage={handleRewindToMessage}
         resetChat={() => {
+          abandonImageDraft();
+
           if (projectIdeMode && projectId) {
             getProjectIdeMemory(projectId)
               .then((memory) => {

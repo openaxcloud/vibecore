@@ -124,6 +124,7 @@ export const ScreenshotSelector = memo(
         return;
       }
 
+      const attach = window.__BOLT_ATTACH_SCREENSHOT__;
       setIsCapturing(true);
 
       try {
@@ -201,37 +202,16 @@ export const ScreenshotSelector = memo(
           }, 'image/png');
         });
 
-        // Create a FileReader to convert blob to base64
-        const reader = new FileReader();
+        if (!attach) {
+          toast.error(copy['screenshotSelector.toast.addFailed']);
+          return;
+        }
 
-        reader.onload = (e) => {
-          const base64Image = e.target?.result as string;
+        const file = new File([blob], 'screenshot.png', { type: 'image/png' });
 
-          // Find the textarea element
-          const textarea = document.querySelector('textarea');
-
-          if (textarea) {
-            // Get the setters from the BaseChat component
-            const setUploadedFiles = (window as any).__BOLT_SET_UPLOADED_FILES__;
-            const setImageDataList = (window as any).__BOLT_SET_IMAGE_DATA_LIST__;
-            const uploadedFiles = (window as any).__BOLT_UPLOADED_FILES__ || [];
-            const imageDataList = (window as any).__BOLT_IMAGE_DATA_LIST__ || [];
-
-            if (setUploadedFiles && setImageDataList) {
-              // Update the files and image data
-              const file = new File([blob], 'screenshot.png', { type: 'image/png' });
-              setUploadedFiles([...uploadedFiles, file]);
-              setImageDataList([...imageDataList, base64Image]);
-              toast.success(copy['screenshotSelector.toast.captured']);
-            } else {
-              toast.error(copy['screenshotSelector.toast.addFailed']);
-            }
-          } else {
-            toast.error(copy['screenshotSelector.toast.addFailed']);
-          }
-        };
-        reader.onerror = () => toast.error(copy['screenshotSelector.toast.addFailed']);
-        reader.readAsDataURL(blob);
+        if (await attach(file, copy['screenshotSelector.toast.addFailed'])) {
+          toast.success(copy['screenshotSelector.toast.captured']);
+        }
       } catch (error) {
         console.error(error);
         toast.error(copy['screenshotSelector.toast.captureFailed']);

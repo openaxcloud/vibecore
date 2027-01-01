@@ -2326,10 +2326,7 @@ interface BaseChatProps {
   enhancePrompt?: () => void;
   importChat?: (description: string, messages: Message[]) => Promise<void>;
   exportChat?: () => void;
-  uploadedFiles?: File[];
-  setUploadedFiles?: React.Dispatch<React.SetStateAction<File[]>>;
-  imageDataList?: string[];
-  setImageDataList?: React.Dispatch<React.SetStateAction<string[]>>;
+  draftImages?: ReturnType<typeof useImageReads>;
   actionAlert?: ActionAlert;
   clearAlert?: () => void;
   supabaseAlert?: SupabaseAlert;
@@ -2390,10 +2387,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       handleStop,
       importChat,
       exportChat,
-      uploadedFiles = [],
-      setUploadedFiles,
-      imageDataList = [],
-      setImageDataList,
+      draftImages,
       messages,
       description,
       actionAlert,
@@ -7665,19 +7659,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       setPhaseDictee('repos');
     };
 
-    const imageReads = useImageReads(
-      JSON.stringify([projectId, viewerId]),
-      uploadedFiles.length,
-      language,
-      setUploadedFiles,
-      setImageDataList,
-    );
+    const shellImages = useImageReads(JSON.stringify([projectId, viewerId]), language);
+    const imageReads = draftImages ?? shellImages;
 
     const handleSendMessage = (event: React.UIEvent, messageInput?: string) => {
-      if (imageReads.blocksSend()) {
-        return;
-      }
-
       /*
        * BUG-QA0928-RUNTIME-ID-PROJET — démarrage refusé pour quota : l'agent ne
        * pourrait rien écrire. On retient l'envoi ICI, avant l'effacement du
@@ -7691,6 +7676,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         toast.warning(avertissement, { toastId: 'quota-avant-envoi', autoClose: 12000 });
 
+        return;
+      }
+
+      if (imageReads.blocksSend()) {
         return;
       }
 
@@ -7871,6 +7860,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         setConversationHistoryOpen(false);
 
         if (projectId && checkpoint.conversationId !== `project:${projectId}`) {
+          imageReads.discard();
+
           const currentMemory = await getProjectIdeMemory(projectId, currentWorkspaceId).catch(() => undefined);
           await saveProjectIdeMemory(
             projectId,
@@ -7943,7 +7934,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         window.requestAnimationFrame(tryFocus);
       },
-      [projectId, currentWorkspaceId],
+      [projectId, currentWorkspaceId, imageReads.discard],
     );
 
     const openCheckpointChanges = useCallback(
@@ -8721,10 +8712,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 isModelLoading={isModelLoading}
                 modelError={modelError}
                 onApiKeysChange={onApiKeysChange}
-                uploadedFiles={uploadedFiles}
-                setUploadedFiles={setUploadedFiles}
-                imageDataList={imageDataList}
-                setImageDataList={setImageDataList}
+                uploadedFiles={imageReads.files}
+                imageDataList={imageReads.images}
                 textareaRef={textareaRef}
                 input={input}
                 handleInputChange={handleInputChange}

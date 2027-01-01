@@ -77,13 +77,11 @@ const baseProps: ChatBoxTestProps = {
   chatStarted: true,
   qrModalOpen: false,
   setQrModalOpen: vi.fn(),
-  imageReads: { add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
+  imageReads: { remove: vi.fn(), add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
   handleFileUpload: vi.fn(),
   setProvider: vi.fn(),
   model: 'gpt-5.5',
   setModel: vi.fn(),
-  setUploadedFiles: vi.fn(),
-  setImageDataList: vi.fn(),
   handleInputChange: vi.fn(),
   handleStop: vi.fn(),
   enhancingPrompt: false,
@@ -122,7 +120,7 @@ describe('<ChatBox /> toolbar', () => {
 
     const { rerender } = renderChatBox({
       input,
-      imageReads: { add: vi.fn(), busy: true, blocksSend: () => true, cancel },
+      imageReads: { remove: vi.fn(), add: vi.fn(), busy: true, blocksSend: () => true, cancel },
     });
 
     const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
@@ -151,8 +149,7 @@ describe('<ChatBox /> toolbar', () => {
     const remove = screen.getByRole('button', { name: 'Remove tiny.png' });
     remove.focus();
     fireEvent.click(remove);
-    expect(baseProps.setUploadedFiles).toHaveBeenCalledWith([]);
-    expect(baseProps.setImageDataList).toHaveBeenCalledWith([]);
+    expect(baseProps.imageReads.remove).toHaveBeenCalledWith(0);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Attach images' }));
     expect(baseProps.handleSendMessage).not.toHaveBeenCalled();
   });

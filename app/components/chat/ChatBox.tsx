@@ -78,13 +78,11 @@ interface ChatBoxProps {
   exportChat?: () => void;
   qrModalOpen: boolean;
   setQrModalOpen: (open: boolean) => void;
-  imageReads: ReturnType<typeof useImageReads>;
+  imageReads: Pick<ReturnType<typeof useImageReads>, 'add' | 'busy' | 'blocksSend' | 'cancel' | 'remove'>;
   handleFileUpload: () => void;
   setProvider?: ((provider: ProviderInfo) => void) | undefined;
   model?: string | undefined;
   setModel?: ((model: string) => void) | undefined;
-  setUploadedFiles?: React.Dispatch<React.SetStateAction<File[]>> | undefined;
-  setImageDataList?: React.Dispatch<React.SetStateAction<string[]>> | undefined;
   handleInputChange?: ((event: React.ChangeEvent<HTMLTextAreaElement>) => void) | undefined;
   handleStop?: (() => void) | undefined;
   enhancingPrompt?: boolean | undefined;
@@ -700,21 +698,11 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         files={props.uploadedFiles}
         imageDataList={props.imageDataList}
         onRemove={(index) => {
-          props.setUploadedFiles?.(props.uploadedFiles.filter((_, i) => i !== index));
-          props.setImageDataList?.(props.imageDataList.filter((_, i) => i !== index));
+          props.imageReads.remove(index);
           attachmentButtonRef.current?.focus({ preventScroll: true });
         }}
       />
-      <ClientOnly>
-        {() => (
-          <ScreenshotStateManager
-            setUploadedFiles={props.setUploadedFiles}
-            setImageDataList={props.setImageDataList}
-            uploadedFiles={props.uploadedFiles}
-            imageDataList={props.imageDataList}
-          />
-        )}
-      </ClientOnly>
+      <ClientOnly>{() => <ScreenshotStateManager add={props.imageReads.add} />}</ClientOnly>
       {props.selectedElement && (
         <div className="mx-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg rounded-b-none border border-b-0 border-bolt-elements-borderColor px-2.5 py-1 text-xs font-medium text-bolt-elements-textPrimary sm:flex-nowrap">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 lowercase">

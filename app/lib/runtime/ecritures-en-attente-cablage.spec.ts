@@ -72,13 +72,20 @@ describe('câblage des écritures en attente', () => {
     const corps = suite.slice(0, position(suite, '\n    };'));
     const garde = position(corps, 'if (projectIdeMode && demarrageRefusePourQuotaStore.get()) {');
 
-    const refus = position(corps, 'return;');
+    const blocQuota = corps.slice(garde, garde + position(corps.slice(garde), '\n      }'));
+    const refus = garde + position(blocQuota, 'return;');
+    const images = position(corps, 'if (imageReads.blocksSend()) {');
+    const blocImages = corps.slice(images, images + position(corps.slice(images), '\n      }'));
+    const refusImages = images + position(blocImages, 'return;');
     const envoiProjet = position(corps, 'sendMessage(event, agentMessage, rawMessage);');
     const envoiSimple = position(corps, 'sendMessage(event, messageInput);');
     const annulation = position(corps, 'composerDraftWriter.cancel();');
 
+    expect(position(corps, 'return;')).toBe(refus);
     expect(garde).toBeLessThan(refus);
-    expect(refus).toBeLessThan(Math.min(envoiProjet, envoiSimple));
+    expect(refus).toBeLessThan(images);
+    expect(images).toBeLessThan(refusImages);
+    expect(refusImages).toBeLessThan(Math.min(envoiProjet, envoiSimple));
     expect(Math.max(envoiProjet, envoiSimple)).toBeLessThan(annulation);
     expect(annulation).toBeLessThan(position(corps, 'clearComposerDraft(draftScope);'));
   });

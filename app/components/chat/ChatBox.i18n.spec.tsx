@@ -93,10 +93,8 @@ const baseProps: ChatBoxProps = {
   chatStarted: true,
   qrModalOpen: false,
   setQrModalOpen: vi.fn(),
-  imageReads: { add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
+  imageReads: { remove: vi.fn(), add: vi.fn(), cancel: vi.fn(), busy: false, blocksSend: () => false },
   handleFileUpload: vi.fn(),
-  setUploadedFiles: vi.fn(),
-  setImageDataList: vi.fn(),
   handleInputChange: vi.fn(),
   handleStop: vi.fn(),
   enhancingPrompt: false,
@@ -239,7 +237,7 @@ describe('ChatBox i18n', () => {
     vi.stubGlobal('FileReader', FailingFileReader);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    const { result } = renderHook(() => useImageReads('test', 0, 'fr'));
+    const { result } = renderHook(() => useImageReads('test', 'fr'));
     renderWithLanguage('fr', { imageReads: result.current });
 
     fireEvent.drop(screen.getByRole('textbox', { name: 'Prompt de discussion' }), {
