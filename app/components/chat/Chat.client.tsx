@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router';
 import { generateId, type Message } from 'ai';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
@@ -28,7 +28,9 @@ import {
   type EtapePersistance,
 } from '~/lib/persistence/journal-persistance';
 import { projectAiTranscriptMessages } from './project-ai-transcript-messages';
-import { ChatConflictRecovery } from './ChatConflictRecovery';
+import { clearComposerDraft, composerDraftScope, readComposerDraft } from './composer-draft';
+import { ChatConflictRecovery, type PromptAck } from './ChatConflictRecovery';
+import { acceptPromptReceipt } from './prompt-receipt';
 import { BaseChat } from './BaseChat';
 import { publicMessage } from './public-message';
 import { corpsDuMessage } from './corps-du-message';
@@ -183,10 +185,6 @@ function initialProjectModelSelection() {
   return projectModelSelectionFromParams(new URLSearchParams(window.location.search)) ?? metadataSelection;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 type ProjectAiConversationResponse = {
   conversation?: {
     id?: string;
@@ -218,7 +216,7 @@ export function Chat({
     workbenchStore.setReloadedMessages(initialMessages.map((m) => m.id));
   }, [initialMessages]);
 
-  if (!canActivate) {
+  if (!ready || !canActivate) {
     return (
       <PendingComposerShell
         chatStarted={forceWorkbench}
@@ -233,6 +231,7 @@ export function Chat({
 
   return (
     <ChatImpl
+      key={JSON.stringify([projectId, viewerId])}
       viewerId={viewerId}
       forceWorkbench={forceWorkbench}
       projectIdeMode={projectIdeMode}
@@ -590,13 +589,35 @@ export const ChatImpl = memo(
 
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
-    const submittedPrompt = useRef<NonNullable<LlmErrorAlertType['failedPrompt']> & { firstInProject: boolean }>();
-    useEffect(
-      () => () => {
+    const [promptAck, setPromptAck] = useState<PromptAck>();
+
+    const submittedPrompt = useRef<
+      NonNullable<LlmErrorAlertType['failedPrompt']> & {
+        draftRevision?: number;
+        draftScope?: string;
+        firstInProject: boolean;
+        viewerId?: string;
+        conversationId?: string;
+        content: string;
+      }
+    >();
+    useLayoutEffect(() => {
+      setPromptAck(undefined);
+
+      const stop = chatMetadata.listen((metadata) => {
+        const current = submittedPrompt.current;
+
+        if (current?.conversationId && current.conversationId !== metadata?.aiConversationId) {
+          submittedPrompt.current = undefined;
+          setPromptAck(undefined);
+        }
+      });
+
+      return () => {
+        stop();
         submittedPrompt.current = undefined;
-      },
-      [projectId, viewerId],
-    );
+      };
+    }, [projectId, viewerId]);
 
     const retryInFlight = useRef(false);
     const unavailableGeneration = useRef<{ projectId: string; generation: PendingChatGeneration }>();
@@ -691,11 +712,21 @@ export const ChatImpl = memo(
           return;
         }
 
+        const submitted = submittedPrompt.current;
+
         try {
           const conversationId = await ensureProjectAiConversation();
 
           if (!conversationId || generation !== generationDuFilRef.current) {
             return;
+          }
+
+          if (chatMetadata.get()?.aiConversationId !== conversationId) {
+            return;
+          }
+
+          if (submitted && submittedPrompt.current === submitted && !submitted.conversationId) {
+            submitted.conversationId = conversationId;
           }
 
           const body = JSON.stringify({ messages: transcript });
@@ -720,48 +751,31 @@ export const ChatImpl = memo(
             );
           }
 
-          const submitted = submittedPrompt.current;
+          if (!submitted || submitted.saved || !viewerId || submittedPrompt.current !== submitted) {
+            return;
+          }
 
-          if (submitted && !submitted.saved && submitted.projectId === projectId) {
-            const index = transcript.findIndex((item) => item.clientId === submitted.messageId && item.role === 'user');
+          const receipt: unknown = await response.json();
 
-            if (index < 0 || !viewerId) {
-              return;
-            }
+          if (
+            generation !== generationDuFilRef.current ||
+            backendAiConversationIdRef.current !== conversationId ||
+            chatMetadata.get()?.aiConversationId !== conversationId
+          ) {
+            return;
+          }
 
-            const receipt = await response.json();
+          const accepted = acceptPromptReceipt(submittedPrompt, submitted, transcript, receipt, {
+            projectId,
+            viewerId,
+            conversationId,
+          });
 
-            if (
-              !isRecord(receipt) ||
-              !isRecord(receipt.conversation) ||
-              !Array.isArray(receipt.messages) ||
-              !Array.isArray(receipt.syncResults)
-            ) {
-              return;
-            }
-
-            const stored: unknown = receipt.messages[index];
-            const result: unknown = receipt.syncResults[index];
-
-            if (
-              receipt.viewerId === viewerId &&
-              receipt.conversation.projectId === projectId &&
-              receipt.conversation.id === conversationId &&
-              isRecord(result) &&
-              result.stale === false &&
-              isRecord(stored) &&
-              typeof stored.id === 'string' &&
-              stored.id === result.id &&
-              stored.role === 'user' &&
-              stored.content === transcript[index].content &&
-              submittedPrompt.current === submitted
-            ) {
-              const acknowledged = { ...submitted, saved: true };
-              submittedPrompt.current = acknowledged;
-              setLlmErrorAlert((alert) =>
-                alert?.failedPrompt === submitted ? { ...alert, failedPrompt: acknowledged } : alert,
-              );
-            }
+          if (accepted) {
+            setPromptAck(accepted.ack);
+            setLlmErrorAlert((alert) =>
+              alert?.failedPrompt === submitted ? { ...alert, failedPrompt: accepted.acknowledged } : alert,
+            );
           }
         } catch (error) {
           logStore.logError('Failed to sync project AI transcript', error);
@@ -793,7 +807,10 @@ export const ChatImpl = memo(
       );
 
       if (turn.length) {
-        void saveProjectIdeMemory(projectId, { chat: { messages: turn.map(publicMessage) } }).catch((error) => {
+        void saveProjectIdeMemory(projectId, { chat: { messages: turn.map(publicMessage) } }, undefined, {
+          viewerId,
+          conversationId: metadataAiConversationId,
+        }).catch((error) => {
           logger.warn('Failed to persist project turn', { projectId, error });
         });
 
@@ -1261,9 +1278,31 @@ export const ChatImpl = memo(
       },
       initialMessages,
 
-      // BaseChat restores project drafts from per-tab, project-scoped storage.
+      // BaseChat restores project drafts from per-tab, conversation-scoped storage.
       initialInput: projectId ? '' : Cookies.get(PROMPT_COOKIE_KEY) || '',
     });
+
+    useLayoutEffect(() => {
+      const submitted = submittedPrompt.current;
+
+      if (
+        !promptAck ||
+        !submitted?.saved ||
+        submitted.messageId !== promptAck.messageId ||
+        submitted.draftRevision !== composerRevision.current ||
+        submitted.conversationId !== metadataAiConversationId ||
+        submitted.text !== input
+      ) {
+        return;
+      }
+
+      // Only the accepted submission owns this revision, even when the next edit has identical text.
+      if (readComposerDraft(submitted.draftScope) === submitted.text) {
+        clearComposerDraft(submitted.draftScope);
+      }
+
+      setInput('');
+    }, [promptAck, input, metadataAiConversationId, setInput]);
 
     /*
      * Record a stream heartbeat whenever `messages` change while loading: each
@@ -2527,14 +2566,7 @@ export const ChatImpl = memo(
       }
 
       const messageId = generateId();
-      submittedPrompt.current = projectId
-        ? {
-            projectId,
-            text: userText ?? messageContent,
-            messageId,
-            firstInProject: !messages.some((message) => message.role === 'user'),
-          }
-        : undefined;
+      setPromptAck(undefined);
 
       const sentRevision = ++composerRevision.current;
       const modifiedFiles = workbenchStore.getModifiedFiles();
@@ -2543,6 +2575,20 @@ export const ChatImpl = memo(
         modifiedFiles === undefined
           ? finalMessageContent
           : filesToArtifacts(modifiedFiles, `${Date.now()}`, language) + finalMessageContent;
+
+      submittedPrompt.current = projectId
+        ? {
+            projectId,
+            viewerId,
+            conversationId: chatMetadata.get()?.aiConversationId,
+            content: messageText,
+            draftRevision: userText === input ? sentRevision : undefined,
+            draftScope: composerDraftScope(projectId, viewerId, metadataAiConversationId ?? null),
+            text: userText ?? messageContent,
+            messageId,
+            firstInProject: !messages.some((message) => message.role === 'user'),
+          }
+        : undefined;
 
       /*
        * Only the composer knows where its generated instructions end.
@@ -2606,7 +2652,7 @@ export const ChatImpl = memo(
       }
 
       // append settles at the end of the stream. The user may already be drafting another message.
-      if (!signal.aborted && composerRevision.current === sentRevision) {
+      if (!projectIdeMode && !signal.aborted && composerRevision.current === sentRevision) {
         setInput('');
 
         if (!projectId) {
@@ -2757,6 +2803,8 @@ export const ChatImpl = memo(
 
     const chatView = (
       <BaseChat
+        creatingConversation={submittedPrompt.current?.draftScope === composerDraftScope(projectId, viewerId, null)}
+        draftConversationId={metadataAiConversationId ?? null}
         draftHostRef={setDraftHost}
         ref={animationScope}
         textareaRef={textareaRef}
@@ -2814,6 +2862,7 @@ export const ChatImpl = memo(
           enhancePrompt(
             input,
             (input) => {
+              composerRevision.current += 1;
               setInput(input);
               scrollTextArea();
             },
@@ -2893,6 +2942,8 @@ export const ChatImpl = memo(
           annulerRattrapage();
           terminalRecovery.cancel();
           generationDuFilRef.current += 1;
+          submittedPrompt.current = undefined;
+          setPromptAck(undefined);
           setMessages([]);
           latestMessagesRef.current = [];
           backendAiConversationIdRef.current = undefined;
@@ -2984,7 +3035,8 @@ export const ChatImpl = memo(
         {projectIdeMode && projectId && (
           <ChatConflictRecovery
             host={draftHost}
-            key={JSON.stringify([projectId, viewerId])}
+            ack={promptAck}
+            conversationId={metadataAiConversationId}
             projectId={projectId}
             viewerId={viewerId}
             input={input}

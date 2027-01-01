@@ -123,7 +123,6 @@ import {
 import { clearComposerDraft, composerDraftScope, createComposerDraftWriter, readComposerDraft } from './composer-draft';
 import {
   composerHandoffScope,
-  peekPendingComposerInput,
   takePendingComposerInput,
   takePendingComposerMode,
   useComposerHandoffLayoutEffect,
@@ -2366,6 +2365,8 @@ interface BaseChatProps {
   promptDeSecours?: string;
   projectId?: string;
   viewerId?: string;
+  draftConversationId?: string | null;
+  creatingConversation?: boolean;
   projectUrl?: string;
   initialIdePanels?: Record<string, any>;
 }
@@ -2430,6 +2431,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       promptDeSecours,
       projectId,
       viewerId,
+      draftConversationId,
+      creatingConversation,
       projectUrl,
       initialIdePanels,
     },
@@ -2674,15 +2677,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       void envoyer({} as unknown as React.UIEvent, invite);
     }, [inviteEnAttenteDeFilNeuf, messages?.length, insertIntoComposer]);
 
-    /*
-     * Composer draft persistence — the typed-but-unsent prompt survives a
-     * reload/tab restore via sessionStorage (per member, project and tab; helpers in
-     * composer-draft.ts). Restore runs once, as soon as a projectId is known,
-     * and ONLY into an empty composer so prefilled prompts (e.g. the homepage
-     * Build-Now handoff) are never clobbered. Writes are debounced 300ms; an
-     * actual send clears the draft (see handleSendMessage).
-     */
-    const draftScope = composerDraftScope(projectId, viewerId);
+    // The loading shell hands off keystrokes but cannot identify the active conversation yet.
+    const draftScope =
+      draftConversationId === undefined ? undefined : composerDraftScope(projectId, viewerId, draftConversationId);
 
     const handoffScope = composerHandoffScope(
       projectId,
@@ -2691,7 +2688,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
 
     const composerDraftWriter = useMemo(() => createComposerDraftWriter(), []);
-    const composerDraftRestoreDoneRef = useRef(false);
+    const restoredScope = useRef<string>();
+    const handoffApplied = useRef(false);
+    const lastDraftInput = useRef<string>();
 
     /*
      * Reprise de la frappe faite pendant le chargement de l'historique.
@@ -2721,6 +2720,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         return;
       }
 
+      handoffApplied.current = true;
       handleInputChange({
         target: { value: handedOver },
         currentTarget: { value: handedOver },
@@ -2742,51 +2742,59 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
     }, [handleInputChange, handoffScope, input, textareaRef]);
 
-    useEffect(() => {
-      if (composerDraftRestoreDoneRef.current || !draftScope) {
-        return;
-      }
-
-      composerDraftRestoreDoneRef.current = true;
-
-      if (input.length > 0 || !handleInputChange) {
-        return;
-      }
-
-      /*
-       * Une frappe transmise par la coquille de chargement est plus récente que
-       * le brouillon stocké : la restaurer par-dessus l'effacerait.
-       */
-      if (peekPendingComposerInput()?.scope === handoffScope) {
-        return;
-      }
-
-      const draft = readComposerDraft(draftScope);
-
-      if (!draft) {
-        return;
-      }
-
-      const syntheticEvent = {
-        target: { value: draft },
-        currentTarget: { value: draft },
-      } as unknown as React.ChangeEvent<HTMLTextAreaElement>;
-      handleInputChange(syntheticEvent);
-    }, [draftScope, handleInputChange, handoffScope, input]);
-
     useComposerHandoffLayoutEffect(() => {
-      /*
-       * Don't persist before the restore decision ran — an initial empty
-       * `input` would otherwise race to delete the very draft being restored.
-       */
-      if (!draftScope || !composerDraftRestoreDoneRef.current) {
+      if (!draftScope || !handleInputChange) {
         return;
       }
 
-      composerDraftWriter.schedule(draftScope, input);
-    }, [composerDraftWriter, input, draftScope]);
+      if (restoredScope.current !== draftScope) {
+        const first = restoredScope.current === undefined;
+        const assigningId =
+          creatingConversation &&
+          draftConversationId &&
+          restoredScope.current === composerDraftScope(projectId, viewerId, null);
 
-    // Full-page login redirects can skip React unmount and the debounce timer.
+        lastDraftInput.current = undefined;
+        composerDraftWriter.flush();
+        restoredScope.current = draftScope;
+
+        // A handoff is newer than storage. On a switch the current input still belongs to the old thread.
+        if (first && handoffApplied.current) {
+          return;
+        }
+
+        const stored = readComposerDraft(draftScope);
+
+        if ((!first || !input) && !(assigningId && input && !stored)) {
+          const value = stored ?? '';
+          lastDraftInput.current = value;
+
+          if (value !== input) {
+            handleInputChange({
+              target: { value },
+              currentTarget: { value },
+            } as unknown as React.ChangeEvent<HTMLTextAreaElement>);
+          }
+
+          return;
+        }
+      }
+
+      if (lastDraftInput.current !== input) {
+        lastDraftInput.current = input;
+        composerDraftWriter.schedule(draftScope, input);
+      }
+    }, [
+      composerDraftWriter,
+      creatingConversation,
+      draftConversationId,
+      draftScope,
+      handleInputChange,
+      input,
+      projectId,
+      viewerId,
+    ]);
+
     useComposerHandoffLayoutEffect(() => {
       const flushWhenHidden = () => {
         if (document.visibilityState === 'hidden') {
@@ -7722,17 +7730,21 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         setSelectedElement?.(null);
 
-        // An actual send consumes the composer draft — drop pending debounced writes too.
-        composerDraftWriter.cancel();
-        clearComposerDraft(draftScope);
+        if (projectIdeMode) {
+          // An attempted send is not a receipt. Keep the last keystrokes through a failed save.
+          composerDraftWriter.flush();
+        } else {
+          composerDraftWriter.cancel();
+          clearComposerDraft(draftScope);
+        }
 
         if (recognition) {
           recognition.abort(); // Stop current recognition
           phaseDicteeRef.current = 'repos';
           setPhaseDictee('repos');
 
-          // Clear the input by triggering handleInputChange with empty value
-          if (handleInputChange) {
+          // Chromium initializes recognition even for keyboard input. Project drafts await a receipt.
+          if (!projectIdeMode && handleInputChange) {
             const syntheticEvent = {
               target: { value: '' },
             } as React.ChangeEvent<HTMLTextAreaElement>;
