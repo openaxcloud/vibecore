@@ -274,6 +274,55 @@ describe('WebContainerRuntimeAdapter', () => {
     expect(matches[0]).toMatchObject({ path: 'src/App.tsx', lineNumber: 1 });
   });
 
+  it('finds non-overlapping literals and stops at the limit inside a line', async () => {
+    const webcontainer = createWebContainer();
+    const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+    await adapter.boot();
+    await adapter.writeFile('a.txt', '😀A.a.a axa a.a a.a');
+    await adapter.writeFile('b.txt', 'a.a');
+
+    const read = vi.spyOn(webcontainer.fs, 'readFile');
+    expect(await adapter.searchFiles('')).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+
+    const matches = await adapter.searchFiles('a.a', { resultLimit: 2 });
+    expect(matches.map((m) => [m.startColumn, m.endColumn])).toEqual([
+      [2, 5],
+      [12, 15],
+    ]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults to 500 fallback results and stops reading files when full', async () => {
+    const webcontainer = createWebContainer();
+    const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+    await adapter.boot();
+    await adapter.writeFile('a.txt', 'x'.repeat(501));
+    await adapter.writeFile('b.txt', 'x');
+
+    const read = vi.spyOn(webcontainer.fs, 'readFile');
+    expect(await adapter.searchFiles('x')).toHaveLength(500);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets global regexes per line and advances after zero-width matches', async () => {
+    const adapter = new WebContainerRuntimeAdapter({ webcontainer: createWebContainer() });
+    await adapter.boot();
+    await adapter.writeFile('a.txt', 'V1 v2v333\nv4 v5');
+
+    const matches = await adapter.searchFiles('v[0-9]+', { isRegex: true, caseSensitive: true, resultLimit: 3 });
+    expect(matches.map((m) => [m.lineNumber, m.startColumn, m.endColumn])).toEqual([
+      [1, 3, 5],
+      [1, 5, 9],
+      [2, 0, 2],
+    ]);
+
+    await adapter.writeFile('a.txt', '😀xx');
+
+    const empty = await adapter.searchFiles('x*', { isRegex: true, resultLimit: 8 });
+    expect(empty.map((m) => m.startColumn)).toEqual([0, 1, 2, 4]);
+  });
+
   it('bounds the search fallback: skips node_modules/.git/binary and stops at resultLimit', async () => {
     const webcontainer = createWebContainer();
     const adapter = new WebContainerRuntimeAdapter({ webcontainer });

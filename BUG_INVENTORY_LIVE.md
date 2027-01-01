@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-634 entrées.
+635 entrées.
 
 ## Sans section
 
@@ -909,6 +909,10 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 ## Preview et vignettes
 
 - [BUG-PREVIEW-THUMBNAIL-AUTO-001](docs/bugs/BUG-PREVIEW-THUMBNAIL-AUTO-001.md) — Une miniature automatique non confirmée ou en échec déclenche une alerte pendant l’utilisation de l’Agent. — 📤 Dispatché : ☑ Signalement d’Avi reproduit sur le composant Preview en français et en anglais. · 💻 Codé : ☐ Correctif testé localement sur la base de37826, sans intégration sur main. · ✅ Testé live : ☐ Vérification en production non effectuée.
+
+## Sans section
+
+- [BUG-IDE-SEARCH-OCCURRENCES](docs/bugs/BUG-IDE-SEARCH-OCCURRENCES.md) — Sur une ligne contenant `foo foo foo`, la recherche distante et le repli WebContainer ne renvoient que le premier résultat, même avec une limite de deux. — 📤 Dispatché : ☑ Recherche par ligne dans le runtime distant et le repli par lecture des fichiers. · 💻 Codé : ☐ Correctif local, sans intégration sur main. · ✅ Testé live : ☐ Tests synthétiques locaux uniquement.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

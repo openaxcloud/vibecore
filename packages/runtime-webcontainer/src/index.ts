@@ -821,10 +821,14 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
   }
 
   async #searchByReadingFiles(query: string, options: FileSearchOptions): Promise<FileSearchMatch[]> {
+    if (!query) {
+      return [];
+    }
+
     const matches: FileSearchMatch[] = [];
     const isRegex = options.isRegex === true;
     const needle = options.caseSensitive ? query : query.toLowerCase();
-    const resultLimit = typeof options.resultLimit === 'number' ? options.resultLimit : Infinity;
+    const resultLimit = options.resultLimit ?? 500;
 
     /*
      * The query is user-supplied. A malformed pattern (e.g. '[' or '(') makes
@@ -850,27 +854,35 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
         }
 
         const line = lines[index];
-        const haystack = options.caseSensitive ? line : line.toLowerCase();
+        const haystack = options.caseSensitive || matcher ? line : line.toLowerCase();
 
-        /*
-         * matcher is built with the global flag and reused across lines; reset
-         * lastIndex so its stateful cursor doesn't skip matches on later lines.
-         */
+        let cursor = 0;
+
         if (matcher) {
           matcher.lastIndex = 0;
         }
 
-        const match = matcher?.exec(line);
-        const column = matcher ? (match?.index ?? -1) : haystack.indexOf(needle);
+        while (matches.length < resultLimit) {
+          const match = matcher?.exec(line);
+          const column = matcher ? (match?.index ?? -1) : haystack.indexOf(needle, cursor);
 
-        if (column >= 0) {
-          matches.push({
-            path,
-            lineNumber: index + 1,
-            line,
-            startColumn: column,
-            endColumn: column + (match?.[0].length ?? query.length),
-          });
+          if (column < 0) {
+            break;
+          }
+
+          const length = match?.[0].length ?? query.length;
+          matches.push({ path, lineNumber: index + 1, line, startColumn: column, endColumn: column + length });
+
+          if (!matcher) {
+            cursor = column + needle.length;
+          } else if (!length) {
+            // JS g/gi matches UTF-16 code units. Empty matches leave lastIndex unchanged.
+            if (column === line.length) {
+              break;
+            }
+
+            matcher.lastIndex = column + 1;
+          }
         }
       }
     };

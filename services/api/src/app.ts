@@ -10,7 +10,6 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, createHmac, createVerify, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, sep, resolve } from 'node:path';
 import { Readable } from 'node:stream';
@@ -550,6 +549,7 @@ import {
   type RecoveryBinding,
 } from './private-git-recovery.js';
 import { RuntimeLogReplay, runtimeLogEvents } from './runtime-log-replay.js';
+import { createRuntimeSearch, loadRe2 } from './runtime-search.js';
 import { monthlyUsagePeriodStart } from './usage-period.js';
 import { WorkspaceAdmissionClient, type WorkspaceAdmission } from './workspace-admission.js';
 import {
@@ -6201,57 +6201,6 @@ async function ssoEnforcedOrgBlockingPasswordLogin(store: ApiStore, userId: stri
   }
 
   return undefined;
-}
-
-/*
- * Lazy-loaded RE2 (Google's linear-time regex engine). User-supplied search
- * patterns are run with RE2 instead of JS RegExp so a catastrophic-backtracking
- * pattern (e.g. (a+)+$) can't pin the single-threaded event loop and DoS every
- * tenant — RE2 has no backtracking and is linear-time. It's a native N-API addon
- * (CJS); load it via createRequire and FAIL SOFT: if it can't load, callers fall
- * back to the capped JS RegExp so search still works.
- */
-const requireNative = createRequire(import.meta.url);
-
-let re2Engine:
-  | (new (
-      pattern: string,
-      flags?: string,
-    ) => { exec(input: string): RegExpExecArray | null; test(input: string): boolean })
-  | null
-  | undefined;
-
-function loadRe2() {
-  if (re2Engine !== undefined) {
-    return re2Engine;
-  }
-
-  try {
-    re2Engine = requireNative('re2');
-  } catch (error) {
-    console.warn('re2 unavailable; falling back to capped JS RegExp for search', error);
-    re2Engine = null;
-  }
-
-  return re2Engine;
-}
-
-/*
- * Build a regex matcher for a user-supplied pattern. Prefers RE2 (ReDoS-immune);
- * falls back to JS RegExp only if re2 didn't load (callers still cap input length
- * as defense-in-depth). Throws on an invalid pattern so the route can 400.
- */
-function createUserPatternMatcher(
-  pattern: string,
-  caseInsensitive: boolean,
-): { exec(line: string): RegExpExecArray | null } {
-  const RE2 = loadRe2();
-
-  if (RE2) {
-    return new RE2(pattern, caseInsensitive ? 'i' : '');
-  }
-
-  return new RegExp(pattern, caseInsensitive ? 'i' : '');
 }
 
 async function createLoginSession(input: {
@@ -20139,45 +20088,24 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const { workspaceId } = parse(workspaceParams, request.params);
     const body = parse(runtimeSearchSchema, request.body);
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:read');
-    const nodes = await agentRequest<AgentNode[]>(authorized.workspaceId, '/files/tree', {}, request);
 
-    const options = body.options ?? {};
-    const resultLimit = options.resultLimit ?? 500;
-
-    /*
-     * Audit v3 (H): honor the IDE's search options. Previously this was a
-     * hardcoded case-sensitive `indexOf` over every file, so the regex (`.*`)
-     * and case (`Aa`) toggles did nothing and node_modules/.git were scanned.
-     */
-    let findMatch: (line: string) => { start: number; length: number } | null;
-
-    if (options.isRegex) {
-      let regex: { exec(line: string): RegExpExecArray | null };
-
-      try {
-        // RE2 (linear-time, ReDoS-immune) when available; capped JS RegExp fallback.
-        regex = createUserPatternMatcher(body.query, !options.caseSensitive);
-      } catch {
-        return reply
-          .code(400)
-          .send({ error: appPublicEnglish('REGULAR_EXPRESSION_INVALID'), code: 'RUNTIME_SEARCH_BAD_REGEX' });
-      }
-
-      findMatch = (line) => {
-        const match = regex.exec(line);
-        return match ? { start: match.index, length: match[0].length } : null;
-      };
-    } else {
-      const needle = options.caseSensitive ? body.query : body.query.toLowerCase();
-
-      findMatch = (line) => {
-        const haystack = options.caseSensitive ? line : line.toLowerCase();
-        const start = haystack.indexOf(needle);
-
-        return start >= 0 ? { start, length: body.query.length } : null;
-      };
+    if (!body.query) {
+      return [];
     }
 
+    const options = body.options ?? {};
+
+    let search: ReturnType<typeof createRuntimeSearch>;
+
+    try {
+      search = createRuntimeSearch(body.query, options);
+    } catch {
+      return reply
+        .code(400)
+        .send({ error: appPublicEnglish('REGULAR_EXPRESSION_INVALID'), code: 'RUNTIME_SEARCH_BAD_REGEX' });
+    }
+
+    const nodes = await agentRequest<AgentNode[]>(authorized.workspaceId, '/files/tree', {}, request);
     const includeMatchers = (options.includes ?? []).map(globToRegExp);
     const excludeMatchers = (options.excludes ?? []).map(globToRegExp);
 
@@ -20215,8 +20143,6 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     let filesScanned = 0;
 
-    const matches = [];
-
     for (const file of flattenRuntimeFiles(nodes)) {
       if (!isPathSearchable(file.path)) {
         continue;
@@ -20233,25 +20159,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
 
       for (const [index, line] of content.split('\n').entries()) {
-        const hit = line.length > MAX_LINE_LENGTH ? null : findMatch(line);
-
-        if (hit) {
-          matches.push({
-            path: file.path,
-            lineNumber: index + 1,
-            line,
-            startColumn: hit.start + 1,
-            endColumn: hit.start + hit.length + 1,
-          });
-
-          if (matches.length >= resultLimit) {
-            return matches;
-          }
+        if (line.length <= MAX_LINE_LENGTH && search.scanLine(file.path, index + 1, line)) {
+          return search.matches;
         }
       }
     }
 
-    return matches;
+    return search.matches;
   });
   app.post('/api/runtime/workspaces/:workspaceId/patch', async (request) => {
     const { workspaceId } = parse(workspaceParams, request.params);
