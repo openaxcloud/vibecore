@@ -13825,10 +13825,11 @@ body :where(.lucide, svg[data-lucide]) {
 }
 
 .bolt-project-log-line {
-  display: grid;
+  // Translated levels (e.g. AVERTISSEMENT) must fit before the optional context and message.
+  display: flex;
+  flex-wrap: wrap;
   align-items: start;
   gap: 8px;
-  grid-template-columns: 78px 52px minmax(64px, 130px) minmax(0, 1fr);
   border-bottom: 1px solid color-mix(in srgb, var(--vc-ide-border-subtle), transparent 45%);
   padding: 5px 0;
 }
@@ -13852,6 +13853,7 @@ body :where(.lucide, svg[data-lucide]) {
 }
 
 .bolt-project-log-line > em {
+  max-width: 130px;
   overflow: hidden;
   color: var(--vc-ide-text-muted);
   font-style: normal;
@@ -13860,6 +13862,8 @@ body :where(.lucide, svg[data-lucide]) {
 }
 
 .bolt-project-log-line > code {
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
   min-width: 0;
   color: var(--vc-ide-text-primary);
   white-space: pre-wrap;
