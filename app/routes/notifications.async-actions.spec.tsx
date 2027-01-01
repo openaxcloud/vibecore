@@ -314,3 +314,79 @@ it.each([
   renderDataRoute(<TopBarNotifications />, 'fr');
   await screen.findByRole('button', { name: `Notifications (${label})` });
 });
+
+it.each([false, true])('distinguishes an empty inbox from an outage (unavailable=%s)', async (unavailable) => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  renderDataRoute(<NotificationFeedSection unavailable={unavailable} feed={{ notifications: [], unreadCount: 0 }} />);
+
+  const empty = 'No notifications yet';
+  const outage = 'Notification inbox could not load';
+  expect(await screen.findByText(unavailable ? outage : empty)).toBeTruthy();
+  expect(screen.queryByText(unavailable ? empty : outage)).toBeNull();
+  expect(Boolean(screen.queryByRole('button', { name: 'Try again' }))).toBe(unavailable);
+  expect(screen.queryByRole('button', { name: 'Mark all as read' })).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('displays both states and retains the body after confirming a single read', async () => {
+  const row = {
+    id: 'new',
+    category: 'system',
+    title: 'Scheduled maintenance',
+    body: 'The test workspace will restart.',
+    linkUrl: '/projects/test',
+    createdAt: '2026-07-14T12:00:00.000Z',
+    read: false,
+    readAt: null,
+  };
+
+  const older = { ...row, id: 'old', title: 'Welcome', body: null, linkUrl: null, read: true, readAt: row.createdAt };
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({ ok: true, unreadCount: 0 }));
+  vi.stubGlobal('fetch', fetchMock);
+  renderDataRoute(
+    <NotificationFeedSection unavailable={false} feed={{ notifications: [row, older], unreadCount: 1 }} />,
+  );
+
+  expect(await screen.findByText(row.title)).toBeTruthy();
+  expect(screen.getByText(older.title)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'View' }).getAttribute('href')).toBe(row.linkUrl);
+  expect(screen.getByLabelText('Unread')).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
+  expect(await screen.findByText('You are all caught up.')).toBeTruthy();
+  expect(screen.queryByLabelText('Unread')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Mark read' })).toBeNull();
+  expect(screen.getByText(row.body)).toBeTruthy();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith('/api/notifications/new/read', expect.objectContaining({ method: 'POST' }));
+});
+
+it('saves only the selected in-app change and displays the returned fixture on remount', async () => {
+  const matrix = { ...initialMatrix, billing: { ...initialMatrix.billing, inApp: false } };
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({ preferences: { notifications: { matrix } } }));
+  vi.stubGlobal('fetch', fetchMock);
+  renderDataRoute(<PreferencesMatrixSection initial={{ matrix: initialMatrix }} />);
+
+  const name = 'Billing alerts via In-app';
+  const billing = await screen.findByRole('switch', { name });
+
+  expect(billing.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByRole('switch', { name: /Security events via Email/ }).hasAttribute('disabled')).toBe(true);
+  await act(async () => {
+    fireEvent.click(billing);
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/user/preferences',
+    expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ preferences: { notifications: { matrix } } }),
+    }),
+  );
+  expect(billing.getAttribute('aria-checked')).toBe('false');
+  cleanup();
+  renderDataRoute(<PreferencesMatrixSection initial={{ matrix }} />);
+  expect((await screen.findByRole('switch', { name })).getAttribute('aria-checked')).toBe('false');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
