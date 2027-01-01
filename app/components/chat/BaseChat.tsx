@@ -11464,7 +11464,23 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                           className="bolt-mobile-tab-switcher-close"
                           aria-label={t('chat.copy.closeValue0Tab_50bbc6b5', { value0: tab.name })}
                           data-testid={`button-close-tab-${tab.id}`}
-                          onClick={() => closeMobileOpenTab(tab.id)}
+                          onClick={(event) => {
+                            // The switcher stays open when an inactive card disappears.
+                            if (
+                              event.detail === 0 &&
+                              document.activeElement === event.currentTarget &&
+                              activeMobileOpenTabId !== tab.id
+                            ) {
+                              const dialog = mobileTabsFocusRef.current;
+
+                              const selected = dialog?.querySelector<HTMLButtonElement>(
+                                '.bolt-mobile-tab-switcher-card[aria-current="page"] .bolt-mobile-tab-switcher-card-main',
+                              );
+                              (selected ?? dialog)?.focus();
+                            }
+
+                            closeMobileOpenTab(tab.id);
+                          }}
                         >
                           {/*
                            * La pastille et la glyphe sont deux éléments : l'icône est un
