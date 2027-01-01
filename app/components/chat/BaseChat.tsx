@@ -8548,7 +8548,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             )}
             {!projectIdeMode && <ScrollToBottom />}
           </StickToBottom.Content>
-          {projectIdeMode && <ScrollToBottom docked desktop={!useMobileIde} />}
+          {projectIdeMode && visibleProjectMessageCount > 0 && <ScrollToBottom docked />}
           {projectIdeMode && <AppliedFilesNoticeDock />}
           {shouldRenderAgentComposer && (
             <div
@@ -26183,38 +26183,9 @@ function panelTitle(panel: string, t?: TFunction) {
  * onglets, le rail, la palette « + » et les tuiles mobile.
  */
 
-function useDesktopReadingMargin(desktop: boolean) {
-  const { scrollRef, contentRef } = useStickToBottomContext();
-
-  // Reserve the desktop reading margin according to overflow, not the scroll position.
-  useEffect(() => {
-    const port = scrollRef.current;
-    const content = contentRef.current;
-
-    if (!desktop || !port || !content || typeof ResizeObserver === 'undefined') {
-      return undefined;
-    }
-
-    const update = () =>
-      content.toggleAttribute('data-scrollable-thread', port.clientHeight > 0 && port.scrollHeight > port.clientHeight);
-
-    const observer = new ResizeObserver(update);
-    observer.observe(port);
-    observer.observe(content);
-    update();
-
-    return () => {
-      observer.disconnect();
-      content.removeAttribute('data-scrollable-thread');
-    };
-  }, [contentRef, desktop, scrollRef]);
-}
-
-function ScrollToBottom({ docked = false, desktop = false }: { docked?: boolean; desktop?: boolean }) {
+function ScrollToBottom({ docked = false }: { docked?: boolean }) {
   const { t } = useTranslation();
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
-
-  useDesktopReadingMargin(desktop);
 
   /*
    * Apparaît dès qu'on n'est PLUS en bas — c'est tout.
