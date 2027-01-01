@@ -61,17 +61,24 @@ interface SearchMatch {
   endColumn: number;
 }
 
+// Bound the entire uncompressed JSON array to one workspace file's nominal size.
+const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;
+
 export function createRuntimeSearch(
   query: string,
   { isRegex, caseSensitive, resultLimit = 500 }: { isRegex?: boolean; caseSensitive?: boolean; resultLimit?: number },
+  byteBudget = MAX_SEARCH_RESPONSE_BYTES,
 ) {
   const matches: SearchMatch[] = [];
   const matcher = isRegex ? createUserPatternMatcher(query, !caseSensitive) : undefined;
   const needle = caseSensitive || matcher ? query : query.toLowerCase();
 
+  // Reserve both array brackets. Only an internal caller can lower the budget.
+  let remainingBytes = Math.min(byteBudget, MAX_SEARCH_RESPONSE_BYTES) - 2;
+
   // Return true as soon as the caller must stop scanning the tree.
   function scanLine(path: string, lineNumber: number, line: string): boolean {
-    if (!query || matches.length >= resultLimit) {
+    if (!query || remainingBytes <= 0 || matches.length >= resultLimit) {
       return true;
     }
 
@@ -92,7 +99,20 @@ export function createRuntimeSearch(
       }
 
       const length = match?.[0].length ?? query.length;
-      matches.push({ path, lineNumber, line, startColumn: start + 1, endColumn: start + length + 1 });
+      const row = { path, lineNumber, line, startColumn: start + 1, endColumn: start + length + 1 };
+
+      // Count each complete row once, including JSON escapes, UTF-8 and the separating comma.
+      remainingBytes -= Buffer.byteLength(JSON.stringify(row)) + (matches.length ? 1 : 0);
+
+      if (remainingBytes < 0) {
+        return true;
+      }
+
+      matches.push(row);
+
+      if (remainingBytes === 0) {
+        return true;
+      }
 
       if (!matcher) {
         cursor = start + needle.length;

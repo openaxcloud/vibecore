@@ -828,7 +828,7 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
     const matches: FileSearchMatch[] = [];
     const isRegex = options.isRegex === true;
     const needle = options.caseSensitive ? query : query.toLowerCase();
-    const resultLimit = typeof options.resultLimit === 'number' ? options.resultLimit : Infinity;
+    const resultLimit = options.resultLimit ?? 500;
 
     /*
      * The query is user-supplied. A malformed pattern (e.g. '[' or '(') makes

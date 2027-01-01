@@ -293,6 +293,18 @@ describe('WebContainerRuntimeAdapter', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it('defaults to 500 fallback results and stops reading files when full', async () => {
+    const webcontainer = createWebContainer();
+    const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+    await adapter.boot();
+    await adapter.writeFile('a.txt', 'x'.repeat(501));
+    await adapter.writeFile('b.txt', 'x');
+
+    const read = vi.spyOn(webcontainer.fs, 'readFile');
+    expect(await adapter.searchFiles('x')).toHaveLength(500);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('resets global regexes per line and advances after zero-width matches', async () => {
     const adapter = new WebContainerRuntimeAdapter({ webcontainer: createWebContainer() });
     await adapter.boot();
