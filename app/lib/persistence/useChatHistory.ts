@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { generateId, type JSONValue, type Message } from 'ai';
 import { atom } from 'nanostores';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLoaderData, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
@@ -18,6 +18,7 @@ import {
   setSnapshot,
   type IChatMetadata,
 } from './db';
+import { bindHistoryViewer, historyViewer, historyRecordId } from './project-chat-scope';
 import { getProjectIdeMemory, getProjectIdeMemorySync, saveProjectIdeMemory } from './projectIdeMemory';
 import { chargementMemoireProjetEnEchec, nouvelEssaiMemoireProjet } from './projectMemoryLoadFailure';
 import { completerFilSiVide } from './serveur-fil-projet';
@@ -50,7 +51,9 @@ const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
  * `db` is browser-only. Guard the top-level await so this module can be
  * imported during SSR without touching indexedDB (which is undefined in Node).
  */
-export const db = persistenceEnabled && typeof indexedDB !== 'undefined' ? await openDatabase() : undefined;
+const standaloneDb = persistenceEnabled && typeof indexedDB !== 'undefined' ? await openDatabase() : undefined;
+
+export { standaloneDb as db };
 
 export const chatId = atom<string | undefined>(undefined);
 export const description = atom<string | undefined>(undefined);
@@ -152,8 +155,48 @@ export function useChatHistory() {
 
   const [archivedMessages, setArchivedMessages] = useState<Message[]>([]);
   const [initialMessages, setInitialMessages] = useState<Message[]>([]);
-  const [ready, setReady] = useState<boolean>(false);
   const [urlId, setUrlId] = useState<string | undefined>();
+  const isolated = !!(projectId && viewerId && persistenceEnabled && typeof indexedDB !== 'undefined');
+  const viewer = useMemo(() => ({ viewerId, isolated }), [viewerId, isolated]);
+  const currentViewer = useRef(viewer);
+  const [connection, setConnection] = useState<{ viewer: typeof viewer; database?: IDBDatabase }>();
+  const opening = isolated && connection?.viewer !== viewer;
+  const db = isolated ? (opening ? undefined : connection?.database) : standaloneDb;
+
+  useEffect(() => {
+    if (!isolated) {
+      return undefined;
+    }
+
+    let active = true;
+
+    const database = openDatabase(viewer.viewerId);
+    void database.then((handle) => {
+      if (active) {
+        setConnection({ viewer, database: handle });
+      }
+    });
+
+    return () => {
+      active = false;
+      void database.then((handle) => handle?.close?.());
+    };
+  }, [isolated, viewer]);
+
+  const scope = useMemo(() => ({ projectId, mixedId, viewer }), [projectId, mixedId, viewer]);
+  const [loaded, setLoaded] = useState<typeof scope>();
+  const ready = loaded === scope;
+
+  useLayoutEffect(() => {
+    currentViewer.current = viewer;
+    bindHistoryViewer(viewer.viewerId);
+    chatMetadata.set(undefined);
+    chatId.set(undefined);
+    description.set(undefined);
+    setInitialMessages([]);
+    setArchivedMessages([]);
+    setUrlId(undefined);
+  }, [scope, viewer]);
 
   /*
    * Souscrit, pas lu au vol : c'est ce compteur qui rouvre la porte quand
@@ -163,10 +206,14 @@ export function useChatHistory() {
   const essaiDemande = useStore(nouvelEssaiMemoireProjet);
 
   useEffect(() => {
+    if (opening) {
+      return undefined;
+    }
+
     let active = true;
 
     if (!db && !projectId) {
-      setReady(true);
+      setLoaded(scope);
 
       if (persistenceEnabled) {
         const message = safeError('chatHistory.error.persistenceUnavailable');
@@ -180,7 +227,10 @@ export function useChatHistory() {
     }
 
     if (projectId) {
-      getProjectIdeMemory(projectId)
+      const request = viewerId
+        ? getProjectIdeMemory(projectId, undefined, { viewerId })
+        : getProjectIdeMemory(projectId);
+      request
         .then(async (memory) => {
           if (!active) {
             return;
@@ -196,6 +246,10 @@ export function useChatHistory() {
             memory.chat?.messages?.length === 0 &&
             (readChatDraft(chatDraftKey(projectId, viewerId, memory.chat.metadata?.aiConversationId)) !== null ||
               readChatDraft(chatDraftKey(projectId, viewerId)) !== null);
+
+          const conversationId = memory.chat?.metadata?.aiConversationId;
+          const record = historyRecordId(projectChatId, projectId, viewerId, conversationId);
+
           const storedMessages = memory.chat?.messages?.length
             ? ({
                 id: projectChatId,
@@ -206,7 +260,13 @@ export function useChatHistory() {
                 metadata: memory.chat.metadata,
               } satisfies ChatHistoryItem)
             : db && !emptyAfterConflict
-              ? await getMessages(db, projectChatId).catch(() => undefined as unknown as ChatHistoryItem | undefined)
+              ? await getMessages(db, record)
+                  .then((item) =>
+                    !viewerId || (item?.id === record && item.metadata?.aiConversationId === conversationId)
+                      ? item
+                      : undefined,
+                  )
+                  .catch(() => undefined)
               : undefined;
 
           if (!active) {
@@ -261,7 +321,7 @@ export function useChatHistory() {
           chargementMemoireProjetEnEchec.set(false);
           chatMetadata.set(storedMessages?.metadata ?? memory.chat?.metadata);
 
-          if (!storedMessages && db) {
+          if (!storedMessages && db && !viewerId) {
             await setMessages(
               db,
               projectChatId,
@@ -274,7 +334,7 @@ export function useChatHistory() {
           }
 
           if (active) {
-            setReady(true);
+            setLoaded(scope);
           }
         })
         .catch((error) => {
@@ -290,7 +350,7 @@ export function useChatHistory() {
           chargementMemoireProjetEnEchec.set(true);
           chatId.set(`project:${projectId}`);
           description.set(copy['chatHistory.fallback.projectAssistant']);
-          setReady(true);
+          setLoaded(scope);
         });
     } else if (mixedId) {
       warnLocalChatPersistence(copy['chatHistory.warning.localOnly']);
@@ -434,7 +494,7 @@ ${value.content}
             navigate('/', { replace: true });
           }
 
-          setReady(true);
+          setLoaded(scope);
         })
         .catch((error) => {
           if (!active) {
@@ -446,19 +506,19 @@ ${value.content}
           toast.error(message);
 
           // Without this the UI stays stuck on the loading state forever after a load failure.
-          setReady(true);
+          setLoaded(scope);
         });
     } else {
       // Handle case where there is no mixedId (e.g., new chat)
       warnLocalChatPersistence(copy['chatHistory.warning.localOnly']);
-      setReady(true);
+      setLoaded(scope);
     }
 
     // Old reads may still settle after navigation, retry or unmount.
     return () => {
       active = false;
     };
-  }, [essaiDemande, mixedId, projectId, viewerId, db, navigate, searchParams, copy, safeError]);
+  }, [opening, scope, essaiDemande, mixedId, projectId, viewerId, db, navigate, searchParams, copy, safeError]);
 
   const takeSnapshot = useCallback(
     async (chatIdx: string, files: FileMap, id?: string, chatSummary?: string) => {
@@ -524,17 +584,27 @@ ${value.content}
 
   return {
     ready: projectId ? ready : !mixedId || ready,
-    initialMessages,
+    initialMessages: ready ? initialMessages : [],
     updateChatMestaData: async (metadata: IChatMetadata) => {
       const id = chatId.get();
 
-      if (!db || !id) {
+      if (
+        !db ||
+        !id ||
+        currentViewer.current !== viewer ||
+        historyViewer() !== viewerId ||
+        (projectId && viewerId && (chatMetadata.get()?.aiConversationId !== metadata.aiConversationId || !ready))
+      ) {
         return;
       }
 
       try {
-        await setMessages(db, id, initialMessages, urlId, description.get(), undefined, metadata);
-        chatMetadata.set(metadata);
+        const record = historyRecordId(id, projectId, viewerId, metadata.aiConversationId);
+        await setMessages(db, record, initialMessages, urlId, description.get(), undefined, metadata);
+
+        if (currentViewer.current === viewer && historyViewer() === viewerId && chatId.get() === id) {
+          chatMetadata.set(metadata);
+        }
       } catch (error) {
         const message = safeError('chatHistory.error.updateMetadata', error);
         logSafeChatHistoryError(message);
@@ -546,6 +616,15 @@ ${value.content}
         return;
       }
 
+      // Reject the queued turn before any secondary write or transcript handoff.
+      const checkViewer = () => {
+        if (projectId && (currentViewer.current !== viewer || historyViewer() !== viewerId)) {
+          throw new Error(copy['chatHistory.error.persistProjectMemory']);
+        }
+      };
+
+      checkViewer();
+
       const { firstArtifact } = workbenchStore;
       messages = messages.filter((m) => !m.annotations?.includes('no-store'));
 
@@ -553,7 +632,12 @@ ${value.content}
       const projectChat = projectId ? getProjectIdeMemorySync(projectId)?.chat : undefined;
       const projectChatId = projectId ? (projectChat?.id ?? `project:${projectId}`) : undefined;
 
-      const origin = { viewerId, conversationId: chatMetadata.get()?.aiConversationId };
+      const projectMetadata =
+        projectChat?.metadata ?? (chatId.get() === projectChatId ? chatMetadata.get() : undefined);
+
+      const origin = { viewerId, conversationId: projectMetadata?.aiConversationId };
+
+      const recordId = (id: string) => historyRecordId(id, projectId, viewerId, origin.conversationId);
 
       const reportSaveFailure = (error: unknown) => {
         const message = safeError('chatHistory.error.persistProjectMemory', error);
@@ -573,11 +657,8 @@ ${value.content}
         }
       };
 
-      const readMetadata = () =>
-        projectId
-          ? (getProjectIdeMemorySync(projectId)?.chat?.metadata ??
-            (chatId.get() === projectChatId ? chatMetadata.get() : undefined))
-          : chatMetadata.get();
+      const readMetadata = () => (projectId ? projectMetadata : chatMetadata.get());
+
       const readDescription = () =>
         projectId && chatId.get() !== projectChatId ? projectChat?.description : description.get();
 
@@ -598,7 +679,7 @@ ${value.content}
           if (db) {
             await setMessages(
               db,
-              finalChatId,
+              recordId(finalChatId),
               [],
               urlId,
               readDescription() ?? copy['chatHistory.fallback.projectAssistant'],
@@ -609,17 +690,23 @@ ${value.content}
             });
           }
 
-          await saveProjectIdeMemory(projectId, {
-            chat: {
-              id: finalChatId,
-              urlId,
-              description: readDescription() ?? copy['chatHistory.fallback.projectAssistant'],
-              metadata: readMetadata(),
-              messages: [],
-              clearMessages: true,
-              archivedMessages,
+          checkViewer();
+          await saveProjectIdeMemory(
+            projectId,
+            {
+              chat: {
+                id: finalChatId,
+                urlId,
+                description: readDescription() ?? copy['chatHistory.fallback.projectAssistant'],
+                metadata: readMetadata(),
+                messages: [],
+                clearMessages: true,
+                archivedMessages,
+              },
             },
-          }, undefined, origin).catch(reportSaveFailure);
+            undefined,
+            origin,
+          ).catch(reportSaveFailure);
         }
 
         return;
@@ -665,7 +752,12 @@ ${value.content}
 
       // Workbench files and the displayed title belong to the current editor.
       if (!projectId || chatId.get() === finalChatId) {
-        takeSnapshot(messages[messages.length - 1].id, workbenchStore.files.get(), finalChatId, chatSummary);
+        takeSnapshot(
+          messages[messages.length - 1].id,
+          workbenchStore.files.get(),
+          finalChatId ? recordId(finalChatId) : undefined,
+          chatSummary,
+        );
 
         if (!readDescription() && firstArtifact?.title) {
           description.set(firstArtifact.title);
@@ -683,7 +775,7 @@ ${value.content}
       if (db) {
         await setMessages(
           db,
-          finalChatId, // Use the potentially updated chatId
+          recordId(finalChatId),
           [...archivedMessages, ...messages],
           _urlId, // freshly-computed urlId; outer `urlId` state is still stale this render
           readDescription(),
@@ -693,34 +785,40 @@ ${value.content}
       }
 
       if (projectId) {
-        await saveProjectIdeMemory(projectId, {
-          chat: {
-            id: finalChatId,
-            urlId: _urlId,
-            description: readDescription(),
-            metadata: readMetadata(),
-            messages: [...archivedMessages, ...messages],
+        checkViewer();
+        await saveProjectIdeMemory(
+          projectId,
+          {
+            chat: {
+              id: finalChatId,
+              urlId: _urlId,
+              description: readDescription(),
+              metadata: readMetadata(),
+              messages: [...archivedMessages, ...messages],
 
-            /*
-             * This is the authoritative full message list, so REPLACE rather than
-             * union-merge. Without clearMessages the merge unions existing ∪
-             * incoming, so a rewind / message-delete (a shorter list) never
-             * removed anything and the deleted messages silently reappeared on
-             * reload.
-             */
-            clearMessages: true,
-            archivedMessages,
+              /*
+               * This is the authoritative full message list, so REPLACE rather than
+               * union-merge. Without clearMessages the merge unions existing ∪
+               * incoming, so a rewind / message-delete (a shorter list) never
+               * removed anything and the deleted messages silently reappeared on
+               * reload.
+               */
+              clearMessages: true,
+              archivedMessages,
+            },
           },
-        }, undefined, origin).catch(reportSaveFailure);
+          undefined,
+          origin,
+        ).catch(reportSaveFailure);
       }
     },
     duplicateCurrentChat: async (listItemId: string) => {
-      if (!db || (!mixedId && !listItemId)) {
+      if (!standaloneDb || (!mixedId && !listItemId)) {
         return;
       }
 
       try {
-        const newId = await duplicateChat(db, mixedId || listItemId);
+        const newId = await duplicateChat(standaloneDb, mixedId || listItemId);
         navigate(`/chat/${newId}`);
         toast.success(copy['chatHistory.success.duplicated']);
       } catch (error) {
@@ -730,12 +828,12 @@ ${value.content}
       }
     },
     importChat: async (description: string, messages: Message[], metadata?: IChatMetadata) => {
-      if (!db) {
+      if (!standaloneDb) {
         return;
       }
 
       try {
-        const newId = await createChatFromMessages(db, description, messages, metadata);
+        const newId = await createChatFromMessages(standaloneDb, description, messages, metadata);
         window.location.href = `/chat/${newId}`;
         toast.success(copy['chatHistory.success.imported']);
       } catch (error) {
@@ -750,7 +848,20 @@ ${value.content}
       }
 
       try {
-        const chat = await getMessages(db, id);
+        const record =
+          projectId && viewerId
+            ? historyRecordId(chatId.get() ?? id, projectId, viewerId, chatMetadata.get()?.aiConversationId)
+            : id;
+
+        const chat = await getMessages(db, record);
+
+        if (
+          projectId &&
+          viewerId &&
+          (currentViewer.current !== viewer || historyViewer() !== viewerId || chat?.id !== record)
+        ) {
+          return;
+        }
 
         // getMessages resolves undefined for an unknown id; guard before dereferencing.
         if (!chat) {
