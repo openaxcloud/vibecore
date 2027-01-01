@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type WebSocketRoute } from '@playwright/test';
 import JSZip from 'jszip';
 
 const alice = { userId: 'alice', displayName: 'Alice QA' };
@@ -36,6 +36,8 @@ for (const lang of ['fr', 'en']) {
 
         let load: 'error' | 'empty' | 'ready' = 'error';
         let online = false;
+        let transport: WebSocketRoute | undefined;
+        let opened = false;
 
         await page.context().addCookies([
           { name: 'vc_session', value: 'fiction', url: origin },
@@ -51,7 +53,10 @@ for (const lang of ['fr', 'en']) {
         });
         await page.routeWebSocket('**/*', (socket) => {
           if (socket.url().endsWith('/fixture')) {
-            socket.send(JSON.stringify({ type: 'collaboration.ready', projectId: 'demo', presence, comments: [] }));
+            transport = socket;
+            socket.onMessage(() => {
+              opened = true;
+            });
           }
         });
         await page.route('**/*', async (route) => {
@@ -149,12 +154,39 @@ for (const lang of ['fr', 'en']) {
         await expect(card).toContainText(fr ? 'ne se synchronise pas' : 'not syncing');
         await expect(card).not.toContainText(fr ? 'en ligne' : 'online');
 
-        const neutral = await badge.evaluate((el) => getComputedStyle(el).color);
+        // A roster refresh can remount the badge while Chromium resolves its style.
+        let neutral = '';
+        await expect
+          .poll(async () => {
+            neutral = await badge.evaluate((el) => getComputedStyle(el).color);
+            return neutral;
+          })
+          .toMatch(/^rgb/);
         await expect(panel).toContainText(fr ? 'Collaborateur ajouté' : 'Collaborator added');
         await expect(panel).not.toContainText('/ add');
         await unobscured(badge);
         await expect(card.locator('.bolt-project-collaboration-header p')).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: info.outputPath('offline.png') });
+
+        await expect(card).toContainText('Alice QA');
+        online = true;
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect.poll(() => opened).toBe(true);
+
+        const socket = transport!;
+        await expect(badge).toHaveText(fr ? 'Connexion' : 'Connecting');
+        await expect(card).toContainText(fr ? 'ne se synchronise pas' : 'not syncing');
+        await expect(card).toContainText('Alice QA');
+        await expect(card).not.toContainText(fr ? 'en ligne' : 'online');
+        await expect(badge).toHaveCSS('color', neutral);
+        await page.screenshot({ path: info.outputPath('open-before-ready.png') });
+
+        socket.send(JSON.stringify({ type: 'collaboration.ready', projectId: 'demo', presence: [], comments: [] }));
+
+        const zero = fr ? '0 utilisateur en ligne' : '0 online users';
+        await expect(card).toContainText(zero);
+        await expect(card).not.toContainText('Alice QA');
+        await expect(badge).toHaveText(fr ? 'En direct' : 'Live');
 
         const input = panel.locator('input[name=userId]:not([type=hidden])');
         const form = panel.locator('form').filter({ has: page.locator('[aria-describedby=collaborator-role-help]') });
@@ -186,12 +218,29 @@ for (const lang of ['fr', 'en']) {
           expect(body).toContain('viewer');
         }
 
-        online = true;
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        // The readback changed Alice's role, but its divergent HTTP presence cannot replace [].
+        await expect(card).toContainText(zero);
+        await expect(card).not.toContainText('Alice QA');
+        await badge.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: info.outputPath('zero-after-get.png') });
+        socket.send(JSON.stringify({ type: 'presence.join', presence: presence[0] }));
         await expect(card).toContainText(fr ? '1 utilisateur en ligne' : '1 online user');
         await expect(card).toContainText('demo.ts');
-        expect(await badge.evaluate((el) => getComputedStyle(el).color)).not.toBe(neutral);
+        await expect(badge).toHaveCSS('color', /^rgb/);
+        await expect(badge).not.toHaveCSS('color', neutral);
         await page.screenshot({ path: info.outputPath('connected-fixture.png') });
+        socket.send(JSON.stringify({ type: 'presence.update', presence: { ...presence[0], filePath: 'updated.ts' } }));
+        await expect(card).toContainText('updated.ts');
+        socket.send(JSON.stringify({ type: 'presence.leave', sessionId: 'a' }));
+        await expect(card).toContainText(zero);
+        await expect(card).not.toContainText('Alice QA');
+        online = false;
+        await socket.close();
+        await expect(card).toContainText(fr ? 'ne se synchronise pas' : 'not syncing');
+        await expect(card).toContainText('Alice QA');
+        await expect(card).not.toContainText(fr ? 'en ligne' : 'online');
+        await expect(badge).not.toHaveText(fr ? 'En direct' : 'Live');
+        await page.screenshot({ path: info.outputPath('disconnected.png') });
       });
     });
   }

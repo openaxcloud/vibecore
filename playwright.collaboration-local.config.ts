@@ -5,7 +5,7 @@ const baseURL = 'http://127.0.0.1:23340';
 
 export default defineConfig({
   testDir: './tests/local-collaboration',
-  testMatch: 'presence.spec.ts',
+  testMatch: 'presence.playwright.ts',
   timeout: 180_000,
   expect: { timeout: 20_000 },
   workers: 2,

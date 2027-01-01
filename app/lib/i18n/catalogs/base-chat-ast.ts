@@ -794,8 +794,8 @@ export const baseChatAstEn = {
   'baseChatAst.counts.occurrences_one': '{count} occurrence',
   'baseChatAst.counts.occurrences_other': '{count} occurrences',
   'baseChatAst.counts.problemsSummary': '{errors} errors · {warnings} warnings in the current workspace',
-  'baseChatAst.counts.presenceOnline_one': '{shown} online user with live cursor and selection sync.',
-  'baseChatAst.counts.presenceOnline_other': '{shown} online users with live cursor and selection sync.',
+  'baseChatAst.counts.presenceOnline_one': '{shown} online user.',
+  'baseChatAst.counts.presenceOnline_other': '{shown} online users.',
 
   /*
    * Au singulier le nombre n'apporte rien, dans AUCUNE des deux langues :
@@ -1607,8 +1607,8 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.counts.occurrences_one': '{count} occurrence détectée',
   'baseChatAst.counts.occurrences_other': '{count} occurrences détectées',
   'baseChatAst.counts.problemsSummary': '{errors} erreurs · {warnings} avertissements dans l’espace de travail actuel',
-  'baseChatAst.counts.presenceOnline_one': '{shown} utilisateur en ligne, curseur et sélection synchronisés.',
-  'baseChatAst.counts.presenceOnline_other': '{shown} utilisateurs en ligne, curseurs et sélections synchronisés.',
+  'baseChatAst.counts.presenceOnline_one': '{shown} utilisateur en ligne.',
+  'baseChatAst.counts.presenceOnline_other': '{shown} utilisateurs en ligne.',
   'baseChatAst.counts.lastDeployments_one': 'Dernier déploiement, le plus récent à droite.',
   'baseChatAst.counts.lastDeployments_other': 'Les {count} derniers déploiements, le plus récent à droite.',
   'baseChatAst.phrases.emptyYet': 'Rien pour l’instant dans « {title} »',

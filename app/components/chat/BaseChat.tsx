@@ -1188,6 +1188,22 @@ function presenceDisplayName(t: TFunction, user: any) {
   );
 }
 
+function collaborationDisplayState(realtime: { status?: string; ready?: boolean }, t: TFunction) {
+  const live = realtime.status === 'connected' && realtime.ready === true;
+
+  const realtimeLabel = live
+    ? t('baseChatAst.status.live')
+    : realtime.status === 'reconnecting'
+      ? t('baseChatAst.status.reconnecting')
+      : realtime.status === 'error' || realtime.status === 'closed'
+        ? t('baseChatAst.status.offline')
+        : realtime.status === 'connecting' || realtime.status === 'connected'
+          ? t('baseChatAst.status.connecting')
+          : t('baseChatAst.status.unknown');
+
+  return { live, realtimeLabel };
+}
+
 function presenceStateLabel(t: TFunction, value: unknown, fallback: 'online' | 'editing') {
   const state = String(value ?? fallback).toLowerCase();
 
@@ -8059,11 +8075,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     }, [projectId, currentWorkspaceId, language, rollbackDatabase, rollbackTarget, t]);
 
     const headerPresence = useMemo(
-      () => dedupeCollaborationPresence(headerCollaboration.snapshot?.presence ?? []),
-      [headerCollaboration.snapshot?.presence],
+      () =>
+        headerCollaboration.snapshot?.ready ? dedupeCollaborationPresence(headerCollaboration.snapshot.presence) : [],
+      [headerCollaboration.snapshot?.ready, headerCollaboration.snapshot?.presence],
     );
 
-    const headerPresenceTooltip = collaborationPresenceTooltip(t, language, headerPresence);
+    const headerPresenceTooltip = headerCollaboration.snapshot?.ready
+      ? collaborationPresenceTooltip(t, language, headerPresence)
+      : t('baseChatAst.collaboration.notSynced');
 
     const copyProjectConversation = useCallback(async () => {
       const currentMessages = messages ?? [];
@@ -12677,9 +12696,6 @@ function ProjectIdeApiServicePanel({
         ...current,
         data: {
           ...(current.data ?? {}),
-          presence: dedupeCollaborationPresence(
-            collaborationRealtime.snapshot?.presence ?? current.data?.presence ?? [],
-          ),
           comments: collaborationRealtime.snapshot?.comments ?? current.data?.comments ?? [],
         },
       };
@@ -13005,7 +13021,15 @@ function ProjectIdeApiServicePanel({
     panel === 'collaborators'
       ? {
           ...payload?.data,
-          realtime: { status: snapshot?.status, error: snapshot?.error, lastEvent: snapshot?.lastEvent },
+
+          // A live roster (including []) outranks every GET. Keep HTTP history intact for outages.
+          presence: snapshot?.ready ? snapshot.presence : (payload?.data?.presence ?? snapshot?.presence),
+          realtime: {
+            status: snapshot?.status,
+            ready: snapshot?.ready,
+            error: snapshot?.error,
+            lastEvent: snapshot?.lastEvent,
+          },
         }
       : (payload?.data ?? {});
 
@@ -16251,17 +16275,7 @@ function ProjectIdePanelContent({
     const aiConversation = data.aiConversation ?? { shared: false, mode: 'comment' };
     const realtime = data.realtime ?? { status: 'idle' };
 
-    const live = realtime.status === 'connected';
-
-    const realtimeLabel = live
-      ? t('baseChatAst.status.live')
-      : realtime.status === 'reconnecting'
-        ? t('baseChatAst.status.reconnecting')
-        : realtime.status === 'error' || realtime.status === 'closed'
-          ? t('baseChatAst.status.offline')
-          : realtime.status === 'connecting'
-            ? t('baseChatAst.status.connecting')
-            : t('baseChatAst.status.unknown');
+    const { live, realtimeLabel } = collaborationDisplayState(realtime, t);
 
     return (
       <div className="bolt-project-collaboration-tool">
