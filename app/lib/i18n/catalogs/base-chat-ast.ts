@@ -597,6 +597,8 @@ export const baseChatAstEn = {
   'baseChatAst.collaboration.noShareLinks': 'No active share links.',
   'baseChatAst.collaboration.noActivity': 'No collaboration activity yet.',
   'baseChatAst.collaboration.realtimeError': 'Real-time collaboration error',
+  'baseChatAst.collaboration.notSynced': 'Presence is not syncing. Any entries shown are from the last update.',
+  'baseChatAst.collaboration.noSnapshot': 'No previous presence data.',
   'baseChatAst.panel.unavailable': 'Panel not available.',
   'baseChatAst.domain.waitingDeployment': 'Waiting for a ready deployment',
   'baseChatAst.domain.aliasTarget': 'Alias target',
@@ -1425,6 +1427,9 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.collaboration.noShareLinks': 'Aucun lien de partage actif.',
   'baseChatAst.collaboration.noActivity': 'Aucune activité de collaboration.',
   'baseChatAst.collaboration.realtimeError': 'Erreur de collaboration en temps réel',
+  'baseChatAst.collaboration.notSynced':
+    'La présence ne se synchronise pas. Les données affichées datent de la dernière mise à jour.',
+  'baseChatAst.collaboration.noSnapshot': 'Aucune donnée de présence antérieure.',
   'baseChatAst.panel.unavailable': 'Panneau indisponible.',
   'baseChatAst.domain.waitingDeployment': 'En attente d’un déploiement prêt',
   'baseChatAst.domain.aliasTarget': 'Cible de l’alias',

@@ -13011,6 +13011,38 @@ function ProjectIdeApiServicePanel({
 
   const project = payload?.project ?? {};
 
+  const feedback = (
+    <>
+      {error ? (
+        <div
+          className="mb-4 flex items-start gap-3 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
+          role="alert"
+        >
+          <span className="flex-1">{error}</span>
+          <PanelButton
+            type="button"
+            variant="danger"
+            size="sm"
+            onClick={() => void loadPanel({ retry: true })}
+            disabled={busy}
+          >
+            {t('chat.copy.retry_9f5cd8a2')}
+          </PanelButton>
+        </div>
+      ) : null}
+      {!error && actionNotice ? (
+        <div
+          className="mb-4 flex items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm text-bolt-elements-textSecondary"
+          role="status"
+          aria-live="polite"
+        >
+          <span className={busy ? 'i-ph:spinner-gap animate-spin' : 'i-ph:check-circle'} aria-hidden />
+          <span>{actionNotice}</span>
+        </div>
+      ) : null}
+    </>
+  );
+
   return (
     <div
       className="bolt-project-service-panel"
@@ -13031,6 +13063,10 @@ function ProjectIdeApiServicePanel({
        * titre est déjà dans l'en-tête mobile gelé.
        */}
       <IdePanelHeader icon={icon} title={title} />
+      {/* Keep collaboration feedback in its own row so the form can scroll independently. */}
+      {panel === 'collaborators' && (error || actionNotice) && (
+        <div className="bolt-project-collaboration-feedback">{feedback}</div>
+      )}
       {/*
        * pb-20: the service panel and the bottom terminal are flex siblings. When a
        * tall panel (e.g. Settings) is open in a short viewport, its scroller is
@@ -13040,33 +13076,7 @@ function ProjectIdeApiServicePanel({
        * Save is always cleanly clickable.
        */}
       <div className="min-h-0 flex-1 overflow-auto p-4 pb-20">
-        {error ? (
-          <div
-            className="mb-4 flex items-start gap-3 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
-            role="alert"
-          >
-            <span className="flex-1">{error}</span>
-            <PanelButton
-              type="button"
-              variant="danger"
-              size="sm"
-              onClick={() => void loadPanel({ retry: true })}
-              disabled={busy}
-            >
-              {t('chat.copy.retry_9f5cd8a2')}
-            </PanelButton>
-          </div>
-        ) : null}
-        {!error && actionNotice ? (
-          <div
-            className="mb-4 flex items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm text-bolt-elements-textSecondary"
-            role="status"
-            aria-live="polite"
-          >
-            <span className={busy ? 'i-ph:spinner-gap animate-spin' : 'i-ph:check-circle'} aria-hidden />
-            <span>{actionNotice}</span>
-          </div>
-        ) : null}
+        {panel !== 'collaborators' && feedback}
         {createdShareLink ? (
           <div
             className="mb-4 grid gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm"
@@ -16241,16 +16251,17 @@ function ProjectIdePanelContent({
     const aiConversation = data.aiConversation ?? { shared: false, mode: 'comment' };
     const realtime = data.realtime ?? { status: 'idle' };
 
-    const realtimeLabel =
-      realtime.status === 'connected'
-        ? t('baseChatAst.status.live')
-        : realtime.status === 'reconnecting'
-          ? t('baseChatAst.status.reconnecting')
-          : realtime.status === 'error' || realtime.status === 'closed'
-            ? t('baseChatAst.status.offline')
-            : realtime.status === 'connecting'
-              ? t('baseChatAst.status.connecting')
-              : t('baseChatAst.status.unknown');
+    const live = realtime.status === 'connected';
+
+    const realtimeLabel = live
+      ? t('baseChatAst.status.live')
+      : realtime.status === 'reconnecting'
+        ? t('baseChatAst.status.reconnecting')
+        : realtime.status === 'error' || realtime.status === 'closed'
+          ? t('baseChatAst.status.offline')
+          : realtime.status === 'connecting'
+            ? t('baseChatAst.status.connecting')
+            : t('baseChatAst.status.unknown');
 
     return (
       <div className="bolt-project-collaboration-tool">
@@ -16259,13 +16270,17 @@ function ProjectIdePanelContent({
             <div>
               <h3>{t('chat.copy.presence_89a8a335')}</h3>
               <p>
-                {t('baseChatAst.counts.presenceOnline', {
-                  shown: formatBaseChatAstNumber(language, presence.length),
-                  count: presence.length,
-                })}
+                {live
+                  ? t('baseChatAst.counts.presenceOnline', {
+                      shown: formatBaseChatAstNumber(language, presence.length),
+                      count: presence.length,
+                    })
+                  : t('baseChatAst.collaboration.notSynced')}
               </p>
             </div>
-            <span className="bolt-project-collaboration-live">{realtimeLabel}</span>
+            <span className="bolt-project-collaboration-live" data-live={live}>
+              {realtimeLabel}
+            </span>
           </div>
           {realtime.error ? (
             <div className="bolt-project-empty-panel">{t('baseChatAst.collaboration.realtimeError')}</div>
@@ -16293,16 +16308,23 @@ function ProjectIdePanelContent({
                         repli: t('baseChatAst.collaboration.participant', { index: index + 1 }),
                       })}
                     </strong>
-                    <small>
-                      {presenceStateLabel(t, user.mode, 'editing')}{' '}
-                      {user.filePath ? t('chat.copy.inValue0_79271ca2', { value0: user.filePath }) : ''}
-                    </small>
+                    {live ? (
+                      <small>
+                        {presenceStateLabel(t, user.mode, 'editing')}{' '}
+                        {user.filePath ? t('chat.copy.inValue0_79271ca2', { value0: user.filePath }) : ''}
+                      </small>
+                    ) : (
+                      <small>{user.filePath}</small>
+                    )}
                   </div>
-                  <em>{presenceStateLabel(t, user.status, 'online')}</em>
+                  {live && <em>{presenceStateLabel(t, user.status, 'online')}</em>}
                 </div>
               ))
             ) : (
-              <PanelEmptyState icon="i-ph:users" title={t('chat.copy.noActivePresenceYet_5bb4c6e2')} />
+              <PanelEmptyState
+                icon="i-ph:users"
+                title={live ? t('chat.copy.noActivePresenceYet_5bb4c6e2') : t('baseChatAst.collaboration.noSnapshot')}
+              />
             )}
           </div>
         </section>
@@ -17158,6 +17180,14 @@ function ProjectActivityPanel({
 }
 
 function formatProjectActivityAction(t: TFunction, action: string) {
+  if (action === 'project.collaborator.add') {
+    return t('projectActivity.action.collaboratorAdded');
+  }
+
+  if (action === 'project.collaborator.remove') {
+    return t('projectActivity.action.collaboratorRemoved');
+  }
+
   const labels: Record<string, string> = {
     activity: t('baseChatAst.common.activity'),
     collaborator: t('baseChatAst.common.collaborators'),
