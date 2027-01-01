@@ -84,7 +84,7 @@ describe('notification async action recovery', () => {
     expect(retryBody.preferences.notifications.matrix).toEqual(intendedMatrix);
   });
 
-  it('keeps the inbox visible and retries a failed mark-all request', async () => {
+  it.each(['Try again', 'Mark read'])('recovers from failed mark-all via %s', async (recovery) => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new TypeError('network unavailable'))
@@ -122,7 +122,7 @@ describe('notification async action recovery', () => {
     expect(await screen.findByRole('heading', { name: 'Notifications were not marked as read' })).toBeTruthy();
     expect(screen.getByText('New sign-in')).toBeTruthy();
 
-    const retry = screen.getByRole('button', { name: 'Try again' });
+    const retry = screen.getByRole('button', { name: recovery });
     expect(retry.className).toContain('min-h-[44px]');
     fireEvent.click(retry);
 
@@ -130,10 +130,11 @@ describe('notification async action recovery', () => {
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Notifications were not marked as read' })).toBeNull(),
     );
+    expect(screen.getByText('You are all caught up.')).toBeTruthy();
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/notifications/read-all');
   });
 
-  it('restores an unread row and offers retry when mark-read fails', async () => {
+  it.each(['Try again', 'Mark all as read'])('recovers from failed mark-read via %s', async (recovery) => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new TypeError('network unavailable'))
@@ -170,12 +171,13 @@ describe('notification async action recovery', () => {
 
     expect(await screen.findByRole('heading', { name: 'Notification was not marked as read' })).toBeTruthy();
     expect(screen.getByLabelText('Unread')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: recovery }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Notification was not marked as read' })).toBeNull(),
     );
+    expect(screen.getByText('You are all caught up.')).toBeTruthy();
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/notifications/notification%2F1/read');
   });
 });
