@@ -37,7 +37,6 @@ interface MarketingExactProductControlsCopy {
     };
     models: {
       descriptions: Readonly<Record<ExactStaticModelId, string>>;
-      genericDescription: string;
     };
     modelSelector: {
       compactLabel: string;
@@ -45,10 +44,10 @@ interface MarketingExactProductControlsCopy {
       automatic: string;
       cardTitle: string;
       loadingDescription: string;
-      availableDescription: CountCopy;
+      listedDescription: CountCopy;
       loadingOption: string;
       selectOption: string;
-      streaming: string;
+      empty: string;
       fallbackWarning: string;
       preferenceSaved: string;
     };
@@ -147,22 +146,21 @@ export const marketingExactProductControlsEn = {
         'gemini-2.5-pro': 'Large-context model for planning, code and multimodal application work.',
         'claude-sonnet-4': 'Balanced coding model for long-running implementation tasks.',
       },
-      genericDescription: '{name} is available for application generation.',
     },
     modelSelector: {
       compactLabel: 'Model:',
       ariaLabel: 'AI model',
       automatic: 'Auto',
       cardTitle: 'AI model selection',
-      loadingDescription: 'Loading available AI models for code generation…',
-      availableDescription: {
-        one: 'Choose your preferred AI model for code generation ({count} available).',
-        other: 'Choose your preferred AI model for code generation ({count} available).',
+      loadingDescription: 'Loading the model catalog…',
+      listedDescription: {
+        one: 'The catalog lists {count} model.',
+        other: 'The catalog lists {count} models.',
       },
       loadingOption: 'Loading AI models…',
       selectOption: 'Select an AI model…',
-      streaming: 'Streaming',
-      fallbackWarning: 'Using the built-in model list while the catalog reconnects.',
+      empty: 'The catalog lists no models.',
+      fallbackWarning: 'Examples only, availability unverified —',
       preferenceSaved: 'Model preference saved',
     },
     buildMode: {
@@ -284,22 +282,21 @@ export const marketingExactProductControlsFr = {
         'gemini-2.5-pro': 'Modèle à large contexte pour la planification, le code et les applications multimodales.',
         'claude-sonnet-4': 'Modèle de code équilibré pour les tâches d’implémentation de longue durée.',
       },
-      genericDescription: '{name} est disponible pour générer des applications.',
     },
     modelSelector: {
       compactLabel: 'Modèle :',
       ariaLabel: 'Modèle d’IA',
       automatic: 'Auto',
       cardTitle: 'Choix du modèle d’IA',
-      loadingDescription: 'Chargement des modèles d’IA disponibles pour générer le code…',
-      availableDescription: {
-        one: 'Choisissez votre modèle d’IA pour générer le code ({count} disponible).',
-        other: 'Choisissez votre modèle d’IA pour générer le code ({count} disponibles).',
+      loadingDescription: 'Chargement du catalogue de modèles…',
+      listedDescription: {
+        one: 'Le catalogue contient {count} modèle.',
+        other: 'Le catalogue contient {count} modèles.',
       },
       loadingOption: 'Chargement des modèles d’IA…',
       selectOption: 'Sélectionnez un modèle d’IA…',
-      streaming: 'Diffusion en continu',
-      fallbackWarning: 'La liste intégrée des modèles est utilisée pendant la reconnexion du catalogue.',
+      empty: 'Le catalogue ne contient aucun modèle.',
+      fallbackWarning: 'Liste indicative, disponibilité non vérifiée —',
       preferenceSaved: 'Préférence de modèle enregistrée',
     },
     buildMode: {

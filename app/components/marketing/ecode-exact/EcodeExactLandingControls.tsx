@@ -16,10 +16,10 @@ import {
   formatExactControlCount,
   formatExactRequestFailure,
   getMarketingExactProductControlsCopy,
-  interpolateExactProductControlCopy,
   type ExactBuildOptionId,
   type ExactStaticModelId,
 } from '~/lib/i18n/catalogs/marketing-exact-product-controls';
+import { getModelApiCopy, modelApiEn } from '~/lib/i18n/catalogs/model-api';
 import { useFocusTrap } from '~/lib/use-focus-trap';
 
 export type BuildMode = 'design-first' | 'full-app' | 'continue-planning';
@@ -138,7 +138,6 @@ interface PublicModelOption {
   name: string;
   provider: string;
   description: string;
-  supportsStreaming: boolean;
 }
 
 interface PublicModelsResponse {
@@ -152,19 +151,16 @@ const modelOptions: StaticModelOption[] = [
     id: 'gpt-5',
     name: 'GPT-5',
     provider: 'openai',
-    supportsStreaming: true,
   },
   {
     id: 'gemini-2.5-pro',
     name: 'Gemini 2.5 Pro',
     provider: 'gemini',
-    supportsStreaming: true,
   },
   {
     id: 'claude-sonnet-4',
     name: 'Claude Sonnet 4',
     provider: 'anthropic',
-    supportsStreaming: true,
   },
 ];
 
@@ -182,18 +178,26 @@ function normalizePublicModelOption(model: PublicModelOption, language?: string 
   const copy = getMarketingExactProductControlsCopy(language).exactLandingControls;
   const knownDescription = (copy.models.descriptions as Partial<Record<string, string>>)[model.id];
 
+  // The public API also copies its display label into description.
+  const name = model.name.replace(
+    /\(([0-9]+(?:[.,][0-9]+)? tok\/s), ([^)]+)\)$/u,
+    (suffix, rate: string, qualifier: string) =>
+      qualifier === modelApiEn['modelApi.bestForCoding']
+        ? `(${rate}, ${getModelApiCopy(language)['modelApi.bestForCoding']})`
+        : suffix,
+  );
+
+  const detail = model.description?.trim();
+
   const description =
     knownDescription ??
-    (resolveMarketingLanguage(language) === 'en' && model.description
-      ? model.description
-      : interpolateExactProductControlCopy(copy.models.genericDescription, { name: model.name }));
+    (resolveMarketingLanguage(language) === 'en' && detail && detail !== model.name.trim() ? detail : '');
 
   return {
     id: model.id,
-    name: model.name,
+    name,
     provider: model.provider || 'default',
     description,
-    supportsStreaming: Boolean(model.supportsStreaming),
   };
 }
 
@@ -342,9 +346,13 @@ function AiModelSelector({ variant = 'inline', className = '', onModelChange }: 
           return true;
         });
 
-        if (loadedModels.length > 0) {
-          setModels(loadedModels);
+        if (controller.signal.aborted) {
+          return;
+        }
 
+        setModels(loadedModels);
+
+        if (loadedModels.length > 0) {
           /*
            * Restore the returning visitor's saved preference now that we know
            * which models the live catalog actually offers. Without this the card
@@ -366,7 +374,7 @@ function AiModelSelector({ variant = 'inline', className = '', onModelChange }: 
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setModels(fallbackModels);
+          setModels([]);
           setModelsError(error instanceof Error ? error.message : copy.errors.modelCatalogUnavailable);
         }
       } finally {
@@ -416,6 +424,8 @@ function AiModelSelector({ variant = 'inline', className = '', onModelChange }: 
   const CurrentProviderIcon = currentModel ? getProviderIcon(currentModel.provider) : null;
 
   if (variant === 'card') {
+    const noOptions = modelsLoading || models.length === 0;
+
     return (
       <Card className={className}>
         <CardContent className="p-4 sm:p-6">
@@ -426,29 +436,37 @@ function AiModelSelector({ variant = 'inline', className = '', onModelChange }: 
                 {copy.modelSelector.cardTitle}
               </h3>
             </div>
-            <p className="break-words text-[11px] leading-relaxed text-muted-foreground">
+            <p role="status" className="break-words text-[11px] leading-relaxed text-muted-foreground">
               {modelsLoading
                 ? copy.modelSelector.loadingDescription
-                : formatExactControlCount(models.length, copy.modelSelector.availableDescription, language)}
+                : modelsError
+                  ? copy.errors.modelCatalogUnavailable
+                  : models.length === 0
+                    ? copy.modelSelector.empty
+                    : formatExactControlCount(models.length, copy.modelSelector.listedDescription, language)}
             </p>
             <select
-              value={selectedModel}
+              value={noOptions ? '' : (currentModel?.id ?? '')}
               onChange={(event) => handleModelChange(event.target.value)}
-              disabled={modelsLoading}
+              disabled={noOptions}
               aria-label={copy.modelSelector.ariaLabel}
-              className="w-full min-h-[44px] rounded-md border border-border bg-background px-3 text-base sm:text-[13px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ecode-accent)] disabled:cursor-wait disabled:opacity-70"
+              className={cn(
+                'w-full min-h-[44px] rounded-md border border-border bg-background px-3 text-base sm:text-[13px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ecode-accent)] disabled:opacity-70',
+                modelsLoading ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed',
+              )}
               data-testid="select-ai-model"
             >
               <option value="" disabled>
                 {modelsLoading ? copy.modelSelector.loadingOption : copy.modelSelector.selectOption}
               </option>
-              {models.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.name}
-                </option>
-              ))}
+              {!noOptions &&
+                models.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.name}
+                  </option>
+                ))}
             </select>
-            {currentModel && CurrentProviderIcon ? (
+            {!noOptions && currentModel && CurrentProviderIcon ? (
               <div className="flex items-start gap-3 rounded-lg border border-[var(--ecode-border)] bg-[var(--ecode-surface-tertiary)] p-3">
                 <div
                   className={cn('mt-1 h-2.5 w-2.5 rounded-full shrink-0', getProviderColor(currentModel.provider))}
@@ -457,25 +475,24 @@ function AiModelSelector({ variant = 'inline', className = '', onModelChange }: 
                   <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
                     <CurrentProviderIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     {currentModel.name}
-                    {currentModel.supportsStreaming ? (
-                      <Badge variant="secondary" className="text-[11px] px-1.5 py-0">
-                        {copy.modelSelector.streaming}
-                      </Badge>
-                    ) : null}
                   </div>
-                  <p className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground">
-                    {currentModel.description}
-                  </p>
+                  {currentModel.description ? (
+                    <p className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground">
+                      {currentModel.description}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             ) : null}
             {modelsError ? (
               <div className="flex items-center gap-2 text-[11px] sm:text-[13px] text-[var(--status-warning-text)]">
                 <Clock className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
-                <span className="min-w-0 break-words">{copy.modelSelector.fallbackWarning}</span>
+                <span className="min-w-0 break-words">
+                  {copy.modelSelector.fallbackWarning} {fallbackModels.map((model) => model.name).join(', ')}
+                </span>
               </div>
             ) : null}
-            {currentModel ? (
+            {!noOptions && currentModel ? (
               <div className="flex items-center gap-2 text-[11px] sm:text-[13px] text-[var(--status-success-text)]">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
                 <span className="min-w-0 break-words">{copy.modelSelector.preferenceSaved}</span>
