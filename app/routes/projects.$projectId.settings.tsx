@@ -113,7 +113,21 @@ export default function ProjectSettingsPage() {
   const copy = getProjectSettingsCopy(i18n.resolvedLanguage ?? i18n.language);
   const { project } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>() as { error?: string } | undefined;
-  const saving = useNavigation().state === 'submitting';
+  const navigation = useNavigation();
+  const saving = navigation.state === 'submitting';
+  const [saved, setSaved] = useState(false);
+  const pending = useRef<typeof project | null>(null);
+
+  /*
+   * A successful metadata POST redirects here and reloads the project.
+   * Ignore other revalidations and edits made while the request was in flight.
+   */
+  useEffect(() => {
+    if (navigation.state === 'idle' && pending.current) {
+      setSaved(!actionData?.error && project !== pending.current && project.id === pending.current.id);
+      pending.current = null;
+    }
+  }, [navigation.state, actionData, project]);
 
   return (
     <ProjectShell
@@ -123,8 +137,21 @@ export default function ProjectSettingsPage() {
     >
       <Form
         method="post"
+        onSubmit={() => {
+          pending.current = project;
+          setSaved(false);
+        }}
+        onInput={() => {
+          pending.current = null;
+          setSaved(false);
+        }}
         className="grid gap-4 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4 sm:p-6"
       >
+        {saved ? (
+          <p role="status" className="text-sm font-medium text-bolt-elements-textPrimary">
+            {copy['projectSettings.saved']}
+          </p>
+        ) : null}
         {actionData?.error ? (
           <p
             className="rounded-md border border-bolt-elements-icon-error bg-bolt-elements-background-depth-1 px-3 py-2 text-sm text-bolt-elements-icon-error"
