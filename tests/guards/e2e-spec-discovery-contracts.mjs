@@ -7,19 +7,24 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
 const pass = {
-  suites: [{
-    title: 'required.spec.ts',
-    file: 'required.spec.ts',
-    specs: [{
-      title: 'required case',
+  suites: [
+    {
+      title: 'required.spec.ts',
       file: 'required.spec.ts',
-      tests: [{ status: 'expected', expectedStatus: 'passed', results: [{ status: 'passed' }] }],
-    }],
-  }],
+      specs: [
+        {
+          title: 'required case',
+          file: 'required.spec.ts',
+          tests: [{ status: 'expected', expectedStatus: 'passed', results: [{ status: 'passed' }] }],
+        },
+      ],
+    },
+  ],
 };
 
-function gate(source) {
+function gate(source, filename = 'preview-runtime.spec.ts') {
   const directory = mkdtempSync(join(tmpdir(), 'e2e-spec-discovery-'));
 
   try {
@@ -27,12 +32,17 @@ function gate(source) {
     mkdirSync(join(directory, 'tests/e2e'), { recursive: true });
     copyFileSync(join(root, 'scripts/e2e-gate.mjs'), join(directory, 'scripts/e2e-gate.mjs'));
     writeFileSync(join(directory, 'tests/e2e/required.spec.ts'), "test('required case', () => {});");
-    writeFileSync(join(directory, 'tests/e2e/preview-runtime.spec.ts'), source);
+    writeFileSync(join(directory, 'tests/e2e', filename), source);
+
     // Also works against the pre-retirement scanner for the negative control.
-    writeFileSync(join(directory, 'tests/e2e/e2e-waivers.json'), JSON.stringify({
-      expires: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10),
-      waived: [],
-    }));
+    writeFileSync(
+      join(directory, 'tests/e2e/e2e-waivers.json'),
+      JSON.stringify({
+        expires: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10),
+        waived: [],
+      }),
+    );
+
     const paths = Array.from({ length: 4 }, (_, index) => {
       const path = join(directory, `${index}.json`);
       writeFileSync(path, JSON.stringify(pass));
@@ -77,7 +87,9 @@ test('a genuine untagged test is still required even beside RegExp.test', () => 
 });
 
 test('a mixed runtime/non-runtime file is still required', () => {
-  const result = gate("test('runtime', { tag: '@runtime' }, () => { /url/.test('url'); });\ntest('must run', () => {});");
+  const result = gate(
+    "test('runtime', { tag: '@runtime' }, () => { /url/.test('url'); });\ntest('must run', () => {});",
+  );
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /preview-runtime\.spec\.ts/);
 });
@@ -86,4 +98,12 @@ test('test.describe declarations keep their existing coverage semantics', () => 
   const result = gate("test.describe('required group', () => { test('must run', () => {}); });");
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /preview-runtime\.spec\.ts/);
+});
+
+test('a complete set of reports missing the collaboration scenarios must fail the production gate', () => {
+  const filename = 'collaboration-presence.spec.ts';
+  const result = gate(readFileSync(join(root, 'tests/e2e', filename), 'utf8'), filename);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /joués par AUCUNE tranche/);
+  assert.ok(result.output.includes(filename), result.output);
 });

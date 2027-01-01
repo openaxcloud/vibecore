@@ -597,6 +597,8 @@ export const baseChatAstEn = {
   'baseChatAst.collaboration.noShareLinks': 'No active share links.',
   'baseChatAst.collaboration.noActivity': 'No collaboration activity yet.',
   'baseChatAst.collaboration.realtimeError': 'Real-time collaboration error',
+  'baseChatAst.collaboration.notSynced': 'Presence is not syncing. Any entries shown are from the last update.',
+  'baseChatAst.collaboration.noSnapshot': 'No previous presence data.',
   'baseChatAst.panel.unavailable': 'Panel not available.',
   'baseChatAst.domain.waitingDeployment': 'Waiting for a ready deployment',
   'baseChatAst.domain.aliasTarget': 'Alias target',
@@ -792,8 +794,8 @@ export const baseChatAstEn = {
   'baseChatAst.counts.occurrences_one': '{count} occurrence',
   'baseChatAst.counts.occurrences_other': '{count} occurrences',
   'baseChatAst.counts.problemsSummary': '{errors} errors · {warnings} warnings in the current workspace',
-  'baseChatAst.counts.presenceOnline_one': '{shown} online user with live cursor and selection sync.',
-  'baseChatAst.counts.presenceOnline_other': '{shown} online users with live cursor and selection sync.',
+  'baseChatAst.counts.presenceOnline_one': '{shown} online user.',
+  'baseChatAst.counts.presenceOnline_other': '{shown} online users.',
 
   /*
    * Au singulier le nombre n'apporte rien, dans AUCUNE des deux langues :
@@ -1425,6 +1427,9 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.collaboration.noShareLinks': 'Aucun lien de partage actif.',
   'baseChatAst.collaboration.noActivity': 'Aucune activité de collaboration.',
   'baseChatAst.collaboration.realtimeError': 'Erreur de collaboration en temps réel',
+  'baseChatAst.collaboration.notSynced':
+    'La présence ne se synchronise pas. Les données affichées datent de la dernière mise à jour.',
+  'baseChatAst.collaboration.noSnapshot': 'Aucune donnée de présence antérieure.',
   'baseChatAst.panel.unavailable': 'Panneau indisponible.',
   'baseChatAst.domain.waitingDeployment': 'En attente d’un déploiement prêt',
   'baseChatAst.domain.aliasTarget': 'Cible de l’alias',
@@ -1602,8 +1607,8 @@ export const baseChatAstFr: BaseChatAstCopy = {
   'baseChatAst.counts.occurrences_one': '{count} occurrence détectée',
   'baseChatAst.counts.occurrences_other': '{count} occurrences détectées',
   'baseChatAst.counts.problemsSummary': '{errors} erreurs · {warnings} avertissements dans l’espace de travail actuel',
-  'baseChatAst.counts.presenceOnline_one': '{shown} utilisateur en ligne, curseur et sélection synchronisés.',
-  'baseChatAst.counts.presenceOnline_other': '{shown} utilisateurs en ligne, curseurs et sélections synchronisés.',
+  'baseChatAst.counts.presenceOnline_one': '{shown} utilisateur en ligne.',
+  'baseChatAst.counts.presenceOnline_other': '{shown} utilisateurs en ligne.',
   'baseChatAst.counts.lastDeployments_one': 'Dernier déploiement, le plus récent à droite.',
   'baseChatAst.counts.lastDeployments_other': 'Les {count} derniers déploiements, le plus récent à droite.',
   'baseChatAst.phrases.emptyYet': 'Rien pour l’instant dans « {title} »',
