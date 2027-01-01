@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { useAgentMenu } from './ComposerAgentMenus';
 import { cibleFeuilleMobile } from './feuille-mobile';
 import { formatChatBoxChildrenCopy, getChatBoxChildrenCopy } from '~/lib/i18n/catalogs/chat-box-children';
 import { classNames } from '~/utils/classNames';
@@ -47,8 +48,9 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
     },
   ];
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useAgentMenu('agent');
   const anchorRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
@@ -72,8 +74,21 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
+      }
+
+      const target = event.target;
+
+      if (
+        target === document.body ||
+        target === triggerRef.current ||
+        (target instanceof Node && menuRef.current?.contains(target))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
       }
     };
 
@@ -84,7 +99,7 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [open, setOpen]);
 
   const selectMode = (mode: ComposerMode) => {
     setAgentMode(mode);
@@ -95,6 +110,8 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
     <div ref={anchorRef} className="bolt-chatbox-mode-dropdown">
       <button
         type="button"
+        ref={triggerRef}
+        data-escape-owner={open ? 'agent-settings' : undefined}
         className="bolt-chatbox-mode-trigger"
         data-mode={current}
         aria-haspopup="menu"
@@ -114,6 +131,7 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
 
       {open
         ? porterSurTelephone(
+            copy['chatBoxChildren.mode.menuAria'],
             <div
               id={menuId}
               ref={menuRef}
@@ -155,8 +173,19 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
  * composeur et de ses ancêtres qui bornent un élément fixé (voir
  * feuille-mobile.ts). Sur bureau, elle reste ancrée à son déclencheur.
  */
-function porterSurTelephone(menu: React.ReactElement) {
+function porterSurTelephone(label: string, menu: React.ReactElement) {
   const cible = typeof document === 'undefined' ? null : cibleFeuilleMobile(document);
 
-  return cible ? createPortal(menu, cible) : menu;
+  /*
+   * Sur écran tactile, le focus peut rester sur body. Le raccourci de l’IDE
+   * laisse alors Échap au dialogue de réglages. La feuille non modale conserve
+   * le menu et ses options radio, sans ajouter de boîte au gabarit.
+   */
+  const feuille = (
+    <div role="dialog" data-escape-owner="agent-settings" aria-label={label} style={{ display: 'contents' }}>
+      {menu}
+    </div>
+  );
+
+  return cible ? createPortal(feuille, cible) : feuille;
 }
