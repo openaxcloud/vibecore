@@ -11588,7 +11588,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   type="button"
                   className="bolt-mobile-more-close"
                   data-testid="tools-sheet-close"
-                  onClick={closeMobileToolsSheet}
+                  onClick={() => {
+                    closeMobileToolsSheet();
+                    restoreOpener();
+                  }}
                 >
                   {t('chat.copy.close_bbfa773e')}
                 </button>
