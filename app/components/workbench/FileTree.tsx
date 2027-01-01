@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { resolveCopyContent } from './file-tree-copy';
 import { computeFileDiffStats } from './file-tree-diff-stats';
+import { downloadFile } from './file-tree-download';
 import { resolveEmptyExplorerState } from './file-tree-empty-state';
 import { buildOverwritePrompt, findUploadCollisions } from './file-tree-upload-collision';
 import { toRuntimeRelativePath } from './search-replace';
@@ -748,7 +749,7 @@ function ContextMenuItem({ onSelect, children }: { onSelect?: () => void; childr
   return (
     <ContextMenu.Item
       onSelect={onSelect}
-      className="flex items-center gap-2 px-2 py-1.5 outline-0 text-sm text-bolt-elements-textPrimary cursor-pointer whitespace-normal text-bolt-elements-item-contentDefault hover:text-bolt-elements-item-contentActive hover:bg-bolt-elements-item-backgroundActive rounded-md"
+      className="flex items-center gap-2 px-2 py-1.5 outline-0 data-[highlighted]:bg-bolt-elements-item-backgroundActive text-sm text-bolt-elements-textPrimary cursor-pointer whitespace-normal text-bolt-elements-item-contentDefault hover:text-bolt-elements-item-contentActive hover:bg-bolt-elements-item-backgroundActive rounded-md"
     >
       <span className="size-4 shrink-0"></span>
       <span className="min-w-0 break-words">{children}</span>
@@ -1089,6 +1090,28 @@ function FileContextMenu({
    * asynchronous read/write, before starting the next step or reporting success.
    */
   const inProject = project.isCurrent;
+
+  const handleDownload = async () => {
+    if (!inProject() || workbenchStore.files.get()[fullPath]?.type !== 'file') {
+      return;
+    }
+
+    const sameRuntime = workbenchStore.captureRuntimeScope();
+
+    try {
+      const result = await runtimeAdapter.readFile(toRuntimeRelativePath(fullPath, runtimeAdapter.workdir));
+
+      if (inProject() && sameRuntime()) {
+        downloadFile(fileName, result);
+      }
+    } catch (error) {
+      if (inProject() && sameRuntime()) {
+        const denied = error instanceof RuntimeError && (error.status === 401 || error.status === 403);
+
+        toast.error(denied ? copy.toast.downloadDenied : copy.toast.downloadFailed);
+      }
+    }
+  };
 
   const copyEntry = async (files: FileMap, destination: string) => {
     const write = async (source: string, target: string, entry: FileMap[string]) => {
@@ -1473,6 +1496,7 @@ function FileContextMenu({
             <ContextMenu.Group className="p-1">
               <ContextMenuItem onSelect={() => setRenameProject(project)}>{copy.menu.rename}</ContextMenuItem>
               <ContextMenuItem onSelect={handleDuplicate}>{copy.menu.duplicate}</ContextMenuItem>
+              {!isFolder && <ContextMenuItem onSelect={handleDownload}>{copy.menu.download}</ContextMenuItem>}
               <ContextMenuItem onSelect={onCopyPath}>{copy.menu.copyPath}</ContextMenuItem>
               <ContextMenuItem onSelect={onCopyRelativePath}>{copy.menu.copyRelativePath}</ContextMenuItem>
               <ContextMenuItem onSelect={handleReveal}>{copy.menu.reveal}</ContextMenuItem>
