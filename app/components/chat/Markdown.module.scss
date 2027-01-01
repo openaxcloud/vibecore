@@ -195,3 +195,26 @@ $code-font-size: 13px;
     }
   }
 }
+
+// Only ordinary replies and user bubbles. Keep embedded actions and review cards untouched.
+:is(:global(.bolt-assistant-message), :global(.bolt-user-message-bubble)) > .MarkdownContent {
+  > :is(h1, h2, h3, h4, h5, h6),
+  > :is(ul, ol) li {
+    overflow-wrap: anywhere;
+  }
+
+  > table :is(th, td) {
+    // Keep room for two digits excluding padding, even beside a long unbroken value.
+    box-sizing: content-box;
+    min-inline-size: 2ch;
+    overflow-wrap: anywhere;
+  }
+}
+
+:global(.bolt-user-message) {
+  min-width: 0;
+}
+
+:global(.bolt-user-message-bubble) {
+  max-width: 100%;
+}

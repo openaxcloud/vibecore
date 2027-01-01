@@ -88,7 +88,13 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Bar } from 'react-chartjs-2';
-import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
+import {
+  getPanelGroupElement,
+  type ImperativePanelGroupHandle,
+  Panel,
+  PanelGroup,
+  PanelResizeHandle,
+} from 'react-resizable-panels';
 import {
   bringFloatingPaneToFront as engineBringFloatingPaneToFront,
   dockPane as engineDockPane,
@@ -263,6 +269,7 @@ import {
   PROJECT_AGENT_PANEL_MIN_WIDTH,
   clampProjectAgentPanelWidth,
   defaultProjectAgentPanelWidth,
+  projectPanelSizes,
   projectAgentStopLabel,
 } from '~/lib/project-agent-layout';
 import { CODE_CONFLIT_DISTANT, type FileMap } from '~/lib/stores/files';
@@ -322,7 +329,12 @@ import {
   useBottomTerminalView,
   type ProjectBottomTerminalView,
 } from '~/components/workbench/terminal/TerminalInteractionHandoff';
-import { editorKindForLayout, useResponsiveLayout, EditorFocusHandoffBoundary } from '@vibecore/editor';
+import {
+  editorKindForLayout,
+  getResponsiveLayoutState,
+  useResponsiveLayout,
+  EditorFocusHandoffBoundary,
+} from '@vibecore/editor';
 import { useSwipeGesture } from '~/lib/hooks/useMobileGestures';
 import { useMobileIdePersistence } from '~/lib/hooks/useMobileIdePersistence';
 import { useMobilePanelHistorySync } from '~/lib/hooks/useMobilePanelHistorySync';
@@ -8548,7 +8560,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             )}
             {!projectIdeMode && <ScrollToBottom />}
           </StickToBottom.Content>
-          {projectIdeMode && <ScrollToBottom docked desktop={!useMobileIde} />}
+          {projectIdeMode && visibleProjectMessageCount > 0 && <ScrollToBottom docked />}
           {projectIdeMode && <AppliedFilesNoticeDock />}
           {shouldRenderAgentComposer && (
             <div
@@ -9918,47 +9930,69 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       );
     };
 
-    const getProjectPanelAvailableWidth = useCallback(() => {
-      const viewportWidth = typeof window === 'undefined' ? 1440 : window.innerWidth;
+    const groupRef = useRef<ImperativePanelGroupHandle>(null);
 
-      const railWidth =
-        typeof document === 'undefined'
-          ? 48
-          : Number.parseFloat(
-              window
-                .getComputedStyle(document.querySelector('.bolt-responsive-ide-desktop') ?? document.documentElement)
-                .getPropertyValue('--project-ide-rail-width'),
-            ) || 48;
-
-      return Math.max(320, viewportWidth - railWidth - 1);
-    }, []);
-
-    const panelPercentToPixels = useCallback(
-      (size: number) => Math.round((getProjectPanelAvailableWidth() * size) / 100),
-      [getProjectPanelAvailableWidth],
+    const [groupWidth, setGroupWidth] = useState(() =>
+      typeof window === 'undefined' || useMobileIde ? 1440 : window.innerWidth,
     );
 
-    const panelPixelsToPercent = useCallback(
-      (pixels: number) => {
-        const clampedPixels = Math.min(MAX_RIGHT_PANEL_WIDTH, Math.max(MIN_RIGHT_PANEL_WIDTH, pixels));
+    useLayoutEffect(() => {
+      const group = groupRef.current && getPanelGroupElement(groupRef.current.getId());
 
-        return (clampedPixels / getProjectPanelAvailableWidth()) * 100;
-      },
-      [MAX_RIGHT_PANEL_WIDTH, MIN_RIGHT_PANEL_WIDTH, getProjectPanelAvailableWidth],
+      if (!group) {
+        return undefined;
+      }
+
+      // The responsive hook is debounced. Ignore compact widths before the desktop group unmounts.
+      const measure = () => {
+        const viewport = getResponsiveLayoutState(window.innerWidth, window.innerHeight, {
+          coarsePointer: layout.hasCoarsePointer,
+        });
+
+        if (viewport.isDesktop && group.clientWidth > 0) {
+          setGroupWidth(group.clientWidth);
+        }
+      };
+
+      measure();
+
+      const observer = new ResizeObserver(measure);
+      observer.observe(group);
+
+      return () => observer.disconnect();
+    }, [layout.hasCoarsePointer, projectIdeMode, useMobileIde]);
+
+    const sizes = useMemo(
+      () =>
+        projectPanelSizes(
+          groupWidth,
+          projectAgentPanelOpen ? agentWidth : undefined,
+          rightPanelOpen ? rightPanelWidth : undefined,
+        ),
+      [agentWidth, groupWidth, projectAgentPanelOpen, rightPanelOpen, rightPanelWidth],
     );
 
-    const rightPanelDefaultSize = panelPixelsToPercent(rightPanelWidth);
-    const rightPanelMinSize = panelPixelsToPercent(MIN_RIGHT_PANEL_WIDTH);
-    const rightPanelMaxSize = panelPixelsToPercent(MAX_RIGHT_PANEL_WIDTH);
-    const agentPanelDefaultSize = 24;
+    /*
+     * defaultSize is read only on registration. Apply asynchronous IDE memory and
+     * viewport changes without remounting the preview or rounding live drags.
+     */
+    useLayoutEffect(() => {
+      const group = groupRef.current;
 
-    const workspacePanelDefaultSize = rightPanelOpen
-      ? projectAgentPanelOpen
-        ? Math.max(35, 100 - agentPanelDefaultSize - rightPanelDefaultSize)
-        : Math.max(35, 100 - rightPanelDefaultSize)
-      : projectAgentPanelOpen
-        ? 100 - agentPanelDefaultSize
-        : 100;
+      if (!group || !groupWidth) {
+        return;
+      }
+
+      const current = group.getLayout();
+      const target = sizes.layout;
+
+      if (
+        current.length === target.length &&
+        current.some((size, i) => Math.abs(size - target[i]) > 50 / sizes.width)
+      ) {
+        group.setLayout(target);
+      }
+    }, [groupWidth, sizes, useMobileIde]);
 
     const projectIdePanels = (
       <div
@@ -9989,216 +10023,22 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             <div className="bolt-project-ide-rail-footer">{renderIdeRailAllToolsItem()}</div>
           </aside>
         </ZoneErrorBoundary>
-        <PanelGroup direction="horizontal" className="bolt-project-panel-group">
-          <Panel
-            id="project-workspace-panel"
-            order={projectAgentPanelOpen ? 2 : 1}
-            defaultSize={workspacePanelDefaultSize}
-            minSize={35}
-            className="bolt-project-panel-slot bolt-project-panel-slot-workspace"
-          >
-            <ZoneErrorBoundary
-              zone="editor"
-              title={t('chat.copy.workspace_4ca0a75c')}
-              boundaryId={`project:${projectId}:workspace`}
-              projectId={projectId}
-              getSnapshot={() => ({
-                activeWorkspacePanel,
-                activePaneId,
-                terminalBottomOpen,
-                bottomTerminalView,
-                tabCount: flattenTabs(paneTree).length,
-              })}
-            >
-              <div className="bolt-project-workspace-shell">
-                <section className="bolt-project-ide-panel" aria-label={t('chat.copy.editorAndPreview_c279cf0b')}>
-                  <div className="bolt-project-main-stack">
-                    <div
-                      className="bolt-project-main-panes"
-                      data-window-id={projectEditorWindowId}
-                      style={{ flex: '1 1 0%' }}
-                    >
-                      {renderPaneNode(paneTree)}
-                      {floatingPanes.map((floating) => {
-                        const activeTab =
-                          floating.pane.tabs.find((tab) => tab.id === floating.pane.activeTabId) ??
-                          floating.pane.tabs[0];
-
-                        return (
-                          <FloatingPaneFrame
-                            key={floating.id}
-                            paneId={floating.pane.id}
-                            title={activeTab ? panelTitle(activeTab.panel, t) : t('chat.copy.projectEditor_f0067be1')}
-                            bounds={floating.bounds}
-                            zIndex={20 + floating.zIndex}
-                            active={activePaneId === floating.pane.id}
-                            onBoundsChange={(bounds) => changeFloatingPaneBounds(floating.pane.id, bounds)}
-                            onDock={() => togglePaneFloating(floating.pane.id)}
-                            onFocus={() => focusFloatingPane(floating.pane.id)}
-                          >
-                            {renderPaneLeaf(floating.pane)}
-                          </FloatingPaneFrame>
-                        );
-                      })}
-                    </div>
-                    {terminalBottomOpen && (
-                      <div
-                        className="bolt-project-bottom-terminal-shell"
-                        style={
-                          {
-                            '--project-terminal-height': `${terminalBottomHeight}px`,
-                            minHeight: 0,
-                            maxHeight: '40%',
-                            display:
-                              activeWorkspacePanel === 'terminal' && bottomTerminalView === 'terminal'
-                                ? 'none'
-                                : undefined,
-                          } as React.CSSProperties
-                        }
-                      >
-                        <div
-                          className="bolt-project-terminal-resize-handle"
-                          role="separator"
-                          aria-orientation="horizontal"
-                          aria-label={t('chat.copy.resizePinnedTerminal_a5c5a9c6')}
-                          onMouseDown={startTerminalResize}
-                        />
-                        <div className="bolt-project-bottom-terminal-frame">
-                          <ProjectBottomTerminal
-                            projectId={projectId}
-                            active={bottomTerminalView}
-                            runtimeWorkspace={projectRuntimeState.workspace}
-                            initialIdePanels={initialIdePanels}
-                            onActiveChange={setBottomTerminalView}
-                            onClose={() => setTerminalBottomOpen(false)}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </section>
-              </div>
-            </ZoneErrorBoundary>
-          </Panel>
-          {rightPanelOpen && (
-            <>
-              <PanelResizeHandle
-                className="bolt-project-panel-resize-handle"
-                aria-label={t('chat.copy.resizeFilesPanel_95c3842c')}
-                title={t('chat.copy.resizeFilesPanel_95c3842c')}
-              />
-              <Panel
-                id="project-right-panel"
-                order={projectAgentPanelOpen ? 3 : 2}
-                defaultSize={rightPanelDefaultSize}
-                minSize={rightPanelMinSize}
-                maxSize={rightPanelMaxSize}
-                collapsible
-                collapsedSize={0}
-                className="bolt-project-panel-slot bolt-project-panel-slot-right"
-                onCollapse={() => {
-                  setRightPanelOpen(false);
-                  setProjectPanelSearchParam();
-                }}
-                onResize={(size) => {
-                  const nextWidth = Math.min(
-                    MAX_RIGHT_PANEL_WIDTH,
-                    Math.max(MIN_RIGHT_PANEL_WIDTH, panelPercentToPixels(size)),
-                  );
-                  setRightPanelWidth(nextWidth);
-                }}
-              >
-                <aside
-                  className="bolt-project-right-panel-shell"
-                  aria-label={
-                    rightPanelMode === 'files'
-                      ? t('chat.copy.projectLibraryPanel_03bdd26b')
-                      : t('chat.copy.previewLogsPanel_03bc2bda')
-                  }
-                  style={{ '--project-right-panel-width': `${rightPanelWidth}px` } as React.CSSProperties}
-                >
-                  <div className="bolt-project-right-files-header">
-                    <span className={rightPanelMode === 'files' ? 'i-ph:files' : 'i-ph:terminal-window'} aria-hidden />
-                    <span>
-                      {rightPanelMode === 'files'
-                        ? t('chat.copy.library_b8100f5b')
-                        : t('chat.copy.previewLogs_d42e29e7')}
-                    </span>
-                    <button
-                      type="button"
-                      className="bolt-project-ide-icon-button ml-auto"
-                      aria-label={t('chat.copy.closeRightPanel_b31ffa0e')}
-                      onClick={() => {
-                        setRightPanelOpen(false);
-                        setProjectPanelSearchParam();
-                      }}
-                    >
-                      <span className="i-ph:x" aria-hidden />
-                    </button>
-                  </div>
-                  <div className="bolt-project-right-panel-content">
-                    <PanelErrorBoundary
-                      panel={
-                        rightPanelMode === 'files'
-                          ? t('baseChatAst.common.library')
-                          : t('baseChatAst.common.previewLogs')
-                      }
-                      boundaryId={`project:${projectId}:right:${rightPanelMode}`}
-                      projectId={projectId}
-                      getSnapshot={() => ({
-                        rightPanelMode,
-                        selectedFile,
-                        fileCount: projectFilePaths.length,
-                        changedFiles: statusbarChangedFiles,
-                      })}
-                    >
-                      {rightPanelMode === 'files' ? (
-                        <ProjectFilesTool
-                          onPathRenamed={onPathRenamed}
-                          files={projectFiles}
-                          selectedFile={selectedFile}
-                          unsavedFiles={unsavedFiles}
-                          openEditors={flattenTabs(paneTree)
-                            .filter((tab) => tab.filePath)
-                            .map((tab) => ({
-                              id: tab.id,
-                              filePath: tab.filePath,
-                              dirty: unsavedFiles instanceof Set && unsavedFiles.has(tab.filePath!),
-                              pinned: Boolean(tab.pinned),
-                            }))}
-                          changedFiles={projectBackendState.git?.fileStatuses ?? projectBackendState.git?.changedFiles}
-                          onFilePreview={(filePath) => openProjectFile(filePath, { preview: true })}
-                          onFileOpen={(filePath) => openProjectFile(filePath, { preview: false })}
-                        />
-                      ) : (
-                        <ProjectIdeServicePanel
-                          key={`${projectId ?? 'project'}:right:logs`}
-                          projectId={projectId}
-                          panel="logs"
-                          initialPayload={initialIdePanels?.logs}
-                        />
-                      )}
-                    </PanelErrorBoundary>
-                  </div>
-                </aside>
-              </Panel>
-            </>
-          )}
+        {/* Resize handles are indexed in DOM order, which must match panel order. */}
+        <PanelGroup ref={groupRef} direction="horizontal" className="bolt-project-panel-group">
           {projectAgentPanelOpen && (
             <>
-              <PanelResizeHandle
-                className="bolt-project-panel-resize-handle bolt-project-agent-resize-handle"
-                aria-label={t('chat.copy.resizeAiAgentPanel_2b57c38b')}
-                title={t('chat.copy.resizeAiAgentPanel_2b57c38b')}
-              />
               <Panel
                 id="project-agent-panel"
                 order={1}
-                defaultSize={agentPanelDefaultSize}
-                minSize={20}
-                maxSize={36}
+                defaultSize={sizes.agent}
+                minSize={sizes.agentMin}
+                maxSize={sizes.agentMax}
                 className="bolt-project-panel-slot bolt-project-panel-slot-agent"
-                onResize={(size) => setAgentWidth(clampProjectAgentPanelWidth(panelPercentToPixels(size)))}
+                onResize={(size, previous) => {
+                  if (previous !== undefined && groupWidth && projectStateReady) {
+                    setAgentWidth(clampProjectAgentPanelWidth((size * sizes.width) / 100));
+                  }
+                }}
               >
                 <section
                   className="bolt-project-ide-panel bolt-project-agent-shell"
@@ -10459,6 +10299,209 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     <div className="min-h-0 flex-1 overflow-hidden">{agentPanel}</div>
                   </ZoneErrorBoundary>
                 </section>
+              </Panel>
+              <PanelResizeHandle
+                className="bolt-project-panel-resize-handle bolt-project-agent-resize-handle"
+                aria-label={t('chat.copy.resizeAiAgentPanel_2b57c38b')}
+                title={t('chat.copy.resizeAiAgentPanel_2b57c38b')}
+              />
+            </>
+          )}
+          <Panel
+            id="project-workspace-panel"
+            order={projectAgentPanelOpen ? 2 : 1}
+            defaultSize={sizes.workspace}
+            minSize={35}
+            className="bolt-project-panel-slot bolt-project-panel-slot-workspace"
+          >
+            <ZoneErrorBoundary
+              zone="editor"
+              title={t('chat.copy.workspace_4ca0a75c')}
+              boundaryId={`project:${projectId}:workspace`}
+              projectId={projectId}
+              getSnapshot={() => ({
+                activeWorkspacePanel,
+                activePaneId,
+                terminalBottomOpen,
+                bottomTerminalView,
+                tabCount: flattenTabs(paneTree).length,
+              })}
+            >
+              <div className="bolt-project-workspace-shell">
+                <section className="bolt-project-ide-panel" aria-label={t('chat.copy.editorAndPreview_c279cf0b')}>
+                  <div className="bolt-project-main-stack">
+                    <div
+                      className="bolt-project-main-panes"
+                      data-window-id={projectEditorWindowId}
+                      style={{ flex: '1 1 0%' }}
+                    >
+                      {renderPaneNode(paneTree)}
+                      {floatingPanes.map((floating) => {
+                        const activeTab =
+                          floating.pane.tabs.find((tab) => tab.id === floating.pane.activeTabId) ??
+                          floating.pane.tabs[0];
+
+                        return (
+                          <FloatingPaneFrame
+                            key={floating.id}
+                            paneId={floating.pane.id}
+                            title={activeTab ? panelTitle(activeTab.panel, t) : t('chat.copy.projectEditor_f0067be1')}
+                            bounds={floating.bounds}
+                            zIndex={20 + floating.zIndex}
+                            active={activePaneId === floating.pane.id}
+                            onBoundsChange={(bounds) => changeFloatingPaneBounds(floating.pane.id, bounds)}
+                            onDock={() => togglePaneFloating(floating.pane.id)}
+                            onFocus={() => focusFloatingPane(floating.pane.id)}
+                          >
+                            {renderPaneLeaf(floating.pane)}
+                          </FloatingPaneFrame>
+                        );
+                      })}
+                    </div>
+                    {terminalBottomOpen && (
+                      <div
+                        className="bolt-project-bottom-terminal-shell"
+                        style={
+                          {
+                            '--project-terminal-height': `${terminalBottomHeight}px`,
+                            minHeight: 0,
+                            maxHeight: '40%',
+                            display:
+                              activeWorkspacePanel === 'terminal' && bottomTerminalView === 'terminal'
+                                ? 'none'
+                                : undefined,
+                          } as React.CSSProperties
+                        }
+                      >
+                        <div
+                          className="bolt-project-terminal-resize-handle"
+                          role="separator"
+                          aria-orientation="horizontal"
+                          aria-label={t('chat.copy.resizePinnedTerminal_a5c5a9c6')}
+                          onMouseDown={startTerminalResize}
+                        />
+                        <div className="bolt-project-bottom-terminal-frame">
+                          <ProjectBottomTerminal
+                            projectId={projectId}
+                            active={bottomTerminalView}
+                            runtimeWorkspace={projectRuntimeState.workspace}
+                            initialIdePanels={initialIdePanels}
+                            onActiveChange={setBottomTerminalView}
+                            onClose={() => setTerminalBottomOpen(false)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </div>
+            </ZoneErrorBoundary>
+          </Panel>
+          {rightPanelOpen && (
+            <>
+              <PanelResizeHandle
+                className="bolt-project-panel-resize-handle"
+                aria-label={t('chat.copy.resizeFilesPanel_95c3842c')}
+                title={t('chat.copy.resizeFilesPanel_95c3842c')}
+              />
+              <Panel
+                id="project-right-panel"
+                order={projectAgentPanelOpen ? 3 : 2}
+                defaultSize={sizes.right}
+                minSize={(MIN_RIGHT_PANEL_WIDTH / sizes.width) * 100}
+                maxSize={Math.min((MAX_RIGHT_PANEL_WIDTH / sizes.width) * 100, sizes.rightMax)}
+                collapsible
+                collapsedSize={0}
+                className="bolt-project-panel-slot bolt-project-panel-slot-right"
+                onCollapse={() => {
+                  setRightPanelOpen(false);
+                  setProjectPanelSearchParam();
+                }}
+                onResize={(size, previous) => {
+                  if (previous === undefined || !groupWidth || !projectStateReady || !size) {
+                    return;
+                  }
+
+                  const nextWidth = Math.min(
+                    MAX_RIGHT_PANEL_WIDTH,
+                    Math.max(MIN_RIGHT_PANEL_WIDTH, Math.round((size * sizes.width) / 100)),
+                  );
+                  setRightPanelWidth(nextWidth);
+                }}
+              >
+                <aside
+                  className="bolt-project-right-panel-shell"
+                  aria-label={
+                    rightPanelMode === 'files'
+                      ? t('chat.copy.projectLibraryPanel_03bdd26b')
+                      : t('chat.copy.previewLogsPanel_03bc2bda')
+                  }
+                  style={{ '--project-right-panel-width': `${rightPanelWidth}px` } as React.CSSProperties}
+                >
+                  <div className="bolt-project-right-files-header">
+                    <span className={rightPanelMode === 'files' ? 'i-ph:files' : 'i-ph:terminal-window'} aria-hidden />
+                    <span>
+                      {rightPanelMode === 'files'
+                        ? t('chat.copy.library_b8100f5b')
+                        : t('chat.copy.previewLogs_d42e29e7')}
+                    </span>
+                    <button
+                      type="button"
+                      className="bolt-project-ide-icon-button ml-auto"
+                      aria-label={t('chat.copy.closeRightPanel_b31ffa0e')}
+                      onClick={() => {
+                        setRightPanelOpen(false);
+                        setProjectPanelSearchParam();
+                      }}
+                    >
+                      <span className="i-ph:x" aria-hidden />
+                    </button>
+                  </div>
+                  <div className="bolt-project-right-panel-content">
+                    <PanelErrorBoundary
+                      panel={
+                        rightPanelMode === 'files'
+                          ? t('baseChatAst.common.library')
+                          : t('baseChatAst.common.previewLogs')
+                      }
+                      boundaryId={`project:${projectId}:right:${rightPanelMode}`}
+                      projectId={projectId}
+                      getSnapshot={() => ({
+                        rightPanelMode,
+                        selectedFile,
+                        fileCount: projectFilePaths.length,
+                        changedFiles: statusbarChangedFiles,
+                      })}
+                    >
+                      {rightPanelMode === 'files' ? (
+                        <ProjectFilesTool
+                          onPathRenamed={onPathRenamed}
+                          files={projectFiles}
+                          selectedFile={selectedFile}
+                          unsavedFiles={unsavedFiles}
+                          openEditors={flattenTabs(paneTree)
+                            .filter((tab) => tab.filePath)
+                            .map((tab) => ({
+                              id: tab.id,
+                              filePath: tab.filePath,
+                              dirty: unsavedFiles instanceof Set && unsavedFiles.has(tab.filePath!),
+                              pinned: Boolean(tab.pinned),
+                            }))}
+                          changedFiles={projectBackendState.git?.fileStatuses ?? projectBackendState.git?.changedFiles}
+                          onFilePreview={(filePath) => openProjectFile(filePath, { preview: true })}
+                          onFileOpen={(filePath) => openProjectFile(filePath, { preview: false })}
+                        />
+                      ) : (
+                        <ProjectIdeServicePanel
+                          key={`${projectId ?? 'project'}:right:logs`}
+                          projectId={projectId}
+                          panel="logs"
+                          initialPayload={initialIdePanels?.logs}
+                        />
+                      )}
+                    </PanelErrorBoundary>
+                  </div>
+                </aside>
               </Panel>
             </>
           )}
@@ -26183,38 +26226,9 @@ function panelTitle(panel: string, t?: TFunction) {
  * onglets, le rail, la palette « + » et les tuiles mobile.
  */
 
-function useDesktopReadingMargin(desktop: boolean) {
-  const { scrollRef, contentRef } = useStickToBottomContext();
-
-  // Reserve the desktop reading margin according to overflow, not the scroll position.
-  useEffect(() => {
-    const port = scrollRef.current;
-    const content = contentRef.current;
-
-    if (!desktop || !port || !content || typeof ResizeObserver === 'undefined') {
-      return undefined;
-    }
-
-    const update = () =>
-      content.toggleAttribute('data-scrollable-thread', port.clientHeight > 0 && port.scrollHeight > port.clientHeight);
-
-    const observer = new ResizeObserver(update);
-    observer.observe(port);
-    observer.observe(content);
-    update();
-
-    return () => {
-      observer.disconnect();
-      content.removeAttribute('data-scrollable-thread');
-    };
-  }, [contentRef, desktop, scrollRef]);
-}
-
-function ScrollToBottom({ docked = false, desktop = false }: { docked?: boolean; desktop?: boolean }) {
+function ScrollToBottom({ docked = false }: { docked?: boolean }) {
   const { t } = useTranslation();
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
-
-  useDesktopReadingMargin(desktop);
 
   /*
    * Apparaît dès qu'on n'est PLUS en bas — c'est tout.
