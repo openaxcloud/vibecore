@@ -10,12 +10,14 @@ Dans un espace vierge, ouvrir directement `/projects/:id/ide?panel=secrets` sans
 
 ## 📤 Dispatché
 
-☐ Constat distinct de la reprise réseau, documenté pour suivi.
+☑ Sélection initiale du panneau mobile indiqué par l’URL.
 
 ## 💻 Codé
 
-☐ Disposition initiale inchangée.
+☐ Correctif de branche en attente d’intégration.
+
+La synchronisation de l’URL sélectionnait le service dans la disposition uniquement lors d’un retour ou d’une avance. Elle le sélectionne aussi à l’ouverture directe sans réécrire l’URL. La sélection automatique reste provisoire pendant le chargement pour permettre la restauration des onglets existants.
 
 ## ✅ Testé live
 
-☐ Constat local sur données synthétiques uniquement.
+☐ Vérification locale sur banc synthétique Chromium FR/EN, mobile et bureau.
