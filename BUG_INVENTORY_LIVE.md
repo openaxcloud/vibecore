@@ -912,7 +912,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 
 ## Agent et messages
 
-- [BUG-AGENT-START-LANDSCAPE-001](docs/bugs/BUG-AGENT-START-LANDSCAPE-001.md) — À 844 × 390 avec une marge de sécurité basse de 21 px, la navigation commence à 297 px et recouvre Envoyer (298–342 px). À 667 × 375, elle masque également le b — 📤 Dispatché : Reproduit sur main 99e768936 dans Chromium mobile, depuis le panneau Agent d’un projet vide. · 💻 Codé : Correction sur branche. Les suggestions défilent dans la place restante. Le clavier ouvert, le fil vide libère · ✅ Testé live : ☐ À vérifier sur appareil avec clavier natif. Ouvrir un projet vide, saisir du texte, pivoter en paysage, ouvr
+- [BUG-AGENT-START-LANDSCAPE-001](docs/bugs/BUG-AGENT-START-LANDSCAPE-001.md) — À 844 × 390 avec une marge de sécurité basse de 21 px, la navigation commence à 297 px et recouvre Envoyer (298–342 px). À 667 × 375, elle masque également le b — 📤 Dispatché : Reproduit sur main 99e768936 dans Chromium mobile, depuis le panneau Agent d’un projet vide. · 💻 Codé : Correction sur branche. En paysage court, les suggestions défilent à côté du champ. En portrait, le panneau ré · ✅ Testé live : ☐ À vérifier sur appareil avec clavier natif. Ouvrir un projet vide, saisir dix lignes, pivoter en paysage, ou
 
 ## Résidus non tabulaires — reportés mot pour mot
 

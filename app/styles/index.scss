@@ -33751,38 +33751,109 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   transform: rotate(45deg);
 }
 
-/* Sur un projet vide en paysage, les suggestions cèdent la place au champ et
- * à ses commandes. Les lignes restent entières dans la zone défilante. */
-@media (min-width: 481px) and (max-height: 480px) {
+/* Le fil vide n'a pas besoin des marges des messages. Dans un espace très
+ * court elles rendaient même son conteneur vide défilable et tabulable. */
+@media (max-width: 480px), (max-height: 480px) {
   .bolt-responsive-ide-mobile .bolt-mobile-agent-start-state {
     min-height: 0;
     overflow-y: auto;
     grid-auto-rows: max-content;
-    margin-top: var(--vc-mobile-agent-context-height, 0px);
+
+    button:focus-visible {
+      outline: 2px solid var(--ecode-accent);
+      outline-offset: -2px;
+    }
+
+    ~ .bolt-project-agent-scroll > div .bolt-project-agent-transcript {
+      padding-block: 0;
+    }
+  }
+}
+
+@media (max-width: 480px) {
+  /* Le main réserve déjà l'encoche au-dessus du panneau. */
+  .bolt-responsive-ide-mobile[data-mobile-panel='chat']:has(.bolt-mobile-agent-start-state) {
+    padding-top: 0;
   }
 
   .bolt-responsive-ide-mobile .bolt-mobile-agent-start-state ~ .bolt-project-agent-scroll {
-    flex: 0 0 auto;
+    flex: 1 0 auto;
     height: auto;
-    max-height: 100%;
   }
 
-  /* Les 18 px de respiration du fil vide et la marge du composeur peuvent
-   * suffire à couper la dernière rangée au-dessus du clavier. */
-  html[data-vc-clavier='ouvert']
-    .bolt-responsive-ide-mobile
-    .bolt-mobile-agent-start-state
+  html[data-vc-clavier='ouvert'] .bolt-responsive-ide-mobile .bolt-mobile-agent-start-state {
+    margin-top: 0;
+
+    /* Conserver une ligne d'actions de 44 px en plus de la barre de saisie. */
+    ~ .bolt-project-agent-scroll .bolt-project-chatbox textarea {
+      max-height: clamp(
+        48px,
+        calc(
+          var(--vc-mobile-visual-viewport-height) - var(--vc-mobile-shell-top) - env(safe-area-inset-bottom, 0px) -
+            110px
+        ),
+        140px
+      ) !important;
+    }
+  }
+}
+
+/* En paysage, empiler les suggestions au-dessus d'un long brouillon les
+ * réduit à 0 px. La colonne défilante partage la hauteur du composeur et
+ * s'arrête elle aussi avant la navigation. L'ordre de tabulation est inchangé. */
+@media (min-width: 481px) and (max-height: 480px) {
+  .bolt-responsive-ide-mobile .bolt-project-agent-panel:has(> .bolt-mobile-agent-start-state) {
+    flex-direction: row;
+    gap: 8px;
+  }
+
+  .bolt-responsive-ide-mobile .bolt-mobile-agent-start-state {
+    flex: 0 0 clamp(106px, min(32%, 100% - 370px), 270px);
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0 0 calc(var(--mobile-nav-height) + 8px);
+    padding: 3px;
+    scroll-padding: 3px;
+
+    .bolt-mobile-agent-start-card {
+      padding: 4px;
+    }
+
+    .bolt-mobile-agent-start-actions {
+      grid-template-columns: minmax(0, 1fr);
+      overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 639px) {
+      .bolt-mobile-agent-start-steps {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
     ~ .bolt-project-agent-scroll {
-    .bolt-project-agent-transcript {
-      padding-block: 0;
-    }
+      flex: 1 1 0%;
+      min-width: 0;
+      width: auto !important;
+      height: 100%;
 
-    .bolt-project-agent-composer {
-      padding-top: 0;
+      /* La barre d'actions et le champ partagent le plafond de 58dvh. */
+      .bolt-project-chatbox textarea {
+        max-height: clamp(48px, calc(58dvh - 70px), 140px) !important;
+      }
     }
+  }
 
-    .bolt-project-chatbox textarea {
-      max-height: clamp(48px, calc(var(--vc-mobile-visual-viewport-height) - 140px), 140px) !important;
+  html[data-vc-clavier='ouvert'] .bolt-responsive-ide-mobile .bolt-mobile-agent-start-state {
+    margin-bottom: 0;
+
+    ~ .bolt-project-agent-scroll {
+      .bolt-project-agent-composer {
+        padding-top: 0;
+      }
+
+      .bolt-project-chatbox textarea {
+        max-height: clamp(48px, min(58dvh - 62px, var(--vc-mobile-visual-viewport-height) - 140px), 140px) !important;
+      }
     }
   }
 }

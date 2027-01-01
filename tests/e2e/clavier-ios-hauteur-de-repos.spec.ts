@@ -191,26 +191,52 @@ test('clavier levé (fenêtre de mise en page rétrécie, comme iOS 26) : socle 
   await expect(page.locator('html')).not.toHaveAttribute('data-vc-clavier', 'ouvert');
   await expect(socle).toBeVisible();
 
-  // Projet vide en paysage : les suggestions ne doivent jamais repousser Envoyer sous le socle.
+  /*
+   * Un brouillon long ne doit évincer ni Envoyer ni les suggestions. Le
+   * rectangle seul ne suffit pas : un ancêtre peut rogner le bouton focalisé.
+   */
   const champ = composeur.locator('textarea');
   const envoi = composeur.locator('.bolt-composer-send-button');
-  await champ.fill('Test');
+  const debut = page.locator('.bolt-mobile-agent-start-state');
+  const derniere = debut.locator('.bolt-mobile-agent-start-actions button').last();
+  const brouillon = Array.from({ length: 10 }, (_, index) => `Test ${index}`).join('\n');
 
-  for (const height of [375, 180, 375]) {
-    await page.setViewportSize({ width: 667, height });
-    await expect(socle).toBeVisible({ visible: height === 375 });
+  const accessible = (bouton: import('@playwright/test').Locator) =>
+    bouton.evaluate((element) => {
+      const { left, right, top, bottom, height } = element.getBoundingClientRect();
+
+      return (
+        height >= 44 &&
+        [top + 2, bottom - 2].every((y) => element.contains(document.elementFromPoint((left + right) / 2, y)))
+      );
+    });
+
+  await champ.fill(brouillon);
+
+  for (const [width, height, clavier] of [
+    [667, 375, false],
+    [667, 180, true],
+    [667, 375, false],
+    [844, 390, false],
+    [390, 844, false],
+    [390, 362, true],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(socle).toBeVisible({ visible: !clavier });
     await stable(composeur);
     await expect(champ).toBeFocused();
-    await expect(envoi).toBeInViewport({ ratio: 1 });
-    await expect
-      .poll(() =>
-        envoi.evaluate((bouton) => {
-          const { left, right, top, bottom } = bouton.getBoundingClientRect();
-
-          return [top + 2, bottom - 2].every((y) => bouton.contains(document.elementFromPoint((left + right) / 2, y)));
-        }),
-      )
-      .toBe(true);
+    await expect(champ).toHaveValue(brouillon);
+    await expect.poll(() => accessible(envoi)).toBe(true);
+    await debut.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await expect.poll(() => accessible(derniere)).toBe(true);
+    await debut.evaluate((element) => element.scrollTo(0, 0));
+    await page.keyboard.press('Shift+Tab');
+    await expect(derniere).toBeFocused();
+    await expect.poll(() => accessible(derniere)).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(champ).toBeFocused();
+    await expect(champ).toHaveValue(brouillon);
+    await expect.poll(() => accessible(envoi)).toBe(true);
   }
 });
 
