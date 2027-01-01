@@ -301,6 +301,9 @@ export interface RuntimeAdapter {
   killProcess(processId: string): Promise<void>;
   listProcesses(options?: { forPreviewStop?: boolean }): Promise<WorkspaceProcess[]>;
 
+  /** Bind the original listProcesses({ forPreviewStop: true }) entries before the first asynchronous Stop. */
+  bindPreviewStopTargets?(workspaceId: string, targets: readonly WorkspaceProcess[]): PreviewStopTarget[] | undefined;
+
   /** Only true after observing exit of this particular preview launch. */
   stopPreviewProcess?(target: PreviewStopTarget): Promise<boolean>;
 

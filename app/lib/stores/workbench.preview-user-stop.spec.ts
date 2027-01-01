@@ -683,6 +683,101 @@ describe('durable user preview Stop', () => {
     }
   });
 
+  it.each(['before', 'during'])(
+    'restores both WebContainer targets after navigating %s the second Stop',
+    async (when) => {
+      const children = Array.from({ length: 3 }, () => ({
+        exit: deferred<number>(),
+        kill: vi.fn(),
+        signalled: deferred<void>(),
+      }));
+
+      let index = 0;
+
+      const spawnChild = vi.fn(async () => {
+        const child = children[index++];
+        return {
+          exit: child.exit.promise,
+          kill: () => {
+            child.kill();
+            child.signalled.resolve();
+          },
+          output: new ReadableStream<string>({
+            start(controller) {
+              controller.enqueue('listening');
+              controller.close();
+            },
+          }),
+        };
+      });
+
+      const webcontainer = { on: () => () => undefined, spawn: spawnChild } as never;
+      const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+
+      const bind = (store: WorkbenchStore, project: string, runtime = adapter) => {
+        store.configureRuntime(runtime, project);
+        store.configureProject(project);
+      };
+      const launch = async () => {
+        const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+        await stream.next();
+
+        return stream;
+      };
+
+      const first = await readyStore();
+      await adapter.startWorkspace({ id: 'A' });
+      bind(first, 'A');
+
+      const a1 = await launch();
+      const a2 = await launch();
+      const [one, two, other] = children;
+      const stop = first.stopPreviewServer({ raison: 'utilisateur' });
+      await one.signalled.promise;
+
+      if (when === 'during') {
+        one.exit.resolve(0);
+        await two.signalled.promise;
+      }
+
+      bind(first, 'B');
+      await adapter.startWorkspace({ id: 'B' });
+
+      const b = await launch();
+      one.exit.resolve(0);
+      two.exit.resolve(1);
+      await Promise.all([a1.next(), a2.next(), stop]);
+      expect(two.kill).toHaveBeenCalledTimes(when === 'during' ? 1 : 0);
+
+      // A new adapter has no authority to confirm a lost receipt.
+      const lost = await readyStore();
+      bind(lost, 'A', new WebContainerRuntimeAdapter({ webcontainer }));
+      await expect(lost.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow();
+      await userRun(lost);
+      expect(lost.hasPendingPreviewStop()).toBe(true);
+
+      const restored = await readyStore();
+      bind(restored, 'A');
+
+      const boot = vi.fn(async () => undefined);
+      restored.deferWorkspaceStart(boot);
+      await userRun(restored);
+      expect(boot).not.toHaveBeenCalled();
+      expect(await restored.stopPreviewServer({ raison: 'utilisateur' })).toBe(when === 'during' ? 1 : 2);
+      expect(restored.hasPendingPreviewStop()).toBe(false);
+      expect(stopFlag(restored)).toBe(true);
+      await restored.startPreviewServer();
+      expect(boot).not.toHaveBeenCalled();
+      expect((await adapter.getWorkspaceStatus()).id).toBe('B');
+      expect(spawnChild).toHaveBeenCalledTimes(3);
+      expect(one.kill).toHaveBeenCalledTimes(1);
+      expect(two.kill).toHaveBeenCalledTimes(when === 'during' ? 1 : 0);
+      expect(other.kill).not.toHaveBeenCalled();
+      other.exit.resolve(0);
+      await b.next();
+    },
+  );
+
   it('only resumes a deferred workspace once after explicit confirmation, never on automatic refresh', async () => {
     const store = await readyStore();
     store.configureProject('deferred');

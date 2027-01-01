@@ -2251,13 +2251,27 @@ export class WorkbenchStore {
         throw new Error(workbenchText('workbenchRuntime.preview.stopUnconfirmed'));
       }
 
-      intent.targets = candidates.map(({ id, startedAt, previewInstance, workspaceId }) => ({
+      const targets = candidates.map(({ id, startedAt, previewInstance, workspaceId }) => ({
         id,
         startedAt,
         previewInstance,
         workspaceId,
       }));
+
+      // Preserve the original selection even if binding fails. Never rediscover replacements on retry.
+      const bound = runtime.bindPreviewStopTargets?.(intent.workspaceId ?? project, candidates);
+      intent.targets = bound?.length === targets.length ? bound : targets;
       this.#pendingStops.set(project, intent);
+    }
+
+    if (
+      intent &&
+      runtime.bindPreviewStopTargets &&
+      intent.targets?.some(
+        (target) => !target.previewInstance || target.workspaceId !== (intent.workspaceId ?? project),
+      )
+    ) {
+      throw new Error(workbenchText('workbenchRuntime.preview.stopScopeMismatch'));
     }
 
     const previewProcesses = intent?.targets ?? candidates;

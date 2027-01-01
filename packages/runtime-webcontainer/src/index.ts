@@ -192,7 +192,8 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
   #webcontainer?: Promise<WebContainerLike>;
   #bootWebContainer?: () => Promise<WebContainerLike>;
   #session?: WorkspaceSession;
-  #pendingPreviewStops = new WeakSet<WebContainerProcessLike>();
+  #listedPreviewChildren = new WeakMap<PreviewStopTarget, WebContainerProcessLike>();
+  #pendingPreviewStops = new WeakMap<WebContainerProcessLike, string | null>();
   #ports = new Map<number, WorkspacePort>();
   #processes = new Map<string, WorkspaceProcess & { process?: WebContainerProcessLike }>();
   #snapshots = new Map<string, Snapshot>();
@@ -585,30 +586,71 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
     }
   }
 
-  async stopPreviewProcess(target: PreviewStopTarget): Promise<boolean> {
+  #previewTarget(target: PreviewStopTarget) {
     const tracked = this.#processes.get(target.id);
 
     if (
-      !tracked?.process ||
       !target.workspaceId ||
       !target.startedAt ||
-      tracked.startedAt !== target.startedAt ||
+      tracked?.startedAt !== target.startedAt ||
       tracked.workspaceId !== target.workspaceId
     ) {
-      return false;
+      return undefined;
     }
 
-    const child = tracked.process;
+    return tracked;
+  }
+
+  bindPreviewStopTargets(workspaceId: string, targets: readonly PreviewStopTarget[]) {
+    if (!workspaceId || workspaceId !== this.#session?.id) {
+      return undefined;
+    }
+
+    // Validate the whole selection before binding any child. No signal or boot here.
+    const children: WebContainerProcessLike[] = [];
+
+    for (const target of targets) {
+      const child = this.#previewTarget(target)?.process;
+
+      if (!child || this.#listedPreviewChildren.get(target) !== child || target.workspaceId !== workspaceId) {
+        return undefined;
+      }
+
+      children.push(child);
+    }
+
+    return targets.map((target, index) => {
+      const child = children[index];
+      const previewInstance = this.#pendingPreviewStops.get(child) ?? crypto.randomUUID();
+      this.#pendingPreviewStops.set(child, previewInstance);
+
+      return { id: target.id, startedAt: target.startedAt, workspaceId, previewInstance };
+    });
+  }
+
+  async stopPreviewProcess(target: PreviewStopTarget): Promise<boolean> {
+    const tracked = this.#previewTarget(target);
+    const child = tracked?.process;
+
+    if (!child) {
+      return false;
+    }
 
     /*
-     * Navigation can leave B attached while A's boot is deferred. Only the
-     * exact child previously selected in A may be signalled again from B.
+     * A journal entry must match the captured child even if a replacement
+     * reused its id and timestamp. Direct single-child calls stay scoped.
      */
-    if (this.#session?.id !== target.workspaceId && !this.#pendingPreviewStops.has(child)) {
-      return false;
-    }
+    const binding = this.#pendingPreviewStops.get(child);
 
-    this.#pendingPreviewStops.add(child);
+    if (target.previewInstance !== undefined) {
+      if (!binding || target.previewInstance !== binding) {
+        return false;
+      }
+    } else if (this.#session?.id !== target.workspaceId && binding !== null) {
+      return false;
+    } else if (binding === undefined) {
+      this.#pendingPreviewStops.set(child, null);
+    }
 
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -628,8 +670,14 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
     }
   }
 
-  async listProcesses(): Promise<WorkspaceProcess[]> {
-    return [...this.#processes.values()].map(({ process: _process, ...metadata }) => metadata);
+  async listProcesses(options?: { forPreviewStop?: boolean }): Promise<WorkspaceProcess[]> {
+    return [...this.#processes.values()].map(({ process, ...metadata }) => {
+      if (options?.forPreviewStop && process && metadata.workspaceId === this.#session?.id) {
+        this.#listedPreviewChildren.set(metadata, process);
+      }
+
+      return metadata;
+    });
   }
 
   async listPorts(): Promise<WorkspacePort[]> {
@@ -773,7 +821,7 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
       .then((exitCode) => {
         const metadata = this.#processes.get(id);
 
-        if (metadata) {
+        if (metadata?.process === process) {
           this.#processes.set(id, { ...metadata, status: 'exited', exitCode });
         }
       })
@@ -781,7 +829,7 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
         // A rejected exit promise (spawn/teardown failure) must not become an unhandled rejection.
         const metadata = this.#processes.get(id);
 
-        if (metadata) {
+        if (metadata?.process === process) {
           this.#processes.set(id, { ...metadata, status: 'killed' });
         }
       });
