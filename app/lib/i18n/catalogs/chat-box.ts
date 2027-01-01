@@ -1,6 +1,9 @@
 import { resolveMarketingLanguage, type MarketingLanguage } from './marketing';
 
 export const chatBoxEn = {
+  'chatBox.settings.unconfirmed': 'Your agent settings may not have been saved.',
+  'chatBox.settings.retry': 'Retry',
+  'chatBox.settings.saving': 'Saving…',
   'chatBox.settings.showAgent': 'Show agent settings',
   'chatBox.settings.hideAgent': 'Hide agent settings',
   'chatBox.settings.model': 'Model Settings',
@@ -39,6 +42,9 @@ export type ChatBoxKey = keyof typeof chatBoxEn;
 export type ChatBoxCopy = Readonly<Record<ChatBoxKey, string>>;
 
 export const chatBoxFr: ChatBoxCopy = {
+  'chatBox.settings.unconfirmed': 'Enregistrement des réglages de l’agent non confirmé.',
+  'chatBox.settings.retry': 'Réessayer',
+  'chatBox.settings.saving': 'Enregistrement…',
   'chatBox.settings.showAgent': 'Afficher les paramètres de l’agent',
   'chatBox.settings.hideAgent': 'Masquer les paramètres de l’agent',
   'chatBox.settings.model': 'Paramètres du modèle',
