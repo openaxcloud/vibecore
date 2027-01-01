@@ -738,7 +738,7 @@ export function NotificationFeedSection({ feed, unavailable }: { feed: Notificat
         ) : null}
       </div>
 
-      {markAll.error ? (
+      {unreadCount > 0 && markAll.error ? (
         <div className="border-b border-bolt-elements-borderColor p-4 sm:px-6">
           <AsyncPanelError
             compact
@@ -867,7 +867,7 @@ function NotificationRow({
           </Button>
         ) : null}
       </div>
-      {markRead.error ? (
+      {!isRead && markRead.error ? (
         <AsyncPanelError
           compact
           title={t('notifications.feed.markReadErrorTitle')}
