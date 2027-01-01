@@ -11579,7 +11579,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     enterKeyHint="search"
                     value={mobileToolsQuery}
                     onChange={(event) => setMobileToolsQuery(event.target.value)}
-                    placeholder={t('chat.copy.searchForToolsAndFiles_6730018d')}
+                    placeholder={t('chat.copy.search_bce06414')}
                     autoComplete="off"
                     data-testid="tools-search-input"
                   />
