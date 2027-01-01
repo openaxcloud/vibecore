@@ -7725,12 +7725,7 @@ body :where(.lucide, svg[data-lucide]) {
 }
 
 .bolt-project-panel-slot-agent {
-  order: -3;
   min-width: var(--project-agent-min-width);
-}
-
-.bolt-project-agent-resize-handle {
-  order: -2;
 }
 
 .bolt-project-panel-slot-right {
