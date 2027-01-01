@@ -151,6 +151,10 @@
     "en": "Invalid project path",
     "fr": "Chemin de projet invalide."
   },
+  "PROJECT_MANIFEST_PATH_OCCUPIED": {
+    "en": "Manifest path became occupied during creation",
+    "fr": "Ce chemin a été utilisé dans le manifeste du projet pendant la création du fichier."
+  },
   "TEARDOWN_WORKSPACE_ID_INVALID": {
     "en": "Workspace identifier does not match the expected pattern; its volume was not torn down",
     "fr": "L’identifiant de l’espace de travail ne correspond pas au motif attendu ; son volume n’a pas été démonté."

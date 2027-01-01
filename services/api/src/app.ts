@@ -5623,7 +5623,7 @@ async function persistProjectFileEntry(
     (entrees) => {
       // Recheck on every optimistic retry, even when the bytes are identical.
       if (mode === 'create' && manifestPathOccupied(entrees, chemin)) {
-        throw new Error('Manifest path became occupied during creation');
+        throw new Error(appPublicEnglish('PROJECT_MANIFEST_PATH_OCCUPIED'));
       }
 
       const entree: EntreeDeManifeste = {
