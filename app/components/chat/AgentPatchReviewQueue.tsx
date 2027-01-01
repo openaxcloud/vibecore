@@ -3,6 +3,7 @@ import type { Message } from 'ai';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PatchEvidenceTarget } from './PatchEvidence';
+import { groupPatchAttempts } from './group-patch-attempts';
 import { scheduleAppliedFilesToast } from './schedule-applied-files-toast';
 import { decoderLane } from '~/lib/runtime/agent-lane-writes';
 import { workbenchStore, type AgentPatchProposal } from '~/lib/stores/workbench';
@@ -22,7 +23,7 @@ export function AgentPatchReviewQueue({
   buildMessages?: readonly Message[];
   expanded?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   // A stored manual-review preference must not resurrect Accept/Reject controls.
   const visibleProposals = useMemo(() => propositionsAMontrer(proposals, true), [proposals]);
@@ -122,6 +123,14 @@ export function AgentPatchReviewQueue({
 
   const retryAll = () => void retry(retryable.map(({ id }) => id));
 
+  const { groups, totals, positions } = groupPatchAttempts(visibleProposals);
+
+  const formatTime = (value: string) => {
+    const date = new Date(value);
+
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString(i18n.language);
+  };
+
   return (
     <section
       className="bolt-project-agent-patch-review bolt-project-agent-patch-review--automatic"
@@ -154,68 +163,94 @@ export function AgentPatchReviewQueue({
           )}
           {!retryable.length && <p>{t('baseChatAst.patch.regenerateSafely')}</p>}
           <div className="bolt-project-agent-patch-review-list">
-            {visibleProposals.map((proposal) => {
+            {groups.map((group) => {
+              const first = group[0];
+              const repeated = (totals.get(first.relativePath) ?? 0) > 1;
+
               return (
-                <article key={proposal.id} className="bolt-project-agent-patch-card" data-status={proposal.status}>
-                  <div className="bolt-project-agent-patch-card-head">
-                    <div>
-                      <strong title={proposal.relativePath}>{proposal.relativePath}</strong>
-                    </div>
-                    {canRetryAgentPatchAutomatically(proposal) && (
-                      <div className="bolt-project-agent-patch-actions">
-                        <button type="button" onClick={() => void retry([proposal.id])}>
-                          {t('baseChatAst.patch.retryChange')}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {retryable.length > 0 && !canRetryAgentPatchAutomatically(proposal) ? (
-                    <p>{t('baseChatAst.patch.regenerateSafely')}</p>
-                  ) : null}
-                  {proposal.error ? <p className="bolt-project-agent-patch-error">{proposal.error}</p> : null}
-                  <details className="bolt-project-agent-patch-hunks-toggle">
-                    <summary>
-                      <span className="bolt-project-agent-patch-hunks-toggle-label">
-                        {t('chat.copy.showDiff_78016e77')}
-                        <span className="bolt-project-agent-patch-hunks-toggle-count">
-                          {t('baseChatAst.counts.hunks', { count: proposal.hunks.length })}
-                        </span>
-                      </span>
-                      <span className="bolt-project-agent-patch-hunks-toggle-chevron i-ph:caret-down" aria-hidden />
-                    </summary>
-                    <div className="bolt-project-agent-patch-hunks">
-                      {proposal.hunks.map((hunk, index) => {
-                        return (
-                          <div
-                            key={hunk.id}
-                            className="bolt-project-agent-patch-hunk bolt-project-agent-patch-hunk--flat"
-                          >
-                            <div className="bolt-project-agent-patch-hunk-head">
-                              <span>
-                                {t('chat.copy.hunk_1920d3ca')} {index + 1}
-                              </span>
-                              <span>
-                                -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines}
-                              </span>
-                            </div>
-                            <pre
-                              aria-label={t('chat.copy.diffHunkValue0ForValue1_15b99314', {
-                                value0: index + 1,
-                                value1: proposal.relativePath,
-                              })}
-                            >
-                              {hunk.lines.map((line) => (
-                                <code key={line.id} data-line-type={line.type}>
-                                  {line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '}
-                                  {line.content}
-                                </code>
-                              ))}
-                            </pre>
+                <article key={first.id} className="bolt-project-agent-patch-card" data-status={first.status}>
+                  <strong className="break-words" title={first.relativePath}>
+                    {first.relativePath}
+                  </strong>
+                  {group.length > 1 && <p>{t('baseChatAst.patch.identical', { total: group.length })}</p>}
+                  {first.error ? <p className="bolt-project-agent-patch-error">{first.error}</p> : null}
+                  {group.map((proposal) => (
+                    <div
+                      key={proposal.id}
+                      data-proposal-id={proposal.id}
+                      data-message-id={proposal.messageId}
+                      data-status={proposal.status}
+                      className="min-w-0 space-y-2"
+                    >
+                      <div className="bolt-project-agent-patch-card-head flex-wrap">
+                        {repeated && (
+                          <div className="min-w-0 break-words text-xs">
+                            {t(
+                              proposal.status === 'failed'
+                                ? 'baseChatAst.patch.attemptFailed'
+                                : 'baseChatAst.patch.attemptPending',
+                              { number: positions.get(proposal.id) },
+                            )}
+                            {' · '}
+                            <time dateTime={proposal.createdAt}>{formatTime(proposal.createdAt)}</time>
                           </div>
-                        );
-                      })}
+                        )}
+                        {canRetryAgentPatchAutomatically(proposal) && (
+                          <div className="bolt-project-agent-patch-actions">
+                            <button type="button" onClick={() => void retry([proposal.id])}>
+                              {t('baseChatAst.patch.retryChange')}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      {retryable.length > 0 && !canRetryAgentPatchAutomatically(proposal) ? (
+                        <p>{t('baseChatAst.patch.regenerateSafely')}</p>
+                      ) : null}
+                      <details className="bolt-project-agent-patch-hunks-toggle">
+                        <summary>
+                          <span className="bolt-project-agent-patch-hunks-toggle-label">
+                            {t('chat.copy.showDiff_78016e77')}
+                            <span className="bolt-project-agent-patch-hunks-toggle-count">
+                              {t('baseChatAst.counts.hunks', { count: proposal.hunks.length })}
+                            </span>
+                          </span>
+                          <span className="bolt-project-agent-patch-hunks-toggle-chevron i-ph:caret-down" aria-hidden />
+                        </summary>
+                        <div className="bolt-project-agent-patch-hunks">
+                          {proposal.hunks.map((hunk, index) => {
+                            return (
+                              <div
+                                key={hunk.id}
+                                className="bolt-project-agent-patch-hunk bolt-project-agent-patch-hunk--flat"
+                              >
+                                <div className="bolt-project-agent-patch-hunk-head">
+                                  <span>
+                                    {t('chat.copy.hunk_1920d3ca')} {index + 1}
+                                  </span>
+                                  <span>
+                                    -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines}
+                                  </span>
+                                </div>
+                                <pre
+                                  aria-label={t('chat.copy.diffHunkValue0ForValue1_15b99314', {
+                                    value0: index + 1,
+                                    value1: proposal.relativePath,
+                                  })}
+                                >
+                                  {hunk.lines.map((line) => (
+                                    <code key={line.id} data-line-type={line.type}>
+                                      {line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '}
+                                      {line.content}
+                                    </code>
+                                  ))}
+                                </pre>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </details>
                     </div>
-                  </details>
+                  ))}
                 </article>
               );
             })}
