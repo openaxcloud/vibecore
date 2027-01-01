@@ -76,6 +76,7 @@ const compiled = ts.transpileModule(
       'PROJECT_PANEL_FETCH_MAX_ATTEMPTS',
       'PROJECT_PANEL_FETCH_BASE_RETRY_MS',
       'panneauEnVol',
+      'snapshotRefreshHandler',
       'PROJECT_PANEL_SLOW_LOAD_MS',
       'projectPanelFetchMethod',
       'projectPanelFetchRetryDelay',
@@ -606,6 +607,79 @@ describe('panel cache arriving between render and effect', () => {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
+
+  describe('confirmed project checkpoints', () => {
+    const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt, snapshots: [{ id: attempt }] } });
+
+    function checkpoint(projectId = 'fixture', snapshotId = 'new') {
+      window.dispatchEvent(
+        new CustomEvent('vibecore:snapshots-changed', { detail: { projectId, snapshotId, messageId: 'turn' } }),
+      );
+    }
+
+    it('shares one silent GET across mounted views and ignores foreign or unconfirmed events', async () => {
+      const refresh = deferredResponse();
+      const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(reply('old')).mockReturnValue(refresh.promise);
+      const { Panel } = wrapper(transport);
+      await mount(
+        <>
+          <Panel projectId="fixture" panel="snapshots" requestedWorkspaceId="editor" />
+          <Panel projectId="fixture" panel="snapshots" requestedWorkspaceId="editor" />
+        </>,
+      );
+      await act(async () => {
+        checkpoint('other');
+        checkpoint('fixture', '');
+      });
+      expect(transport).toHaveBeenCalledTimes(1);
+      await act(async () => checkpoint());
+      expect(transport).toHaveBeenCalledTimes(2);
+
+      const [url, init] = transport.mock.calls[1];
+      expect(url).toBe('/api/projects/fixture/ide-panel/snapshots?workspaceId=editor');
+      expect(init?.method ?? 'GET').toBe('GET');
+      expect(init?.cache).toBe('no-store');
+      expect(document.querySelectorAll('[data-attempt="old"][data-busy="false"]')).toHaveLength(2);
+      await act(async () => refresh.resolve(reply('new')));
+      expect(document.querySelectorAll('[data-attempt="new"]')).toHaveLength(2);
+    });
+
+    it('queues only one follow-up behind an older GET and survives an error envelope', async () => {
+      const first = deferredResponse();
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'TEMP' } }))
+        .mockResolvedValueOnce(reply('new'));
+      const { Panel } = wrapper(transport);
+      await mount(<Panel projectId="fixture" panel="snapshots" />);
+      await act(async () => {
+        checkpoint();
+        checkpoint('fixture', 'next');
+      });
+      expect(transport).toHaveBeenCalledTimes(1);
+      await act(async () => first.resolve(reply('old')));
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[data-attempt="old"]')).not.toBeNull();
+      expect(document.querySelector('[role="alert"]')).not.toBeNull();
+      await act(async () => checkpoint('fixture', 'later'));
+      expect(document.querySelector('[data-attempt="new"]')).not.toBeNull();
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('drops queued and future refreshes when switching away from snapshots', async () => {
+      const first = deferredResponse();
+      const transport = vi.fn<typeof fetch>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(loaded('other'));
+      const { Panel } = wrapper(transport);
+      await mount(<Panel projectId="fixture" panel="snapshots" />);
+      await act(async () => checkpoint());
+      await act(async () => renderInRouter(<Panel key="other" projectId="fixture" panel="overview" />));
+      await act(async () => first.resolve(reply('old')));
+      await act(async () => checkpoint());
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[data-attempt="other"]')).not.toBeNull();
+    });
+  });
 
   it('does not expose transient settings controls to Tab before the first response', async () => {
     const response = deferredResponse();
