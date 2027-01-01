@@ -31336,7 +31336,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
                 messageId: message.id,
                 offset: firstIdea.offset,
                 contentSha256: firstIdea.contentSha256,
-                ...(typeof firstIdea.layout === 'string' && firstIdea.layout.length <= 8_000 && !/[^# \t\n]/.test(firstIdea.layout)
+                ...(typeof firstIdea.layout === 'string' &&
+                firstIdea.layout.length <= 8_000 &&
+                !/[^# \t\n]/.test(firstIdea.layout)
                   ? { layout: firstIdea.layout }
                   : {}),
               },
