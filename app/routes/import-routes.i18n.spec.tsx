@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import JSZip from 'jszip';
 import type { FormEventHandler, ReactNode } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +90,74 @@ afterEach(() => {
 });
 
 describe('localized import routes', () => {
+  it.each([
+    {
+      language: 'fr' as const,
+      choose: 'Choisir un fichier',
+      empty: 'Aucun fichier sélectionné',
+      submit: 'Importer l’archive zip',
+      busy: 'Importation…',
+      progress: 'Importation de l’archive',
+      error: 'Impossible d’importer l’archive zip. Vérifiez l’archive, puis réessayez.',
+    },
+    {
+      language: 'en' as const,
+      choose: 'Choose a file',
+      empty: 'No file selected',
+      submit: 'Import the zip archive',
+      busy: 'Importing…',
+      progress: 'Importing the archive',
+      error: 'The zip archive could not be imported. Check the archive and try again.',
+    },
+  ])('shows local ZIP selection and retry ($language)', async (copy) => {
+    const zip = new JSZip();
+    zip.file('alpha.txt', 'Alpha');
+    zip.file('beta.txt', 'Beta');
+
+    const bytes = await zip.generateAsync({ type: 'arraybuffer' });
+    const file = new File([bytes], 'demo.zip', { type: 'application/zip' });
+    const i18n = createI18nInstance(copy.language);
+
+    const form = () => (
+      <I18nextProvider i18n={i18n}>
+        <ImportZipPage />
+      </I18nextProvider>
+    );
+
+    const view = render(form());
+    const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: copy.submit });
+    const input = view.container.querySelector<HTMLInputElement>('input[type="file"][name="archive"]')!;
+    const clicked = vi.fn();
+    input.addEventListener('click', clicked);
+    expect(submit().disabled).toBe(true);
+    expect(screen.getByText(copy.empty)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: copy.choose }));
+    expect(clicked).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(screen.getByText(file.name)).toBeTruthy();
+    expect(screen.queryByText(copy.empty)).toBeNull();
+    expect(submit().disabled).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    routeState.navigationState = 'submitting';
+    view.rerender(form());
+
+    const busy = screen.getByRole<HTMLButtonElement>('button', { name: copy.busy });
+    expect(busy.disabled).toBe(true);
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+    expect(screen.getByRole('progressbar', { name: copy.progress })).toBeTruthy();
+
+    routeState.navigationState = 'idle';
+    routeState.actionData = { errorCode: 'importFailed' };
+    view.rerender(form());
+    expect(screen.getByRole('alert').textContent).toBe(copy.error);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByText(file.name)).toBeTruthy();
+    expect(submit().disabled).toBe(false);
+    expect(submit().getAttribute('aria-busy')).toBe('false');
+    expect(apiRequestMock).not.toHaveBeenCalled();
+  });
+
   it.each(['fr', 'en'])('clears only the previous ZIP refusal on selection (%s)', (language) => {
     routeState.actionData = { errorCode: 'importFailed' };
 
