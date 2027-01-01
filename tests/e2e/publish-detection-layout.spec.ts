@@ -35,6 +35,45 @@ test.describe(() => {
     expect(await reason.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(40);
   });
 
+  test('Tab exposes the entire environment textarea even when its caret is already visible', async ({ page }) => {
+    await page.setViewportSize({ width: 288, height: 844 });
+    await page.setContent(`
+    <style>${css} body { margin: 0; } * { box-sizing: border-box; }</style>
+    <div class="bolt-responsive-ide bolt-responsive-ide-mobile">
+      <div class="bolt-workbench-mobile bolt-workbench-mobile-service fixed">
+        <div class="bolt-project-service-panel" data-panel="deployments">
+          <div class="min-h-0" style="overflow:auto;flex:1">
+            <div class="bolt-project-deploy-tool">
+              <form class="vc-managed-publish-form" style="display:grid;gap:24px;padding-bottom:240px">
+                <input name="domain">
+                <textarea name="envVars" style="height:62px"></textarea>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+      <nav class="bolt-mobile-replit-nav"><div class="bolt-mobile-replit-nav-inner"></div></nav>
+    </div>`);
+
+    const field = page.locator('textarea');
+    const dockTop = await page.locator('nav').evaluate((nav) => nav.getBoundingClientRect().top);
+    await field.evaluate((el, top) => {
+      el.closest('form')!.style.paddingTop = `${top + 10 - el.getBoundingClientRect().bottom}px`;
+    }, dockTop);
+    await page.locator('input').focus();
+    expect(await field.evaluate((el) => el.getBoundingClientRect().bottom)).toBeCloseTo(dockTop + 10, 0);
+    await page.keyboard.press('Tab');
+    await expect(field).toBeFocused();
+    await expect
+      .poll(() =>
+        field.evaluate((el, top) => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom <= top && document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 3) === el;
+        }, dockTop),
+      )
+      .toBe(true);
+  });
+
   test('Tab keeps Other providers above the fixed mobile navigation', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.setContent(`
