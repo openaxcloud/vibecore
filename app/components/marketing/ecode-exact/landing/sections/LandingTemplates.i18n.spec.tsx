@@ -78,7 +78,7 @@ describe('LandingTemplates i18n surface', () => {
     expect(section.getAttribute('aria-labelledby')).toBe('landing-templates-heading');
     expect(section.getAttribute('aria-busy')).toBe('false');
     expect(screen.getByRole('heading', { name: 'Commencez avec un modèle' })).toBeTruthy();
-    expect(screen.getByText('Des modèles prêts pour la production afin d’accélérer votre développement')).toBeTruthy();
+    expect(screen.getByText('Choisissez un point de départ pour votre projet.')).toBeTruthy();
     expect(screen.getAllByRole('listitem')).toHaveLength(6);
     expect(links).toHaveLength(7);
     expect(screen.getByRole('link', { name: 'Ouvrir le modèle Kit de démarrage SaaS' })).toBeTruthy();
