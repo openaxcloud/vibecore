@@ -26,7 +26,7 @@ import { detectCommandAbuse, requireProductionSecret } from '@vibecore/security'
 import { verifyAgentToken } from '@vibecore/workspace-sdk';
 import Fastify, { type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { isBinaryBuffer } from './binary-detection.js';
+import { decodeTextBuffer } from './binary-detection.js';
 import { registerDebuggerEngine } from './debugger-engine.js';
 import { PACKAGE_INSTALL_CAPABILITY, packageInstallPlan } from './package-install-contract.js';
 import { createPreviewWsBridgeHandler } from './preview-ws-proxy.js';
@@ -1119,11 +1119,13 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     // Classify raw bytes before UTF-8 decoding can replace malformed sequences with U+FFFD.
     const buffer = await readFile(realPath).catch(rethrowFsError);
 
-    if (isBinaryBuffer(buffer)) {
+    const text = decodeTextBuffer(buffer);
+
+    if (text === undefined) {
       return { path, content: buffer.toString('base64'), encoding: 'base64' as const, size: fileStat.size };
     }
 
-    return { path, content: buffer.toString('utf8'), encoding: 'utf8' as const, size: fileStat.size };
+    return { path, content: text, encoding: 'utf8' as const, size: fileStat.size };
   });
 
   let inFlightWorkspaceOperations = 0;
