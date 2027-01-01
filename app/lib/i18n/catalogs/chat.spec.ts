@@ -59,9 +59,18 @@ describe('BaseChat EN/FR catalog', () => {
     expect(identical.filter((value) => !approvedFrenchIdentity.some((pattern) => pattern.test(value)))).toEqual([]);
   });
 
-  it('translates Studio vote and conflict codes in French while preserving English labels', () => {
+  it('uses readable Studio vote and conflict labels in both languages', () => {
     const labels = {
       accepted: 'Accepté',
+      rejected: 'Rejeté',
+      inconclusive: 'Non concluant',
+      risk: 'Risque',
+      file: 'Fichier',
+      high: 'Élevée',
+      medium: 'Moyenne',
+      'file-overlap': 'Fichiers en commun',
+      'risk-disagreement': 'Désaccord sur les risques',
+      'role-failure': 'Échec d’un rôle',
       verification: 'Vérification',
       low: 'Faible',
       'verification-gap': 'Vérification manquante',
@@ -71,7 +80,7 @@ describe('BaseChat EN/FR catalog', () => {
       const key = `chat.consensus.detail.${code}` as const;
 
       expect(chatFr[key]).toBe(labels[code]);
-      expect(chatEn[key]).toBe(code);
+      expect(chatEn[key]).toBe(code.charAt(0).toUpperCase() + code.slice(1).replace('-', ' '));
     }
   });
 
