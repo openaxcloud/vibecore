@@ -107,3 +107,42 @@ export function evaluatePreviewReadyEdge(
 
   return { next: { key, ready }, shouldReload };
 }
+
+/** Return only a readable runtime document inside the active preview's URL scope. */
+export function currentPreviewAddress(frame: HTMLIFrameElement | null, baseUrl: string) {
+  try {
+    const href = frame?.contentDocument?.location.href;
+
+    if (!href) {
+      return undefined;
+    }
+
+    const base = new URL(baseUrl, window.location.href);
+    const current = new URL(href);
+
+    if (
+      !/^https?:$/.test(base.protocol) ||
+      base.origin !== window.location.origin ||
+      current.origin !== base.origin ||
+      current.protocol !== base.protocol ||
+      current.username ||
+      current.password
+    ) {
+      return undefined;
+    }
+
+    const prefix = base.pathname.replace(/\/$/, '');
+
+    if (current.pathname !== prefix && !current.pathname.startsWith(`${prefix}/`)) {
+      return undefined;
+    }
+
+    return {
+      href: current.href,
+      path: `${current.pathname.slice(prefix.length) || '/'}${current.search}${current.hash}`,
+    };
+  } catch {
+    // An inaccessible or transitioning document cannot supply a trusted address.
+    return undefined;
+  }
+}
