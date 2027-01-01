@@ -1,12 +1,83 @@
-// Run against the local synthetic IDE fixture only. No real session or workspace is required.
-import { expect, test } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { expect, test as base } from '@playwright/test';
 
-const origin = 'http://127.0.0.1:18199';
+/*
+ * The required Chromium suite already builds the app. Serve that build in a
+ * separate process so the synthetic API and fetch guard never affect other specs.
+ */
+const test = base.extend<Record<never, never>, { origin: string }>({
+  origin: [
+    async ({}, use, worker) => {
+      const harness = resolve('docs/bugs/ui-agent-evidence-2026-10-27/harness');
+      const port = 18199 + worker.parallelIndex;
+      const apiPort = 8199 + worker.parallelIndex;
+      const api = `http://127.0.0.1:${apiPort}`;
+
+      const child = spawn(
+        process.execPath,
+        [
+          '--require',
+          resolve(harness, 'network-guard.cjs'),
+          '--require',
+          resolve(harness, 'fixture.cjs'),
+          'node_modules/@react-router/serve/bin.js',
+          'build/server/index.js',
+        ],
+        {
+          env: {
+            NODE_ENV: 'production',
+            HOST: '127.0.0.1',
+            PORT: String(port),
+            FIXTURE_PORT: String(apiPort),
+            SYNTHETIC_API_ORIGIN: api,
+            API_BASE_URL: api,
+            SAAS_API_URL: api,
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+
+      // Keep startup diagnostics without flooding the report with intentional fixture 404s.
+      let diagnostics = '';
+
+      child.stderr.setEncoding('utf8').on('data', (chunk) => {
+        diagnostics = (diagnostics + chunk).slice(-4096);
+      });
+
+      try {
+        // Wait for our own server. Never reuse an unrelated listener on this port.
+        await new Promise<void>((ready, reject) => {
+          child.once('error', reject);
+          child.once('exit', (code) =>
+            reject(new Error(`Synthetic IDE exited before startup (${code})\n${diagnostics}`)),
+          );
+          createInterface({ input: child.stdout }).on('line', (line) => {
+            if (line.startsWith('[react-router-serve] ')) {
+              ready();
+            }
+          });
+        });
+        await use(`http://127.0.0.1:${port}`);
+      } finally {
+        // Both listeners live in this child. React Router's SIGTERM only closes one.
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          const exited = once(child, 'exit');
+          child.kill('SIGKILL');
+          await exited;
+        }
+      }
+    },
+    { scope: 'worker', timeout: 60_000 },
+  ],
+});
 
 test.use({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
 
 for (const lang of ['fr', 'en']) {
-  test(`IDE shortcuts / ${lang}`, async ({ page, context }) => {
+  test(`IDE shortcuts / ${lang}`, async ({ page, context, origin }) => {
     test.setTimeout(180_000);
     await context.route('**/*', (route) => {
       const request = route.request();
