@@ -7389,54 +7389,76 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       return () => document.removeEventListener('keydown', onKeyDown);
     }, [isStreaming, handleStop]);
 
-    const networkToastRef = useRef<{ offline?: string | number; first: boolean }>({ first: true });
-
     useEffect(() => {
-      const updateOnlineState = (transition: 'online' | 'offline' | 'init') => {
-        const online = navigator.onLine;
-        setIsOnline(online);
+      let online = navigator.onLine;
+      let notice: string | number | undefined;
+      let disposed = false;
 
-        if (transition === 'init' || !projectIdeMode) {
+      // One IDE announcement for both states. A queued toast can open after another transition.
+      const showStatus = () => {
+        const message = online
+          ? t('chat.copy.reconnected_43e3de6a')
+          : t('chat.copy.offlineEditsStayLocalUntilThe_6c528a0d');
+        const options = {
+          type: online ? ('success' as const) : ('warning' as const),
+          autoClose: online ? 2500 : (false as const),
+          closeOnClick: online,
+          icon: false as const,
+        };
+
+        if (notice !== undefined) {
+          if (toast.isActive(notice)) {
+            toast.update(notice, { ...options, render: message, delay: null });
+          }
+
           return;
         }
 
-        if (transition === 'offline') {
-          if (networkToastRef.current.offline === undefined) {
-            networkToastRef.current.offline = toast.warn(t('chat.copy.connectionLostReconnecting_f155d22d'), {
-              autoClose: false,
-              closeOnClick: false,
-              icon: false,
-            });
-          }
-        } else if (transition === 'online') {
-          if (networkToastRef.current.offline !== undefined) {
-            toast.dismiss(networkToastRef.current.offline);
-            networkToastRef.current.offline = undefined;
-          }
-
-          if (!networkToastRef.current.first) {
-            toast.success(t('chat.copy.reconnected_43e3de6a'), { autoClose: 2500, icon: false });
-          }
-        }
-
-        networkToastRef.current.first = false;
+        const initial = online;
+        notice = toast(message, {
+          ...options,
+          className: 'bolt-agent-network-notice',
+          onOpen: () => {
+            if (disposed) {
+              toast.dismiss(notice);
+            } else if (initial !== online) {
+              showStatus();
+            }
+          },
+          onClose: () => {
+            notice = undefined;
+          },
+        });
       };
 
-      updateOnlineState('init');
+      const updateOnlineState = (next: boolean) => {
+        setIsOnline(navigator.onLine);
 
-      const onOffline = () => updateOnlineState('offline');
-      const onOnline = () => updateOnlineState('online');
+        if (online !== next && projectIdeMode) {
+          online = next;
+          showStatus();
+        }
+      };
+
+      setIsOnline(online);
+
+      if (projectIdeMode && !online) {
+        showStatus();
+      }
+
+      const onOffline = () => updateOnlineState(false);
+      const onOnline = () => updateOnlineState(true);
 
       window.addEventListener('online', onOnline);
       window.addEventListener('offline', onOffline);
 
       return () => {
+        disposed = true;
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
 
-        if (networkToastRef.current.offline !== undefined) {
-          toast.dismiss(networkToastRef.current.offline);
-          networkToastRef.current.offline = undefined;
+        if (notice !== undefined) {
+          toast.dismiss(notice);
         }
       };
     }, [projectIdeMode]);
@@ -10877,11 +10899,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             ) : null}
           </header>
         )}
-        <div className="bolt-connection-status" role="status" aria-live="polite" data-online={isOnline}>
-          {!isOnline
-            ? t('chat.copy.offlineModeEditsStayLocalUntil_d05ea2ef')
-            : t('chat.copy.connectionHealthy_86695b92')}
-        </div>
+        {!projectIdeMode && (
+          <div className="bolt-connection-status" role="status" aria-live="polite" data-online={isOnline}>
+            {!isOnline
+              ? t('chat.copy.offlineModeEditsStayLocalUntil_d05ea2ef')
+              : t('chat.copy.connectionHealthy_86695b92')}
+          </div>
+        )}
         {commandPaletteOpen && (
           <>
             <button
