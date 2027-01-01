@@ -12968,6 +12968,8 @@ function ProjectIdeApiServicePanel({
         void navigator.clipboard?.writeText(result.shareLink.url).catch(() => {
           // Clipboard may be blocked; the URL is still shown for manual copy.
         });
+      } else if (isCollaboratorInvite) {
+        setActionNotice(t('baseChatAst.collaboration.added'));
       } else {
         setActionNotice(requestNumber === undefined ? formatProjectPanelActionNotice(t, intent) : undefined);
       }

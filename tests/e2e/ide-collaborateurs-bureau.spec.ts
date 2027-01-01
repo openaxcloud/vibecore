@@ -65,10 +65,11 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     const projectId = await compteEtProjet(page, theme, nomEspace());
-    // Le chemin du client : l'IDE, puis « Inviter » dans la barre du haut.
+
+    // Le chemin du client : l'IDE, puis « Ajouter » dans la barre du haut.
     await page.goto(`/projects/${projectId}/ide`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.bolt-project-ide-rail')).toBeVisible({ timeout: 90_000 });
-    await page.getByRole('link', { name: /Inviter des collaborateurs|Invite collaborators/ }).click();
+    await page.getByRole('link', { name: /Ajouter des collaborateurs|Add collaborators/ }).click();
 
     const cartes = page.locator('.bolt-project-collaboration-card');
     await expect(cartes.first()).toBeVisible({ timeout: 90_000 });

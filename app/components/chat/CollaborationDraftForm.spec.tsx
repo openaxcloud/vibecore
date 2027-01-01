@@ -181,7 +181,7 @@ describe('CollaborationDraftForm', () => {
     [403, '{"error":"Denied"}', 'Denied'],
     [429, '{"error":"Busy"}', 'Busy'],
     [200, '{"ok":true}', undefined],
-  ] as const)('submits an invitation once and requires confirmation (%i %s)', async (status, body, error) => {
+  ] as const)('submits a collaborator addition once and requires confirmation (%i %s)', async (status, body, error) => {
     const panel = tree.statements.find(
       (node): node is ts.FunctionDeclaration =>
         ts.isFunctionDeclaration(node) && node.name?.text === 'ProjectIdeApiServicePanel',
@@ -239,7 +239,7 @@ describe('CollaborationDraftForm', () => {
     expect(transport.window.dispatchEvent).toHaveBeenCalledTimes(1);
     expect(transport.window.dispatchEvent.mock.calls[0][0].detail.ok).toBe(!error);
     expect(transport.setError).toHaveBeenLastCalledWith(error);
-    expect(transport.setActionNotice).toHaveBeenLastCalledWith(error ? undefined : 'success');
+    expect(transport.setActionNotice).toHaveBeenLastCalledWith(error ? undefined : 'baseChatAst.collaboration.added');
     expect(address.value).toBe(error ? 'guest@example.test' : '');
     expect(role.value).toBe(error ? 'viewer' : 'member');
   });

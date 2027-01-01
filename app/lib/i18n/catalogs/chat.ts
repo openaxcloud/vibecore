@@ -473,8 +473,8 @@ export const chatEn = {
   'chat.copy.interactiveTerminal_a0b76f34': 'Interactive terminal',
   'chat.copy.interactiveWorkspaceShell_cada4730': 'Interactive workspace shell',
   'chat.copy.inviteByEmailOrUsernameThe_83671d35':
-    'Invite by email or username. The backend resolves this value before granting project access.',
-  'chat.copy.inviteToProject_d1cc986a': 'Invite to project',
+    'Enter the email or username of an existing account. Access is granted immediately. Invitations are unavailable.',
+  'chat.copy.inviteToProject_d1cc986a': 'Add to project',
   'chat.copy.keepThisTabVisibleInThe_506ff6ed': 'Keep this tab visible in the tab strip while you switch context.',
   'chat.copy.key_c67dd20e': 'Key',
   'chat.copy.keyboardMode_648b32a7': 'Keyboard mode',
@@ -2086,8 +2086,8 @@ export const chatFr = {
   'chat.copy.interactiveTerminal_a0b76f34': 'Terminal interactif',
   'chat.copy.interactiveWorkspaceShell_cada4730': "Shell d'espace de travail interactif",
   'chat.copy.inviteByEmailOrUsernameThe_83671d35':
-    "Invitez par e-mail ou par nom d'utilisateur. Le service applicatif résout cette valeur avant d’accorder l’accès au projet.",
-  'chat.copy.inviteToProject_d1cc986a': 'Inviter au projet',
+    'Saisissez l’e-mail ou le nom d’utilisateur d’un compte existant. L’accès est immédiat. L’envoi d’invitations est indisponible.',
+  'chat.copy.inviteToProject_d1cc986a': 'Ajouter au projet',
   'chat.copy.keepThisTabVisibleInThe_506ff6ed':
     "Gardez cet onglet visible dans la bande d'onglets pendant que vous changez de contexte.",
   'chat.copy.key_c67dd20e': 'Clé',
