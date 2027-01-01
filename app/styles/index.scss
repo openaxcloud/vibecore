@@ -5348,7 +5348,8 @@ body :where(.lucide, svg[data-lucide]) {
   opacity: 1;
 }
 
-.bolt-mobile-replit-run[aria-busy='true']::before {
+/* The generic running spinner shifts the stop square 10px off centre. */
+.bolt-mobile-replit-run::before {
   content: none;
 }
 

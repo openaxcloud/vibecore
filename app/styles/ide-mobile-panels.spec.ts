@@ -1047,3 +1047,8 @@ describe('§26 — l’état de départ du panneau Agent se pose sous l’en-tê
     expect(bloc).not.toMatch(/language-switch-reserved-height/);
   });
 });
+
+it('garde le carré Arrêter centré sans ajouter le spinner générique pendant l’exécution', () => {
+  expect(bloc('.bolt-mobile-replit-run::before')).toContain('content: none');
+  expect(bloc(".bolt-mobile-replit-run[aria-busy='true']::after")).toContain('bolt-mobile-run-spin');
+});
