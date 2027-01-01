@@ -8202,9 +8202,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       agentToolAction?.panel === 'preview' &&
       (showMobileLivePreview || (showAgentSuggestions && !recoverReply && hasPreviewSource));
 
+    /*
+     * The compact IDE keeps Agent mounted behind other panels. Use the rendered
+     * panel, since the selected tab can lag behind navigation.
+     */
+    const inactiveMobileAgent = projectIdeMode && useMobileIde && mobilePanel !== 'chat';
+
     const agentPanel = (
       <div
         data-testid="ide-agent-panel"
+        {...(inactiveMobileAgent ? { inert: '' } : {})}
         dir={textDirection}
         aria-live={projectIdeMode ? 'polite' : undefined}
         className={classNames(styles.Chat, 'h-full min-h-0 flex-col flex-grow', {
@@ -16466,7 +16473,7 @@ function ProjectIdePanelContent({
           <div className="bolt-project-collaboration-grid">
             <form onSubmit={onSubmit} className="bolt-project-collaboration-form">
               <input type="hidden" name="intent" value="share-link" />
-              <select name="roleKey" defaultValue="viewer">
+              <select name="roleKey" aria-label={t('chat.sharing.linkAccess')} defaultValue="viewer">
                 <option value="viewer">{t('chat.copy.readOnlyLink_532e235f')}</option>
                 <option value="member">{t('chat.copy.pairProgrammingLink_be0c8ac8')}</option>
               </select>
@@ -16480,7 +16487,7 @@ function ProjectIdePanelContent({
             <form onSubmit={onSubmit} className="bolt-project-collaboration-form">
               <input type="hidden" name="intent" value="ai-sharing" />
               <input type="hidden" name="shared" value={aiConversation.shared ? 'false' : 'true'} />
-              <select name="mode" defaultValue={aiConversation.mode ?? 'comment'}>
+              <select name="mode" aria-label={t('chat.sharing.aiMode')} defaultValue={aiConversation.mode ?? 'comment'}>
                 <option value="read-only">{t('chat.copy.aiReadOnly_09b34a79')}</option>
                 <option value="comment">{t('chat.copy.aiComments_a8a02d41')}</option>
                 <option value="pair-programming">{t('chat.copy.aiPairProgramming_4e0c4554')}</option>

@@ -1,4 +1,6 @@
 export const chatEn = {
+  'chat.sharing.linkAccess': 'Share link access level',
+  'chat.sharing.aiMode': 'AI conversation sharing mode',
   'chat.groups.all': 'All tools',
   'chat.groups.browse': 'By category',
   'chat.groups.hint': 'Search across all categories',
@@ -1609,6 +1611,8 @@ export const chatEn = {
 } as const;
 
 export const chatFr = {
+  'chat.sharing.linkAccess': 'Niveau d’accès du lien de partage',
+  'chat.sharing.aiMode': 'Mode de partage de la conversation avec l’IA',
   'chat.groups.all': 'Tous les outils',
   'chat.groups.browse': 'Par catégories',
   'chat.groups.hint': 'Recherche dans toutes les catégories',
@@ -1983,7 +1987,7 @@ export const chatFr = {
   'chat.copy.executionMode_cb9e185b': "Mode d'exécution",
   'chat.copy.exit_c4098fbe': '· code de sortie',
   'chat.copy.exit_de3ac217': 'code de sortie',
-  'chat.copy.expiresInMinutes_13812bb6': 'Expire dans quelques minutes',
+  'chat.copy.expiresInMinutes_13812bb6': 'Durée de validité en minutes',
   'chat.copy.expiringLinksSharedAiConversationPolicy_fc638296':
     "Les liens expirant, la politique de conversation partagée par l'IA et les modes en lecture seule restent limités à ce projet.",
   'chat.copy.exportAccountJson_90f35d95': 'Exporter le compte JSON',
@@ -2013,7 +2017,7 @@ export const chatFr = {
   'chat.copy.finding_e29e8d94': 'trouver',
   'chat.copy.findInShell_f73f20f0': 'Rechercher dans Shell',
   'chat.copy.fixWithAgent_387d0de5': "Réparer avec l'agent",
-  'chat.copy.focusAgentComposer_778a634b': "Compositeur d'agent de focus",
+  'chat.copy.focusAgentComposer_778a634b': 'Placer le curseur dans le champ de saisie de l’Agent',
   'chat.copy.focusOpenTab_9394aa42': "Focus sur l'onglet ouvert",
   'chat.copy.folderName_b2ce023b': 'Nom du dossier',
   'chat.copy.follow_66587a7a': 'Suivre',
@@ -2774,7 +2778,7 @@ export const chatFr = {
   'chat.copy.conversationalAnswersQuestionsAndProposesScoped_01156362':
     'Conversationnel : répond aux questions et propose des modifications ciblées, mais attend votre départ.',
   'chat.copy.copyTheCurrentPreviewAddressTo_c7d1b1b6': "Copiez l'adresse d'aperçu actuelle dans votre presse-papiers.",
-  'chat.copy.coreECodeWorkflow_2622e876': 'Flux de travail de base du code électronique',
+  'chat.copy.coreECodeWorkflow_2622e876': 'Fonctionnalité de base d’E-Code',
   'chat.copy.crmAndMarketingAutomation_6a8ec43f': 'CRM et automatisation du marketing.',
   'chat.copy.crossToolWorkflowAutomation_1d9b7342': 'Automatisation du flux de travail multi-outils.',
   'chat.copy.customDomains_b18c921e': 'Domaines personnalisés',
@@ -3247,7 +3251,7 @@ export const chatFr = {
   'chat.copy.value0Changed_3fbc2486': '{value0} a changé',
   'chat.copy.value0ChangedFiles_1a946eed': '{value0} fichiers modifiés',
   'chat.copy.value0CommitsToPushValue1Commits_3da2e29d':
-    "{value0} s'engage à pousser, {value1} s'engage à tirer. Ouvrir les actions pousser et tirer.",
+    'Commits à envoyer : {value0}. Commits à récupérer : {value1}. Ouvrir les actions d’envoi et de récupération.',
   'chat.copy.value0CurrentlyHasAccessTo_25db6291': '{value0} a actuellement accès à :',
   'chat.copy.value0DependenciesDetected_f8e7ed82': '{value0} dépendances détectées',
   'chat.copy.value0ErrorsValue1Warnings_500056a8': '{value0} erreurs, {value1} avertissements',
@@ -3261,8 +3265,7 @@ export const chatFr = {
   'chat.copy.value0S_659ddab8': '{value0} s',
   'chat.copy.value0Shortcut_3842fc24': 'Raccourci {value0}',
   'chat.copy.value0Shortcuts_52261c31': '{value0} raccourcis',
-  'chat.copy.value0ToPushValue1ToPull_14e8383b':
-    '{value0} pour pousser, {value1} pour tirer — cliquez pour pousser/tirer',
+  'chat.copy.value0ToPushValue1ToPull_14e8383b': 'Commits à envoyer : {value0}. Commits à récupérer : {value1}.',
   'chat.copy.value0Value1Notifications_a1f4307f': '{value0} {value1} notifications',
   'chat.copy.value0WorkspaceLogsValue1LogLines_8bbbae16':
     "{value0} journaux de l'espace de travail. {value1} lignes de journal.",

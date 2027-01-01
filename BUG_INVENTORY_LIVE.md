@@ -4,10 +4,11 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-634 entrées.
+635 entrées.
 
 ## Sans section
 
+- [BUG-IDE-AGENT-FOCUS-SHARING](docs/bugs/BUG-IDE-AGENT-FOCUS-SHARING.md) — P1 — Focus dans l’Agent masqué et listes de partage sans nom accessible. — 📤 Dispatché : ☑ · 💻 Codé : ☐ local uniquement · ✅ Testé live : ☐
 - [BUG-NETWORK-DEPENDENCIES-20261021](docs/bugs/BUG-NETWORK-DEPENDENCIES-20261021.md) — 📤 Dispatché : Triage des high production demandé le 21 octobre 2026 ; base main 883af053. · 💻 Codé : Branche isolée : ws résolu en 8.22.0 (minimum corrigé 8.21.0), compression 1.8.2. Aucun seuil de scan, délai o · ✅ Testé live : Reproductions locales loopback avec vrais sockets et flux zlib : ancien ws accepte 16 385 fragments de 1 octet
 - [BUG-METHODE-MODULE-MORT-002](docs/bugs/BUG-METHODE-MODULE-MORT-002.md) — Suite de -001 : la ligne de base traitée, et le scanner corrigé de DEUX faux positifs. — 📤 Dispatché : ☑ 15/09 · 💻 Codé : ☑ 15/09 · ✅ Testé live : ☐
 - [BUG-WEBKIT-SCROLL-FIL-001](docs/bugs/BUG-WEBKIT-SCROLL-FIL-001.md) — P1 à confirmer — sur WebKit, le fil de l'agent ne se remonte pas : la sonde qui le fait défiler rend `false` 3 FOIS SUR 3 à 768 px — 📤 Dispatché : ☑ 10/09 · 💻 Codé : ☑ 14/09 — cause tranchée, corrigé · ✅ Testé live : ☐
