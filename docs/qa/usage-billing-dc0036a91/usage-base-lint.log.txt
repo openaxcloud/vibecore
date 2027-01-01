@@ -1,0 +1,10 @@
+
+/workspace/vibecore/services/api/src/tests/ai-usage-organization-scope.spec.ts
+   2:1  error  '../app.js' import is restricted from being used by a pattern. Relative imports are not allowed. Please use '~/' instead  no-restricted-imports
+  14:3  error  Expected blank line before this statement                                                                                 padding-line-between-statements
+  20:3  error  Expected blank line before this statement                                                                                 padding-line-between-statements
+  31:3  error  Expected blank line before this statement                                                                                 padding-line-between-statements
+
+✖ 4 problems (4 errors, 0 warnings)
+  3 errors and 0 warnings potentially fixable with the `--fix` option.
+

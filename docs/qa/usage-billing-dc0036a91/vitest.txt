@@ -1,0 +1,18 @@
+
+ RUN  v3.2.6 /workspace/vibecore/services/api
+
+ ✓ src/tests/usage-breakdown-routes.spec.ts > GET /orgs/:orgId/usage/breakdown > aggregates spend + quantity per resource category for the period 458ms
+ ✓ src/tests/usage-breakdown-routes.spec.ts > GET /orgs/:orgId/usage/breakdown > requires usage:read (401 without auth) 420ms
+ ✓ src/tests/usage-breakdown-routes.spec.ts > GET /orgs/:orgId/usage/breakdown > returns empty categories (no events) without erroring 316ms
+ ✓ src/tests/ai-usage-organization-scope.spec.ts > AI usage organization selection > selects the requested second organization, not the first accessible one 560ms
+ ✓ src/tests/ai-usage-organization-scope.spec.ts > AI usage organization selection > does not fall back to another organization when the requested one is unauthorized 189ms
+ ✓ src/tests/ai-usage-organization-scope.spec.ts > AI usage organization selection > still applies usage:read to an explicit organization 145ms
+ ✓ src/tests/ai-usage-organization-scope.spec.ts > AI usage organization selection > retains unscoped compatibility and validates an empty explicit scope 77ms
+ ✓ src/tests/ai-usage-organization-scope.spec.ts > Usage ledger and billing summary reads > counts each in-range ID once on repeated reads, including equal amounts 137ms
+ ✓ src/tests/ai-usage-organization-scope.spec.ts > Usage ledger and billing summary reads > distinguishes an empty window and absent invoices from an unavailable ledger 67ms
+
+ Test Files  2 passed (2)
+      Tests  9 passed (9)
+   Start at  19:05:06
+   Duration  14.84s (transform 8.04s, setup 0ms, collect 23.28s, tests 2.37s, environment 0ms, prepare 670ms)
+

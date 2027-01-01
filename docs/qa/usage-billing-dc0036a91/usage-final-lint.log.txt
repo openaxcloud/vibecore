@@ -1,0 +1,6 @@
+
+/workspace/vibecore/services/api/src/tests/ai-usage-organization-scope.spec.ts
+  2:1  error  '../app.js' import is restricted from being used by a pattern. Relative imports are not allowed. Please use '~/' instead  no-restricted-imports
+
+✖ 1 problem (1 error, 0 warnings)
+
