@@ -8,11 +8,6 @@
 
 export const en = {
   // Global locale and application chrome
-  'editorPreview.loading': 'Loading PNG preview…',
-  'editorPreview.unsupported': 'Only static PNG images can be previewed.',
-  'editorPreview.invalid': 'Unable to read this PNG image.',
-  'editorPreview.limit': 'This PNG exceeds the preview limits (4 MiB, 4096 pixels per side, 8 million pixels total).',
-  'editorPreview.ready': 'PNG preview ready.',
   'common.binaryUnavailable': 'Binary files cannot be previewed in the editor.',
   'common.unavailable': 'Unavailable',
   'locale.switchLabel': 'Choose display language',
