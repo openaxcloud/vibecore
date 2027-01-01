@@ -21113,6 +21113,28 @@ function ConsensusLaneChips({ label, roles, tone }: { label: string; roles: stri
   );
 }
 
+const CONSENSUS_DETAIL_LABELS = new Map([
+  ['accepted', 'chat.consensus.detail.accepted'],
+  ['rejected', 'chat.consensus.detail.rejected'],
+  ['inconclusive', 'chat.consensus.detail.inconclusive'],
+  ['risk', 'chat.consensus.detail.risk'],
+  ['verification', 'chat.consensus.detail.verification'],
+  ['file', 'chat.consensus.detail.file'],
+  ['high', 'chat.consensus.detail.high'],
+  ['medium', 'chat.consensus.detail.medium'],
+  ['low', 'chat.consensus.detail.low'],
+  ['file-overlap', 'chat.consensus.detail.file-overlap'],
+  ['risk-disagreement', 'chat.consensus.detail.risk-disagreement'],
+  ['verification-gap', 'chat.consensus.detail.verification-gap'],
+  ['role-failure', 'chat.consensus.detail.role-failure'],
+]);
+
+function consensusDetailLabel(t: TFunction, code: string) {
+  const key = CONSENSUS_DETAIL_LABELS.get(code);
+
+  return key ? t(key) : code;
+}
+
 const CONSENSUS_DECISION_CLASS: Record<string, string> = {
   accepted: 'text-[var(--status-success-text)]',
   rejected: 'text-[var(--status-error-text)]',
@@ -21150,10 +21172,10 @@ function ConsensusVoteDetail({ detail }: { detail: ConsensusRecordDetailView }) 
                       CONSENSUS_DECISION_CLASS[vote.decision] ?? 'text-bolt-elements-textSecondary'
                     }`}
                   >
-                    {vote.decision}
+                    {consensusDetailLabel(t, vote.decision)}
                   </span>
                   <span className="text-[11px] uppercase tracking-wide text-bolt-elements-textSecondary">
-                    {vote.type}
+                    {consensusDetailLabel(t, vote.type)}
                   </span>
                   <span className="ml-auto text-[11px] text-bolt-elements-textSecondary">
                     {Math.round(Math.max(0, Math.min(1, vote.agreementRatio)) * 100)}
@@ -21203,9 +21225,9 @@ function ConsensusVoteDetail({ detail }: { detail: ConsensusRecordDetailView }) 
                     'text-bolt-elements-textSecondary border-bolt-elements-borderColor'
                   }`}
                 >
-                  {conflict.severity}
+                  {consensusDetailLabel(t, conflict.severity)}
                 </span>
-                <span className="text-bolt-elements-textSecondary">{conflict.type}</span>
+                <span className="text-bolt-elements-textSecondary">{consensusDetailLabel(t, conflict.type)}</span>
                 <span className="text-bolt-elements-textPrimary">{conflict.description}</span>
                 {conflict.involvedRoles.length ? (
                   <span className="text-bolt-elements-textSecondary">
