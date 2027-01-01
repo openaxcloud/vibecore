@@ -12356,6 +12356,7 @@ function ProjectIdeApiServicePanel({
     ? `${projectId}:${panel}${requestedWorkspaceId ? `:${requestedWorkspaceId}` : ''}`
     : undefined;
 
+  const requiresHistoryRead = Boolean(projectId) && (panel === 'workflows' || panel === 'logs');
   const seededCache = readProjectPanelCache(panelCacheKey);
   const [payload, setPayload] = useState<any>(() => initialPayload ?? seededCache?.payload);
   const hasCommittedPayloadRef = useRef(Boolean(payload));
@@ -12469,7 +12470,7 @@ function ProjectIdeApiServicePanel({
        */
       if (options?.retry) {
         // Discard failed reads before showing the retry loader.
-        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions') {
+        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions' || requiresHistoryRead) {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
@@ -12496,7 +12497,10 @@ function ProjectIdeApiServicePanel({
        * A background database retry must not erase the only recovery action
        * while its replacement response is still pending.
        */
-      if (!['database', 'debugger', 'deployments', 'extensions'].includes(panel) || !options?.silent) {
+      if (
+        (!requiresHistoryRead && !['database', 'debugger', 'deployments', 'extensions'].includes(panel)) ||
+        !options?.silent
+      ) {
         setError(undefined);
       }
 
@@ -12581,7 +12585,7 @@ function ProjectIdeApiServicePanel({
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
           console.warn('IDE panel returned an error envelope', { panel, serverError: result.error });
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
-        } else if ((panel === 'database' || panel === 'extensions') && options?.silent) {
+        } else if ((panel === 'database' || panel === 'extensions' || requiresHistoryRead) && options?.silent) {
           setError(undefined);
         }
 
@@ -12623,7 +12627,7 @@ function ProjectIdeApiServicePanel({
 
       return undefined;
     },
-    [fetchPanel, panel, projectId, requestedWorkspaceId, panelCacheKey, t],
+    [fetchPanel, panel, projectId, requestedWorkspaceId, panelCacheKey, requiresHistoryRead, t],
   );
 
   useEffect(() => {
@@ -13110,8 +13114,11 @@ function ProjectIdeApiServicePanel({
             </div>
           </div>
         ) : null}
-        {/* Keep failed reads out of forms and the project extensions marketplace. */}
-        {((panel === 'database' || panel === 'collaborators' || (panel === 'extensions' && projectId)) &&
+        {/* A failed read must not present an empty history or actionable forms. */}
+        {((panel === 'database' ||
+          panel === 'collaborators' ||
+          (panel === 'extensions' && projectId) ||
+          requiresHistoryRead) &&
           (!payload || payload.status === 'error')) ||
         (busy && !payload) ? (
           <div className="flex flex-col gap-3">

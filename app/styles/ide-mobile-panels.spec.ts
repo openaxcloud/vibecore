@@ -118,6 +118,13 @@ describe('2. carte de démarrage de la Webview sur téléphone', () => {
 });
 
 describe('3. panneau Journaux sur téléphone', () => {
+  it('laisse la place au niveau traduit et replie les messages longs', () => {
+    const ligne = bloc('.bolt-project-log-line');
+    expect(ligne).toMatch(/display:\s*flex/);
+    expect(ligne).toMatch(/flex-wrap:\s*wrap/);
+    expect(bloc('.bolt-project-log-line > code')).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
   it('une seule famille de boutons : 28 px, 12 px, même bordure', () => {
     const boutons = bloc(
       '.bolt-responsive-ide-mobile .bolt-project-console-header button,\n  .bolt-responsive-ide-mobile .bolt-project-console-header .bolt-project-console-status',
