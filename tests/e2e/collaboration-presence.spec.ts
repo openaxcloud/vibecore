@@ -1,5 +1,86 @@
-import { expect, test, type Locator, type WebSocketRoute } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect as baseExpect, test, type Locator, type WebSocketRoute } from '@playwright/test';
 import JSZip from 'jszip';
+
+const expect = baseExpect.configure({ timeout: 20_000 });
+
+let origin = 'http://127.0.0.1:23340';
+
+test.use({ serviceWorkers: 'block' });
+
+function useCollaborationServers() {
+  const children: ChildProcess[] = [];
+
+  test.beforeAll(async ({ baseURL }, info) => {
+    test.setTimeout(150_000);
+
+    /*
+     * The standalone config owns its two servers. The standard suite needs an
+     * isolated SSR process too: page.route cannot intercept the IDE loader's GETs.
+     */
+    if (baseURL === origin) {
+      return;
+    }
+
+    const host = '127.0.0.1';
+    const port = 23342 + info.workerIndex * 2;
+    const apiPort = String(port + 1);
+    origin = `http://${host}:${port}`;
+
+    const env = { ...process.env, HOST: host, PORT: String(port), SAAS_API_URL: `http://${host}:${apiPort}` };
+    const built = process.env.CI || existsSync('build/server/index.js');
+
+    children.push(
+      spawn(process.execPath, ['--import', 'tsx', 'tests/local-collaboration/api.ts'], {
+        env: { ...process.env, COLLAB_FIXTURE_PORT: apiPort },
+        stdio: 'inherit',
+      }),
+      built
+        ? spawn(resolve('node_modules/.bin/react-router-serve'), ['build/server/index.js'], {
+            env: { ...env, NODE_ENV: 'production' },
+            stdio: 'inherit',
+          })
+        : spawn(
+            resolve('node_modules/.bin/react-router'),
+            ['dev', '--host', host, '--port', String(port), '--strictPort'],
+            {
+              env,
+              stdio: 'inherit',
+            },
+          ),
+    );
+
+    await expect
+      .poll(
+        async () => {
+          if (children.some((child) => child.exitCode !== null)) {
+            throw new Error('Collaboration fixture stopped during setup');
+          }
+
+          return Promise.all(
+            [env.SAAS_API_URL, origin].map(async (url) =>
+              fetch(url, { signal: AbortSignal.timeout(5000) }).then(
+                (response) => response.ok,
+                () => false,
+              ),
+            ),
+          ).then((ready) => ready.every(Boolean));
+        },
+        { timeout: 120_000 },
+      )
+      .toBe(true);
+  });
+
+  test.afterAll(() => {
+    for (const child of children) {
+      child.kill();
+    }
+  });
+}
+
+useCollaborationServers();
 
 const alice = { userId: 'alice', displayName: 'Alice QA' };
 const presence = [{ ...alice, sessionId: 'a', filePath: 'demo.ts', mode: 'editing', status: 'online' }];
@@ -37,9 +118,8 @@ for (const lang of ['fr', 'en']) {
         hasTouch: mobile,
       });
 
-      test('presence, activity and simulated invitation feedback', async ({ page, baseURL }, info) => {
-        const origin = 'http://127.0.0.1:23340';
-        expect(baseURL).toBe(origin);
+      test('presence, activity and simulated invitation feedback', async ({ page }, info) => {
+        test.setTimeout(180_000);
 
         const zip = new JSZip();
         zip.file('demo.ts', 'export const a = 1;');
@@ -125,7 +205,7 @@ for (const lang of ['fr', 'en']) {
 
           if (path.endsWith('/collaboration-ws')) {
             return online
-              ? route.fulfill({ json: { websocketUrl: 'ws://127.0.0.1:23340/fixture' } })
+              ? route.fulfill({ json: { websocketUrl: origin.replace('http:', 'ws:') + '/fixture' } })
               : route.fulfill({ status: 503, json: {} });
           }
 
@@ -142,7 +222,7 @@ for (const lang of ['fr', 'en']) {
           return route.continue();
         });
 
-        await page.goto('/projects/demo/ide', { waitUntil: 'domcontentloaded' });
+        await page.goto(`${origin}/projects/demo/ide`, { waitUntil: 'domcontentloaded' });
 
         if (mobile) {
           await page.getByTestId('button-more').filter({ visible: true }).first().click();

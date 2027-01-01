@@ -29,4 +29,4 @@ createServer((req, res) => {
       git: {},
     }),
   );
-}).listen(23341, '127.0.0.1');
+}).listen(Number(process.env.COLLAB_FIXTURE_PORT ?? 23341), '127.0.0.1');

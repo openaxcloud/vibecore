@@ -4,8 +4,8 @@ import { defineConfig } from '@playwright/test';
 const baseURL = 'http://127.0.0.1:23340';
 
 export default defineConfig({
-  testDir: './tests/local-collaboration',
-  testMatch: 'presence.playwright.ts',
+  testDir: './tests/e2e',
+  testMatch: 'collaboration-presence.spec.ts',
   timeout: 180_000,
   expect: { timeout: 20_000 },
   workers: 2,
