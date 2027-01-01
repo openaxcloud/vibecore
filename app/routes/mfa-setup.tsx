@@ -40,10 +40,18 @@ type MfaLoaderData = {
  */
 export async function loader({ request }: EnterpriseLoaderArgs) {
   const language = resolveMfaSetupLanguage(resolveRequestLocale(request).language);
-  const me = await apiRequest<{ user?: { mfaEnabled?: boolean } }>(request, '/auth/me');
 
-  if (me?.user?.mfaEnabled) {
-    return json<MfaLoaderData>({ status: 'enabled', language });
+  try {
+    const me = await apiRequest<{ user?: { mfaEnabled?: boolean } }>(request, '/auth/me');
+
+    if (me?.user?.mfaEnabled) {
+      return json<MfaLoaderData>({ status: 'enabled', language });
+    }
+  } catch (error) {
+    // Stay on the required enrollment page and let its API enforce reauthentication.
+    if (!(error instanceof Response && error.status === 302 && error.headers.get('Location') === '/mfa-setup')) {
+      throw error;
+    }
   }
 
   try {
