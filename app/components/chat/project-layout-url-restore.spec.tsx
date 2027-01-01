@@ -408,6 +408,28 @@ function read(view: ReturnType<typeof render>) {
 beforeEach(oublierDispositionTransmise);
 afterEach(cleanup);
 describe('initial URL and delayed layout restoration', () => {
+  it('selects the linked mobile service before and after a delayed layout restore', async () => {
+    const memory = deferred();
+    const view = render(<Harness memory={memory.promise} panel="secrets" useMobileIde />);
+    const active = () => view.getByTestId('active').textContent;
+    const initial = read(view);
+    expect(active()).toBe('secrets');
+    expect(initial.tabs.find((tab: { id: string }) => tab.id === initial.activeTabId)?.panel).toBe('secrets');
+
+    await act(async () => memory.resolve(saved));
+
+    const restored = read(view);
+    expect(active()).toBe('secrets');
+    expect(restored.tabs.map((tab: { panel: string }) => tab.panel)).toEqual([
+      'editor',
+      'preview',
+      'snapshots',
+      'deployments',
+      'secrets',
+    ]);
+    expect(restored.activeTabId).toBe(restored.tabs[4].id);
+  });
+
   it('selects the existing service tab once mobile history commits, including Forward', () => {
     const memory = deferred();
 
@@ -424,7 +446,7 @@ describe('initial URL and delayed layout restoration', () => {
     const view = render(route('env', 0));
     const open = () => fireEvent.click(view.getByRole('button', { name: 'Open tool' }));
     const active = () => view.getByTestId('active').textContent;
-    expect(active()).toBe('editor');
+    expect(active()).toBe('env');
     open();
 
     const envId = read(view).activeTabId;

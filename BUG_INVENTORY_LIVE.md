@@ -923,7 +923,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 ## Navigation de l’IDE
 
 - [BUG-IDE-CANONICAL-OFFLINE-001](docs/bugs/BUG-IDE-CANONICAL-OFFLINE-001.md) — Une coupure réseau peut faire disparaître l’IDE lors d’un changement de panneau sur /@compte/projet. — 📤 Dispatché : ☑ Reprise de l’IDE déjà ouvert sur l’adresse canonique. · 💻 Codé : ☐ Correctif local en attente d’intégration. · ✅ Testé live : ☐ Aucune vérification en production. En local, vérifier que la valeur modifiée pendant la coupure apparaît apr
-- [BUG-IDE-MOBILE-SECRETS-INITIAL-001](docs/bugs/BUG-IDE-MOBILE-SECRETS-INITIAL-001.md) — Sur mobile, une ouverture directe de Secrets peut enregistrer Éditeur comme onglet actif. — 📤 Dispatché : ☐ Constat distinct de la reprise réseau, documenté pour suivi. · 💻 Codé : ☐ Disposition initiale inchangée. · ✅ Testé live : ☐ Constat local sur données synthétiques uniquement.
+- [BUG-IDE-MOBILE-SECRETS-INITIAL-001](docs/bugs/BUG-IDE-MOBILE-SECRETS-INITIAL-001.md) — Sur mobile, une ouverture directe de Secrets peut enregistrer Éditeur comme onglet actif. — 📤 Dispatché : ☑ Sélection initiale du panneau mobile indiqué par l’URL. · 💻 Codé : ☐ Correctif de branche en attente d’intégration. · ✅ Testé live : ☐ Vérification locale sur banc synthétique Chromium FR/EN, mobile et bureau.
 
 ## Résidus non tabulaires — reportés mot pour mot
 
