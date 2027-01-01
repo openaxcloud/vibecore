@@ -7,7 +7,9 @@ test('agent scroll button clears every line and releases its space without shift
   const { css } = await compileAsync('app/styles/index.scss');
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.setContent(`<style>${css}</style>
+  await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>${css}</style>
+    <body style="margin:0">
     <main class="bolt-project-agent-scroll" style="display:flex;flex-direction:column;height:460px">
       <div id="port" style="overflow:auto">
         <div class="bolt-project-agent-transcript">
@@ -19,7 +21,7 @@ test('agent scroll button clears every line and releases its space without shift
         <button class="bolt-agent-scroll-to-bottom" data-vc-tooltip="Latest">↓</button>
       </div>
       <textarea style="flex:none;height:80px"></textarea>
-    </main>`);
+    </main></body>`);
 
   const button = page.getByRole('button');
   const port = page.locator('#port');
@@ -51,7 +53,15 @@ test('agent scroll button clears every line and releases its space without shift
 
         return [rect.x, rect.y, rect.width, rect.height];
       })
-      .then((size) => expect(size).toEqual([bounds!.x, bounds!.y, bounds!.width, bounds!.height + 52]));
+      .then((size) => {
+        // Mobile scaling can round Playwright's boundingBox differently from the DOMRect.
+        expect(size).toEqual([
+          expect.closeTo(bounds!.x, 3),
+          expect.closeTo(bounds!.y, 3),
+          expect.closeTo(bounds!.width, 3),
+          expect.closeTo(bounds!.height + 52, 3),
+        ]);
+      });
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -91,6 +101,8 @@ test('agent scroll button clears every line and releases its space without shift
       main.style.width = '100%';
       main.style.height = innerHeight - 48 - bottom + 'px';
     }, inset);
+
+    expect(await page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
 
     const bounds = (await port.boundingBox())!;
     const target = (await button.boundingBox())!;
