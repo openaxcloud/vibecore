@@ -12329,6 +12329,44 @@ function LegacyDomainsServicePanel({ projectId }: { projectId?: string }) {
   return <ProjectIdeServicePanel projectId={projectId} panel="deployments" />;
 }
 
+type ExtensionReadback = {
+  projectId: string;
+  action: string | null;
+  slug: string;
+  installId: string;
+};
+
+function confirmsExtensionChange(expected: ExtensionReadback, installs: unknown): boolean {
+  if (!Array.isArray(installs) || !installs.every((item) => typeof item?.id === 'string' && item.id.trim())) {
+    return false;
+  }
+
+  // A refused reservation only requires a complete refresh, since no write was sent.
+  if (expected.action === null) {
+    return true;
+  }
+
+  if (expected.action === 'install') {
+    return Boolean(expected.slug) && installs.some((item) => item.catalogEntry?.slug === expected.slug);
+  }
+
+  if (!expected.installId) {
+    return false;
+  }
+
+  const matches = installs.filter((item) => item.id === expected.installId);
+
+  if (expected.action === 'remove') {
+    return matches.length === 0;
+  }
+
+  return (
+    (expected.action === 'enable' || expected.action === 'disable') &&
+    matches.length === 1 &&
+    matches[0].enabled === (expected.action === 'enable')
+  );
+}
+
 function ProjectIdeApiServicePanel({
   paneId,
   projectId,
@@ -12368,7 +12406,7 @@ function ProjectIdeApiServicePanel({
   const [actionNotice, setActionNotice] = useState<string>();
   const [extensionFailure, setExtensionFailure] = useState<string>();
   const extensionPending = useRef(false);
-  const extensionReadback = useRef<string>();
+  const extensionReadback = useRef<ExtensionReadback>();
 
   // On a short screen the action card can be several screens below the alert.
   const revealExtensionFailure = useCallback((alert: HTMLDivElement | null) => {
@@ -12586,14 +12624,16 @@ function ProjectIdeApiServicePanel({
           return undefined;
         }
 
-        if (panel === 'extensions' && extensionReadback.current === projectId) {
-          // Never replace confirmed cards with a partial or unrelated response after a lost receipt.
+        const expected = extensionReadback.current;
+
+        if (panel === 'extensions' && expected?.projectId === projectId) {
+          // A valid but stale GET must not replace confirmed cards or unlock another write.
           if (
             result.panel !== panel ||
             result.project?.id !== projectId ||
             (result.status !== 'ok' && result.status !== 'empty') ||
-            !Array.isArray(result.data?.mcpInstalls) ||
-            !Array.isArray(result.data?.mcpCatalog)
+            !Array.isArray(result.data?.mcpCatalog) ||
+            !confirmsExtensionChange(expected, result.data.mcpInstalls)
           ) {
             setError(t('baseChatAst.panel.extensionUnknown'));
 
@@ -12601,6 +12641,10 @@ function ProjectIdeApiServicePanel({
           }
 
           extensionReadback.current = undefined;
+
+          if (!extensionPending.current) {
+            setExtensionFailure(undefined);
+          }
         }
 
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
@@ -12757,7 +12801,7 @@ function ProjectIdeApiServicePanel({
     }
 
     if (panel === 'extensions') {
-      if (busy || extensionPending.current || extensionReadback.current === projectId || error) {
+      if (busy || extensionPending.current || extensionReadback.current?.projectId === projectId || error) {
         return false;
       }
 
@@ -12816,16 +12860,25 @@ function ProjectIdeApiServicePanel({
 
     let savingForPublication = false;
 
-    async function reportExtensionFailure(message: string, uncertain = false) {
+    function expectExtensionChange(refused = false) {
+      extensionReadback.current = {
+        projectId: projectId!,
+        action: refused ? null : String(formData.get('extensionAction') ?? 'install'),
+        slug: String(formData.get('extension') ?? '').trim(),
+        installId: String(formData.get('installId') ?? '').trim(),
+      };
+    }
+
+    async function reportExtensionFailure(message: string, refresh = false, refused = false) {
       setExtensionFailure(message);
       setActionNotice(undefined);
       window.dispatchEvent(
         new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
       );
 
-      if (uncertain) {
+      if (refresh) {
         // Keep the write lock until a new GET supersedes all pre-write reads.
-        extensionReadback.current = projectId;
+        expectExtensionChange(refused);
         await loadPanel({ silent: true, afterWrite: true });
       }
 
@@ -12881,9 +12934,21 @@ function ProjectIdeApiServicePanel({
       if (panel === 'extensions' && (!response.ok || result?.ok !== true)) {
         const failure = panelActionFailureMessage(result, t('baseChatAst.panel.extensionUnknown'));
 
+        // A failed reservation is rejected before the service receives the command.
+        const refused = response.status === 503 && result?.code === 'EXTENSION_UNCONFIRMED';
         const uncertain = response.ok || result?.code === 'EXTENSION_UNCONFIRMED' || response.status >= 500;
 
-        return await reportExtensionFailure(failure.message, uncertain);
+        return await reportExtensionFailure(failure.message, uncertain, refused);
+      }
+
+      if (panel === 'extensions') {
+        expectExtensionChange();
+
+        const confirmed = await loadPanel({ silent: true, afterWrite: true });
+
+        if (!confirmed || extensionReadback.current) {
+          return await reportExtensionFailure(t('baseChatAst.panel.extensionUnknown'));
+        }
       }
 
       // Require a receipt even if the HTTP status arrived before a truncated body.
@@ -13028,10 +13093,7 @@ function ProjectIdeApiServicePanel({
 
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
 
-      if (panel === 'extensions') {
-        // Keep the controls disabled until the fresh GET replaces the pre-write cards.
-        await loadPanel({ silent: true, afterWrite: true });
-      } else if (!checkWrite) {
+      if (panel !== 'extensions' && !checkWrite) {
         void loadPanel({ silent: true });
       }
 
@@ -13147,6 +13209,7 @@ function ProjectIdeApiServicePanel({
         {error ? (
           <div
             className="mb-4 flex items-start gap-3 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
+            ref={panel === 'extensions' ? revealExtensionFailure : undefined}
             role="alert"
           >
             <span className="flex-1">{error}</span>
@@ -13157,7 +13220,9 @@ function ProjectIdeApiServicePanel({
               onClick={() => void loadPanel({ retry: true })}
               disabled={busy}
             >
-              {t('chat.copy.retry_9f5cd8a2')}
+              {panel === 'extensions' && extensionReadback.current?.projectId === projectId
+                ? t('baseChatAst.panel.extensionRefresh')
+                : t('chat.copy.retry_9f5cd8a2')}
             </PanelButton>
           </div>
         ) : null}
@@ -13277,7 +13342,9 @@ function ProjectIdeApiServicePanel({
               project={project}
               projectId={projectId}
               onSubmit={submit}
-              busy={busy || (panel === 'extensions' && Boolean(error))}
+              busy={
+                busy || (panel === 'extensions' && Boolean(error || extensionReadback.current?.projectId === projectId))
+              }
               reload={loadPanel}
               lastLoadedAt={lastLoadedAt}
             />
@@ -22128,6 +22195,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
   const normalizedQuery = query.trim().toLowerCase();
 
   const domains = ['All', ...Array.from(new Set(catalog.map((entry) => String(entry.domain ?? '')).filter(Boolean)))];
+  const hideInstallPrompt = busy && installs.length === 0;
   const installedSlugs = new Set(installs.map((install) => install.catalogEntry?.slug));
 
   const visibleCatalog = catalog.filter((entry) => {
@@ -22148,12 +22216,17 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
       <header className="bolt-project-extensions-hero">
         <div>
           <strong>{t('chat.copy.extensions_656bcfe2')}</strong>
-          <span>{t('chat.copy.installMcpServersToExtendThe_2040a281')}</span>
+          {!hideInstallPrompt && <span>{t('chat.copy.installMcpServersToExtendThe_2040a281')}</span>}
         </div>
-        <div className="bolt-project-extensions-summary" aria-label={t('chat.copy.installedExtensionSummary_16466bd6')}>
-          <strong>{installs.length}</strong>
-          <span>{t('chat.copy.installed_85841abd')}</span>
-        </div>
+        {!hideInstallPrompt && (
+          <div
+            className="bolt-project-extensions-summary"
+            aria-label={t('chat.copy.installedExtensionSummary_16466bd6')}
+          >
+            <strong>{installs.length}</strong>
+            <span>{t('chat.copy.installed_85841abd')}</span>
+          </div>
+        )}
       </header>
 
       <div className="bolt-project-panel-toolbar">
@@ -22225,12 +22298,12 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
               </article>
             ))}
           </div>
-        ) : (
+        ) : !hideInstallPrompt ? (
           <PanelEmptyState
             icon="i-ph:puzzle-piece"
             title={t('chat.copy.noExtensionsInstalledYetInstallOne_d6597fc4')}
           />
-        )}
+        ) : null}
         {legacyInstalled.length ? (
           <p className="bolt-project-extension-legacy-note">
             {t('chat.copy.legacyWorkspaceExtensionsReadOnly_a2563ac6')}
@@ -22265,7 +22338,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
                         ? t('chat.copy.installed_7bb4405c')
                         : t('chat.copy.value0Installs_caea0dc2', { value0: entry.installCount ?? 0 })}
                     </em>
-                    <form onSubmit={onSubmit}>
+                    <form onSubmit={onSubmit} className={busy && !isInstalled ? 'invisible' : undefined}>
                       <input name="extension" value={entry.slug} type="hidden" />
                       <input name="extensionAction" value="install" type="hidden" />
                       <PanelButton disabled={busy || isInstalled}>

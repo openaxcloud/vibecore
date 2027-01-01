@@ -82,6 +82,7 @@ const compiled = ts.transpileModule(
       'projectPanelFetchRetryDelay',
       'shouldRetryProjectPanelFetch',
       'shouldRetryProjectPanelNetworkError',
+      'confirmsExtensionChange',
       'ProjectIdeApiServicePanel',
       'formatProjectPanelActionNotice',
     ]),
@@ -168,7 +169,7 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
     }: {
       panel: string;
       onSubmit: (body: FormData) => Promise<boolean>;
-      data: { attempt?: string; realtime?: { status: string } };
+      data: { attempt?: string; action?: string; realtime?: { status: string } };
       busy: boolean;
     }) => (
       <div
@@ -183,7 +184,8 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
             disabled={busy}
             onClick={() => {
               const body = new FormData();
-              body.set('extensionAction', 'install');
+              body.set('extensionAction', data.action ?? 'install');
+              body.set('installId', 'target');
               body.set('extension', 'alpha');
               void onSubmit(body);
             }}
@@ -1081,6 +1083,62 @@ describe('Extensions panel availability', () => {
 });
 
 describe('Extensions readback', () => {
+  const installed = { id: 'target', catalogEntry: { slug: 'alpha' }, enabled: true };
+  const disabled = { ...installed, enabled: false };
+  const other = { id: 'other', catalogEntry: { slug: 'beta' }, enabled: true };
+
+  it.each([
+    { action: 'install', old: [other], fresh: [installed] },
+    { action: 'enable', old: [disabled, other], fresh: [installed] },
+    { action: 'disable', old: [installed], fresh: [disabled] },
+    { action: 'remove', old: [installed], fresh: [other] },
+  ])('keeps $action locked after a stale GET and recovers by reading only', async ({ action, old, fresh }) => {
+    const reply = (attempt: string, mcpInstalls: unknown[]) =>
+      Response.json({
+        panel: 'extensions',
+        status: 'ok',
+        project: { id: 'stale-' + action },
+        data: { action, attempt, mcpInstalls, mcpCatalog: [] },
+      });
+
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(reply('initial', old))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(reply('stale', old))
+      .mockResolvedValueOnce(reply('partial', [{}]))
+      .mockResolvedValueOnce(reply('fresh', fresh));
+
+    const { Panel } = wrapper(transport);
+    const events = vi.spyOn(window, 'dispatchEvent');
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId={'stale-' + action} panel="extensions" />));
+
+    const submit = () => document.querySelector<HTMLButtonElement>('[data-test-install]')!;
+    const refresh = () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+    await act(async () => submit().click());
+
+    for (const attempt of ['stale', 'partial']) {
+      expect(document.querySelector('[data-attempt="initial"]'), attempt).not.toBeNull();
+      expect(submit().disabled).toBe(true);
+      expect(document.body.textContent).not.toContain('baseChatAst.panel.action.saved');
+      expect(refresh().textContent).toBe('baseChatAst.panel.extensionRefresh');
+      await act(async () => submit().click());
+      await act(async () => refresh().click());
+    }
+
+    expect(document.querySelector('[data-attempt="fresh"]')).not.toBeNull();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(submit().disabled).toBe(false);
+    expect(transport.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET', 'GET', 'GET']);
+    expect(
+      events.mock.calls.some(
+        ([event]) => event.type === 'vibecore:ide-panel-action' && (event as CustomEvent).detail.ok,
+      ),
+    ).toBe(false);
+    events.mockRestore();
+  });
+
   it.each([409, 429, 200])(
     'keeps confirmed cards and only retries on explicit submit after HTTP %i',
     async (status) => {
@@ -1089,7 +1147,7 @@ describe('Extensions readback', () => {
           status: 'ok',
           panel: 'extensions',
           project: { id: 'extension-retry' },
-          data: { attempt, mcpInstalls: [], mcpCatalog: [] },
+          data: { attempt, mcpInstalls: attempt === 'installed' ? [installed] : [], mcpCatalog: [] },
         });
 
       const methods: string[] = [];
@@ -1100,7 +1158,7 @@ describe('Extensions readback', () => {
         methods.push(init?.method ?? 'GET');
 
         if (init?.method !== 'POST') {
-          return reply(writes === 2 ? 'installed' : 'confirmed');
+          return reply(writes === 2 || (status === 200 && methods.length === 4) ? 'installed' : 'confirmed');
         }
 
         writes++;
@@ -1133,8 +1191,11 @@ describe('Extensions readback', () => {
       expect(methods).toEqual([...expected, 'GET']);
       expect(document.querySelector('[role="alert"]')).toBeNull();
 
-      await act(async () => install());
-      expect(methods).toEqual([...expected, 'GET', 'POST', 'GET']);
+      if (status !== 200) {
+        await act(async () => install());
+        expect(methods).toEqual([...expected, 'GET', 'POST', 'GET']);
+      }
+
       expect(document.querySelector('[data-attempt="installed"]')).not.toBeNull();
     },
   );
@@ -1147,7 +1208,7 @@ describe('Extensions readback', () => {
           panel: 'extensions',
           status: 'ok',
           project: { id: 'fixture' },
-          data: { attempt, mcpInstalls: [], mcpCatalog: [] },
+          data: { attempt, mcpInstalls: attempt === 'fresh' ? [installed] : [], mcpCatalog: [] },
         });
 
       let finish!: (response: Response) => void;
@@ -1188,7 +1249,13 @@ describe('Extensions readback', () => {
   );
 
   it('replaces a pending opening GET after install and ignores its late response', async () => {
-    const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt } });
+    const reply = (attempt: string) =>
+      Response.json({
+        status: 'ok',
+        panel: 'extensions',
+        project: { id: 'demo' },
+        data: { attempt, mcpInstalls: attempt === 'installed' ? [installed] : [], mcpCatalog: [] },
+      });
 
     let finishOpening!: (response: Response) => void;
 
