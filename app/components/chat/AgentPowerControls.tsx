@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { useAgentMenu } from './ComposerAgentMenus';
 import { ExplicitProjectBudget } from './ExplicitProjectBudget';
 import { FeuilleDesModes } from './FeuilleDesModes';
 import { appliquerChoix, ecrireChoix, lireChoix, type ChoixParMode } from './choix-de-modele';
@@ -132,7 +133,7 @@ export function AgentPowerControls({
     },
   ];
 
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useAgentMenu('power');
   const advancedTriggerRef = useRef<HTMLButtonElement>(null);
 
   /*
@@ -313,7 +314,7 @@ export function AgentPowerControls({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [advancedOpen]);
+  }, [advancedOpen, setAdvancedOpen]);
 
   const activeTier = buildTiers.find((tier) => tier.id === value.buildTier) ?? buildTiers[1];
   const activeSwitches = (value.highEffort ? 1 : 0) + (value.turboMode ? 1 : 0);

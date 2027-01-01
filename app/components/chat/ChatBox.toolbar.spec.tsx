@@ -236,6 +236,47 @@ describe('<ChatBox /> toolbar', () => {
     expect(screen.getByRole('button', { name: 'Dictate a message' })).toBeTruthy();
   });
 
+  it.each(['Agent', 'Power'])('switches from %s without pointer events and gives Escape to the last menu', (from) => {
+    const runAction = vi.fn();
+    const onAgentPowerChange = vi.fn();
+
+    function Harness() {
+      useKeybindings({
+        bindings: [{ combo: 'escape', action: 'overlay.close', label: '', description: '', category: 'Help' }],
+        getContext: () => ({}),
+        runAction,
+      });
+
+      return <ChatBox {...baseProps} onAgentPowerChange={onAgentPowerChange} />;
+    }
+
+    render(<Harness />);
+
+    const agent = screen.getByRole('button', { name: 'Agent' });
+    const power = screen.getByTestId('agent-mode-advanced');
+    const [first, last] = from === 'Agent' ? [agent, power] : [power, agent];
+    const panel = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-controls')!);
+
+    first.focus();
+    fireEvent.click(first, { detail: 0 });
+    expect(panel(first)).toBeTruthy();
+    last.focus();
+    fireEvent.click(last, { detail: 0 });
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(panel(first)).toBeNull();
+    expect(panel(last)).toBeTruthy();
+    expect(document.activeElement).toBe(last);
+
+    fireEvent.keyDown(last, { key: 'Escape' });
+    expect(panel(last)).toBeNull();
+    expect(document.activeElement).toBe(last);
+    expect(runAction).not.toHaveBeenCalled();
+    fireEvent.keyDown(last, { key: 'Escape' });
+    expect(runAction.mock.calls.map(([action]) => action)).toEqual(['overlay.close']);
+    expect(baseProps.setAgentMode).not.toHaveBeenCalled();
+    expect(onAgentPowerChange).not.toHaveBeenCalled();
+  });
+
   it('closes pointer-open tools from the focused opener before global Escape runs', () => {
     const runAction = vi.fn();
 
