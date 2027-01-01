@@ -12,7 +12,7 @@ import { captureAndUploadThumbnail } from '~/lib/thumbnail-capture';
 import { WORK_DIR } from '~/utils/constants';
 
 vi.mock('~/lib/persistence/projectIdeMemory', () => ({
-  getProjectIdeMemory: vi.fn().mockResolvedValue(undefined),
+  getProjectIdeMemory: vi.fn().mockResolvedValue({ ui: {} }),
   saveProjectIdeMemory: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('~/lib/stores/workbench', () => ({
@@ -660,4 +660,95 @@ it('keeps the static document loading until its load event (simulated iframe eve
   report(frame, 'PREVIEW_ERROR', 'null');
   fireEvent.load(frame);
   expect(status()).toContain('Unexpected token in App.tsx');
+});
+
+it.each([
+  'static-project',
+  'static-html',
+  'runtime-project',
+  'runtime-url',
+  'static-project-running',
+  'runtime-project-running',
+] as const)('keeps the replacement frame loading and rejects stale events (%s)', (mode) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ status: 'pending' })),
+  );
+
+  const local = mode.startsWith('static');
+
+  if (mode.endsWith('-running')) {
+    workbenchStore.workspaceStatus.set({ id: 'fixture', status: 'running' } as never);
+  }
+
+  const setHtml = (id: string) => {
+    const content = '<!doctype html><main>Fixture ' + id + '</main>';
+    workbenchStore.files.set({ [WORK_DIR + '/index.html']: { type: 'file', content, isBinary: false } });
+    workbenchStore.previewServerState.set({ status: 'static' });
+  };
+  const setUrl = (id: string) => {
+    workbenchStore.previews.set([{ port: 5173, ready: true, serving: true, baseUrl: 'https://fixture.invalid/' + id }]);
+  };
+
+  if (local) {
+    setHtml('a');
+  } else {
+    setUrl('a');
+  }
+
+  const component = (id: string) => <Preview projectId={id} setSelectedElement={() => undefined} autoStart={false} />;
+  const view = render(component('fixture-a'));
+  fireEvent.click(view.getByTitle('idePanels.preview.webviewLogs'));
+
+  const status = () => view.getByRole('region', { name: 'idePanels.preview.logsLabel' }).textContent;
+  const current = () => view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  const old = current();
+  const source = old.contentWindow;
+  expect(source).toBeTruthy();
+
+  const origin = local ? 'null' : new URL(old.src).origin;
+  expect(status()).toContain('idePanels.preview.loadingWebview');
+  fireEvent.load(old);
+  expect(status()).toContain('idePanels.preview.rendered');
+  report(old, 'PREVIEW_ERROR', origin);
+  expect(status()).toContain('Unexpected token');
+
+  if (mode === 'static-html') {
+    act(() => setHtml('b'));
+  } else if (mode === 'runtime-url') {
+    act(() => setUrl('b'));
+  } else {
+    view.rerender(component('fixture-b'));
+  }
+
+  const next = current();
+  expect(next).not.toBe(old);
+  expect(next.contentWindow).not.toBe(source);
+
+  if (mode === 'runtime-url') {
+    expect(next.src).not.toBe(old.src);
+  }
+
+  if (mode === 'static-html') {
+    expect(next.srcdoc).toContain('Fixture b');
+  }
+
+  const loading = () => {
+    expect(status()).toContain('idePanels.preview.loadingWebview');
+    expect(status()).not.toMatch(/rendered|staticReady|preview\.ready|Unexpected token/);
+    expect(view.queryByRole('alert')).toBeNull();
+  };
+  loading();
+  fireEvent.load(old);
+  fireEvent.error(old);
+  report(next, 'PREVIEW_ERROR', origin, source);
+  loading();
+  fireEvent.load(next);
+  report(next, 'PREVIEW_ERROR', origin, source);
+  expect(status()).toContain('idePanels.preview.rendered');
+  report(next, 'PREVIEW_ERROR', origin);
+  fireEvent.load(next);
+  expect(status()).toContain('Unexpected token');
+  expect(view.getByRole('alert')).toBeTruthy();
+  expect(workbenchStore.startPreviewServer).not.toHaveBeenCalled();
 });

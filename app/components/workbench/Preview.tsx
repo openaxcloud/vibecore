@@ -1462,7 +1462,11 @@ export const Preview = memo(
       setIsStartingPreview(false);
       setManualAttempt(undefined);
       setStartOverdue(false);
-      setPreviewStatus(undefined);
+
+      // The document identity effect already set loading for the new frame.
+      if (!previewLoadIdentityRef.current) {
+        setPreviewStatus(undefined);
+      }
     }, [projectId]);
 
     useEffect(() => {
