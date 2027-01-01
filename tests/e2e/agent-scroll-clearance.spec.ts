@@ -85,7 +85,7 @@ test('agent scroll button clears every line and releases its space without shift
   }
 
   await composer.evaluate((field) => {
-    field.className = 'bolt-project-agent-composer bolt-project-agent-composer-has-messages';
+    field.setAttribute('class', 'bolt-project-agent-composer bolt-project-agent-composer-has-messages');
   });
 
   for (const [width, height, inset] of [
