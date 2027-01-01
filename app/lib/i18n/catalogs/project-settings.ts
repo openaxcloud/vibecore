@@ -10,6 +10,7 @@ export const projectSettingsEn = {
   'projectSettings.fields.defaultBranch': 'Default branch',
   'projectSettings.actions.saving': 'Saving…',
   'projectSettings.actions.save': 'Save changes',
+  'projectSettings.saved': 'Project settings saved.',
   'projectSettings.slug.title': 'Project URL slug',
   'projectSettings.slug.description':
     "Changing the slug updates the project's canonical URL. The old URL redirects here for 30 days, so existing links keep working.",
@@ -50,6 +51,7 @@ export const projectSettingsFr: ProjectSettingsCopy = {
   'projectSettings.fields.defaultBranch': 'Branche par défaut',
   'projectSettings.actions.saving': 'Enregistrement…',
   'projectSettings.actions.save': 'Enregistrer les modifications',
+  'projectSettings.saved': 'Paramètres du projet enregistrés.',
   'projectSettings.slug.title': 'Identifiant de l’URL du projet',
   'projectSettings.slug.description':
     'La modification de l’identifiant met à jour l’URL canonique du projet. L’ancienne URL redirigera ici pendant 30 jours afin de préserver les liens existants.',

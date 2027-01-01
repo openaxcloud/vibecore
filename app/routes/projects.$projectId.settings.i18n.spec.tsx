@@ -80,10 +80,14 @@ function renderPage(language: 'en' | 'fr') {
   routeState.actionData = undefined;
   routeState.navigationState = 'idle';
 
-  return render(
+  return render(settingsPage(language));
+}
+
+function settingsPage(language: 'en' | 'fr') {
+  return (
     <I18nextProvider i18n={createI18nInstance(language)}>
       <ProjectSettingsPage />
-    </I18nextProvider>,
+    </I18nextProvider>
   );
 }
 
@@ -149,6 +153,38 @@ describe('project settings i18n', () => {
         matches: [{ id: 'root', data: { language: 'fr' } }] as never,
       })?.[0],
     ).toEqual({ title: 'Paramètres du projet - E-Code' });
+  });
+
+  it.each([
+    ['fr', 'Nom du projet', 'Paramètres du projet enregistrés.'],
+    ['en', 'Project name', 'Project settings saved.'],
+  ] as const)('confirms a metadata retry only after the project reloads in %s', (language, label, message) => {
+    const { rerender } = renderPage(language);
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    const form = input.form!;
+
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.input(input, { target: { value: 'Studio B' } });
+    fireEvent.submit(form);
+    routeState.navigationState = 'submitting';
+    rerender(settingsPage(language));
+    routeState.actionData = { error: 'Failed' };
+    routeState.navigationState = 'idle';
+    rerender(settingsPage(language));
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('Failed');
+
+    fireEvent.submit(form);
+    routeState.navigationState = 'loading';
+    rerender(settingsPage(language));
+    expect(screen.queryByRole('status')).toBeNull();
+    routeState.actionData = undefined;
+    routeState.loaderData = { project: { id: 'project-1', name: 'Studio B' } };
+    routeState.navigationState = 'idle';
+    rerender(settingsPage(language));
+    expect(screen.getByRole('status').textContent).toBe(message);
+    fireEvent.input(input, { target: { value: 'Studio C' } });
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('keeps the complete English catalog available', () => {
