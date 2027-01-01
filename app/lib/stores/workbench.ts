@@ -23,7 +23,13 @@ import { confirmWriteWithinDeadline, WRITE_CONFIRMATION_TIMEOUT_MS } from '~/lib
 import { EditorStore } from './editor';
 import { fileHistoryStore } from './fileHistory';
 import { MessagesRecharges } from './messages-recharges';
-import { FilesStore, type FileMap, type ProjectStorageFile, type SaveFileOptions } from './files';
+import {
+  FilesStore,
+  type FileMap,
+  type ProjectStorageFile,
+  type RuntimeListingOptions,
+  type SaveFileOptions,
+} from './files';
 import {
   appendWorkspaceLogLines,
   decodeArchiveEntry,
@@ -1028,7 +1034,7 @@ export class WorkbenchStore {
     }
   }
 
-  async loadRuntimeFiles(rootPath = '.', options: { reparer?: boolean } = {}) {
+  async loadRuntimeFiles(rootPath = '.', options: RuntimeListingOptions = {}) {
     const binding = this.#projectStorageBinding;
     const projectId = this.#projectId;
 
@@ -4191,7 +4197,9 @@ export class WorkbenchStore {
         artifact?.runner.skipAction(proposal.actionId);
 
         if (!fileExistsInEditor) {
-          await this.loadRuntimeFiles('.').catch(() => {
+          await this.loadRuntimeFiles('.', {
+            confirmedNewFile: { path: proposal.filePath, content: writtenContent },
+          }).catch(() => {
             if (scopeIsCurrent()) {
               this.appendWorkspaceLog(workbenchText('workbenchRuntime.patch.refreshSkipped'));
             }
