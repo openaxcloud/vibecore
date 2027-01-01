@@ -16,6 +16,7 @@ import {
   type Snapshot,
   type TerminalSession,
   type WorkspacePort,
+  type PreviewStopTarget,
   type WorkspaceProcess,
   type WorkspaceSession,
 } from '@vibecore/runtime-contract';
@@ -583,6 +584,38 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
     }
   }
 
+  async stopPreviewProcess(target: PreviewStopTarget): Promise<boolean> {
+    const tracked = this.#processes.get(target.id);
+
+    if (
+      !tracked?.process ||
+      tracked.startedAt !== target.startedAt ||
+      tracked.workspaceId !== target.workspaceId ||
+      this.#session?.id !== target.workspaceId
+    ) {
+      return false;
+    }
+
+    const child = tracked.process;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    try {
+      if (tracked.status === 'running') {
+        child.kill();
+      }
+
+      return await Promise.race([
+        child.exit.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), 5000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async listProcesses(): Promise<WorkspaceProcess[]> {
     return [...this.#processes.values()].map(({ process: _process, ...metadata }) => metadata);
   }
@@ -706,6 +739,7 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
   async #spawnTracked(request: CommandRequest): Promise<WebContainerProcessLike> {
     const normalizedRequest = normalizeShellCommandRequest(request);
     const webcontainer = await this.#getWebContainer();
+    const workspaceId = this.#session?.id;
     const id = `process-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
     const process = await webcontainer.spawn(normalizedRequest.command, normalizedRequest.args ?? [], {
@@ -715,6 +749,7 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
     });
     this.#processes.set(id, {
       id,
+      workspaceId,
       command: normalizedRequest.command,
       args: normalizedRequest.args,
       cwd: normalizedRequest.cwd,

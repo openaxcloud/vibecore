@@ -143,13 +143,18 @@ export interface TerminalSession {
   events: AsyncIterable<CommandEvent>;
 }
 
-export interface WorkspaceProcess {
+export interface PreviewStopTarget {
   id: string;
+  startedAt?: string;
+  previewInstance?: string;
+  workspaceId?: string;
+}
+
+export interface WorkspaceProcess extends PreviewStopTarget {
   command: string;
   args?: string[];
   cwd?: string;
   status: 'running' | 'exited' | 'killed';
-  startedAt?: string;
   exitCode?: number;
 }
 
@@ -294,7 +299,10 @@ export interface RuntimeAdapter {
   openTerminal(request?: Partial<CommandRequest>): Promise<TerminalSession>;
   resizeTerminal(terminalId: string, cols: number, rows: number): Promise<void>;
   killProcess(processId: string): Promise<void>;
-  listProcesses(): Promise<WorkspaceProcess[]>;
+  listProcesses(options?: { forPreviewStop?: boolean }): Promise<WorkspaceProcess[]>;
+
+  /** Only true after observing exit of this particular preview launch. */
+  stopPreviewProcess?(target: PreviewStopTarget): Promise<boolean>;
 
   listPorts(): Promise<WorkspacePort[]>;
   watchPorts(onChange: (port: WorkspacePort) => void): Promise<() => void>;

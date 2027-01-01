@@ -57,11 +57,16 @@ function harness(path: string) {
   return {
     binding,
     reply,
-    run: () =>
+    run: (previewInstance?: string) =>
       handler(
         {
           params: { workspaceId: 'requested-workspace', id: 'opaque' },
-          body: { command: 'synthetic', background: true, operationId: '00000000-0000-4000-8000-000000000001' },
+          body: {
+            previewInstance,
+            command: 'synthetic',
+            background: true,
+            operationId: '00000000-0000-4000-8000-000000000001',
+          },
         },
         reply,
       ),
@@ -84,6 +89,17 @@ describe('runtime process API contract — controlled dependencies', () => {
     expect(h.binding.agentRequest).toHaveBeenCalledWith('authorized-workspace', '/processes/opaque/kill', {
       method: 'POST',
     });
+  });
+  it('forwards the launch identity only to the authorized agent and never falls back to a different process', async () => {
+    const h = harness(kill);
+    h.binding.agentRequest.mockRejectedValue(new Error('agent unavailable'));
+    h.binding.shouldUseLocalRuntimeFallback.mockReturnValue(true);
+    await expect(h.run('original-launch')).rejects.toThrow('agent unavailable');
+    expect(h.binding.agentRequest).toHaveBeenCalledWith('authorized-workspace', '/processes/opaque/kill', {
+      method: 'POST',
+      body: JSON.stringify({ previewInstance: 'original-launch' }),
+    });
+    expect(h.binding.stopLocalRuntimeProcess).not.toHaveBeenCalled();
   });
   it('returns confirmed termination explicitly', async () => {
     const h = harness(kill);

@@ -63,6 +63,7 @@ export interface WorkspaceAgentOptions {
 }
 
 export interface ProcessRecord {
+  previewInstance?: string;
   id: string;
   command: string;
   startedAt: string;
@@ -77,6 +78,7 @@ export interface ProcessRecord {
 }
 
 interface TerminalProcessResult {
+  previewInstance?: string;
   id: string;
   status: 'stopped' | 'exited' | 'failed' | 'timeout';
   exitCode: number | null;
@@ -925,6 +927,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     // An error followed by close must not replace the first authoritative result.
     if (terminalResults.has(record.id)) return;
     terminalResults.set(record.id, {
+      ...(record.previewInstance ? { previewInstance: record.previewInstance } : {}),
       id: record.id,
       status: record.timedOut
         ? 'timeout'
@@ -1393,6 +1396,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
       id: record.id,
       command: record.command,
       startedAt: record.startedAt,
+      ...(record.previewInstance ? { previewInstance: record.previewInstance } : {}),
       pid: record.process.pid,
     })),
   }));
@@ -1452,7 +1456,21 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
       pendingStops.delete(id);
     }
   };
-  app.post('/processes/:id/kill', async (request) => stopProcess((request.params as { id: string }).id));
+  app.post('/processes/:id/kill', async (request, reply) => {
+    const id = (request.params as { id: string }).id;
+    const expected = (request.body as { previewInstance?: unknown } | undefined)?.previewInstance;
+
+    if (expected !== undefined) {
+      // Compare before signalling, including after an agent replacement or a lost response.
+      const target = processes.get(id) ?? terminalResult(id);
+
+      if (typeof expected !== 'string' || !expected || target?.previewInstance !== expected) {
+        return reply.code(409).send({ id, killed: false, code: 'PREVIEW_INSTANCE_MISMATCH' });
+      }
+    }
+
+    return stopProcess(id);
+  });
   registerDebuggerEngine(app, {
     root,
     processes,
@@ -2951,7 +2969,7 @@ async function runCommandStream(
     command: [command, ...spawnArgs].join(' '),
     startedAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + (options.previewLease?.durationMs ?? options.streamTimeoutMs)).toISOString(),
-    ...(options.previewLease ? { forceStopAfterMs: 1000 } : {}),
+    ...(options.previewLease ? { forceStopAfterMs: 1000, previewInstance: randomUUID() } : {}),
     process: child,
     output: '',
   };

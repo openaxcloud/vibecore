@@ -1,7 +1,8 @@
+import { getProjectIdeCopy } from '~/lib/i18n/catalogs/project-ide';
 import { getWorkbenchSurfaceCopy } from '~/lib/i18n/catalogs/workbench-surface';
 import { getI18nInstance } from '~/lib/i18n/runtime';
 
-export type CompactPreviewRunState = 'idle' | 'static' | 'starting' | 'running' | 'stopping' | 'error';
+export type CompactPreviewRunState = 'idle' | 'static' | 'starting' | 'running' | 'stopping' | 'error' | 'retry-stop';
 
 function previewRunCopy(language?: string | null) {
   const i18n = getI18nInstance();
@@ -30,7 +31,7 @@ export function resolveCompactPreviewRunState({
    * pod-derived `runtimeRunning` flag, which is independent of the preview server status.
    */
   if (previewServerStatus === 'error') {
-    return 'error';
+    return previewStoppedByUser ? 'retry-stop' : 'error';
   }
 
   if (previewStoppedByUser) {
@@ -53,7 +54,9 @@ export function resolveCompactPreviewRunState({
 }
 
 export function isCompactPreviewRunActive(state: CompactPreviewRunState) {
-  return state === 'starting' || state === 'running' || state === 'static' || state === 'stopping';
+  return (
+    state === 'retry-stop' || state === 'starting' || state === 'running' || state === 'static' || state === 'stopping'
+  );
 }
 
 export function compactPreviewRunAriaLabel(state: CompactPreviewRunState, language?: string | null) {
@@ -67,6 +70,8 @@ export function compactPreviewRunAriaLabel(state: CompactPreviewRunState, langua
       return copy['workbenchSurface.run.stopAria'];
     case 'stopping':
       return copy['workbenchSurface.run.stoppingAria'];
+    case 'retry-stop':
+      return getProjectIdeCopy(language)['projectIde.retryStop'];
     case 'error':
       return copy['workbenchSurface.run.retryAria'];
     case 'idle':
@@ -87,6 +92,8 @@ export function compactPreviewRunText(state: CompactPreviewRunState, language?: 
       return copy['workbenchSurface.run.stop'];
     case 'stopping':
       return copy['workbenchSurface.run.stopping'];
+    case 'retry-stop':
+      return getProjectIdeCopy(language)['projectIde.retryStop'];
     case 'error':
       return copy['workbenchSurface.run.retry'];
     case 'idle':

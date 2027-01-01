@@ -34,7 +34,7 @@ function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
 
   // A store error survives remounts. A rejection without a store update belongs only to its original snapshot.
   const failedAction = failure?.snapshot === snapshot ? failure.action : undefined;
-  const retryStop = failedAction === 'stop' || (state === 'error' && previewStoppedByUser);
+  const retryStop = failedAction === 'stop' || state === 'retry-stop';
   const retryRun = !retryStop && (state === 'error' || (failedAction === 'start' && state === 'idle'));
   const active = retryStop || isCompactPreviewRunActive(state);
 

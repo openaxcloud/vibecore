@@ -2,6 +2,7 @@
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
 import { PublicationSaveError } from '~/lib/publication-save-error';
+import { PreviewStopJournal, type PendingPreviewStop } from './preview-stop-intent';
 import { importedWebCommand } from './imported-web-command';
 import { requireMaterializedPreviewManifest } from './preview-manifest-materialization';
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
@@ -375,12 +376,21 @@ export class WorkbenchStore {
    */
   #previewRunEpoch = 0;
   #previewIntentProject: string | undefined;
+  #previewWorkspace?: string;
+  #pendingStops = new PreviewStopJournal();
+
+  hasPendingPreviewStop() {
+    return Boolean(this.#pendingStops.get(this.#previewIntentProject ?? ''));
+  }
+
   #stoppedPreviewProjects = new Set<string>();
   #previewStopPromise: Promise<number> | undefined;
   previewStoppedByUser = atom(false);
   stoppedWorkspace = atom<{ projectId: string; id: string } | undefined>(undefined);
   #workspaceStopKey = '';
   #workspaceResume?: () => Promise<void>;
+  #resumingPreview?: () => Promise<void>;
+  #previewStreamEpoch?: number;
   #previewStarting = false;
   #previewCommandRunning = false;
   #projectId: string | undefined;
@@ -646,6 +656,14 @@ export class WorkbenchStore {
   }
 
   configureRuntime(runtime: RuntimeAdapter, projectId?: string, workspaceId?: string) {
+    const workspaceChanged =
+      projectId && projectId === this.#previewIntentProject && workspaceId !== this.#previewWorkspace;
+    this.#previewWorkspace = workspaceId;
+
+    if (workspaceChanged) {
+      this.#previewIntentProject = undefined;
+    }
+
     // Restore before binding: a reload must not open a watcher for a stopped preview.
     if (projectId && projectId !== this.#previewIntentProject) {
       this.#previewsStore.setObservationEnabled(false);
@@ -670,11 +688,18 @@ export class WorkbenchStore {
       this.stoppedWorkspace.set(stoppedId ? { projectId, id: stoppedId } : undefined);
 
       if (stoppedId || previouslyStopped?.projectId === projectId) {
-        this.previewStoppedByUser.set(Boolean(stoppedId) || this.#stoppedPreviewProjects.has(projectId));
+        this.previewStoppedByUser.set(
+          Boolean(stoppedId) || this.hasPendingPreviewStop() || this.#stoppedPreviewProjects.has(projectId),
+        );
       }
     }
 
     if (runtime !== this.#runtime) {
+      if (this.hasPendingPreviewStop()) {
+        this.previewServerState.set({ status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' });
+        this.previewStoppedByUser.set(true);
+      }
+
       this.#previewRunEpoch++;
       this.#previewStopPromise = undefined;
       this.#previewStarting = false;
@@ -738,9 +763,13 @@ export class WorkbenchStore {
       this.#previewCommandRunning = false;
       this.#previewStartPromise = undefined;
       this.#previewIntentProject = projectId;
-      this.previewServerState.set({ status: 'idle' });
 
-      let stopped = this.#stoppedPreviewProjects.has(projectId);
+      const pending = this.hasPendingPreviewStop();
+      this.previewServerState.set(
+        pending ? { status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' } : { status: 'idle' },
+      );
+
+      let stopped = pending || this.#stoppedPreviewProjects.has(projectId);
 
       try {
         stopped ||= sessionStorage.getItem(`vibecore.preview-stopped:${projectId}`) === '1';
@@ -761,8 +790,19 @@ export class WorkbenchStore {
       this.#lectureDeLAgent = null;
     }
 
+    if (!projectId && changed && this.hasPendingPreviewStop()) {
+      this.#previewRunEpoch++;
+      this.#previewStopPromise = undefined;
+      this.previewServerState.set({ status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' });
+    }
+
     const changedFileProject = Boolean(projectId && this.#filesProjectId && projectId !== this.#filesProjectId);
     const preserveEditorState = Boolean(this.#filesProjectId) && !changedFileProject;
+
+    if (projectId && projectId !== this.#previewIntentProject) {
+      this.#previewWorkspace = undefined;
+    }
+
     this.#projectId = projectId;
 
     this.#restorePreviewStopIntent(projectId);
@@ -1413,7 +1453,16 @@ export class WorkbenchStore {
     this.#previewStartPromise = undefined;
     this.previewStoppedByUser.set(true);
     this.#previewsStore.setObservationEnabled(false);
-    this.previewServerState.set({ status: 'idle' });
+
+    const pending = this.#pendingStops.get(projectId);
+
+    if (pending && (pending.workspaceId ?? pending.targets?.[0]?.workspaceId) === id) {
+      this.#pendingStops.set(projectId, undefined);
+    }
+
+    this.previewServerState.set(
+      this.hasPendingPreviewStop() ? { status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' } : { status: 'idle' },
+    );
 
     if (session) {
       this.workspaceStatus.set({ ...session, status: 'stopped' });
@@ -1568,7 +1617,42 @@ export class WorkbenchStore {
   }
 
   async startPreviewServer(options: PreviewStartOptions = {}) {
+    // Never queue a Run behind an uncertain Stop. Confirmation requires a fresh gesture.
+    if (this.hasPendingPreviewStop()) {
+      return workbenchText('workbenchRuntime.preview.stoppedByUser');
+    }
+
     if (options.intent === 'user') {
+      if (this.#workspaceResume && !this.stoppedWorkspace.get()) {
+        const current = this.captureRuntimeScope();
+        const resume = this.#workspaceResume;
+
+        if (this.#resumingPreview === resume) {
+          return workbenchText('workbenchRuntime.preview.starting');
+        }
+
+        this.#resumingPreview = resume;
+
+        try {
+          await resume();
+        } finally {
+          if (this.#resumingPreview === resume) {
+            this.#resumingPreview = undefined;
+          }
+        }
+
+        if (
+          !current() ||
+          resume !== this.#workspaceResume ||
+          this.hasPendingPreviewStop() ||
+          this.workspaceError.get()
+        ) {
+          return workbenchText('workbenchRuntime.preview.stoppedByUser');
+        }
+
+        this.#workspaceResume = undefined;
+      }
+
       if (this.#projectId && this.stoppedWorkspace.get()?.projectId === this.#projectId) {
         const current = this.captureRuntimeScope();
         await this.resumeStoppedWorkspace(this.#projectId);
@@ -1899,6 +1983,8 @@ export class WorkbenchStore {
           workbenchText('workbenchRuntime.preview.startCommand', { command: command.label, directory }),
         );
 
+        this.#previewStreamEpoch = epoch;
+
         const devExitCode = await this.#streamWorkspaceCommand(command, {
           exitMessage: workbenchText('workbenchRuntime.preview.commandExited'),
           refreshPortsOnOutput: true,
@@ -2050,7 +2136,34 @@ export class WorkbenchStore {
 
     console.info(JSON.stringify({ event: 'preview.arret.demande', raison: options.raison ?? 'historique' }));
 
-    if (options.raison === 'utilisateur') {
+    const project = this.#previewIntentProject ?? '';
+    const pending = this.#pendingStops.get(project);
+    const user = options.raison === 'utilisateur';
+
+    if (pending && !user) {
+      return 0;
+    }
+
+    if (pending && this.#previewStopPromise) {
+      return this.#previewStopPromise;
+    }
+
+    if (pending && (pending.workspaceId !== this.#previewWorkspace || pending.mode !== this.#runtime.mode)) {
+      throw new Error('PREVIEW_STOP_SCOPE_MISMATCH');
+    }
+
+    const intent: PendingPreviewStop | undefined = user
+      ? (pending ?? {
+          workspaceId: this.#previewWorkspace,
+          mode: this.#runtime.mode,
+          requiresTarget:
+            this.previewServerState.get().status === 'running' ||
+            (this.#previewStreamEpoch === this.#previewRunEpoch && Boolean(this.#runtime.stopPreviewProcess)),
+        })
+      : undefined;
+
+    if (intent) {
+      this.#pendingStops.set(project, intent);
       this.#setPreviewStoppedByUser(true);
     }
 
@@ -2060,13 +2173,17 @@ export class WorkbenchStore {
     this.#previewCommandRunning = false;
     this.previewServerState.set({ status: 'stopping', command: this.previewServerState.get().command });
 
-    const stopping = this.#stopPreviewProcesses(epoch, options.raison ?? 'historique', isCurrent);
+    const stopping = this.#stopPreviewProcesses(epoch, options.raison ?? 'historique', isCurrent, intent);
     this.#previewStopPromise = stopping;
 
     try {
       const count = await stopping;
 
       if (isCurrent() && epoch === this.#previewRunEpoch) {
+        if (intent) {
+          this.#pendingStops.set(project, undefined);
+        }
+
         this.previewServerState.set({ status: 'idle' });
       }
 
@@ -2084,25 +2201,52 @@ export class WorkbenchStore {
     }
   }
 
-  async #stopPreviewProcesses(epoch: number, raison = 'redemarrage', isCurrent = () => true) {
+  async #stopPreviewProcesses(
+    epoch: number,
+    raison = 'redemarrage',
+    isCurrent = () => true,
+    intent?: PendingPreviewStop,
+  ) {
     const runtime = this.#runtime;
-    const processes = await runtime.listProcesses();
+    const project = this.#previewIntentProject ?? '';
+
+    const processes =
+      intent?.targets && runtime.stopPreviewProcess
+        ? []
+        : await runtime.listProcesses(intent ? { forPreviewStop: true } : undefined);
 
     if (!isCurrent() || epoch !== this.#previewRunEpoch) {
       return 0;
     }
 
-    const previewProcesses = processes.filter((process) => {
+    const candidates = processes.filter((process) => {
       const command = [process.command, ...(process.args ?? [])].join(' ').toLowerCase();
 
       return (
         process.status === 'running' &&
-        (command.includes('vite') ||
+        (Boolean(intent && process.previewInstance) ||
+          command.includes('vite') ||
           command.includes('npm run dev') ||
           command.includes('npm run start') ||
           command.includes('next dev'))
       );
     });
+
+    if (intent && !intent.targets) {
+      if (!candidates.length && intent.requiresTarget) {
+        throw new Error('PREVIEW_STOP_UNCONFIRMED');
+      }
+
+      intent.targets = candidates.map(({ id, startedAt, previewInstance, workspaceId }) => ({
+        id,
+        startedAt,
+        previewInstance,
+        workspaceId,
+      }));
+      this.#pendingStops.set(project, intent);
+    }
+
+    const previewProcesses = intent?.targets ?? candidates;
 
     let failure: unknown;
 
@@ -2120,17 +2264,47 @@ export class WorkbenchStore {
         JSON.stringify({
           event: 'preview.mort.stopPreviewServer',
           processId: process.id,
-          commande: [process.command, ...(process.args ?? [])].join(' ').slice(0, 80),
+          commande: candidates.find((candidate) => candidate.id === process.id)?.command.slice(0, 80),
           raison,
         }),
       );
-      await runtime.killProcess(process.id).catch((error) => {
+
+      try {
+        if (intent && runtime.stopPreviewProcess) {
+          if (!(await runtime.stopPreviewProcess(process))) {
+            throw new Error('PREVIEW_STOP_UNCONFIRMED');
+          }
+        } else {
+          if (
+            intent &&
+            !candidates.some((candidate) => candidate.id === process.id && candidate.startedAt === process.startedAt)
+          ) {
+            throw new Error('PREVIEW_STOP_SCOPE_MISMATCH');
+          }
+
+          await runtime.killProcess(process.id);
+
+          if (
+            intent &&
+            (await runtime.listProcesses()).some(
+              (candidate) => candidate.id === process.id && candidate.status === 'running',
+            )
+          ) {
+            throw new Error('PREVIEW_STOP_UNCONFIRMED');
+          }
+        }
+
+        if (intent && isCurrent() && epoch === this.#previewRunEpoch) {
+          intent.targets = intent.targets?.filter((target) => target.id !== process.id);
+          this.#pendingStops.set(project, intent);
+        }
+      } catch (error) {
         failure ??= error;
 
         if (isCurrent() && epoch === this.#previewRunEpoch) {
           this.appendWorkspaceLog(error instanceof Error ? error.message : String(error));
         }
-      });
+      }
     }
 
     if (failure) {

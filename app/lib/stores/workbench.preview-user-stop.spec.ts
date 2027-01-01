@@ -13,7 +13,7 @@ const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() =
       name: filePath.split('/').pop() ?? filePath,
       path: filePath,
       content,
-      encoding: 'utf8' as const,
+      encoding: 'utf8' as 'utf8' | 'binary',
     }));
 
   return {
@@ -22,7 +22,7 @@ const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() =
     runtimeAdapterMock: {
       workdir: '/home/project',
       mode: 'test',
-      listFiles: vi.fn(async () => fileNodes()),
+      listFiles: vi.fn(async (_path?: string) => fileNodes()),
       readFile: vi.fn(async (filePath: string) => ({
         content: runtimeFiles.get(filePath) ?? '',
         encoding: 'utf8' as const,
@@ -36,7 +36,9 @@ const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() =
       createDirectory: vi.fn(async () => undefined),
       listProcesses: vi.fn(async () => []),
       killProcess: vi.fn(async () => undefined),
-      streamCommand: vi.fn(async function* () {
+      streamCommand: vi.fn(async function* (): AsyncGenerator<
+        { type: 'exit'; exitCode: number } | { type: 'stderr'; data: string }
+      > {
         yield { type: 'exit' as const, exitCode: 0 };
       }),
       runCommand: vi.fn(async () => ({ exitCode: 0, output: '' })),
@@ -86,7 +88,7 @@ vi.mock('./files', async () => {
        * Ici, rien à adopter : la doublure n'a pas de runtime.
        */
       adoptRemoteContent = vi.fn(async () => 'inchange' as const);
-      files = map({});
+      files = map<Record<string, { type: 'file'; content: string; isBinary: boolean }>>({});
       filesCount = 0;
 
       setRuntime = vi.fn();
@@ -138,8 +140,8 @@ vi.mock('./editor', async () => {
   return {
     EditorStore: class {
       currentDocument = atom(undefined);
-      selectedFile = atom(undefined);
-      documents = map({});
+      selectedFile = atom<string | undefined>(undefined);
+      documents = map<Record<string, { filePath: string; value: string; isBinary: boolean }>>({});
 
       setDocuments = vi.fn();
 
@@ -492,7 +494,7 @@ describe('durable user preview Stop', () => {
     expect(runtimeAdapterMock.startWorkspace).not.toHaveBeenCalled();
     expect(stopFlag(store)).toBe(true);
   });
-  it('user Run waits for pending Stop to discover and kill the old process before relaunching', async () => {
+  it('Run during Stop never queues a launch, a new gesture after termination can start', async () => {
     const store = await readyStore();
     const pendingProcesses = deferred<Awaited<ReturnType<typeof runtimeAdapterMock.listProcesses>>>();
     runtimeAdapterMock.listProcesses.mockImplementationOnce(() => pendingProcesses.promise);
@@ -506,6 +508,9 @@ describe('durable user preview Stop', () => {
     pendingProcesses.resolve([{ id: 'old-dev', command: 'npm run dev', status: 'running' }] as never);
     expect(await stopping).toBe(1);
     await starting;
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    expect(stopFlag(store)).toBe(true);
+    await userRun(store);
     await vi.waitFor(() => expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1));
     expect(runtimeAdapterMock.killProcess).toHaveBeenCalledWith('old-dev');
     expect(runtimeAdapterMock.killProcess.mock.invocationCallOrder[0]).toBeLessThan(
@@ -513,6 +518,138 @@ describe('durable user preview Stop', () => {
     );
     expect(stopFlag(store)).toBe(false);
   });
+
+  it('preserves two refusals across A → B → A and reload until the original process exits', async () => {
+    const first = await readyStore();
+
+    const bind = (store: WorkbenchStore, project: string, workspace: string) => {
+      store.configureRuntime(runtimeAdapterMock as never, project, workspace);
+      store.configureProject(project);
+    };
+    bind(first, 'A', 'A1');
+
+    const live = [{ id: 'dev', command: 'npm run dev', startedAt: 'launch-A', status: 'running' }];
+    runtimeAdapterMock.listProcesses.mockImplementation(async () => live as never);
+    runtimeAdapterMock.killProcess
+      .mockRejectedValueOnce(Error('PROCESS_STOP_TIMEOUT'))
+      .mockRejectedValueOnce(Error('PROCESS_STOP_TIMEOUT'));
+
+    for (let i = 0; i < 2; i++) {
+      await expect(first.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PROCESS_STOP_TIMEOUT');
+      expect(first.previewServerState.get().status).toBe('error');
+    }
+    first.configureProject(undefined);
+    bind(first, 'B', 'B1');
+    expect(stopFlag(first)).toBe(false);
+    bind(first, 'A', 'A2');
+    await expect(first.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PREVIEW_STOP_SCOPE_MISMATCH');
+    await userRun(first);
+    bind(first, 'A', 'A1');
+    expect(first.previewServerState.get().status).toBe('error');
+
+    const store = await readyStore();
+    bind(store, 'A', 'A1');
+    expect(store.previewServerState.get().status).toBe('error');
+    await store.stopPreviewServer({ raison: 'demontage' });
+    await store.stopPreviewServer({ raison: 'reseed' });
+    await store.startPreviewServer();
+    await userRun(store);
+    await store.restartPreviewServer({ intent: 'user' });
+    await store.reinstallDependencies({ intent: 'user' });
+    expect(runtimeAdapterMock.killProcess).toHaveBeenCalledTimes(2);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    expect(runtimeAdapterMock.startWorkspace).not.toHaveBeenCalled();
+    live[0].startedAt = 'replacement';
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PREVIEW_STOP_SCOPE_MISMATCH');
+    expect(runtimeAdapterMock.killProcess).toHaveBeenCalledTimes(2);
+    live[0].startedAt = 'launch-A';
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PREVIEW_STOP_UNCONFIRMED');
+    expect(stopFlag(store)).toBe(true);
+    await userRun(store);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    runtimeAdapterMock.killProcess.mockImplementationOnce(async () => {
+      live.pop();
+    });
+    expect(await store.stopPreviewServer({ raison: 'utilisateur' })).toBe(1);
+    expect(store.previewServerState.get().status).toBe('idle');
+    await store.startPreviewServer();
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    await userRun(store);
+    await vi.waitFor(() => expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1));
+  });
+
+  it('ignores a late confirmation on A → B → A and rechecks only unconfirmed targets', async () => {
+    const store = await readyStore();
+    const late = deferred<boolean>();
+
+    const stopPreviewProcess = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(true);
+
+    const adapter = { ...runtimeAdapterMock, stopPreviewProcess };
+    store.configureRuntime(adapter as never, 'A', 'A1');
+    store.configureProject('A');
+    runtimeAdapterMock.listProcesses.mockResolvedValue(
+      ['one', 'two'].map((id) => ({ id, status: 'running', command: 'vite' })) as never,
+    );
+
+    const stopping = store.stopPreviewServer({ raison: 'utilisateur' });
+    await vi.waitFor(() => expect(stopPreviewProcess).toHaveBeenCalledTimes(2));
+    store.configureProject('B');
+    store.configureRuntime(adapter as never, 'A', 'A1');
+    store.configureProject('A');
+    late.resolve(true);
+    await stopping;
+    expect(store.previewServerState.get().status).toBe('error');
+    await userRun(store);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    expect(await store.stopPreviewServer({ raison: 'utilisateur' })).toBe(1);
+    expect(stopPreviewProcess.mock.calls.map(([target]) => target.id)).toEqual(['one', 'two', 'two']);
+  });
+
+  it('only resumes a deferred workspace once after explicit confirmation, never on automatic refresh', async () => {
+    const store = await readyStore();
+    store.configureProject('deferred');
+    runtimeAdapterMock.listProcesses.mockRejectedValueOnce(Error('PROCESS_STOP_TIMEOUT'));
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow();
+
+    const boot = deferred<void>();
+    const resume = vi.fn(() => boot.promise);
+    store.deferWorkspaceStart(resume);
+    await userRun(store);
+    expect(resume).not.toHaveBeenCalled();
+    await store.stopPreviewServer({ raison: 'utilisateur' });
+    await store.startPreviewServer();
+    expect(resume).not.toHaveBeenCalled();
+
+    const first = userRun(store);
+    const second = userRun(store);
+    boot.resolve();
+    await Promise.all([first, second]);
+    expect(resume).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not accept a late exit after unbinding and reattaching the same project', async () => {
+    const store = await readyStore();
+    store.configureProject('same');
+
+    const late = deferred<never[]>();
+    runtimeAdapterMock.listProcesses.mockImplementationOnce(() => late.promise);
+
+    const stop = store.stopPreviewServer({ raison: 'utilisateur' });
+    store.configureProject(undefined);
+    store.configureProject('same');
+    late.resolve([]);
+    await stop;
+    expect(store.hasPendingPreviewStop()).toBe(true);
+    expect(store.previewServerState.get().status).toBe('error');
+    await userRun(store);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+  });
+
   it('orchestrates user Stop and explicit Run against a real local HTTP child process', async () => {
     // Only process execution and HTTP are real; project files, probes and the remote adapter remain fixtures.
     const store = await readyStore();

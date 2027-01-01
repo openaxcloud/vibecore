@@ -12,6 +12,7 @@ vi.mock('~/lib/webcontainer', () => ({ webcontainerRuntimeAdapter: {} }));
 vi.mock('~/lib/stores/workbench', () => ({
   workbenchStore: {
     configureRuntime: vi.fn(),
+    hasPendingPreviewStop: vi.fn(() => false),
     configureProject: vi.fn(),
     captureRuntimeScope: () => () => true,
     workspaceLoading: atom(false),
@@ -207,5 +208,25 @@ it('hydrates the editor on reload after Stop and defers runtime boot until expli
     workbenchStore.stoppedWorkspace.set(undefined);
     vi.unstubAllGlobals();
     localStorage.clear();
+  }
+});
+
+it('defers boot and reseed when the previous preview stop is unconfirmed', async () => {
+  const boot = vi.fn();
+  const startWorkspace = vi.fn();
+  const adapter = { mode: 'remote-kubernetes', boot, startWorkspace } as unknown as RuntimeAdapter;
+  const pending = vi.mocked(workbenchStore.hasPendingPreviewStop).mockReturnValue(true);
+  const stop = vi.spyOn(workbenchStore, 'stopPreviewServer');
+  const view = render(<ProjectWorkspaceProvider projectId="A" workspaceId="A1" adapter={adapter} />);
+
+  try {
+    expect(boot).not.toHaveBeenCalled();
+    expect(startWorkspace).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(workbenchStore.workspaceLoading.get()).toBe(false);
+  } finally {
+    view.unmount();
+    pending.mockReturnValue(false);
+    stop.mockRestore();
   }
 });

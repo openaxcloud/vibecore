@@ -184,4 +184,16 @@ describe.each([
     await reject();
     expect(screen.getByRole('status').textContent).toBe('');
   });
+
+  it('never issues a command on passive transitions, navigation or unmount', () => {
+    const view = render(<DesktopPreviewRunButton projectId="A" language={language} runtimeRunning={false} />);
+
+    for (const status of ['starting', 'running', 'stopping', 'error', 'idle'] as const) {
+      act(() => server.set({ status }));
+    }
+    view.rerender(<DesktopPreviewRunButton projectId="B" language={language} runtimeRunning />);
+    view.unmount();
+    expect(workbenchStore.startPreviewServer).not.toHaveBeenCalled();
+    expect(workbenchStore.stopPreviewServer).not.toHaveBeenCalled();
+  });
 });

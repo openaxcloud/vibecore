@@ -4584,7 +4584,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const isMobilePreviewTransitioning = mobilePreviewRunState === 'starting' || mobilePreviewRunState === 'stopping';
 
     const mobilePreviewRunLabel =
-      isMobilePreviewRunActive && !isMobilePreviewStopping
+      isMobilePreviewRunActive && !isMobilePreviewStopping && mobilePreviewRunState !== 'retry-stop'
         ? getProjectIdeCopy(language)['projectIde.stopPreview']
         : compactPreviewRunAriaLabel(mobilePreviewRunState, language);
 

@@ -401,3 +401,44 @@ describe('WebContainerRuntimeAdapter', () => {
     expect((await adapter.readFile('src/App.tsx')).content).toContain('App');
   });
 });
+
+it('waits for the exact preview process exit after kill and fails closed on timeout', async () => {
+  const webcontainer = createWebContainer();
+
+  let finish!: (code: number) => void;
+
+  const child = {
+    ...processWithOutput('listening'),
+    exit: new Promise<number>((resolve) => {
+      finish = resolve;
+    }),
+  };
+  vi.mocked(webcontainer.spawn).mockResolvedValueOnce(child);
+
+  const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+  await adapter.startWorkspace({ id: 'A1' });
+
+  const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+  await stream.next();
+
+  const [target] = await adapter.listProcesses();
+  expect(await adapter.stopPreviewProcess({ ...target, workspaceId: 'A2' })).toBe(false);
+  expect(child.kill).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+
+  try {
+    const pending = adapter.stopPreviewProcess(target);
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await pending).toBe(false);
+    expect((await adapter.listProcesses())[0].status).toBe('running');
+
+    const retry = adapter.stopPreviewProcess(target);
+    finish(0);
+    expect(await retry).toBe(true);
+    expect(child.kill).toHaveBeenCalledTimes(2);
+  } finally {
+    finish(0);
+    vi.useRealTimers();
+    await stream.return?.();
+  }
+});

@@ -16,6 +16,7 @@ import {
   type Snapshot,
   type TerminalSession,
   type WorkspacePort,
+  type PreviewStopTarget,
   type WorkspaceProcess,
   type WorkspaceSession,
   type WorkspaceStatus,
@@ -1160,8 +1161,45 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     await this.#request(`/workspaces/${this.#requireWorkspaceId()}/processes/${processId}/kill`, { method: 'POST' });
   }
 
-  async listProcesses(): Promise<WorkspaceProcess[]> {
-    return this.#request<WorkspaceProcess[]>(`/workspaces/${this.#requireWorkspaceId()}/processes`);
+  async listProcesses(options?: { forPreviewStop?: boolean }): Promise<WorkspaceProcess[]> {
+    const workspaceId = this.#requireWorkspaceId();
+
+    const processes = await this.#request<WorkspaceProcess[]>(
+      `/workspaces/${workspaceId}/processes`,
+      {},
+      { ensureWorkspace: !options?.forPreviewStop },
+    );
+
+    return options?.forPreviewStop ? processes.map((process) => ({ ...process, workspaceId })) : processes;
+  }
+
+  async stopPreviewProcess(target: PreviewStopTarget): Promise<boolean> {
+    const { id, workspaceId, previewInstance } = target;
+
+    if (!workspaceId || !previewInstance || (this.#workspaceId && workspaceId !== this.#workspaceId)) {
+      return false;
+    }
+
+    const receipt = await this.#request<{
+      id: string;
+      previewInstance?: string;
+      terminated?: boolean;
+      status?: string;
+      signal?: string | null;
+      exitCode?: number | null;
+    }>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/processes/${encodeURIComponent(id)}/kill`,
+      { method: 'POST', body: JSON.stringify({ previewInstance }) },
+      { ensureWorkspace: false },
+    );
+
+    return (
+      receipt?.id === id &&
+      receipt.previewInstance === previewInstance &&
+      receipt.terminated === true &&
+      ((receipt.status === 'stopped' && Boolean(receipt.signal)) ||
+        (receipt.status === 'exited' && receipt.exitCode === 0))
+    );
   }
 
   async listPorts(): Promise<WorkspacePort[]> {

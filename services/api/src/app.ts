@@ -20528,15 +20528,25 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const id = (request.params as { id: string }).id;
     const authorized = await authorizeRuntimeWorkspace(request, workspaceId, 'workspaces:write');
 
+    const previewInstance = (request.body as { previewInstance?: unknown } | undefined)?.previewInstance;
     let result: { killed: boolean; id: string; code?: string; terminated?: boolean; status?: string };
     try {
-      result = await agentRequest<{ killed: boolean; id: string; code?: string; terminated?: boolean; status?: string }>(
+      result = await agentRequest<{
+        killed: boolean;
+        id: string;
+        code?: string;
+        terminated?: boolean;
+        status?: string;
+      }>(
         authorized.workspaceId,
-        `/processes/${id}/kill`,
-        { method: 'POST' },
+        `/processes/${encodeURIComponent(id)}/kill`,
+        previewInstance === undefined
+          ? { method: 'POST' }
+          : { method: 'POST', body: JSON.stringify({ previewInstance }) },
       );
     } catch (error) {
-      if (!shouldUseLocalRuntimeFallback(error)) {
+      // A local fallback cannot attest to the remote launch's identity.
+      if (previewInstance !== undefined || !shouldUseLocalRuntimeFallback(error)) {
         throw error;
       }
 
