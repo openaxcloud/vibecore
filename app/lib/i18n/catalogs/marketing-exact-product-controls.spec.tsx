@@ -77,7 +77,6 @@ describe('exact product registry and landing control catalogs', () => {
     const stablePaths = new Set([
       'exactProductRegistry.pages.ide.label',
       'exactLandingControls.modelSelector.automatic',
-      'exactLandingControls.modelSelector.streaming',
       ...stringPairs(marketingExactProductControlsEn, marketingExactProductControlsFr)
         .filter((pair) => pair.path.endsWith('.id'))
         .map((pair) => pair.path),
@@ -96,7 +95,7 @@ describe('exact product registry and landing control catalogs', () => {
     }
 
     expect(french).toContain('Développement d’applications complètes');
-    expect(french).toContain('Diffusion en continu');
+    expect(french).toContain('Liste indicative');
     expect(french).toContain('Service applicatif et interface utilisateur');
     expect(french).not.toMatch(/\b(?:full-stack|backend|frontend)\b/iu);
   });
@@ -126,7 +125,7 @@ describe('exact product registry and landing control catalogs', () => {
     const english = marketingExactProductControlsEn.exactLandingControls;
     const french = marketingExactProductControlsFr.exactLandingControls;
 
-    expect(formatExactControlCount(1, french.modelSelector.availableDescription, 'fr')).toContain('1 disponible');
+    expect(formatExactControlCount(1, french.modelSelector.listedDescription, 'fr')).toContain('1 modèle');
     expect(formatExactControlCount(2, french.buildMode.featureCount, 'fr')).toBe('2 fonctionnalités');
     expect(formatExactControlCount(1_200, english.buildMode.featureCount, 'en')).toBe('1,200 features');
     expect(formatExactBuildDuration(3, french.buildMode.duration, 'fr')).toBe('Environ 3 minutes');
@@ -142,10 +141,10 @@ describe('exact product registry and landing control catalogs', () => {
     expect(compact).toContain('Modèle d’IA');
     expect(compact).toContain('Auto');
     expect(card).toContain('Choix du modèle d’IA');
-    expect(card).toContain('Chargement des modèles d’IA disponibles');
+    expect(card).toContain('Chargement du catalogue de modèles');
     expect(card).toContain('Chargement des modèles d’IA…');
     expect(card).not.toContain('AI model selection');
-    expect(card).not.toContain('Loading available AI models');
+    expect(card).not.toContain('Loading the model catalog');
   });
 
   it('renders all build modes, durations and dynamic counts in French without translating user content', () => {
