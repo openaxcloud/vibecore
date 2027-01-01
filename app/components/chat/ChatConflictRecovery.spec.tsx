@@ -219,3 +219,29 @@ it('keeps a later composer edit when the response and receipt arrive', () => {
   expect(visibleText()).toBe('same\n\npartial');
   expect(sessionStorage.getItem(key)).toBe('same\n\npartial');
 });
+
+it.each(['early', 'late'])('removes an empty recovery slot after an %s receipt', (order) => {
+  HTMLDialogElement.prototype.showModal = vi.fn();
+
+  const host = document.createElement('div');
+  const empty = { ...props, host, input: '' };
+  const view = render(<ChatConflictRecovery {...empty} ack={order === 'early' ? ack : undefined} />);
+  const receive = vi.mocked(observeChatConflict).mock.calls[0][1];
+  act(() =>
+    receive(
+      {
+        id: 'thread',
+        metadata: { aiConversationId: 'c' },
+        messages: [{ id: 'u1', role: 'user', content: 'same' }],
+      },
+      new Set(['u1']),
+    ),
+  );
+  view.rerender(<ChatConflictRecovery {...empty} ack={ack} />);
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(host.querySelector('button')).toBeNull();
+  expect(screen.getByText('Rouvrir la dernière version')).toBeTruthy();
+  view.unmount();
+  render(<ChatConflictRecovery {...empty} />);
+  expect(host.querySelector('button')).toBeNull();
+});

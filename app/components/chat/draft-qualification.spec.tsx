@@ -129,3 +129,53 @@ it.each([{ projectId: 'q' }, { viewerId: 'other' }, { conversationId: 'd' }])(
     expect(sessionStorage.length).toBe(1);
   },
 );
+
+it.each(['me', 'other'])(
+  'publishes the initiating draft after returning before a 412 through viewer %s',
+  async (viewerId) => {
+    let release!: () => void;
+    let sent!: () => void;
+
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+    const request = await install(() => {
+      sent();
+      return gate;
+    });
+
+    const host = document.createElement('div');
+    const view = render(<ChatConflictRecovery {...props} host={host} ack={receipt()} />);
+    const saving = save();
+    await started;
+    view.rerender(<ChatConflictRecovery {...props} host={host} projectId="q" viewerId={viewerId} input="other" />);
+    expect(host.querySelector('button')).toBeNull();
+    view.rerender(<ChatConflictRecovery {...props} host={host} input="" />);
+    await act(async () => {
+      release();
+      await expect(saving).rejects.toMatchObject({ status: 412 });
+    });
+    expect(host.querySelector('button')?.textContent).toBe('Brouillon local');
+    expect(value()).toBe('typed\n\nsame\n\npartial');
+    expect(sessionStorage.getItem(key)).toBe(value());
+    expect(request).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('reconciles a later receipt after returning without inferring identity from matching input', async () => {
+  await install();
+
+  const view = render(<ChatConflictRecovery {...props} input="same" />);
+  await act(async () => {
+    await expect(save()).rejects.toMatchObject({ status: 412 });
+  });
+  view.rerender(<ChatConflictRecovery {...props} projectId="q" />);
+  view.rerender(<ChatConflictRecovery {...props} />);
+  expect(value()).toBe('same\n\nsame\n\nsame\n\npartial');
+  view.rerender(<ChatConflictRecovery {...props} ack={receipt()} />);
+  expect(value()).toBe('same\n\nsame\n\npartial');
+  expect(sessionStorage.getItem(key)).toBe(value());
+});

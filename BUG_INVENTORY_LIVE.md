@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-635 entrées.
+636 entrées.
 
 ## Sans section
 
@@ -913,6 +913,10 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 ## Agent et messages
 
 - [BUG-AGENT-START-LANDSCAPE-001](docs/bugs/BUG-AGENT-START-LANDSCAPE-001.md) — À 844 × 390 avec une marge de sécurité basse de 21 px, la navigation commence à 297 px et recouvre Envoyer (298–342 px). À 667 × 375, elle masque également le b — 📤 Dispatché : Reproduit sur main 99e768936 dans Chromium mobile, depuis le panneau Agent d’un projet vide. · 💻 Codé : Correction sur branche. En paysage court, les suggestions défilent à côté du champ. En portrait, le panneau ré · ✅ Testé live : ☐ À vérifier sur appareil avec clavier natif. Ouvrir un projet vide, saisir dix lignes, pivoter en paysage, ou
+
+## Sans section
+
+- [BUG-AGENT-RETOUR-BROUILLON](docs/bugs/BUG-AGENT-RETOUR-BROUILLON.md) — 📤 Dispatché : Reproduit sur 3cf0c7b6. Une réponse IDE 412 reçue après le retour laisse le bouton absent et la consigne confi · 💻 Codé : Branche de sauvegarde uniquement. Suivi du conflit dans le document actif, actualisation du bouton et retrait · ✅ Testé live : Non vérifié en production. Banc local avec identités fictives et réponses métier simulées.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

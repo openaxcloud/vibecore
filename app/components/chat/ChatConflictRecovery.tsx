@@ -2,19 +2,21 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { editableUserText } from './UserMessage';
+import {
+  type DraftPart,
+  type PromptAck,
+  formatDraft,
+  reconcileRemountedDraft,
+  watchDraft,
+  writeDraft,
+} from './live-conflict-draft';
 import { stripInternalAgentScaffolding } from '~/lib/chat/agent-message-scaffolding';
 import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import { getPersistenceRuntimeCopy } from '~/lib/i18n/catalogs/persistence-runtime';
 import { chatDraftKey, readChatDraft } from '~/lib/persistence/chat-conflict-draft';
 import { observeChatConflict } from '~/lib/persistence/projectIdeMemory';
 
-export type PromptAck = {
-  projectId: string;
-  viewerId: string;
-  conversationId: string;
-  messageId: string;
-  content: string;
-};
+export type { PromptAck } from './live-conflict-draft';
 
 type RecoveryProps = {
   conversationId?: string;
@@ -46,27 +48,37 @@ function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId 
   const latestAck = useRef(ack);
   const reconcile = useRef<(receipt: PromptAck) => void>();
 
-  useEffect(() => {
-    latestAck.current = ack;
-
-    if (ack) {
-      reconcile.current?.(ack);
-    }
-  }, [ack]);
-
   const [blocked, setBlocked] = useState(false);
 
   const [stored, setStored] = useState(false);
-  const [draft, setDraft] = useState(() => readChatDraft(key));
+  const [draft, setDraft] = useState(() => readChatDraft(key) || null);
   const visibleDraft = useRef(draft);
   visibleDraft.current = draft;
+
+  useLayoutEffect(() => {
+    if (key) {
+      return watchDraft(key, setDraft);
+    }
+
+    return undefined;
+  }, [key]);
+
+  useLayoutEffect(() => {
+    latestAck.current = ack;
+
+    if (ack && reconcile.current) {
+      reconcile.current(ack);
+    } else if (ack && key) {
+      reconcileRemountedDraft(key, ack);
+    }
+  }, [ack, key, draft]);
 
   useLayoutEffect(
     () =>
       observeChatConflict(
         projectId,
         (chat, confirmed) => {
-          const text = (chat.messages ?? []).flatMap<{ text: string; id?: string; content?: string }>((message) => {
+          const text = (chat.messages ?? []).flatMap<DraftPart>((message) => {
             if (typeof message.content !== 'string') {
               return [];
             }
@@ -99,49 +111,24 @@ function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId 
           const draftConversation = chat.metadata?.aiConversationId;
           const previous = visibleDraft.current;
 
-          const format = (omit?: string) =>
-            [
-              previous,
-              inputAtConflict,
-              composer.current !== inputAtConflict ? composer.current : undefined,
-              ...text.filter((part) => !omit || part.id !== omit).map((part) => part.text),
-            ]
-              .filter(Boolean)
-              .join('\n\n');
-
-          const save = (value: string, expected: string | null | undefined) => {
-            setDraft(value);
-
-            try {
-              if (key && expected !== undefined && sessionStorage.getItem(key) === expected) {
-                sessionStorage.setItem(key, value);
-                setStored(true);
-
-                return true;
-              }
-            } catch {
-              // The dialog remains available even when storage is full.
-            }
-
-            setStored(false);
-
-            return false;
-          };
+          const parts: DraftPart[] = text.map((part) =>
+            part.id && confirmed?.has(part.id) && conversationId && conversationId === draftConversation
+              ? part
+              : { text: part.text },
+          );
 
           setBlocked(true);
 
           /*
            * Transcript sync may finish after the refused IDE save. Only reconcile
-           * this in-memory conflict, never strings recovered on a subsequent mount.
+           * messages proven by the same direct IDE conflict.
            */
           const matches = (receipt: PromptAck) =>
             viewerId &&
             receipt.viewerId === viewerId &&
             receipt.projectId === projectId &&
             receipt.conversationId === conversationId &&
-            receipt.conversationId === draftConversation &&
-            confirmed?.has(receipt.messageId) &&
-            text.some((part) => part.id === receipt.messageId && part.content === receipt.content);
+            parts.some((part) => part.id === receipt.messageId && part.content === receipt.content);
 
           const current = latestAck.current;
 
@@ -153,8 +140,20 @@ function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId 
            * Never reclaim a storage slot another writer has changed.
            */
           const refresh = () => {
-            const value = format(omitted);
-            expected = save(value, expected) ? value : undefined;
+            const snapshot = [
+              { text: previous ?? '' },
+              { text: inputAtConflict },
+              { text: composer.current !== inputAtConflict ? composer.current : '' },
+              ...parts,
+            ];
+
+            const value = formatDraft(snapshot, omitted);
+
+            const saved =
+              !!key && expected !== undefined && writeDraft(key, expected, value, omitted ? undefined : snapshot);
+            expected = saved ? value || null : undefined;
+            setDraft(value || null);
+            setStored(saved && !!value);
           };
 
           refreshInput.current = refresh;
@@ -179,13 +178,14 @@ function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId 
     }
   }, [blocked]);
 
-  if (draft === null) {
+  if (!blocked && draft === null) {
     return null;
   }
 
   return (
     <>
       {host &&
+        draft &&
         createPortal(
           <button
             className="self-start rounded-lg text-sm font-medium text-bolt-elements-textPrimary min-h-[44px] px-2"
@@ -205,7 +205,9 @@ function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId 
         <h2 id="chat-conflict-title" className="font-semibold">
           {blocked ? copy['persistence.ide.chatConflict'] : copy['persistence.ide.localDraft']}
         </h2>
-        {blocked && <p className="my-3">{copy[stored ? 'persistence.ide.savedDraft' : 'persistence.ide.keepDraft']}</p>}
+        {blocked && draft && (
+          <p className="my-3">{copy[stored ? 'persistence.ide.savedDraft' : 'persistence.ide.keepDraft']}</p>
+        )}
         {draft ? (
           <textarea
             aria-label={copy['persistence.ide.localDraft']}
@@ -233,7 +235,7 @@ function ScopedRecovery({ ack, host, projectId, viewerId, input, conversationId 
               className="min-h-11 px-3"
               onClick={() => {
                 if (key) {
-                  sessionStorage.removeItem(key);
+                  writeDraft(key, draft, '');
                 }
 
                 setDraft(null);

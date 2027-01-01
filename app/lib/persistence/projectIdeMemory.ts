@@ -1414,7 +1414,11 @@ function refuseChatWrite(
       }
     }
 
-    recover?.(recovery, confirmed);
+    if (confirmed.size) {
+      recover?.(recovery, confirmed);
+    } else {
+      recover?.(recovery);
+    }
   } else {
     recover?.(recovery);
   }
@@ -1818,12 +1822,22 @@ async function persistWithRetry(scope: string): Promise<void> {
           throw new Error(getPersistenceRuntimeCopy()['persistence.ide.concurrentChange']);
         }
 
+        /*
+         * A detached editor may still reconcile its own local copy with this
+         * response. It cannot retry or install the snapshot in another editor.
+         */
+        const directReceipt =
+          serverEnvelope.ideState?.projectId === (destination?.projectId ?? scope) &&
+          serverEnvelope.ideState.version === serverVersion &&
+          Number.isSafeInteger(serverVersion) &&
+          serverVersion >= 0;
+
         if (outgoing.chat?.messages && owner !== recoveryFor(scope)) {
           const latest = pendingDirty.get(scope);
           const local = latest && (rendererPatch.get(latest) ?? latest);
 
           if (local?.chat?.messages && recoveryTargets.get(local) === owner) {
-            throw refuseChatWrite(scope, local.chat, serverMemory, false, owner);
+            throw refuseChatWrite(scope, local.chat, serverMemory, directReceipt, owner);
           }
 
           throw chatConflictError();
@@ -1852,12 +1866,6 @@ async function persistWithRetry(scope: string): Promise<void> {
           unseenHistory.set(scope, snapshot);
 
           const requested = rendererPatch.get(current) ?? current;
-
-          const directReceipt =
-            serverEnvelope.ideState?.projectId === (destination?.projectId ?? scope) &&
-            serverEnvelope.ideState.version === serverVersion &&
-            Number.isSafeInteger(serverVersion) &&
-            serverVersion >= 0;
 
           const target = recoveryTargets.get(requested);
 
