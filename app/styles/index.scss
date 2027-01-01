@@ -16862,6 +16862,11 @@ body :where(.lucide, svg[data-lucide]) {
   box-shadow: inset 0 -2px 0 var(--vc-ide-accent-orange);
 }
 
+/* Garder le contour dans la barre défilante, au-dessus du trait actif de 2 px. */
+.bolt-project-ide-shell .bolt-project-tool-tabs button:focus-visible {
+  outline-offset: -4px;
+}
+
 /* UNIF-14 — onglets gelés (Env pendant la vue « Diff scopes »). */
 .bolt-project-tool-tabs button:disabled {
   opacity: 0.5;
