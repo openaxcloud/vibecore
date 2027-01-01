@@ -33750,3 +33750,39 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
   > summary::before {
   transform: rotate(45deg);
 }
+
+/* Sur un projet vide en paysage, les suggestions cèdent la place au champ et
+ * à ses commandes. Les lignes restent entières dans la zone défilante. */
+@media (min-width: 481px) and (max-height: 480px) {
+  .bolt-responsive-ide-mobile .bolt-mobile-agent-start-state {
+    min-height: 0;
+    overflow-y: auto;
+    grid-auto-rows: max-content;
+    margin-top: var(--vc-mobile-agent-context-height, 0px);
+  }
+
+  .bolt-responsive-ide-mobile .bolt-mobile-agent-start-state ~ .bolt-project-agent-scroll {
+    flex: 0 0 auto;
+    height: auto;
+    max-height: 100%;
+  }
+
+  /* Les 18 px de respiration du fil vide et la marge du composeur peuvent
+   * suffire à couper la dernière rangée au-dessus du clavier. */
+  html[data-vc-clavier='ouvert']
+    .bolt-responsive-ide-mobile
+    .bolt-mobile-agent-start-state
+    ~ .bolt-project-agent-scroll {
+    .bolt-project-agent-transcript {
+      padding-block: 0;
+    }
+
+    .bolt-project-agent-composer {
+      padding-top: 0;
+    }
+
+    .bolt-project-chatbox textarea {
+      max-height: clamp(48px, calc(var(--vc-mobile-visual-viewport-height) - 140px), 140px) !important;
+    }
+  }
+}

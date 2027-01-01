@@ -190,6 +190,28 @@ test('clavier levé (fenêtre de mise en page rétrécie, comme iOS 26) : socle 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('html')).not.toHaveAttribute('data-vc-clavier', 'ouvert');
   await expect(socle).toBeVisible();
+
+  // Projet vide en paysage : les suggestions ne doivent jamais repousser Envoyer sous le socle.
+  const champ = composeur.locator('textarea');
+  const envoi = composeur.locator('.bolt-composer-send-button');
+  await champ.fill('Test');
+
+  for (const height of [375, 180, 375]) {
+    await page.setViewportSize({ width: 667, height });
+    await expect(socle).toBeVisible({ visible: height === 375 });
+    await stable(composeur);
+    await expect(champ).toBeFocused();
+    await expect(envoi).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        envoi.evaluate((bouton) => {
+          const { left, right, top, bottom } = bouton.getBoundingClientRect();
+
+          return [top + 2, bottom - 2].every((y) => bouton.contains(document.elementFromPoint((left + right) / 2, y)));
+        }),
+      )
+      .toBe(true);
+  }
 });
 
 /*
