@@ -147,6 +147,7 @@ describe.each(['fr', 'en'] as const)('Ports and Packages accessibility (%s)', (l
   });
 
   it.each([
+    ['install-package', 'succeeded', 0, 'success'],
     ['audit', 'succeeded', 1, 'success'],
     ['outdated', 'succeeded', 1, 'success'],
     ['install-package', 'succeeded', 1, 'error'],
@@ -169,6 +170,33 @@ describe.each(['fr', 'en'] as const)('Ports and Packages accessibility (%s)', (l
     expect(container.querySelector('.bolt-project-package-sidebar article span')?.className).toBe(
       `text-bolt-elements-icon-${expected}`,
     );
+  });
+
+  it.each([
+    [undefined, undefined, 'chat.copy.unknown_50d8b4a9'],
+    ['succeeded', null, 'chat.copy.unknown_50d8b4a9'],
+    ['running', undefined, 'chat.copy.working_3b4dfc97'],
+    ['running', 0, 'chat.copy.working_3b4dfc97'],
+    ['pending', 0, 'chat.copy.working_3b4dfc97'],
+    ['queued', null, 'chat.copy.working_3b4dfc97'],
+    ['cancelled', 0, 'chat.copy.unknown_50d8b4a9'],
+    ['failed', undefined, 'chat.copy.failed_5f5f8758'],
+  ] as const)('does not invent success or an exit code for %s with %s', (status, exitCode, key) => {
+    const { ProjectPackagesPanel } = panels(language);
+    const copy = language === 'fr' ? chatFr : chatEn;
+    const run = { id: 'fixture', name: 'audit', intent: 'audit', status, exitCode };
+
+    const { container } = render(
+      <ProjectPackagesPanel
+        data={{ packagesState: { runs: [run] } }}
+        busy={false}
+        onSubmit={(event) => event.preventDefault()}
+      />,
+    );
+
+    const outcome = container.querySelector('.bolt-project-package-sidebar article span');
+    expect(outcome?.textContent).toBe(copy[key]);
+    expect(outcome?.classList.contains('text-bolt-elements-icon-success')).toBe(false);
   });
 
   it('exposes the selected manager and updates it without submitting', () => {
