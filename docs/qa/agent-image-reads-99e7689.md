@@ -90,3 +90,37 @@ Chaque ligne a été vérifiée en français tactile émulé et en anglais au cl
 Les nouveaux brouillons restent saisis. Lors du nouvel envoi, la lecture tardive de la mémoire destinée à l’archive ne déclenche aucun effacement du nouveau fil.
 
 Les 12 suites précédentes et les suites `active-conversation.spec.ts`, `creation-partagee.spec.ts` et `rattrapage-cablage.spec.ts` totalisent 136 tests réussis. TypeScript web et ESLint sur les fichiers modifiés passent. Les deux commandes de `i18n:check` ont été exécutées directement. `node scripts/i18n/validate-catalogs.mjs` relève 19 293 clés concordantes et `node scripts/i18n/scan-source.mjs --check` valide la référence inchangée. Le lecteur d’images utilise le message localisé fourni par l’appelant pour le rejet de données invalides.
+
+## Double validation et changement de conversation
+
+La contre-épreuve sur `79b4c3f13d9189099c45a990c4c99f0ffca06ba2` a reproduit les deux défauts en français et en anglais. Une deuxième validation pendant la création envoyait le texte sans a.png. Après un premier tour réussi, remplacer l’identifiant dans les métadonnées puis envoyer « next » avec c.png ne produisait aucun deuxième append.
+
+### Identité et préparation
+
+La restauration depuis la mémoire ou la banque serveur dans `useChatHistory` renseigne `chatMetadata`. Le choix d’une archive dans BaseChat écrit les métadonnées du point choisi puis recharge la page. Le contrôle de création, le dernier contrôle d’envoi et la préparation de la requête lisent désormais le même identifiant dans le store. Le remplacement d’un identifiant déjà attribué invalide les préparations du fil précédent. L’attribution initiale reste autorisée.
+
+Le premier envoi réserve la sélection avant toute attente. Le bouton d’envoi reste désactivé et une action distincte permet d’annuler. Après création, les contrôles du fil et du quota précèdent la consommation des images et l’effacement du brouillon. Si la création échoue, un message localisé invite à réessayer avec le texte et la sélection toujours visibles. Une modification de la saisie pendant l’attente protège le nouveau brouillon.
+
+### Résultats hors ligne
+
+Les 13 scénarios suivants ont été exécutés en français et anglais, au clavier sur bureau et en tactile émulé, soit 52 passages réussis dans Chromium 154. Le banc utilise ChatBox, SendButton, FilePreview, les hooks de réservation et de lecture et les fonctions de BaseChat et Chat.client extraites du code testé. Les doubles de création, de stockage et d’envoi ne transmettent rien à un service externe.
+
+| Scénario | Observation |
+| --- | --- |
+| Validation répétée par Entrée et clic pendant la création | Un seul append avec le texte initial et a.png. La partie image et l’URL de la pièce jointe ont les mêmes octets |
+| Remplacement de l’identifiant dans les métadonnées après un premier tour | Le second append utilise le nouveau fil avec « next » et c.png |
+| Annulation explicite | Aucun append, texte et image conservés |
+| Quota devenu bloquant avant la réponse | Avertissement, aucun effacement. Une nouvelle validation après levée du refus envoie a.png une fois |
+| Nouveau texte et b.png pendant l’attente | Seul le texte initial avec a.png part. Le nouveau texte et b.png restent visibles |
+| Réinitialisation | Aucun append de l’ancien fil |
+| Réinitialisation puis nouvel envoi | Seul le nouveau texte avec b.png part, sans écriture vide tardive |
+| Échec de création | Erreur affichée, aucun append, texte et image conservés |
+| Retrait de la sélection réservée | Aucun envoi partiel, texte conservé |
+| Annulation suivie d’une nouvelle tentative avant la réponse | Seule la nouvelle tentative part, avec son image |
+| Premier tour sans modèle de projet | Un envoi avec la sélection |
+| Premier tour avec modèle de projet différé | Un envoi avec la sélection initiale, brouillon suivant conservé |
+| Annulation du premier tour différé | Aucun envoi, saisie et image conservées |
+
+Les 18 suites ciblées totalisent 163 tests réussis. Les trois suites supplémentaires couvrent le garde d’envoi et les chemins réels de restauration de l’historique avec des doubles de stockage. Les tests de barre d’outils exercent également deux validations dans un même lot React. ESLint et TypeScript web passent. Les deux scripts de `i18n:check` exécutés directement valident 19 296 clés concordantes et la référence de source inchangée.
+
+Le remplacement des métadonnées a été injecté dans le banc navigateur. Les tests du hook d’historique vérifient séparément son alimentation du store. La navigation complète dans l’IDE, le transport du SDK après append, les appareils physiques et la CI distante ne font pas partie de cette preuve locale.

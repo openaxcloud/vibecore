@@ -60,9 +60,11 @@ describe('câblage du rattrapage à la reprise', () => {
     );
 
     expect(corps).toContain('...(requestBody ?? {}),');
-    expect(corps.indexOf('backendAiConversationIdRef.current ?? chatMetadata.get()?.aiConversationId')).toBeGreaterThan(
-      corps.indexOf('...(requestBody ?? {}),'),
-    );
+    expect(source).not.toContain('backendAiConversationIdRef');
+    expect(source).toContain('const existingConversationId = chatMetadata.get()?.aiConversationId;');
+    expect(
+      corps.indexOf('conversationId: projectIdeMode ? chatMetadata.get()?.aiConversationId : undefined'),
+    ).toBeGreaterThan(corps.indexOf('...(requestBody ?? {}),'));
   });
 
   it('chaque envoi d’un message utilisateur attend la création de la conversation', () => {

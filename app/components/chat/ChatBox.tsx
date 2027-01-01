@@ -69,6 +69,7 @@ interface ChatBoxProps {
   TEXTAREA_MIN_HEIGHT: number;
   TEXTAREA_MAX_HEIGHT: number;
   isStreaming: boolean;
+  cancelPendingSend?: () => void;
   handleSendMessage: (event: React.UIEvent, messageInput?: string) => void;
   isListening: boolean;
   dictationPhase?: PhaseDictee;
@@ -147,9 +148,11 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
    */
   const showSendButton = hasComposerPayload || props.isStreaming || props.isListening;
 
-  const isSendButtonDisabled = props.isStreaming
-    ? !props.handleStop
-    : props.imageReads.busy || !props.providerList?.length || !hasComposerPayload;
+  const isSendButtonDisabled =
+    !!props.cancelPendingSend ||
+    (props.isStreaming
+      ? !props.handleStop
+      : props.imageReads.busy || !props.providerList?.length || !hasComposerPayload);
 
   const settingsToggleTitle = props.projectIdeMode
     ? props.isModelSettingsCollapsed
@@ -686,6 +689,14 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
        * discoverable. ClientOnly because the estimate + persisted state are
        * client-side.
        */}
+      {props.cancelPendingSend && (
+        <div role="status" className="flex flex-wrap items-center gap-2 px-2 text-sm">
+          {copy['chatBox.send.preparing']}
+          <button type="button" className="underline" onClick={props.cancelPendingSend}>
+            {copy['chatBox.send.cancel']}
+          </button>
+        </div>
+      )}
       {props.imageReads.busy && (
         <div role="status" className="flex flex-wrap items-center gap-2 px-2 text-sm">
           {copy['chatBox.attachments.preparing']}
@@ -792,6 +803,10 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
 
                 event.preventDefault();
 
+                if (props.cancelPendingSend) {
+                  return;
+                }
+
                 if (props.isStreaming) {
                   props.handleStop?.();
                   return;
@@ -852,7 +867,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               {() => (
                 <SendButton
                   show={showSendButton}
-                  isStreaming={props.isStreaming}
+                  isStreaming={props.isStreaming && !props.cancelPendingSend}
                   disabled={isSendButtonDisabled}
                   onClick={(event) => {
                     if (props.isStreaming) {
@@ -914,7 +929,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 {() => (
                   <SendButton
                     show={showSendButton}
-                    isStreaming={props.isStreaming}
+                    isStreaming={props.isStreaming && !props.cancelPendingSend}
                     disabled={isSendButtonDisabled}
                     variant="toolbar"
                     onClick={(event) => {

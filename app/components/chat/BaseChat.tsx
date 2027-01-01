@@ -2321,7 +2321,8 @@ interface BaseChatProps {
   setProvider?: (provider: ProviderInfo) => void;
   providerList?: ProviderInfo[];
   handleStop?: () => void;
-  sendMessage?: (event: React.UIEvent, messageInput?: string, userText?: string) => void;
+  cancelPendingSend?: () => void;
+  sendMessage?: (event: React.UIEvent, messageInput?: string, userText?: string, onAccepted?: () => void) => void;
   handleInputChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   enhancePrompt?: () => void;
   importChat?: (description: string, messages: Message[]) => Promise<void>;
@@ -2384,6 +2385,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       // promptEnhanced,
       enhancePrompt,
       sendMessage,
+      cancelPendingSend,
       handleStop,
       importChat,
       exportChat,
@@ -7704,11 +7706,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             mentionedSymbols,
           });
 
-          sendMessage(event, agentMessage, rawMessage);
+          sendMessage(event, agentMessage, rawMessage, onAccepted);
         } else {
-          sendMessage(event, messageInput);
+          sendMessage(event, messageInput, undefined, onAccepted);
         }
+      }
 
+      function onAccepted() {
         setSelectedElement?.(null);
 
         // An actual send consumes the composer draft — drop pending debounced writes too.
@@ -8723,6 +8727,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 isStreaming={isStreaming}
                 handleStop={handleStop}
                 handleSendMessage={handleSendMessage}
+                cancelPendingSend={cancelPendingSend}
                 enhancingPrompt={enhancingPrompt}
                 enhancePrompt={enhancePrompt}
                 isListening={isListening}

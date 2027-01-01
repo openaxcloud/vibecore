@@ -2,11 +2,14 @@
  * @vitest-environment jsdom
  */
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatBox } from './ChatBox';
+import { dispatchAfterCreation } from './active-conversation';
+import { useImageReads } from './useImageReads';
+import { useSendPreparation } from './useSendPreparation';
 import { useKeybindings } from '~/lib/hooks/useKeybindings';
 
 vi.mock('remix-utils/client-only', () => ({
@@ -112,6 +115,123 @@ describe('<ChatBox /> toolbar', () => {
     cleanup();
     vi.clearAllMocks();
     window.localStorage.clear();
+  });
+
+  it.each(['double', 'cancel', 'quota', 'replace'])('protects the reserved image through %s', async (scenario) => {
+    const gate = Promise.withResolvers<string>();
+    const append = vi.fn();
+    const ready = new File(['A'], 'a.png', { type: 'image/png' });
+
+    let quota = false;
+    let send!: () => Promise<void>;
+    let images!: ReturnType<typeof useImageReads>;
+
+    function Composer() {
+      const submission = useSendPreparation();
+      images = useImageReads('project', 'en');
+
+      const target = React.useRef<{ generation: number; operation: AbortController | null; id?: string }>({
+        generation: 0,
+        operation: null,
+      });
+
+      send = async () => {
+        const selection = images.snapshot();
+
+        if (!selection) {
+          return;
+        }
+
+        const reservation = submission.reserve(selection);
+
+        if (!reservation) {
+          return;
+        }
+
+        target.current.operation = reservation.operation;
+
+        try {
+          await dispatchAfterCreation(
+            () => ({ ...target.current }),
+            async () => {
+              target.current.id = await gate.promise;
+              return target.current.id;
+            },
+            async () => {
+              if (!quota && reservation.accept()) {
+                append(selection.options);
+                expect(reservation.accept()).toBe(false);
+              }
+            },
+          );
+        } finally {
+          reservation.release();
+        }
+      };
+
+      return (
+        <ChatBox
+          {...baseProps}
+          input="Keep the text"
+          imageReads={images}
+          imageDataList={images.images}
+          uploadedFiles={images.files}
+          handleSendMessage={send}
+          cancelPendingSend={submission.pending ? submission.cancel : undefined}
+        />
+      );
+    }
+
+    render(<Composer />);
+    await act(async () => {
+      await images.add(ready, 'failure');
+    });
+
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const button = screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement;
+
+    let first!: Promise<void>;
+
+    act(() => {
+      first = send();
+      void send();
+    });
+    expect(button.disabled).toBe(true);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    fireEvent.click(button);
+    expect(append).not.toHaveBeenCalled();
+    expect(images.files).toEqual([ready]);
+
+    if (scenario === 'cancel' || scenario === 'replace') {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel send' }));
+      expect(button.disabled).toBe(false);
+    }
+
+    if (scenario === 'replace') {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove a.png' }));
+      await act(async () => {
+        await images.add(new File(['B'], 'b.png', { type: 'image/png' }), 'failure');
+      });
+      fireEvent.click(button);
+    }
+
+    quota = scenario === 'quota';
+    await act(async () => {
+      gate.resolve('thread');
+      await first;
+    });
+
+    expect(editor.value).toBe('Keep the text');
+    expect(button.disabled).toBe(false);
+
+    if (scenario === 'cancel' || scenario === 'quota') {
+      expect(append).not.toHaveBeenCalled();
+      expect(images.files).toEqual([ready]);
+    } else {
+      expect(append).toHaveBeenCalledTimes(1);
+      expect(append.mock.calls[0][0].experimental_attachments[0].name).toBe(scenario === 'replace' ? 'b.png' : 'a.png');
+      expect(images.files).toEqual([]);
+    }
   });
 
   it('holds the draft and both send controls until a pending image is cancelled', () => {
