@@ -6861,9 +6861,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         if (useMobileIde) {
           const target = ideMobileTarget(opening.panel as never);
 
-          // Back/Forward skips the menu, so select the service tab here for the existing layout save.
-          if (mobileHistoryChanged && target.servicePanel) {
-            openWorkspacePanel(target.servicePanel, { replaceUrl: false });
+          // Direct links also bypass the menu. Keep the initial selection eligible for layout restore.
+          if (target.servicePanel) {
+            openWorkspacePanel(target.servicePanel, {
+              replaceUrl: false,
+              provisional: !mobileHistoryChanged && Boolean(projectId && projectLayoutReadyFor !== projectId),
+            });
           }
 
           setMobileIdePanel(target.surface, { activeTabId: target.tabId });
