@@ -71,6 +71,20 @@ describe('DatabaseWorkbench initial parent response', () => {
     expect(screen.queryByText('FIRST_URL')).toBeNull();
   });
 
+  it('keeps the selected database during automatic revalidation after a manual refresh', () => {
+    const initial = { connections: [] };
+    const view = render(<DatabaseWorkbench projectId="one" initialData={initial} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fetchers[0].data = connections('DEMO');
+    view.rerender(<DatabaseWorkbench projectId="one" initialData={initial} />);
+    fireEvent.click(screen.getByText('DEMO'));
+    fireEvent.click(screen.getByRole('tab', { name: 'My data' }));
+
+    fetchers[0].state = 'loading';
+    view.rerender(<DatabaseWorkbench projectId="one" initialData={initial} />);
+    expect(screen.getByRole('tab', { name: 'My data', selected: true })).toBeTruthy();
+  });
+
   it('does not hide a failed refresh behind the initial response and retains retry', () => {
     const initial = connections('FIRST_URL');
     const view = render(<DatabaseWorkbench projectId="one" initialData={initial} />);
