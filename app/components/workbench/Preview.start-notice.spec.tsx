@@ -14,6 +14,7 @@ vi.mock('~/lib/stores/workbench', () => ({
     workspaceLoading: atom(false),
     workspaceStatus: atom(undefined),
     workspaceLogs: atom([]),
+    appendWorkspaceLog: vi.fn(),
     workspaceError: atom(undefined),
     files: atom({}),
     previewServerState: atom({ status: 'idle', command: 'npm run dev' }),
@@ -35,7 +36,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     i18n: { language: translations.language },
-    t: (key: string) => translations.catalog[key] ?? key,
+    t: (key: string, values?: { status?: string }) => values?.status ?? translations.catalog[key] ?? key,
   }),
 }));
 beforeEach(() => {
@@ -524,3 +525,142 @@ for (const [language, catalog] of [
     });
   }
 }
+
+const livePort = (port: number) => ({ port, ready: true, serving: true, baseUrl: 'http://127.0.0.1:' + port });
+
+it.each(['resolve', 'reject', 'reject-before-running'] as const)(
+  'retires an old start on a confirmed replacement frame (%s)',
+  async (outcome) => {
+    let finish!: () => void;
+    vi.mocked(workbenchStore.startPreviewServer).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () => (outcome === 'resolve' ? resolve('obsolete command') : reject(new Error('obsolete failure')));
+        }),
+    );
+
+    const view = render(<Preview setSelectedElement={() => undefined} />);
+    act(() => workbenchStore.previews.set([livePort(4173)]));
+    act(() => workbenchStore.previews.set([livePort(5180)]));
+
+    const frame = view.getByTestId('preview-iframe');
+    expect(frame.getAttribute('src')).toContain(':5180');
+    fireEvent.load(frame);
+
+    // A new snapshot of the same serving endpoint is not a new document.
+    act(() => workbenchStore.previews.set([livePort(5180)]));
+
+    const running = () => act(() => workbenchStore.previewServerState.set({ status: 'running' }));
+
+    if (outcome !== 'reject-before-running') {
+      running();
+    }
+
+    await act(async () => {
+      finish();
+    });
+
+    if (outcome === 'reject-before-running') {
+      expect(view.getByRole('alert')).toBeTruthy();
+    }
+
+    running();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(310000);
+    });
+    expect(view.getByTestId('preview-iframe').getAttribute('src')).toContain(':5180');
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(view.queryByRole('button', { name: 'idePanels.preview.runPreview' })).toBeNull();
+    fireEvent.click(view.getByTitle('idePanels.preview.webviewLogs'));
+    expect(view.getByRole('region', { name: 'idePanels.preview.logsLabel' }).textContent).toContain(
+      'idePanels.preview.rendered',
+    );
+    expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
+    expect(workbenchStore.restartPreviewServer).not.toHaveBeenCalled();
+    expect(workbenchStore.reinstallDependencies).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps a current failure on a previously loaded frame and permits a new retry while the old promise is outstanding', async () => {
+  let rejectOld!: (reason: Error) => void;
+  vi.mocked(workbenchStore.startPreviewServer).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectOld = reject;
+      }),
+  );
+
+  const view = render(<Preview setSelectedElement={() => undefined} />);
+  act(() => workbenchStore.previews.set([livePort(5180)]));
+  act(() => workbenchStore.previewServerState.set({ status: 'running' }));
+  fireEvent.load(view.getByTestId('preview-iframe'));
+  act(() => workbenchStore.previewServerState.set({ status: 'error', error: 'current failure' }));
+
+  const run = () => view.getByRole('button', { name: 'idePanels.preview.runPreview' });
+  expect(view.getByRole('alert')).toBeTruthy();
+
+  let rejectNew!: (reason: Error) => void;
+  vi.mocked(workbenchStore.restartPreviewServer).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectNew = reject;
+      }),
+  );
+  fireEvent.click(run());
+  expect(workbenchStore.restartPreviewServer).toHaveBeenCalledTimes(1);
+  act(() => workbenchStore.previewServerState.set({ status: 'starting' }));
+  await act(async () => {
+    rejectOld(new Error('previous failure'));
+  });
+  expect(view.queryByRole('alert')).toBeNull();
+  await act(async () => {
+    rejectNew(new Error('new failure'));
+  });
+  act(() => workbenchStore.previewServerState.set({ status: 'running' }));
+  expect(view.getByRole('alert')).toBeTruthy();
+  expect((run() as HTMLButtonElement).disabled).toBe(false);
+  act(() => workbenchStore.previews.set([livePort(5180)]));
+  expect(view.getByRole('alert')).toBeTruthy();
+  act(() => workbenchStore.previewStoppedByUser.set(true));
+  expect(view.queryByRole('alert')).toBeNull();
+  expect(view.queryByTestId('preview-iframe')).toBeNull();
+  expect(view.getByTestId('preview-not-running-state').textContent).toContain('idePanels.preview.userStopped');
+});
+
+it('requires a load from the current workspace and preserves a document error on live confirmation', async () => {
+  let reject!: (reason: Error) => void;
+  vi.mocked(workbenchStore.startPreviewServer).mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  workbenchStore.workspaceStatus.set({ id: 'first', status: 'starting' } as never);
+
+  const view = render(<Preview setSelectedElement={() => undefined} />);
+  act(() => workbenchStore.previews.set([livePort(5180)]));
+
+  const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  fireEvent.load(frame);
+  act(() => workbenchStore.workspaceStatus.set({ id: 'second', status: 'running' } as never));
+  await act(async () => {
+    reject(new Error('start rejected'));
+  });
+  act(() => workbenchStore.previewServerState.set({ status: 'running' }));
+  expect(view.getByRole('button', { name: 'idePanels.preview.runPreview' })).toBeTruthy();
+  fireEvent(
+    window,
+    new MessageEvent('message', {
+      origin: new URL(frame.src).origin,
+      source: frame.contentWindow,
+      data: { type: 'PREVIEW_ERROR', message: 'current document error' },
+    }),
+  );
+  fireEvent.load(frame);
+  expect(view.getByRole('alert').textContent).toContain('idePanels.preview.reportedErrorTitle');
+  expect(view.queryByRole('button', { name: 'idePanels.preview.runPreview' })).toBeNull();
+  fireEvent.click(view.getByTitle('idePanels.preview.webviewLogs'));
+  expect(view.getByRole('region', { name: 'idePanels.preview.logsLabel' }).textContent).toContain(
+    'idePanels.preview.runtimeError',
+  );
+});

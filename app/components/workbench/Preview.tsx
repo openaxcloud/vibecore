@@ -769,6 +769,9 @@ export const Preview = memo(
      */
     const bootAttemptsRef = useRef(0);
     const pendingStart = useRef<symbol>();
+
+    // Keep the attempt identifiable if its promise settles before the live probe.
+    const latestStart = useRef<symbol>();
     const bootProject = useRef(projectId);
     const reopenKickedSessionRef = useRef<string | null>(null);
     const cancelBootTimers = useRef<() => void>();
@@ -911,6 +914,7 @@ export const Preview = memo(
     useEffect(() => {
       if (previewStoppedByUser) {
         pendingStart.current = undefined;
+        latestStart.current = undefined;
         setManualAttempt(undefined);
         setStartOverdue(false);
         setIsStartingPreview(false);
@@ -926,7 +930,15 @@ export const Preview = memo(
     }, [previewStoppedByUser]);
 
     const [previewFrameLoaded, setPreviewFrameLoaded] = useState(false);
-    const [loadedPreviewUrl, setLoadedPreviewUrl] = useState<string | undefined>();
+
+    const [loadedPreview, setLoadedPreview] = useState<{
+      url: string;
+      port?: number;
+      workspaceId?: string;
+      attempt?: symbol;
+    }>();
+
+    const loadedPreviewUrl = loadedPreview?.url;
     const previewLoadIdentityRef = useRef<string | undefined>();
 
     /*
@@ -1119,7 +1131,7 @@ export const Preview = memo(
       setReportedPreviewError(undefined);
       previewLoadRetryRef.current = 0;
       setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
+      setLoadedPreview(undefined);
 
       if (previewLoadIdentity) {
         setPreviewStatus(t('idePanels.preview.loadingWebview'));
@@ -1194,6 +1206,7 @@ export const Preview = memo(
 
         const attempt = Symbol();
         pendingStart.current = attempt;
+        latestStart.current = attempt;
 
         if (manual) {
           previewLoadRetryRef.current = 0;
@@ -1395,6 +1408,7 @@ export const Preview = memo(
 
       bootProject.current = projectId;
       pendingStart.current = undefined;
+      latestStart.current = undefined;
       reopenKickedSessionRef.current = null;
       bootAttemptsRef.current = 0;
       setPreviewRunFailed(false);
@@ -1522,10 +1536,11 @@ export const Preview = memo(
         return;
       }
 
+      /*
+       * The URL/port effect resets load evidence on navigation. Polls may
+       * replace the port object without loading a new document.
+       */
       const { baseUrl } = activePreview;
-      setPreviewRunFailed(false);
-      setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
       setIframeUrl(baseUrl);
       setDisplayPath('/');
       setAddressInput(baseUrl);
@@ -2006,13 +2021,13 @@ export const Preview = memo(
     useEffect(() => {
       if (!activePreview || !iframeUrl) {
         setPreviewFrameLoaded(false);
-        setLoadedPreviewUrl(undefined);
+        setLoadedPreview(undefined);
 
         return;
       }
 
       setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
+      setLoadedPreview(undefined);
     }, [activePreview?.baseUrl, activePreview?.port, iframeUrl]);
 
     const toggleFullscreen = async () => {
@@ -2755,7 +2770,7 @@ export const Preview = memo(
 
       window.clearTimeout(upstreamTimer.current);
       setPreviewFrameLoaded(false);
-      setLoadedPreviewUrl(undefined);
+      setLoadedPreview(undefined);
       setIsStartingPreview(false);
       setUpstreamFailed(true);
     }, []);
@@ -2784,6 +2799,33 @@ export const Preview = memo(
         previewLoadRetryRef.current = 0;
       }
     }, [liveProbe]);
+
+    /*
+     * A confirmed frame supersedes the start that preceded its load. An older
+     * document cannot clear a later retry's failure, even on a repeated running
+     * signal. Server and in-page diagnostics have their own lifecycle.
+     */
+    useEffect(() => {
+      if (
+        !loadedPreview?.attempt ||
+        loadedPreview.attempt !== latestStart.current ||
+        !activePreview ||
+        !liveProbe ||
+        previewServerState.status !== 'running' ||
+        loadedPreview.port !== activePreview.port ||
+        loadedPreview.workspaceId !== workspaceStatus?.id ||
+        loadedPreview.url !== iframeUrl ||
+        (iframeUrl !== activePreview.baseUrl && !iframeUrl?.startsWith(`${activePreview.baseUrl}/`))
+      ) {
+        return;
+      }
+
+      latestStart.current = undefined;
+      pendingStart.current = undefined;
+      setIsStartingPreview(false);
+      setPreviewRunFailed(false);
+      setPreviewStatus(previewDocumentErrorRef.current ?? bootTranslation.current('idePanels.preview.rendered'));
+    }, [loadedPreview, activePreview, liveProbe, previewServerState.status, workspaceStatus?.id, iframeUrl]);
 
     const recordPreviewLoad = useCallback(
       (url?: string) => {
@@ -2857,13 +2899,27 @@ export const Preview = memo(
           ].slice(0, 80),
         );
         setPreviewFrameLoaded(true);
-        setLoadedPreviewUrl(targetUrl);
+        setLoadedPreview({
+          url: targetUrl,
+          port: activePreview?.port,
+          workspaceId: workspaceStatus?.id,
+          attempt: latestStart.current,
+        });
         setIsStartingPreview(false);
 
         // A document load proves transport, not successful compilation or mounting.
         setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.rendered'));
       },
-      [failUpstream, activePreview?.ready, activePreview?.serving, reloadPreview, visiblePreviewUrl, t],
+      [
+        failUpstream,
+        activePreview?.port,
+        activePreview?.ready,
+        activePreview?.serving,
+        workspaceStatus?.id,
+        reloadPreview,
+        visiblePreviewUrl,
+        t,
+      ],
     );
 
     const handlePreviewFrameError = useCallback(() => {
