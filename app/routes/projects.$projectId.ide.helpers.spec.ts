@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildIdeNotifications, restartWorkspace, type RuntimeState } from './projects.$projectId.ide.helpers';
+import {
+  buildIdeNotifications,
+  ideRunButtonCopy,
+  restartWorkspace,
+  type RuntimeState,
+} from './projects.$projectId.ide.helpers';
 
 const projectUrl = '/projects/p1/ide';
 
@@ -79,4 +84,23 @@ describe('restartWorkspace', () => {
 
     expect(reload).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('IDE top bar run button', () => {
+  it.each([
+    ['fr', 'Exécuter', 'Arrêter', 'Arrêter l’aperçu', 'Arrêt', 'Arrêt du projet', 'Réessayer'],
+    ['en', 'Run', 'Stop', 'Stop preview', 'Stopping', 'Stopping project', 'Retry'],
+  ])(
+    'distinguishes pending stop and retry from available actions in %s',
+    (language, run, stop, label, stopping, pending, retry) => {
+      expect(ideRunButtonCopy('idle', language)).toEqual({ text: run, label: undefined });
+
+      for (const state of ['starting', 'running', 'static'] as const) {
+        expect(ideRunButtonCopy(state, language)).toEqual({ text: stop, label });
+      }
+
+      expect(ideRunButtonCopy('stopping', language)).toEqual({ text: stopping, label: pending });
+      expect(ideRunButtonCopy('error', language)).toEqual({ text: retry, label: undefined });
+    },
+  );
 });

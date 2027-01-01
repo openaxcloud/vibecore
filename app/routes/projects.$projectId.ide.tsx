@@ -42,7 +42,12 @@ import { type LoaderFunctionArgs, type MetaFunction } from 'react-router';
 import { useLoaderData, useSearchParams } from 'react-router';
 import { Link } from 'react-router';
 import { ClientOnly } from 'remix-utils/client-only';
-import { buildIdeNotifications, restartWorkspace, type IdeNotificationKind } from './projects.$projectId.ide.helpers';
+import {
+  buildIdeNotifications,
+  ideRunButtonCopy,
+  restartWorkspace,
+  type IdeNotificationKind,
+} from './projects.$projectId.ide.helpers';
 import { shouldRevalidateProjectIde } from './projects.$projectId.ide.revalidate';
 import { AgentMenuProvider } from '~/components/chat/AgentHeaderMenu';
 import { ComposerToolsProvider } from '~/components/chat/ComposerToolsState';
@@ -334,6 +339,7 @@ function IdeProjectTopBar({
   });
 
   const previewRunning = isCompactPreviewRunActive(previewRunState);
+  const runButtonCopy = ideRunButtonCopy(previewRunState, language);
   const workspaceState = workspaceUiState(effectiveWorkspace, { ports: previews, loading, error });
 
   const state =
@@ -888,8 +894,8 @@ function IdeProjectTopBar({
             <button
               type="button"
               data-testid="button-run-stop"
-              aria-label={previewRunning ? copy['projectIde.stopPreview'] : undefined}
-              title={previewRunning ? copy['projectIde.stopPreview'] : undefined}
+              aria-label={runButtonCopy.label}
+              title={runButtonCopy.label}
               disabled={previewRunState === 'stopping'}
               data-preview-state={previewRunState}
               className={previewRunning ? 'bolt-project-run-button is-running' : 'bolt-project-run-button'}
@@ -907,16 +913,11 @@ function IdeProjectTopBar({
               }}
             >
               {previewRunning ? (
-                <>
-                  <Square className="h-3 w-3 fill-current" aria-hidden />
-                  <span>{copy['projectIde.stop']}</span>
-                </>
+                <Square className="h-3 w-3 fill-current" aria-hidden />
               ) : (
-                <>
-                  <Play className="h-3 w-3 fill-current" aria-hidden />
-                  <span>{copy['projectIde.run']}</span>
-                </>
+                <Play className="h-3 w-3 fill-current" aria-hidden />
               )}
+              <span>{runButtonCopy.text}</span>
             </button>
           )}
           {/* The primary publish entry shares the IDE deployment workflow. */}
