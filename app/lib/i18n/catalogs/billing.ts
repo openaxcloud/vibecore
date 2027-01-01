@@ -222,6 +222,8 @@ export const billingEn = {
   'usage.breakdown.errorTitle': 'Resource spend could not load',
   'usage.breakdown.errorDescription':
     'Quota totals remain available, but the resource breakdown is hidden to avoid showing incomplete costs.',
+  'usage.breakdown.partial':
+    'Partial data. The available records do not support a reliable estimate for this organization. Total unavailable.',
   'usage.breakdown.title': 'Spend by resource',
   'usage.breakdown.projected': 'Projected (not charged)',
   'usage.breakdown.scope':
@@ -233,9 +235,8 @@ export const billingEn = {
   'usage.access.title': 'Usage details are restricted',
   'usage.access.description':
     'Your role does not include organization usage access. Ask an organization administrator if you need these totals.',
-  'usage.empty.title': 'No usage recorded yet',
-  'usage.empty.description':
-    'Quota totals and activity will appear after this organization starts using projects and AI resources.',
+  'usage.empty.title': 'No quota data',
+  'usage.empty.description': 'This section shows usage against your plan limits.',
   'usage.stats.projects': 'Projects',
   'usage.stats.projectsDetail': 'Project creation is checked before action',
   'usage.stats.aiTokens': 'AI tokens',
@@ -571,6 +572,8 @@ export const billingFr = {
   'usage.breakdown.errorTitle': 'Impossible de charger les dépenses par ressource',
   'usage.breakdown.errorDescription':
     'Les totaux des quotas restent disponibles, mais la ventilation par ressource est masquée pour éviter d’afficher des coûts incomplets.',
+  'usage.breakdown.partial':
+    'Données partielles. Les relevés disponibles ne permettent pas une estimation fiable pour cette organisation. Total indisponible.',
   'usage.breakdown.title': 'Dépenses par ressource',
   'usage.breakdown.projected': 'Projection (non facturée)',
   'usage.breakdown.scope':
@@ -583,9 +586,8 @@ export const billingFr = {
   'usage.access.title': 'L’accès aux détails d’utilisation est restreint',
   'usage.access.description':
     'Votre rôle ne permet pas de consulter l’utilisation de l’organisation. Demandez l’accès à un administrateur si vous avez besoin de ces totaux.',
-  'usage.empty.title': 'Aucune utilisation enregistrée',
-  'usage.empty.description':
-    'Les totaux des quotas et l’activité apparaîtront lorsque cette organisation commencera à utiliser des projets et des ressources IA.',
+  'usage.empty.title': 'Aucune donnée de quota',
+  'usage.empty.description': 'Cette section compare votre consommation aux limites de votre forfait.',
   'usage.stats.projects': 'Projets',
   'usage.stats.projectsDetail': 'La création est vérifiée avant chaque nouveau projet',
   'usage.stats.aiTokens': 'Jetons IA',

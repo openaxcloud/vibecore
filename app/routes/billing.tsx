@@ -631,7 +631,7 @@ export default function BillingPage() {
           ))}
         </dl>
         {!billingAccessLimited ? (
-          <div className="hidden sm:block">
+          <div className="vc-billing-overview hidden sm:block">
             <StatGrid stats={overviewStats} />
           </div>
         ) : null}
@@ -660,7 +660,7 @@ export default function BillingPage() {
             )
           ) : (
             <>
-              <div className="hidden sm:block">
+              <div className="vc-billing-overview hidden sm:block">
                 <StatGrid stats={creditStats} />
               </div>
               <div className="mt-4 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4">
