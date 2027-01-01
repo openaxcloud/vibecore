@@ -50,6 +50,42 @@ describe.each(['fr', 'en'] as const)('cost display %s', (language) => {
     return screen.getByRole('main').textContent;
   }
 
+  it('does not present partial measurements as an empty period or an organization total', () => {
+    const content = show(UsagePage, { breakdown: { ...breakdown, partial: true, totalCents: null, categories: [] } });
+    expect(content).toMatch(/Données partielles|Partial data/);
+    expect(content).not.toMatch(/€|Aucune dépense mesurée|No metered spend yet/);
+  });
+
+  it('filters the counter and history together and localizes storage and activity', () => {
+    const usage = [
+      {
+        id: '1',
+        type: 'storage.objectGiBMonths',
+        quantity: 1,
+        metadata: { gibMonths: 1 / 30 },
+        createdAt: '2026-03-01T00:00:00Z',
+      },
+      { id: '2', type: 'database.activeHours', quantity: 7, createdAt: '2026-03-20T12:00:00Z' },
+      { id: '3', type: 'database.storageGiBMonths', quantity: 4, createdAt: '2026-02-28T22:00:00Z' },
+    ];
+    const content = show(BillingPage, {
+      billing: { ...billing, usage },
+      credits: { ...credits, periodStart: '2026-03-01T00:00:00Z', periodEnd: '2026-04-01T00:00:00Z' },
+    });
+    expect(content).toMatch(/Stockage d’objets \(Gio-mois\)|Object storage \(GiB-months\)/);
+    expect(content).toMatch(/base de données \(heures\)|Database activity \(hours\)/);
+    expect(content).toMatch(/0[,.]033333/);
+    expect(content).toMatch(/7 \(arrondi au supérieur\)|7 \(rounded up\)/);
+    expect(content).not.toMatch(/28 (févr|Feb)|gi bmonths|Activité enregistrée/);
+    expect(screen.getAllByText('2').length).toBeGreaterThan(0);
+  });
+
+  it('keeps the history notice when a capped list has no visible rows', () => {
+    const content = show(BillingPage, { billing: { ...billing, usagePartial: true } });
+    expect(content).toMatch(/Historique partiel|Partial history/);
+    expect(content).not.toMatch(/Aucun événement d’utilisation|No usage events yet/);
+  });
+
   it('keeps missing spend separate from zero', () => {
     expect(show(BillingPage, {})).toMatch(/Dépenses à l’usage indisponibles|Usage-based spend unavailable/);
     expect(screen.queryByRole('progressbar')).toBeNull();

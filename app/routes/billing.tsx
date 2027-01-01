@@ -7,6 +7,7 @@ import { AsyncPanelError, AsyncPanelSkeleton } from '~/components/dashboard/Asyn
 import { ActivityList, AppShell, LinkButton, StatGrid } from '~/components/dashboard/SaaSLayout';
 import { Button } from '~/components/ui/Button';
 import { EmptyState } from '~/components/ui/EmptyState';
+import { billingHistory, type HistoryEvent } from '~/lib/billing-history';
 import {
   apiRequest,
   firstOrganization,
@@ -26,6 +27,7 @@ import {
   formatBillingCurrency,
   formatBillingDate,
   formatBillingNumber,
+  formatMeasuredQuantity,
   type BillingMessageKey,
 } from '~/lib/i18n/catalogs/billing';
 import type { SupportedLanguage } from '~/lib/i18n/language';
@@ -34,7 +36,8 @@ import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 type BillingData = {
   plan: { key: string; name: string; monthlyCents: number };
   subscription?: { status?: string; currentPeriodEnd?: string | null } | null;
-  usage: Array<{ id: string; type: string; quantity: number; createdAt?: string }>;
+  usage: HistoryEvent[];
+  usagePartial?: boolean;
   upgradePrompts: Array<{ planKey: string; name: string }>;
 };
 
@@ -449,10 +452,34 @@ export default function BillingPage() {
     monthlyGrantCents > 0 ? Math.max(0, Math.min(monthlyGrantCents, monthlyGrantCents - credits.balanceCents)) : 0;
   const cycleLabel =
     credits.periodStart && credits.periodEnd ? `${date(credits.periodStart)} – ${date(credits.periodEnd)} (UTC)` : null;
+
+  const history = billingHistory(billing, credits);
+
+  const historyNotice =
+    history.status === 'unavailable'
+      ? t('billing.history.noPeriod')
+      : history.status === 'partial'
+        ? t('billing.history.partial')
+        : null;
+  const historyQuantity = (event: HistoryEvent) => {
+    const storage = event.type === 'storage.objectGiBMonths' || event.type === 'database.storageGiBMonths';
+    const hours = event.type === 'database.activeHours';
+    const exact = storage ? event.metadata?.gibMonths : hours ? event.metadata?.hours : event.quantity;
+
+    if (typeof exact === 'number' && Number.isFinite(exact) && exact >= 0) {
+      return formatMeasuredQuantity(exact, language);
+    }
+
+    if ((storage || hours) && exact === undefined && Number.isFinite(event.quantity) && event.quantity >= 0) {
+      return t('billing.history.rounded', { value: formatBillingNumber(event.quantity, language) });
+    }
+
+    return t('billing.common.unavailable');
+  };
   const usageStat = {
     label: t('billing.stats.usageEvents'),
-    value: formatBillingNumber(billing.usage.length, language),
-    detail: t('billing.stats.usageEventsDetail'),
+    value: historyNotice ? t('billing.common.unavailable') : formatBillingNumber(history.events.length, language),
+    detail: historyNotice ?? t('billing.stats.usageEventsDetail'),
     icon: TrendingUp,
   };
   const overviewStats = [
@@ -911,16 +938,18 @@ export default function BillingPage() {
             </Form>
           </div>
         ) : null}
-        {billingAccessLimited ? null : billing.usage.length ? (
+        {billingAccessLimited ? null : history.events.length ? (
           <ActivityList
-            items={billing.usage.slice(0, 8).map((event) => ({
+            items={history.events.slice(0, 8).map((event) => ({
               title: billingDisplayLabel(event.type, language),
-              detail: `${formatBillingNumber(event.quantity, language)} · ${
+              detail: `${historyQuantity(event)} · ${
                 event.createdAt ? dateTime(event.createdAt) : t('billing.common.recorded')
               }`,
               icon: TrendingUp,
             }))}
           />
+        ) : historyNotice ? (
+          <p className="text-sm text-bolt-elements-textSecondary">{historyNotice}</p>
         ) : (
           <EmptyState
             variant="compact"

@@ -32609,6 +32609,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     const state = await billingState(orgId);
 
+    const recentUsage = await store.listUsageEvents(orgId, { take: 501 });
+
     return {
       customer: await store.getBillingCustomer(orgId),
       subscription: state.subscription,
@@ -32622,7 +32624,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
        * the real active count.
        */
       activeWorkspaces: await store.countActiveWorkspaces(orgId),
-      usage: await store.listUsageEvents(orgId, { take: 500 }),
+      usage: recentUsage.slice(0, 500),
+      usagePartial: recentUsage.length > 500,
       overrides: (await store.listQuotaOverrides(orgId)).filter((o) => isQuotaOverrideActive(o)),
       upgradePrompts: billingPlans
         .filter((plan) => plan.monthlyCents > (state.plan.monthlyCents ?? 0))
@@ -37368,14 +37371,35 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     const sinceMs = periodStart.getTime();
     const nowIso = new Date().toISOString();
 
-    const events = (await store.listUsageEvents(orgId, { take: 2000 })).filter(
-      (e) => (e.createdAt ? new Date(e.createdAt).getTime() : 0) >= sinceMs,
-    );
-    const checkpoints = (await store.listAgentCheckpoints(orgId, { take: 500 })).filter(
-      (c) => (c.startedAt ? new Date(c.startedAt).getTime() : 0) >= sinceMs,
-    );
+    // Read one extra row to distinguish an exact boundary from a truncated history.
+    const eventRows = await store.listUsageEvents(orgId, { take: 2001 });
+    const checkpointRows = await store.listAgentCheckpoints(orgId, { take: 501 });
 
-    const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    let partial = eventRows.length > 2000 || checkpointRows.length > 500 || sinceMs <= 0;
+
+    const inPeriod = (value?: string) => {
+      const time = Date.parse(value ?? '');
+
+      if (!Number.isFinite(time)) {
+        partial = true;
+        return false;
+      }
+
+      return time >= sinceMs && time <= Date.parse(nowIso);
+    };
+
+    const events = eventRows.slice(0, 2000).filter((event) => inPeriod(event.createdAt));
+    const checkpoints = checkpointRows.slice(0, 500).filter((checkpoint) => inPeriod(checkpoint.startedAt));
+
+    const num = (value: unknown) => {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+        return value;
+      }
+
+      partial = true;
+
+      return 0;
+    };
 
     const metaOf = (e: { metadata?: unknown }) =>
       e.metadata && typeof e.metadata === 'object' ? (e.metadata as Record<string, unknown>) : {};
@@ -37390,6 +37414,8 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     // Object storage — GiB-months + transfer.
     let objGiBMonths = 0;
     let transferGib = 0;
+    let classAOps = 0;
+    let classBOps = 0;
 
     // Database — storage GiB-months + active hours.
     let dbGiBMonths = 0;
@@ -37404,12 +37430,17 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
           computeUnits += num(metaOf(e).computeUnits);
           runtimeMinutes += num(e.quantity);
           break;
-        case 'storage.objectGiBMonths':
-          objGiBMonths += num(e.quantity);
-          transferGib += num(metaOf(e).transferGib);
+        case 'storage.objectGiBMonths': {
+          // Never infer a measured fraction from the rounded integer quota.
+          const meta = metaOf(e);
+          objGiBMonths += num(meta.gibMonths);
+          transferGib += num(meta.transferGib ?? 0);
+          classAOps += num(meta.classAOps ?? 0);
+          classBOps += num(meta.classBOps ?? 0);
           break;
+        }
         case 'database.storageGiBMonths':
-          dbGiBMonths += num(e.quantity);
+          dbGiBMonths += num(metaOf(e).gibMonths);
           break;
         case 'database.activeHours':
           dbActiveHours += num(e.quantity);
@@ -37422,8 +37453,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       }
     }
 
+    // Round once per resource for the period, as specified by compute-pricing.
     const computeCents = ceilCents(computeUnitsCents(computeUnits));
-    const objectCents = ceilCents(objectStorageCents({ gibMonths: objGiBMonths, transferGib }));
+    const objectCents = ceilCents(objectStorageCents({ gibMonths: objGiBMonths, transferGib, classAOps, classBOps }));
     const dbCents = ceilCents(databaseStorageCents(dbGiBMonths));
     const locale = transactionalLocaleForRequest(request);
 
@@ -37470,8 +37502,9 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
       shadow: process.env.BILLING_CREDITS_SHADOW === 'true',
       periodStart: periodStart.toISOString(),
       periodEnd: nowIso,
-      categories,
-      totalCents: categories.reduce((a, c) => a + c.costCents, 0),
+      partial,
+      categories: partial ? [] : categories,
+      totalCents: partial ? null : categories.reduce((a, c) => a + c.costCents, 0),
       runtimeMinutes,
       dbActiveHours,
     };

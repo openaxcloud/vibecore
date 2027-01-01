@@ -8,6 +8,14 @@ export const billingEn = {
   'paymentMethod.meta.title': 'Payment method - E-Code',
   'downgrade.meta.title': 'Downgrade - E-Code',
   'billing.common.unavailable': 'Unavailable',
+  'billing.history.partial': 'Partial history. The total for this period is unavailable.',
+  'billing.history.noPeriod': 'Billing period unavailable. Events cannot be assigned to a period.',
+  'billing.label.databaseStorage': 'Database storage (GiB-months)',
+  'billing.label.objectVolume': 'Object storage (GiB-months)',
+  'billing.label.activeHours': 'Database activity (hours)',
+  'billing.history.rounded': '{value} (rounded up)',
+  'usage.breakdown.partial':
+    'Partial data. The history is incomplete or exact measurements are missing. The organization total is unavailable.',
   'billing.common.none': 'None',
   'billing.common.noLimit': 'No limit',
   'billing.common.dateUnavailable': 'Date unavailable',
@@ -349,6 +357,15 @@ export const billingFr = {
   'paymentMethod.meta.title': 'Moyen de paiement - E-Code',
   'downgrade.meta.title': 'Changer de formule - E-Code',
   'billing.common.unavailable': 'Indisponible',
+  'billing.history.partial': 'Historique partiel. Le total de cette période est indisponible.',
+  'billing.history.noPeriod':
+    'Période de facturation indisponible. Impossible de rattacher les événements à une période.',
+  'billing.label.databaseStorage': 'Stockage de la base de données (Gio-mois)',
+  'billing.label.objectVolume': 'Stockage d’objets (Gio-mois)',
+  'billing.label.activeHours': 'Activité de la base de données (heures)',
+  'billing.history.rounded': '{value} (arrondi au supérieur)',
+  'usage.breakdown.partial':
+    'Données partielles. L’historique est incomplet ou des mesures exactes manquent. Le total de l’organisation est indisponible.',
   'billing.common.none': 'Aucun',
   'billing.common.noLimit': 'Aucune limite',
   'billing.common.dateUnavailable': 'Date indisponible',
@@ -748,6 +765,9 @@ const LABEL_KEYS: Readonly<Record<string, BillingMessageKey>> = {
   'compute.seconds': 'billing.label.computeTime',
   custom_api_calls: 'billing.label.customApiCalls',
   database: 'billing.label.database',
+  'database.storagegibmonths': 'billing.label.databaseStorage',
+  'database.activehours': 'billing.label.activeHours',
+  'storage.objectgibmonths': 'billing.label.objectVolume',
   deployments: 'billing.label.deployments',
   'deployments.count': 'billing.label.deployments',
   objectstorage: 'billing.label.objectStorage',
@@ -849,6 +869,10 @@ export function formatBillingCurrency(
     minimumFractionDigits: maximumFractionDigits,
     maximumFractionDigits,
   }).format(cents / 100);
+}
+
+export function formatMeasuredQuantity(value: number, language: SupportedLanguage): string {
+  return new Intl.NumberFormat(localeFor(language), { maximumSignificantDigits: 15 }).format(value);
 }
 
 export function formatBillingNumber(value: number, language: SupportedLanguage | undefined = 'en'): string {
