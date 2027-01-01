@@ -59,6 +59,22 @@ describe('BaseChat EN/FR catalog', () => {
     expect(identical.filter((value) => !approvedFrenchIdentity.some((pattern) => pattern.test(value)))).toEqual([]);
   });
 
+  it('translates Studio vote and conflict codes in French while preserving English labels', () => {
+    const labels = {
+      accepted: 'Accepté',
+      verification: 'Vérification',
+      low: 'Faible',
+      'verification-gap': 'Vérification manquante',
+    } as const;
+
+    for (const code of Object.keys(labels) as Array<keyof typeof labels>) {
+      const key = `chat.consensus.detail.${code}` as const;
+
+      expect(chatFr[key]).toBe(labels[code]);
+      expect(chatEn[key]).toBe(code);
+    }
+  });
+
   it('uses reviewed French terminology for core IDE actions', () => {
     expect(chatFr['chat.copy.deployProject_9e37b103']).toBe('Déployer le projet');
     expect(chatFr['chat.copy.workspace_4ca0a75c']).toBe('Espace de travail');
