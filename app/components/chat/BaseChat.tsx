@@ -12363,6 +12363,11 @@ function ProjectIdeApiServicePanel({
   const [extensionFailure, setExtensionFailure] = useState<string>();
   const extensionPending = useRef(false);
 
+  // On a short screen the action card can be several screens below the alert.
+  const revealExtensionFailure = useCallback((alert: HTMLDivElement | null) => {
+    alert?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+
   // A cold settings panel must not offer Tab an export button that the first load will unmount.
   const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
   const captureActionFocus = usePanelActionFocus(busy);
@@ -13083,6 +13088,7 @@ function ProjectIdeApiServicePanel({
         {panel === 'extensions' && extensionFailure && !error ? (
           <div
             className="mb-4 grid gap-2 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
+            ref={revealExtensionFailure}
             role="alert"
           >
             <strong>{extensionFailure}</strong>
@@ -13091,7 +13097,7 @@ function ProjectIdeApiServicePanel({
               type="button"
               variant="outline"
               size="sm"
-              className="min-h-11 justify-self-start px-3"
+              className="min-h-[44px] justify-self-start px-3"
               disabled={busy}
               onClick={() => {
                 setExtensionFailure(undefined);
