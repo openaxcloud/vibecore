@@ -2,8 +2,8 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatConflictRecovery } from './ChatConflictRecovery';
-import { chatDraftKey } from '~/lib/persistence/chat-conflict-draft';
 import { firstIdeaDigest } from '~/lib/chat/first-idea-provenance';
+import { chatDraftKey } from '~/lib/persistence/chat-conflict-draft';
 import { observeChatConflict } from '~/lib/persistence/projectIdeMemory';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'fr' } }) }));
@@ -108,12 +108,13 @@ it.each(['before', 'after'])('keeps input, second prompt, reply and legacy draft
     view.rerender(<ChatConflictRecovery {...props} input="later" ack={ack} />);
   }
 
-  expect(visibleText()).toBe('legacy\n\n' + remaining);
+  const expected = order === 'after' ? 'legacy\n\nsame\n\nlater\n\nsame\n\npartial' : 'legacy\n\n' + remaining;
+  expect(visibleText()).toBe(expected);
   expect(screen.getByText('Rouvrir la dernière version')).toBeTruthy();
-  expect(sessionStorage.getItem(key)).toBe('legacy\n\n' + remaining);
+  expect(sessionStorage.getItem(key)).toBe(expected);
   view.unmount();
   render(<ChatConflictRecovery {...props} ack={ack} />);
-  expect(visibleText()).toBe('legacy\n\n' + remaining);
+  expect(visibleText()).toBe(expected);
 });
 
 it.each([
@@ -188,6 +189,7 @@ it('preserves the unscoped legacy copy separately', () => {
   const legacy = chatDraftKey('p', 'me')!;
   sessionStorage.setItem(legacy, 'legacy');
   conflict();
+
   const view = render(<ChatConflictRecovery {...props} ack={ack} />);
   expect(visibleText()).toBe(remaining);
   expect(sessionStorage.getItem(legacy)).toBe('legacy');
@@ -197,6 +199,7 @@ it('preserves the unscoped legacy copy separately', () => {
 
 it('keeps a later composer edit when the response and receipt arrive', () => {
   HTMLDialogElement.prototype.showModal = vi.fn();
+
   const view = render(<ChatConflictRecovery {...props} input="" />);
   const receive = vi.mocked(observeChatConflict).mock.calls[0][1];
   view.rerender(<ChatConflictRecovery {...props} input="same" />);

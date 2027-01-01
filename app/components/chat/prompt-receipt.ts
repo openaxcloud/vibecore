@@ -49,7 +49,7 @@ export function acceptPromptReceipt<T extends Submission>(
     receipt.messages.length !== transcript.length ||
     receipt.syncResults.length !== transcript.length
   ) {
-    return;
+    return undefined;
   }
 
   const ids = new Set<string>();
@@ -67,9 +67,10 @@ export function acceptPromptReceipt<T extends Submission>(
       result.id !== stored.id ||
       stored.conversationId !== conversationId ||
       stored.role !== request.role ||
-      (position === index && (result.stale !== false || stored.content !== content))
+      result.stale !== false ||
+      stored.content !== request.content
     ) {
-      return;
+      return undefined;
     }
 
     ids.add(stored.id);

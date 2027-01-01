@@ -5,6 +5,7 @@ const context = { projectId: 'p', viewerId: 'me', conversationId: 'c' };
 const submitted = { ...context, messageId: 'u', content: 'same', saved: false };
 const row = { id: 'server', conversationId: 'c', role: 'user', content: 'same' };
 const transcript = [{ clientId: 'u', role: 'user', content: 'same' }];
+
 const receipt = {
   viewerId: 'me',
   conversation: { projectId: 'p', id: 'c' },
@@ -30,9 +31,11 @@ it.each([
 
 it('ignores a late response after a new submission with the same text', async () => {
   const pending = { current: submitted };
+
   const late = Promise.resolve(receipt).then((value) =>
     acceptPromptReceipt(pending, submitted, transcript, value, context),
   );
+
   const later = { ...submitted, messageId: 'next' };
   pending.current = later;
   expect(await late).toBeUndefined();

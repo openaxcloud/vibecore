@@ -20,14 +20,16 @@ export interface IChatMetadata {
 const logger = createScopedLogger('ChatHistory');
 
 // this is used at the top level and never rejects
-export async function openDatabase(): Promise<IDBDatabase | undefined> {
+export async function openDatabase(projectViewer?: string): Promise<IDBDatabase | undefined> {
   if (typeof indexedDB === 'undefined') {
     // Browser-only persistence: silently skip during SSR / non-browser environments.
     return undefined;
   }
 
   return new Promise((resolve) => {
-    const request = indexedDB.open('boltHistory', 2);
+    // Keep project records out of the standalone history and its global URL index.
+    const name = projectViewer ? JSON.stringify(['boltProjectHistory', projectViewer]) : 'boltHistory';
+    const request = indexedDB.open(name, 2);
 
     request.onupgradeneeded = (event: IDBVersionChangeEvent) => {
       const db = (event.target as IDBOpenDBRequest).result;

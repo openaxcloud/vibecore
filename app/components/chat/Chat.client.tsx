@@ -215,7 +215,7 @@ export function Chat({
     workbenchStore.setReloadedMessages(initialMessages.map((m) => m.id));
   }, [initialMessages]);
 
-  if (!canActivate) {
+  if (!ready || !canActivate) {
     return (
       <PendingComposerShell
         chatStarted={forceWorkbench}
@@ -230,6 +230,7 @@ export function Chat({
 
   return (
     <ChatImpl
+      key={JSON.stringify([projectId, viewerId])}
       viewerId={viewerId}
       forceWorkbench={forceWorkbench}
       projectIdeMode={projectIdeMode}
@@ -588,6 +589,7 @@ export const ChatImpl = memo(
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
     const [promptAck, setPromptAck] = useState<PromptAck>();
+
     const submittedPrompt = useRef<
       NonNullable<LlmErrorAlertType['failedPrompt']> & {
         firstInProject: boolean;
@@ -2540,6 +2542,7 @@ export const ChatImpl = memo(
 
       const messageId = generateId();
       setPromptAck(undefined);
+
       const sentRevision = ++composerRevision.current;
       const modifiedFiles = workbenchStore.getModifiedFiles();
 
@@ -2559,7 +2562,6 @@ export const ChatImpl = memo(
             firstInProject: !messages.some((message) => message.role === 'user'),
           }
         : undefined;
-
 
       /*
        * Only the composer knows where its generated instructions end.

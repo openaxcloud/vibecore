@@ -1117,6 +1117,7 @@ describe('project IDE memory ETag / If-Match', () => {
     const original = [user('one'), user('two'), reply, user('deleted')];
     const local = original.slice(0, 3);
     const remote = [user('one'), user('two', '2'), reply, user('deleted'), user('new')];
+
     const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
       const writing = init?.method === 'PUT';
       const version = writing ? 3 : 2;
@@ -1147,10 +1148,13 @@ describe('project IDE memory ETag / If-Match', () => {
     const id = 'scope-change';
     const chat = { id: 'thread', metadata: { aiConversationId: 'conversation' } };
     const messages = [{ id: 'u', role: 'user' as const, content: 'original' }];
+
     let release!: () => void;
     let started!: () => void;
+
     const waiting = new Promise<void>((resolve) => (release = resolve));
     const sent = new Promise<void>((resolve) => (started = resolve));
+
     const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
       const writing = init?.method === 'PUT';
 
