@@ -127,6 +127,39 @@ it.skipIf(!existsSync(executablePath))('keeps ordinary message text inside both 
                 }
               }
 
+              const table = root.querySelector('table');
+
+              if (!table || table.scrollWidth > table.clientWidth + 1) {
+                misses.push('table overflow');
+              }
+
+              for (const [selector, label] of [
+                ['th:last-child', 'ID'],
+                ['td:last-child', '42'],
+              ] as const) {
+                const cell = table?.querySelector(selector);
+
+                if (!cell || cell.textContent !== label) {
+                  misses.push('missing ' + label);
+                  continue;
+                }
+
+                const range = document.createRange();
+                range.selectNodeContents(cell);
+
+                const fragments = range.getClientRects();
+                const bounds = cell.getBoundingClientRect();
+
+                if (
+                  fragments.length !== 1 ||
+                  !fragments[0].height ||
+                  fragments[0].left < bounds.left - 1 ||
+                  fragments[0].right > bounds.right + 1
+                ) {
+                  misses.push('split or clipped ' + label);
+                }
+              }
+
               return { role: root.getAttribute('data-message-id'), misses };
             }, word);
             expect.soft(result.misses, JSON.stringify({ lang, panel, width, height, role: result.role })).toEqual([]);
