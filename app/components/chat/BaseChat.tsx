@@ -23121,7 +23121,9 @@ function ProjectIntegrationsPanel({
             <section className="bolt-project-integrations-grid" data-testid="grid-integrations">
               {!filtered.length && (
                 <p role="status" className="col-span-full text-sm text-bolt-elements-textSecondary">
-                  {t('baseChatAst.integrations.noMatches')}
+                  {catalog.length
+                    ? t('baseChatAst.integrations.noMatches')
+                    : t('baseChatAst.integrations.emptyCatalog')}
                 </p>
               )}
               {filtered.map((item) => (
