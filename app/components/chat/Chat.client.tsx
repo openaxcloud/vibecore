@@ -2806,7 +2806,26 @@ export const ChatImpl = memo(
      * Select the actual thread before saving a history checkpoint. The IDE rejects
      * writes to another conversation while the previous conversation is active.
      */
-    const selectHistoryThread = (conversationId: string, thread: Message[]) => {
+    const selectHistoryThread = async (conversationId: string, thread: Message[]) => {
+      const revision = composerRevision.current;
+      const generation = generationDuFilRef.current;
+      const field = textareaRef.current;
+
+      /*
+       * A just-restored thread may still own its debounced save. Let that write
+       * settle before moving, and abandon stale clicks after edits or unmount.
+       */
+      await persistInFlightRef.current;
+
+      if (
+        !field?.isConnected ||
+        revision !== composerRevision.current ||
+        generation !== generationDuFilRef.current ||
+        isLoadingRef.current
+      ) {
+        return undefined;
+      }
+
       if (
         !projectId ||
         !viewerId ||
@@ -2818,7 +2837,7 @@ export const ChatImpl = memo(
         creationDeConversationRef.current ||
         metadataAiConversationId !== chatMetadata.get()?.aiConversationId
       ) {
-        return false;
+        return undefined;
       }
 
       annulerRattrapage();
@@ -2831,10 +2850,13 @@ export const ChatImpl = memo(
       flushSync(() => {
         chatMetadata.set({ ...chatMetadata.get(), aiConversationId: conversationId });
         setPendingEdit(undefined);
-        setMessages(thread);
       });
 
-      return true;
+      /*
+       * The SDK samples setMessages immediately. Stage the IDE checkpoint first
+       * so that a new sample reads the destination's metadata, not the old key.
+       */
+      return () => setMessages(thread);
     };
 
     const chatView = (

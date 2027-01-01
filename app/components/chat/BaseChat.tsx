@@ -2367,7 +2367,7 @@ interface BaseChatProps {
   viewerId?: string;
   draftConversationId?: string | null;
   creatingConversation?: boolean;
-  selectHistoryThread?: (conversationId: string, thread: Message[]) => boolean;
+  selectHistoryThread?: (conversationId: string, thread: Message[]) => Promise<(() => void) | undefined>;
   projectUrl?: string;
   initialIdePanels?: Record<string, any>;
 }
@@ -7916,20 +7916,23 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         setConversationHistoryOpen(false);
 
         if (projectId && checkpoint.conversationId !== `project:${projectId}`) {
-          const currentMemory = getProjectIdeMemorySync(projectId, currentWorkspaceId);
           const destination = checkpoint.backendConversationId;
 
-          if (
-            destination &&
-            destination !== draftConversationId &&
-            !selectHistoryThread?.(destination, checkpoint.messages)
-          ) {
-            toast.error(t('baseChatAst.editor.saveFailed'));
-            return;
+          let showThread: (() => void) | undefined;
+
+          if (destination && destination !== draftConversationId) {
+            showThread = await selectHistoryThread?.(destination, checkpoint.messages);
+
+            if (!showThread) {
+              toast.error(t('baseChatAst.editor.saveFailed'));
+              return;
+            }
           }
 
+          const currentMemory = getProjectIdeMemorySync(projectId, currentWorkspaceId);
+
           try {
-            await saveProjectIdeMemory(
+            const saving = saveProjectIdeMemory(
               projectId,
               {
                 chat: {
@@ -7956,6 +7959,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               },
               currentWorkspaceId,
             );
+            showThread?.();
+            await saving;
           } catch (error) {
             console.error('Failed to load archived project conversation', error);
             toast.error(t('baseChatAst.editor.saveFailed'));
