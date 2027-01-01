@@ -46,6 +46,7 @@ afterEach(() => {
   sessionStorage.clear();
   window.history.replaceState(null, '', window.location.pathname);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -100,7 +101,7 @@ it.each([502, 429, 'transport', 'negative', 'malformed'])(
         body: JSON.stringify({ idea: draft.trim(), mode: 'full-app' }),
       }),
     );
-    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(field.value).toBe('');
     expect(sessionStorage.getItem('ecode.landing.idea-draft')).toBeNull();
@@ -109,11 +110,11 @@ it.each([502, 429, 'transport', 'negative', 'malformed'])(
 );
 
 it.each([
-  ['fr', 'full-app', 'Idée conservée pour la suite', 'Si nécessaire, connectez-vous pour créer votre application.'],
-  ['fr', 'design-first', 'Idée conservée pour la suite', 'Si nécessaire, connectez-vous pour créer votre prototype.'],
-  ['en', 'full-app', 'Idea saved for the next step', 'Sign in if prompted to create your app.'],
-  ['en', 'design-first', 'Idea saved for the next step', 'Sign in if prompted to create your prototype.'],
-])('avoids announcing progress before sign-in (%s, %s)', (language, mode, title, description) => {
+  ['fr', 'full-app'],
+  ['fr', 'design-first'],
+  ['en', 'full-app'],
+  ['en', 'design-first'],
+])('keeps a successful handoff silent before sign-in (%s, %s)', (language, mode) => {
   Object.assign(scenario, { language, mode, origin: '' });
 
   const post = vi.fn();
@@ -131,7 +132,32 @@ it.each([
   expect(route).toBe('/test/login');
   expect(navigate).toHaveBeenCalledWith('/projects/new');
   expect(post).not.toHaveBeenCalled();
+  expect(toast).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('pendingAppDescription')).toContain('Synthetic garden planner');
+  expect(sessionStorage.getItem('pendingBuildMode')).toBe(mode);
+  expect(sessionStorage.getItem('composerBuildIntent')).toBe('1');
+});
+
+it.each([
+  ['fr', 'Le transfert du projet est indisponible', 'saisir à nouveau'],
+  ['en', 'Project handoff is unavailable', 'enter the app description again'],
+])('keeps the warning when saving the idea fails (%s)', (language, title, instruction) => {
+  Object.assign(scenario, { language, origin: '' });
+  vi.stubGlobal('fetch', vi.fn());
+  render(<LandingOptimized />);
+  fireEvent.change(screen.getByTestId('input-app-description'), { target: { value: 'Synthetic garden planner' } });
+
+  const save = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (key === 'pendingAppDescription') {
+      throw new DOMException('Storage unavailable', 'QuotaExceededError');
+    }
+
+    save.call(this, key, value);
+  });
+  submit();
+
   expect(toast).toHaveBeenCalledTimes(1);
-  expect(toast.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
-  expect(toast).toHaveBeenCalledWith({ title, description });
+  expect(toast).toHaveBeenCalledWith({ title, description: expect.stringContaining(instruction) });
+  expect(navigate).toHaveBeenCalledWith('/projects/new');
 });

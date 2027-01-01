@@ -245,13 +245,12 @@ export default function LandingOptimized() {
     editDraft('');
     setPendingBuildPrompt('');
 
-    const setupDescription =
-      mode === 'design-first' ? copy.toast.setupDesignDescription : copy.toast.setupFullDescription;
-
-    toast({
-      title: handoffStored ? copy.toast.setupTitle : copy.toast.storageWarningTitle,
-      description: handoffStored ? setupDescription : copy.toast.storageWarningDescription,
-    });
+    if (!handoffStored) {
+      toast({
+        title: copy.toast.storageWarningTitle,
+        description: copy.toast.storageWarningDescription,
+      });
+    }
 
     if (origineApplication) {
       try {
