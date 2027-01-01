@@ -1071,7 +1071,12 @@ export function recordSlashCommand(projectId: string, commandId: string, workspa
   return saveProjectIdeMemory(projectId, { ui: { recentSlashCommandIds: next } }, workspaceId);
 }
 
-export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory, workspaceId?: string): Promise<void> {
+export function saveProjectIdeMemory(
+  projectId: string,
+  patch: ProjectIdeMemory,
+  workspaceId?: string,
+  origin?: { viewerId?: string; conversationId?: string },
+): Promise<void> {
   installLifecycleFlushListenersOnce();
 
   const id = scopeKey(projectId, workspaceId);
@@ -1085,6 +1090,29 @@ export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory,
 
   const pending = pendingDirty.get(id);
   const original = pending && (rendererPatch.get(pending) ?? pending);
+
+  // Bind before debounce. A later UI-only patch inherits the original destination.
+  const previousTarget = original && recoveryTargets.get(original);
+  const active = recoveryListeners.get(id);
+  const conversation = patch.chat?.metadata?.aiConversationId;
+
+  if (patch.chat?.messages) {
+    if (
+      (origin && active && (origin.viewerId !== active.viewerId || origin.conversationId !== active.conversationId)) ||
+      (active?.viewerId && conversation && conversation !== active.conversationId)
+    ) {
+      return Promise.reject(chatConflictError());
+    }
+
+    if (original?.chat?.messages && previousTarget !== active) {
+      blockedChats.add(id);
+      pendingDirty.delete(id);
+      previousTarget?.recover(original.chat);
+      active?.recover(patch.chat);
+
+      return Promise.reject(chatConflictError());
+    }
+  }
 
   /*
    * Terminal staging may beat a delayed sampler even without a 412. Compare
@@ -1106,6 +1134,12 @@ export function saveProjectIdeMemory(projectId: string, patch: ProjectIdeMemory,
   }
 
   const requested = memoryForServerSave(existing, patch, original);
+  const target = original?.chat?.messages ? previousTarget : active;
+
+  if (requested.chat?.messages && target) {
+    recoveryTargets.set(requested, target);
+  }
+
   const unseen = unseenHistory.get(id);
 
   if (unseen && requested.chat?.messages) {
@@ -1246,28 +1280,50 @@ type Chat = NonNullable<ProjectIdeMemory['chat']>;
 const unseenHistory = new Map<string, ProjectIdeMemory>();
 const blockedChats = new Set<string>();
 type RecoverChat = (draft: Chat, confirmedUserIds?: ReadonlySet<string>) => void;
-const recoveryListeners = new Map<string, RecoverChat>();
+type RecoveryTarget = { viewerId?: string; conversationId?: string; recover: RecoverChat };
+const recoveryListeners = new Map<string, RecoveryTarget>();
+const recoveryTargets = new WeakMap<ProjectIdeMemory, RecoveryTarget>();
 
-export function observeChatConflict(projectId: string, recover: RecoverChat) {
-  recoveryListeners.set(projectId, recover);
+export function observeChatConflict(
+  projectId: string,
+  recover: RecoverChat,
+  viewerId?: string,
+  conversationId?: string,
+) {
+  const target = { viewerId, conversationId, recover };
+  recoveryListeners.set(projectId, target);
 
   return () => {
-    if (recoveryListeners.get(projectId) === recover) {
+    if (recoveryListeners.get(projectId) === target) {
       recoveryListeners.delete(projectId);
     }
   };
 }
 
-function refuseChatWrite(scope: string, draft: Chat, snapshot: ProjectIdeMemory, directReceipt: boolean) {
+function refuseChatWrite(
+  scope: string,
+  draft: Chat,
+  snapshot: ProjectIdeMemory,
+  directReceipt: boolean,
+  target?: RecoveryTarget,
+) {
   blockedChats.add(scope);
   pendingDirty.delete(scope);
   unseenHistory.delete(scope);
-  memoryCache.set(scope, snapshot);
-  writeLocalProjectIdeMemory(scope, snapshot);
-  const recover = recoveryListeners.get(scope);
+
+  if (target === recoveryListeners.get(scope)) {
+    memoryCache.set(scope, snapshot);
+    writeLocalProjectIdeMemory(scope, snapshot);
+  }
+
+  const recover = target?.recover;
   const recovery = {
     ...draft,
-    firstProjectIdea: draft.firstProjectIdea ?? snapshot.chat?.firstProjectIdea,
+    firstProjectIdea:
+      draft.firstProjectIdea ??
+      (draft.id === snapshot.chat?.id && draft.metadata?.aiConversationId === snapshot.chat?.metadata?.aiConversationId
+        ? snapshot.chat?.firstProjectIdea
+        : undefined),
   };
 
   const server = snapshot.chat;
@@ -1478,7 +1534,7 @@ function rebaseChatAutosave(
     return dirty;
   }
 
-  const conflict = () => refuseChatWrite(scope, chat, remote, directReceipt);
+  const conflict = () => refuseChatWrite(scope, chat, remote, directReceipt, recoveryTargets.get(dirty));
 
   if (
     (chat.id && server?.id && chat.id !== server.id) ||
@@ -1609,6 +1665,17 @@ async function persistWithRetry(scope: string): Promise<void> {
       return;
     }
 
+    const outgoing = rendererPatch.get(dirty) ?? dirty;
+    const owner = recoveryTargets.get(outgoing);
+    const mounted = recoveryListeners.get(scope);
+
+    if (outgoing.chat?.messages && owner !== mounted && (mounted || attempt > 0)) {
+      blockedChats.add(scope);
+      pendingDirty.delete(scope);
+      owner?.recover(outgoing.chat);
+      throw chatConflictError();
+    }
+
     /*
      * Phase 0 #4 — send the last-known server version as `If-Match`.
      * A concurrent writer that bumped the version on the server will
@@ -1686,6 +1753,17 @@ async function persistWithRetry(scope: string): Promise<void> {
           throw new Error(getPersistenceRuntimeCopy()['persistence.ide.concurrentChange']);
         }
 
+        if (outgoing.chat?.messages && owner !== recoveryListeners.get(scope)) {
+          const latest = pendingDirty.get(scope);
+          const local = latest && (rendererPatch.get(latest) ?? latest);
+
+          if (local?.chat?.messages && recoveryTargets.get(local) === owner) {
+            throw refuseChatWrite(scope, local.chat, serverMemory, false, owner);
+          }
+
+          throw chatConflictError();
+        }
+
         versionByProject.set(scope, serverVersion);
 
         if (serverMemory) {
@@ -1714,6 +1792,13 @@ async function persistWithRetry(scope: string): Promise<void> {
             serverEnvelope.ideState.version === serverVersion &&
             Number.isSafeInteger(serverVersion) &&
             serverVersion >= 0;
+          const target = recoveryTargets.get(requested);
+
+          // A detached renderer cannot authorize a retry under the next session.
+          if (requested.chat?.messages && target !== recoveryListeners.get(scope)) {
+            throw refuseChatWrite(scope, requested.chat, snapshot, directReceipt, target);
+          }
+
           const rebased = rebaseChatAutosave(scope, requested, snapshot, directReceipt);
 
           const merged = mergeProjectIdeMemory(snapshot, rebased);
