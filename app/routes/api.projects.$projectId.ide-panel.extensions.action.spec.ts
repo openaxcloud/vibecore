@@ -53,6 +53,23 @@ describe('ide-panel extensions action (MCP marketplace lifecycle round-trip)', (
     apiRequest.mockReset();
   });
 
+  it.each([
+    ['en', 'install', 'POST', 'The extension change was rejected.'],
+    ['en', 'remove', 'DELETE', 'The extension change was rejected.'],
+    ['fr', 'install', 'POST', 'La modification de l’extension a été refusée.'],
+    ['fr', 'remove', 'DELETE', 'La modification de l’extension a été refusée.'],
+  ])('reports a %s %s conflict as a write failure without replay', async (locale, extensionAction, method, message) => {
+    const args = actionArgs({ extensionAction, extension: 'alpha', installId: 'installed' });
+    args.request.headers.set('Accept-Language', locale);
+    apiRequest.mockRejectedValueOnce(new Response(null, { status: 409 }));
+
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+
+    await expect(action(args)).rejects.toMatchObject({ init: { status: 409 }, data: { error: message } });
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    expect(apiRequest.mock.calls[0][2].method).toBe(method);
+  });
+
   it('install: POSTs the catalog slug + a slug-derived alias to /mcp/installs and returns ok', async () => {
     apiRequest.mockResolvedValueOnce({ install: { id: 'inst-1' } });
 

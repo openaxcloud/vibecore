@@ -4108,7 +4108,9 @@ async function runLocalizedRoute<TArgs extends EnterpriseLoaderArgs | Enterprise
                 : copy['apiRuntime.panel.quotaExceeded']
               : status >= 500
                 ? copy['apiRuntime.panel.backendUnavailable']
-                : copy['apiRuntime.panel.loadFailed'];
+                : args.params.panel === 'extensions' && request.method === 'POST'
+                  ? copy['apiRuntime.panel.extensionRejected']
+                  : copy['apiRuntime.panel.loadFailed'];
 
     throw json(
       {

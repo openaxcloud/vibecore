@@ -21,6 +21,7 @@ import {
 } from '~/lib/ide/panel-payload-cache';
 import { createPanelRequest, waitForPanelRetry } from '~/lib/ide/panel-request';
 import { createSingleFlight } from '~/lib/ide/single-flight';
+import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { classNames } from '~/utils/classNames';
 import { projectPanelRefreshIntervalMs } from '~/utils/project-panel-refresh';
 
@@ -191,6 +192,7 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
       </div>
     ),
     PanelEmptyState: () => <div data-empty />,
+    panelActionFailureMessage,
     fetch: fetcher,
   };
   return new Function(...Object.keys(bindings), compiled)(...Object.values(bindings)) as Extracted;
@@ -1079,6 +1081,55 @@ describe('Extensions panel availability', () => {
 });
 
 describe('Extensions readback', () => {
+  it.each([409, 429, 200])(
+    'keeps confirmed cards and only retries on explicit submit after HTTP %i',
+    async (status) => {
+      const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt } });
+      const methods: string[] = [];
+
+      let writes = 0;
+
+      const { Panel } = wrapper(async (_, init) => {
+        methods.push(init?.method ?? 'GET');
+
+        if (init?.method !== 'POST') {
+          return reply(writes === 2 ? 'installed' : 'confirmed');
+        }
+
+        writes++;
+
+        if (writes === 1) {
+          return status === 200 ? new Response('{') : Response.json({ error: 'rejected' }, { status });
+        }
+
+        return Response.json({ ok: true });
+      });
+
+      root = createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () => renderInRouter(<Panel projectId="extension-retry" panel="extensions" />));
+
+      const install = () => document.querySelector<HTMLButtonElement>('[data-test-install]')!.click();
+
+      await act(async () => {
+        install();
+        install();
+      });
+      expect(methods).toEqual(['GET', 'POST']);
+      expect(document.querySelector('[data-attempt="confirmed"]')).not.toBeNull();
+
+      const alert = document.querySelector('[role="alert"]')!;
+      expect(alert.textContent).toContain(status === 200 ? 'baseChatAst.panel.extensionUnknown' : 'rejected');
+      expect(alert.querySelector('button')?.textContent).toBe('baseChatAst.panel.extensionRefresh');
+      await act(async () => alert.querySelector('button')!.click());
+      expect(methods).toEqual(['GET', 'POST', 'GET']);
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+
+      await act(async () => install());
+      expect(methods).toEqual(['GET', 'POST', 'GET', 'POST', 'GET']);
+      expect(document.querySelector('[data-attempt="installed"]')).not.toBeNull();
+    },
+  );
+
   it('replaces a pending opening GET after install and ignores its late response', async () => {
     const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt } });
 
