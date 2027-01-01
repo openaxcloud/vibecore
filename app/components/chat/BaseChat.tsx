@@ -8548,7 +8548,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             )}
             {!projectIdeMode && <ScrollToBottom />}
           </StickToBottom.Content>
-          {projectIdeMode && <ScrollToBottom docked desktop={!useMobileIde} />}
+          {projectIdeMode && visibleProjectMessageCount > 0 && <ScrollToBottom docked />}
           {projectIdeMode && <AppliedFilesNoticeDock />}
           {shouldRenderAgentComposer && (
             <div
@@ -26183,20 +26183,27 @@ function panelTitle(panel: string, t?: TFunction) {
  * onglets, le rail, la palette « + » et les tuiles mobile.
  */
 
-function useDesktopReadingMargin(desktop: boolean) {
+function useScrollButtonClearance(docked: boolean) {
   const { scrollRef, contentRef } = useStickToBottomContext();
 
-  // Reserve the desktop reading margin according to overflow, not the scroll position.
+  // Keep space for the dock while the thread overflows, including at the bottom.
   useEffect(() => {
     const port = scrollRef.current;
     const content = contentRef.current;
 
-    if (!desktop || !port || !content || typeof ResizeObserver === 'undefined') {
+    if (!docked || !port || !content || typeof ResizeObserver === 'undefined') {
       return undefined;
     }
 
-    const update = () =>
-      content.toggleAttribute('data-scrollable-thread', port.clientHeight > 0 && port.scrollHeight > port.clientHeight);
+    const update = () => {
+      // Discount the reserved space so a shorter reply or taller window can release it.
+      const reserved = Number.parseFloat(getComputedStyle(port).marginBlockEnd) || 0;
+
+      content.toggleAttribute(
+        'data-scrollable-thread',
+        port.clientHeight > 0 && port.scrollHeight > port.clientHeight + reserved,
+      );
+    };
 
     const observer = new ResizeObserver(update);
     observer.observe(port);
@@ -26207,14 +26214,14 @@ function useDesktopReadingMargin(desktop: boolean) {
       observer.disconnect();
       content.removeAttribute('data-scrollable-thread');
     };
-  }, [contentRef, desktop, scrollRef]);
+  }, [contentRef, docked, scrollRef]);
 }
 
-function ScrollToBottom({ docked = false, desktop = false }: { docked?: boolean; desktop?: boolean }) {
+function ScrollToBottom({ docked = false }: { docked?: boolean }) {
   const { t } = useTranslation();
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
 
-  useDesktopReadingMargin(desktop);
+  useScrollButtonClearance(docked);
 
   /*
    * Apparaît dès qu'on n'est PLUS en bas — c'est tout.

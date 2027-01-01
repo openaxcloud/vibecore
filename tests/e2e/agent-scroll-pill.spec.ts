@@ -8,7 +8,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
  * il vérifiait que la RÈGLE existe — pas que la pilule apparaisse, ni qu'elle
  * ramène en bas, ni qu'elle disparaisse ensuite.
  *
- * Ce test mesure le comportement, aux quatre formats, et il tourne aussi sous le
+ * Ce test mesure le comportement, aux cinq formats, et il tourne aussi sous le
  * projet `webkit-iphone` : c'est une interaction TACTILE, et un vert Chromium ne
  * prouve rien pour Safari iOS (cf. la règle de méthode dans CLAUDE.md).
  */
@@ -277,7 +277,7 @@ async function remonterLeFil(page: Page): Promise<ResultatRemontee> {
 }
 
 /*
- * Un SEUL projet pour les quatre formats.
+ * Un SEUL projet pour les cinq formats.
  *
  * Une première version en semait un par test : huit inscriptions, et
  * `/auth/register` étant limité par IP, la suite mettait 21 minutes avec ses
@@ -309,6 +309,7 @@ test.describe('pilule « descendre au dernier message »', () => {
 
   for (const vue of [
     { label: 'mobile 390', width: 390, height: 844 },
+    { label: 'paysage court 740', width: 740, height: 240 },
     { label: 'tablette 768', width: 768, height: 1024 },
     { label: 'bascule 1024', width: 1024, height: 900 },
     { label: 'bureau 1440', width: 1440, height: 900 },
@@ -433,17 +434,28 @@ test.describe('pilule « descendre au dernier message »', () => {
       const scrollport = await viewport.boundingBox();
       expect(scrollport).not.toBeNull();
       expect(scrollport!.height).toBe(before!.height);
-      expect(boite!.y).toBeGreaterThanOrEqual(scrollport!.y);
-      expect(boite!.y + boite!.height).toBeLessThanOrEqual(scrollport!.y + scrollport!.height);
 
-      const sidesReachTranscript = await viewport.evaluate(
-        (port, y) => {
-          const bounds = port.getBoundingClientRect();
+      const bottom = scrollport!.y + scrollport!.height;
 
-          return [bounds.left + 12, bounds.right - 12].every((x) => port.contains(document.elementFromPoint(x, y)));
-        },
-        boite!.y + boite!.height / 2,
-      );
+      // Leave the reading area clear, including the button's keyboard focus ring.
+      expect(boite!.y).toBeGreaterThanOrEqual(bottom + 2);
+
+      const composer = await page.locator('.bolt-project-agent-composer').boundingBox();
+      expect(composer).not.toBeNull();
+      expect(scrollport!.height).toBeGreaterThan(0);
+      await expect(viewport).toHaveCSS('margin-block-end', '52px');
+
+      if (vue.height === 240) {
+        expect(boite!.x + boite!.width).toBeLessThanOrEqual(composer!.x);
+      } else {
+        expect(boite!.y + boite!.height).toBeLessThanOrEqual(composer!.y);
+      }
+
+      const sidesReachTranscript = await viewport.evaluate((port, y) => {
+        const bounds = port.getBoundingClientRect();
+
+        return [bounds.left + 12, bounds.right - 12].every((x) => port.contains(document.elementFromPoint(x, y)));
+      }, bottom - 22);
       expect(sidesReachTranscript).toBe(true);
 
       expect(atteignable.dansLaFenetre, 'la pastille est rendue hors de la fenêtre').toBe(true);
