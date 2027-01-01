@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { terminalDragHeight } from './pinned-terminal-layout';
+import { terminalDragHeight, terminalVisibleHeight } from './pinned-terminal-layout';
 
 interface Props {
   label: string;
@@ -18,15 +18,31 @@ export function PinnedTerminalSeparator({ label, height, onResize }: Props) {
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag>();
   const [available, setAvailable] = useState(Infinity);
+  const [preview, setPreview] = useState<number>();
+
+  function updatePreview(shell: HTMLElement, active: Drag, requested: number, available: number) {
+    active.next = terminalDragHeight(requested, available);
+    shell.style.setProperty('--project-terminal-height', active.next + 'px');
+    setPreview(active.next);
+  }
 
   useEffect(() => {
-    const host = handle.current?.parentElement?.parentElement;
+    const shell = handle.current?.parentElement;
+    const host = shell?.parentElement;
 
-    if (!host) {
+    if (!shell || !host) {
       return undefined;
     }
 
-    const measure = () => setAvailable(host.clientHeight);
+    const measure = () => {
+      const available = host.clientHeight;
+      setAvailable(available);
+
+      if (drag.current?.next !== undefined) {
+        updatePreview(shell, drag.current, drag.current.next, available);
+      }
+    };
+
     measure();
 
     if (typeof ResizeObserver === 'undefined') {
@@ -39,9 +55,9 @@ export function PinnedTerminalSeparator({ label, height, onResize }: Props) {
     return () => observer.disconnect();
   }, []);
 
-  const min = terminalDragHeight(0, available);
-  const max = terminalDragHeight(720, available);
-  const current = terminalDragHeight(height, available);
+  const min = terminalVisibleHeight(0, available);
+  const max = terminalVisibleHeight(720, available);
+  const current = terminalVisibleHeight(preview ?? height, available);
 
   function finish(event: PointerEvent<HTMLDivElement>, commit: boolean) {
     const active = drag.current;
@@ -52,12 +68,18 @@ export function PinnedTerminalSeparator({ label, height, onResize }: Props) {
 
     drag.current = undefined;
 
-    const next = commit && active.next !== undefined ? active.next : height;
-    event.currentTarget.parentElement?.style.setProperty('--project-terminal-height', next + 'px');
-    event.currentTarget.setAttribute('aria-valuenow', String(terminalDragHeight(next, available)));
+    // Pointer release can precede delivery of a pending ResizeObserver notification.
+    const shell = event.currentTarget.parentElement;
+    const latest = shell?.parentElement?.clientHeight ?? available;
+    setAvailable(latest);
+    setPreview(undefined);
 
-    if (commit && active.next !== undefined) {
+    if (commit && active.next !== undefined && terminalVisibleHeight(720, latest) > terminalVisibleHeight(0, latest)) {
+      const next = terminalDragHeight(active.next, latest);
+      shell?.style.setProperty('--project-terminal-height', next + 'px');
       onResize(next);
+    } else {
+      shell?.style.setProperty('--project-terminal-height', height + 'px');
     }
   }
 
@@ -85,7 +107,10 @@ export function PinnedTerminalSeparator({ label, height, onResize }: Props) {
 
         event.preventDefault();
         event.stopPropagation();
-        onResize(terminalDragHeight(sizes[event.key], available));
+
+        if (min < max) {
+          onResize(terminalDragHeight(sizes[event.key], available));
+        }
       }}
       onPointerDown={(event) => {
         const shell = event.currentTarget.parentElement;
@@ -110,9 +135,13 @@ export function PinnedTerminalSeparator({ label, height, onResize }: Props) {
         }
 
         // Keep BaseChat renders and preference writes out of the drag loop.
-        active.next = terminalDragHeight(active.startHeight + active.startY - event.clientY, available);
-        event.currentTarget.parentElement?.style.setProperty('--project-terminal-height', active.next + 'px');
-        event.currentTarget.setAttribute('aria-valuenow', String(active.next));
+        const shell = event.currentTarget.parentElement;
+
+        if (shell?.parentElement) {
+          const latest = shell.parentElement.clientHeight;
+          setAvailable(latest);
+          updatePreview(shell, active, active.startHeight + active.startY - event.clientY, latest);
+        }
       }}
       onPointerUp={(event) => finish(event, true)}
       onPointerCancel={(event) => finish(event, false)}
