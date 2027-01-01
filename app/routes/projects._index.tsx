@@ -155,6 +155,18 @@ function useProjectPreference<T extends string>(key: string, initial: T, alterna
   return [value, choose] as const;
 }
 
+function withProjectQuery(params: URLSearchParams, trimmed: string) {
+  const next = new URLSearchParams(params);
+
+  if (trimmed) {
+    next.set('q', trimmed);
+  } else {
+    next.delete('q');
+  }
+
+  return next;
+}
+
 export default function ProjectsPage() {
   const { t, i18n } = useTranslation();
   const { projects, failedOrganizationCount, organizationCount } = useLoaderData<typeof loader>();
@@ -163,6 +175,7 @@ export default function ProjectsPage() {
   const location = useLocation();
   const navigationType = useNavigationType();
   const synchronizedLocation = useRef({ key: location.key, navigationType, urlQuery });
+  const searchTimeout = useRef<number | undefined>(undefined);
   const pendingLocalQuery = useRef<string | null>(null);
   const [query, setQuery] = useState(urlQuery);
   const [view, setView] = useProjectPreference('ecode:projects-view', 'grid', 'list');
@@ -214,32 +227,25 @@ export default function ProjectsPage() {
     }
 
     const handle = window.setTimeout(() => {
-      pendingLocalQuery.current = query.trim();
-      setSearchParams(
-        (params) => {
-          const next = new URLSearchParams(params);
-          const trimmed = query.trim();
-
-          if (trimmed) {
-            next.set('q', trimmed);
-          } else {
-            next.delete('q');
-          }
-
-          return next;
-        },
-        { replace: true },
-      );
+      const trimmed = query.trim();
+      pendingLocalQuery.current = trimmed;
+      setSearchParams((params) => withProjectQuery(params, trimmed), { replace: true });
     }, 150);
+
+    searchTimeout.current = handle;
 
     return () => window.clearTimeout(handle);
   }, [navigation.state, query, setSearchParams, urlQuery]);
 
   const setStatusFilter = (filter: LifecycleFilter) => {
-    pendingLocalQuery.current = urlQuery;
+    // Cancel synchronously: a queued search can otherwise replace this filter before the next effect cleanup.
+    window.clearTimeout(searchTimeout.current);
+
+    const trimmed = query.trim();
+    pendingLocalQuery.current = trimmed;
     setSearchParams(
       (params) => {
-        const next = new URLSearchParams(params);
+        const next = withProjectQuery(params, trimmed);
 
         if (filter === 'all') {
           next.delete('status');
@@ -254,7 +260,7 @@ export default function ProjectsPage() {
   };
 
   const clearFilters = () => {
-    // Clear through navigation so a debounced write cannot restore the old status.
+    window.clearTimeout(searchTimeout.current);
     pendingLocalQuery.current = null;
 
     const next = new URLSearchParams(searchParams);
