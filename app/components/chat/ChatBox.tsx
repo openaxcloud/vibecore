@@ -7,7 +7,7 @@ import { AgentPowerControls, type AgentModeAvailability, type AgentPowerControls
 import {
   coerceAgentModeSettings,
   readAgentModeSettingsFromStorage,
-  setAgentModeSettings,
+  useAgentModeSave,
 } from '~/lib/hooks/useAgentModeSettings';
 import { estimateAgentPowerCents } from './agentPowerEstimate';
 import { APIKeyManager } from './APIKeyManager';
@@ -260,6 +260,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
 
   const agentPower = props.agentPower ?? localAgentPower;
 
+  const { save, saving, retry } = useAgentModeSave();
+  const [noticeTarget, setNoticeTarget] = React.useState<HTMLDivElement | null>(null);
+
   const handleAgentPowerChange = React.useCallback(
     (next: AgentPowerControlsValue) => {
       if (!props.agentPower) {
@@ -280,7 +283,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
       }
 
       // AGM: persist per USER (server preferences blob) — never per project.
-      setAgentModeSettings({
+      save({
         mode: next.buildTier,
         highEffort: next.highEffort || next.highPowerModel,
         turbo: next.turboMode,
@@ -288,7 +291,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
 
       props.onAgentPowerChange?.(next);
     },
-    [props.agentPower, props.onAgentPowerChange],
+    [props.agentPower, props.onAgentPowerChange, save],
   );
 
   const agentPowerEstimateCents = React.useMemo(() => estimateAgentPowerCents(agentPower), [agentPower]);
@@ -615,6 +618,17 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
           estimatedCents={agentPowerEstimateCents}
           disabled={props.isStreaming}
           availability={agentModeAvailability}
+          noticeTarget={noticeTarget}
+          saveNotice={
+            retry ? (
+              <div role="status" className="flex items-center gap-2 px-1 py-1 text-xs text-bolt-elements-textPrimary">
+                <span>{copy['chatBox.settings.unconfirmed']}</span>
+                <button type="button" disabled={saving} className="min-h-8 shrink-0 underline" onClick={retry}>
+                  {saving ? copy['chatBox.settings.saving'] : copy['chatBox.settings.retry']}
+                </button>
+              </div>
+            ) : null
+          }
           planFirst={
             props.onPlanFirstChange
               ? {
@@ -709,6 +723,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
        * discoverable. ClientOnly because the estimate + persisted state are
        * client-side.
        */}
+      {props.projectIdeMode && retry && <div ref={setNoticeTarget} className="empty:hidden" />}
       <FilePreview
         files={props.uploadedFiles}
         imageDataList={props.imageDataList}
