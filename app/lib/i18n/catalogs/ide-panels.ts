@@ -304,7 +304,7 @@ export const idePanelsEn = {
   'idePanels.preview.tipDomains': 'Attach custom domains when your app is ready to publish.',
   'idePanels.preview.tipDatabase': 'Use the Database panel for SQL browsing and project data workflows.',
   'idePanels.preview.tipDevices': 'Switch Desktop, Tablet, and Mobile views from this preview toolbar.',
-  'idePanels.preview.slidePreparing': 'Preparing your live preview',
+  'idePanels.preview.slidePreparing': 'Development server connection',
   'idePanels.preview.slidePreparingBody':
     'E-Code is starting the dev server, scanning runtime ports, and wiring the webview automatically.',
   'idePanels.preview.slideAutomatic': 'Preview runs without manual setup',
@@ -474,7 +474,6 @@ export const idePanelsEn = {
   'idePanels.preview.startupSteps': 'Preview startup steps',
   'idePanels.preview.preparationSlides': 'Preview preparation slides',
   'idePanels.preview.showSlide': 'Show {headline}',
-  'idePanels.preview.preparingApp': 'Preparing: {app}',
   'idePanels.preview.resuming': 'Resuming session',
   'idePanels.preview.reattachingTitle': 'Reattaching to your running app',
   'idePanels.preview.webviewStartup': 'Webview startup',
@@ -827,7 +826,7 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.tipDatabase':
     'Utilisez le panneau Base de données pour parcourir SQL et gérer les données du projet.',
   'idePanels.preview.tipDevices': 'Basculez entre les vues ordinateur, tablette et mobile dans cette barre d’outils.',
-  'idePanels.preview.slidePreparing': 'Préparation de votre aperçu en direct',
+  'idePanels.preview.slidePreparing': 'Connexion au serveur de développement',
   'idePanels.preview.slidePreparingBody':
     'E-Code démarre le serveur de développement, analyse les ports de l’environnement d’exécution et connecte automatiquement la webview.',
   'idePanels.preview.slideAutomatic': 'Un aperçu sans configuration manuelle',
@@ -1004,7 +1003,6 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
   'idePanels.preview.startupSteps': 'Étapes de démarrage de l’aperçu',
   'idePanels.preview.preparationSlides': 'Conseils de préparation de l’aperçu',
   'idePanels.preview.showSlide': 'Afficher « {headline} »',
-  'idePanels.preview.preparingApp': 'Préparation : {app}',
   'idePanels.preview.resuming': 'Reprise de la session',
   'idePanels.preview.reattachingTitle': 'Rattachement à votre application en cours d’exécution',
   'idePanels.preview.webviewStartup': 'Démarrage de la webview',

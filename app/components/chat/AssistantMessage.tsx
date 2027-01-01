@@ -1100,17 +1100,6 @@ export const AssistantMessage = memo(
                   {copy['assistantMessage.lanes.notValidated']}
                 </p>
               )}
-              {agentExecution?.consensus && (
-                <div className="mt-2 text-[11px] text-bolt-elements-textSecondary">
-                  {text(copy['assistantMessage.lanes.consensusSummary'], {
-                    algorithm: agentExecution.consensus.algorithm.toLowerCase().replaceAll('_', ' '),
-                    outcome: localizeAssistantEnum(copy, 'outcome', agentExecution.consensus.outcome),
-                    score:
-                      formatAssistantUsageNumber(Math.round(agentExecution.consensus.agreementScore * 100), language) ??
-                      Math.round(agentExecution.consensus.agreementScore * 100),
-                  })}
-                </div>
-              )}
             </div>
           )}
         {observedModel ? (

@@ -4026,7 +4026,7 @@ export function PreviewSplashSequence({
               />
             ))}
           </div>
-          {appName ? <p>{t('idePanels.preview.preparingApp', { app: appName })}</p> : null}
+          {appName ? <p>{appName}</p> : null}
         </div>
         {logs?.length ? <pre className="bolt-preview-splash-log">{journalLisible(logs)}</pre> : null}
       </div>

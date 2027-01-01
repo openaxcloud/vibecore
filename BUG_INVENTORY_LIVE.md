@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-634 entrées.
+635 entrées.
 
 ## Sans section
 
@@ -909,6 +909,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 ## Preview et vignettes
 
 - [BUG-PREVIEW-THUMBNAIL-AUTO-001](docs/bugs/BUG-PREVIEW-THUMBNAIL-AUTO-001.md) — Une miniature automatique non confirmée ou en échec déclenche une alerte pendant l’utilisation de l’Agent. — 📤 Dispatché : ☑ Signalement d’Avi reproduit sur le composant Preview en français et en anglais. · 💻 Codé : ☐ Correctif testé localement sur la base de37826, sans intégration sur main. · ✅ Testé live : ☐ Vérification en production non effectuée.
+- [BUG-IDE-STATUS-REPETITION-001](docs/bugs/BUG-IDE-STATUS-REPETITION-001.md) — Le résumé du consensus reprend le rapport de contexte. Le titre et le pied du carrousel répètent le statut de préparation. — 📤 Dispatché : ☑ Reproduction locale en français et en anglais sur 99e76893. · 💻 Codé : ☐ Correction locale en attente d’intégration. Le verdict partiel ou rejeté reste visible et le rapport complet · ✅ Testé live : ☐ Aucune vérification en production.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

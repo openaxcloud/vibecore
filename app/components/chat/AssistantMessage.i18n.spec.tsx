@@ -251,6 +251,57 @@ describe('AssistantMessage i18n', () => {
 describe('parallel agents — synthetic presentation fixtures', () => {
   afterEach(cleanup);
 
+  describe.each(['fr', 'en'] as const)('consensus in %s', (language) => {
+    it.each(['ACCEPTED', 'PARTIAL', 'REJECTED'] as const)('keeps one detailed report for %s', (outcome) => {
+      const copy = getAssistantMessageCopy(language);
+      const status = outcome === 'ACCEPTED' ? 'complete' : outcome === 'PARTIAL' ? 'partial' : 'failed';
+      render(
+        <I18nextProvider i18n={createI18nInstance(language)}>
+          <AssistantMessage
+            content="Aster"
+            parts={undefined}
+            addToolResult={() => undefined}
+            annotations={[
+              {
+                type: 'agentOrchestration',
+                mode: 'parallel-subagents',
+                roles: [{ id: 'qa', title: 'QA', responsibility: 'Tests' }],
+              },
+              {
+                type: 'agentExecution',
+                runId: 'synthetic',
+                status,
+                results: [{ roleId: 'qa', status, summary: 'Aster' }],
+                consensus: {
+                  algorithm: 'QUORUM',
+                  outcome,
+                  agreementScore: outcome === 'ACCEPTED' ? 1 : outcome === 'PARTIAL' ? 0.5 : 0,
+                  threshold: 0.75,
+                  rounds: 1,
+                  durationMs: 1,
+                  claimVotes: [],
+                  conflicts: [],
+                },
+              },
+            ]}
+          />
+        </I18nextProvider>,
+      );
+
+      const details = screen.getByTestId('agent-technical-details');
+      expect(details.hasAttribute('open')).toBe(false);
+
+      const verdict = copy[`assistantMessage.outcome.${outcome}`];
+
+      expect(details.querySelector('summary')?.textContent).toContain(
+        outcome === 'ACCEPTED' ? copy['assistantMessage.activity.details'] : verdict,
+      );
+      expect(details.querySelector('.agent-consensus')?.textContent).toContain(verdict);
+      expect(details.textContent?.match(/quorum/gi)).toHaveLength(1);
+      expect(screen.getByTestId('agent-lanes-panel').textContent).not.toMatch(/quorum/i);
+    });
+  });
+
   it.each(['fr', 'en'] as const)(
     'keeps partial consensus separate from completed QA and preserves original reports (%s)',
     (language) => {
@@ -329,7 +380,8 @@ describe('parallel agents — synthetic presentation fixtures', () => {
       expect(report?.hasAttribute('hidden')).toBe(false);
       expect(control.getAttribute('aria-expanded')).toBe('true');
       expect(screen.getByText('Synthetic test declaration')).toBeTruthy();
-      expect(screen.getByTestId('agent-lanes-panel').textContent).toContain('25');
+      expect(technicalPanel.querySelector('.agent-consensus')?.textContent).toContain('25');
+      expect(screen.getByTestId('agent-lanes-panel').textContent).not.toContain('25');
       expect(screen.getByText(copy['assistantMessage.lanes.emptyResponse'])).toBeTruthy();
       expect(screen.getByText('Synthetic useful summary')).toBeTruthy();
 

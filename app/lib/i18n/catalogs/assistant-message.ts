@@ -112,7 +112,6 @@ export const assistantMessageEn = {
   'assistantMessage.lanes.actionsWithoutReport':
     'The agent emitted actions without a valid report. Execution has not been observed.',
   'assistantMessage.lanes.finalizing': 'finalizing consensus…',
-  'assistantMessage.lanes.consensusSummary': 'Consensus · {{algorithm}} · {{outcome}} · {{score}}% agreement',
   'assistantMessage.reasoning': 'Reasoning',
   'assistantMessage.fallback.notice':
     '{{requested}} was unavailable ({{reason}}). {{served}} was selected as fallback; this does not confirm any text output.',
@@ -293,7 +292,6 @@ export const assistantMessageFr: AssistantMessageCopy = {
   'assistantMessage.lanes.actionsWithoutReport':
     'L’agent a émis des actions sans rapport valide. L’exécution n’a pas été observée.',
   'assistantMessage.lanes.finalizing': 'finalisation du consensus…',
-  'assistantMessage.lanes.consensusSummary': 'Consensus · {{algorithm}} · {{outcome}} · {{score}} % d’accord',
   'assistantMessage.reasoning': 'Raisonnement',
   'assistantMessage.fallback.notice':
     '{{requested}} était indisponible ({{reason}}). {{served}} a été sélectionné comme repli ; cela ne confirme aucune sortie de texte.',

@@ -32,6 +32,7 @@ describe.each<[string, Record<string, string>, string]>([
 
     const props = {
       ...state,
+      appName: messages['idePanels.preview.projectPreview'],
       bloque,
       startupNotice,
       currentTask: 'npm run dev',
@@ -56,6 +57,10 @@ describe.each<[string, Record<string, string>, string]>([
 
       for (const html of render(state)) {
         expect(html).toContain(preparing);
+
+        const visible = html.replace(/<[^>]*>/g, ' ');
+
+        expect(visible.match(/Préparation|Preparing/gi)).toHaveLength(1);
         expect(html).not.toContain(messages['idePanels.preview.bootBuild']);
         expect(html).not.toContain('aria-valuenow');
         expect(html).not.toContain('npm run dev');
