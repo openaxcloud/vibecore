@@ -76,7 +76,14 @@ const compiled = ts.transpileModule(
       'PROJECT_PANEL_FETCH_MAX_ATTEMPTS',
       'PROJECT_PANEL_FETCH_BASE_RETRY_MS',
       'panneauEnVol',
-      'snapshotRefreshHandler',
+      'fetchProjectPanel',
+      'emptySnapshotView',
+      'SnapshotReadsContext',
+      'createSnapshotReads',
+      'idleSnapshotReads',
+      'useSnapshotView',
+      'useSnapshotSession',
+      'useSnapshotHistory',
       'PROJECT_PANEL_SLOW_LOAD_MS',
       'projectPanelFetchMethod',
       'projectPanelFetchRetryDelay',
@@ -92,7 +99,17 @@ const compiled = ts.transpileModule(
     ]),
     declarations('components/ui/PanelBoundary.tsx', ['PanelLoading']),
     `const extractedFetch = ${fetchCallback};`,
-    'return { Panel: ProjectIdeApiServicePanel, extractedFetch, slowLoadMs: PROJECT_PANEL_SLOW_LOAD_MS };',
+    `
+    function Session({ projectId = 'fixture', viewerId = 'member', children }) {
+      const reads = useSnapshotSession(projectId, viewerId);
+      return <SnapshotReadsContext.Provider value={reads}>{children}</SnapshotReadsContext.Provider>;
+    }
+    function History() {
+      const rows = useSnapshotHistory(React.useContext(SnapshotReadsContext));
+      return <output data-history={rows.map(row => row.id).join(',')} />;
+    }
+    return { Session, History, Panel: ProjectIdeApiServicePanel, extractedFetch, slowLoadMs: PROJECT_PANEL_SLOW_LOAD_MS };
+    `,
   ].join('\n'),
   { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
@@ -121,6 +138,8 @@ const databaseHeading = () =>
     ['All databases', 'Toutes les bases de données'].includes(node.textContent ?? ''),
   );
 type Extracted = {
+  Session: React.ComponentType<React.PropsWithChildren<{ projectId?: string; viewerId?: string }>>;
+  History: React.ComponentType;
   Panel: React.ComponentType<{
     projectId?: string;
     panel: string;
@@ -609,7 +628,8 @@ describe('panel cache arriving between render and effect', () => {
     });
 
   describe('confirmed project checkpoints', () => {
-    const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt, snapshots: [{ id: attempt }] } });
+    const reply = (attempt: string, projectId = 'fixture', panel = 'snapshots') =>
+      Response.json({ panel, project: { id: projectId }, status: 'ok', data: { attempt, snapshots: [{ id: attempt }] } });
 
     function checkpoint(projectId = 'fixture', snapshotId = 'new') {
       window.dispatchEvent(
@@ -620,23 +640,24 @@ describe('panel cache arriving between render and effect', () => {
     it('shares one silent GET across mounted views and ignores foreign or unconfirmed events', async () => {
       const refresh = deferredResponse();
       const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(reply('old')).mockReturnValue(refresh.promise);
-      const { Panel } = wrapper(transport);
+      const { Panel, Session } = wrapper(transport);
       await mount(
-        <>
+        <Session>
           <Panel projectId="fixture" panel="snapshots" requestedWorkspaceId="editor" />
           <Panel projectId="fixture" panel="snapshots" requestedWorkspaceId="editor" />
-        </>,
+        </Session>,
       );
       await act(async () => {
         checkpoint('other');
         checkpoint('fixture', '');
+        checkpoint('fixture', '   ');
       });
       expect(transport).toHaveBeenCalledTimes(1);
       await act(async () => checkpoint());
       expect(transport).toHaveBeenCalledTimes(2);
 
       const [url, init] = transport.mock.calls[1];
-      expect(url).toBe('/api/projects/fixture/ide-panel/snapshots?workspaceId=editor');
+      expect(url).toBe('/api/projects/fixture/ide-panel/snapshots');
       expect(init?.method ?? 'GET').toBe('GET');
       expect(init?.cache).toBe('no-store');
       expect(document.querySelectorAll('[data-attempt="old"][data-busy="false"]')).toHaveLength(2);
@@ -648,30 +669,153 @@ describe('panel cache arriving between render and effect', () => {
       const first = deferredResponse();
       const transport = vi
         .fn<typeof fetch>()
+        .mockResolvedValueOnce(reply('stable'))
         .mockReturnValueOnce(first.promise)
         .mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'TEMP' } }))
         .mockResolvedValueOnce(reply('new'));
-      const { Panel } = wrapper(transport);
-      await mount(<Panel projectId="fixture" panel="snapshots" />);
+      const { Panel, Session } = wrapper(transport);
+      await mount(
+        <Session>
+          <Panel projectId="fixture" panel="snapshots" />
+        </Session>,
+      );
       await act(async () => {
         checkpoint();
         checkpoint('fixture', 'next');
+        checkpoint('fixture', 'third');
       });
-      expect(transport).toHaveBeenCalledTimes(1);
-      await act(async () => first.resolve(reply('old')));
       expect(transport).toHaveBeenCalledTimes(2);
-      expect(document.querySelector('[data-attempt="old"]')).not.toBeNull();
+      await act(async () => first.resolve(reply('old')));
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(document.querySelector('[data-attempt="stable"]')).not.toBeNull();
       expect(document.querySelector('[role="alert"]')).not.toBeNull();
       await act(async () => checkpoint('fixture', 'later'));
       expect(document.querySelector('[data-attempt="new"]')).not.toBeNull();
       expect(document.querySelector('[role="alert"]')).toBeNull();
     });
 
+    it('keeps a late panel with history through invalidations during both A and B', async () => {
+      const a = deferredResponse();
+      const b = deferredResponse();
+      const c = deferredResponse();
+      const transport = vi.fn<typeof fetch>()
+        .mockReturnValueOnce(a.promise)
+        .mockReturnValueOnce(b.promise)
+        .mockReturnValueOnce(c.promise);
+      const { Panel, Session, History } = wrapper(transport);
+      const tree = (visible: boolean) => (
+        <Session>
+          <History />
+          {visible && <Panel projectId="fixture" panel="snapshots" />}
+        </Session>
+      );
+
+      await mount(tree(false));
+      expect(transport).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        checkpoint();
+        checkpoint('fixture', 'second');
+        renderInRouter(tree(true));
+      });
+      expect(transport).toHaveBeenCalledTimes(1);
+      await act(async () => a.resolve(reply('obsolete')));
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[data-history=""]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt="obsolete"]')).toBeNull();
+      await act(async () => {
+        checkpoint('fixture', 'third');
+        checkpoint('fixture', 'fourth');
+        b.resolve(new Response('invalid JSON'));
+      });
+      expect(transport).toHaveBeenCalledTimes(3);
+      await act(async () => c.resolve(reply('latest')));
+      expect(document.querySelector('[data-history="latest"]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt="latest"]')).not.toBeNull();
+      expect(transport).toHaveBeenCalledTimes(3);
+    });
+
+    it('retries a history-initiated GET and recovers on a checkpoint after exhausted retries', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const transport = vi.fn<typeof fetch>()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockRejectedValueOnce(new Error('still offline'))
+        .mockResolvedValueOnce(reply('confirmed'));
+      const { Session, History, Panel } = wrapper(transport);
+      await mount(
+        <Session>
+          <History />
+        </Session>,
+      );
+      await act(async () => renderInRouter(
+        <Session>
+          <History />
+          <Panel projectId="fixture" panel="snapshots" />
+        </Session>,
+      ));
+      expect(transport).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2500);
+      });
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(document.querySelector('[role="alert"]')).not.toBeNull();
+      await act(async () => checkpoint('fixture', 'confirmed'));
+      expect(transport).toHaveBeenCalledTimes(4);
+      for (const [url, init] of transport.mock.calls) {
+        expect(url).toBe('/api/projects/fixture/ide-panel/snapshots');
+        expect(init?.method ?? 'GET').toBe('GET');
+        expect(init?.cache).toBe('no-store');
+      }
+      expect(document.querySelector('[data-history="confirmed"]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt="confirmed"]')).not.toBeNull();
+    });
+
+    it('isolates projects and viewers even if the next response fails or belongs elsewhere', async () => {
+      const late = deferredResponse();
+      const transport = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(reply('private'))
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce(reply('foreign'))
+        .mockResolvedValueOnce(reply('wrong-panel', 'other', 'overview'))
+        .mockResolvedValueOnce(reply('correct', 'other'))
+        .mockResolvedValueOnce(new Response(null, { status: 403 }));
+      const { Session, History, Panel } = wrapper(transport);
+      const tree = (projectId: string, viewerId: string) => (
+        <Session projectId={projectId} viewerId={viewerId}>
+          <History />
+          <Panel projectId={projectId} panel="snapshots" />
+        </Session>
+      );
+
+      await mount(tree('fixture', 'one'));
+      expect(document.querySelector('[data-history="private"]')).not.toBeNull();
+      await act(async () => checkpoint());
+      await act(async () => renderInRouter(tree('other', 'one')));
+      expect(transport.mock.calls[1][1]?.signal?.aborted).toBe(true);
+      await act(async () => late.resolve(reply('late')));
+      await act(async () => checkpoint());
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(document.querySelector('[data-history=""]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt]')).toBeNull();
+      await act(async () => checkpoint('other'));
+      expect(document.querySelector('[data-attempt]')).toBeNull();
+      await act(async () => checkpoint('other', 'next'));
+      expect(document.querySelector('[data-attempt="correct"]')).not.toBeNull();
+      await act(async () => renderInRouter(tree('other', 'two')));
+      expect(document.querySelector('[data-history=""]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt]')).toBeNull();
+      expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    });
+
     it('drops queued and future refreshes when switching away from snapshots', async () => {
       const first = deferredResponse();
       const transport = vi.fn<typeof fetch>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(loaded('other'));
-      const { Panel } = wrapper(transport);
-      await mount(<Panel projectId="fixture" panel="snapshots" />);
+      const { Panel, Session } = wrapper(transport);
+      await mount(
+        <Session>
+          <Panel projectId="fixture" panel="snapshots" />
+        </Session>,
+      );
       await act(async () => checkpoint());
       await act(async () => renderInRouter(<Panel key="other" projectId="fixture" panel="overview" />));
       await act(async () => first.resolve(reply('old')));
