@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { action } from './import-github';
+import { action, loader } from './import-github';
 import { getImportRoutesCopy } from '~/lib/i18n/catalogs/import-routes';
 
 /*
@@ -227,4 +227,22 @@ describe('import-github action error handling', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/projects/import/github'))).toBe(false);
   });
+});
+
+describe('GitHub import connections', () => {
+  it.each([
+    { status: 200, connections: [{ id: 'local', label: 'Banc' }] },
+    { status: 200, connections: [] },
+    { status: 503, connections: null },
+  ])(
+    'distinguishes available, empty and unavailable lists ($status, $connections)',
+    async ({ status, connections }) => {
+      globalThis.fetch = stubFetch(jsonResponse(status, { connections }));
+
+      const request = new Request('http://localhost/import-github');
+      const result = await loader({ request } as never);
+
+      expect(readData(result)).toMatchObject({ connections });
+    },
+  );
 });
