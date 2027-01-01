@@ -9,6 +9,12 @@ import type { TranslationBundle } from '~/lib/i18n/dictionary';
 
 export const fr: TranslationBundle = {
   // Locale et chrome global de l'application
+  'editorPreview.loading': 'Chargement de l’aperçu PNG…',
+  'editorPreview.unsupported': 'Seules les images PNG fixes sont prises en charge.',
+  'editorPreview.invalid': 'Impossible de lire cette image PNG.',
+  'editorPreview.limit':
+    'Cette image PNG dépasse les limites de l’aperçu (4 Mio, 4 096 pixels par côté, 8 millions de pixels au total).',
+  'editorPreview.ready': 'Aperçu PNG prêt.',
   'common.binaryUnavailable': 'Les fichiers binaires ne peuvent pas être prévisualisés dans l’éditeur.',
   'common.unavailable': 'Indisponible',
   'locale.switchLabel': "Choisir la langue d'affichage",
