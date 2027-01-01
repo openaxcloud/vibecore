@@ -59,3 +59,21 @@ it('requires a new deployment id in the selected workspace', () => {
   expect(confirm('w1', 'other')).toBe(false);
   expect(confirm('w1', 'release')).toBe(true);
 });
+
+it('does not acknowledge a missing, malformed or ambiguous publication receipt', () => {
+  const confirm = (id: unknown, ids: string[]) =>
+    confirmsPanelWrite(
+      { ...base, panel: 'deployments', data: { deployments: ids.map((id) => ({ id })) } },
+      'p1',
+      'deployments',
+      'deployments',
+      form,
+      undefined,
+      id,
+    );
+
+  expect(confirm(undefined, ['old'])).toBe(false);
+  expect(confirm('new', [])).toBe(false);
+  expect(confirm(' new', [' new'])).toBe(false);
+  expect(confirm('new', ['new', 'new'])).toBe(false);
+});

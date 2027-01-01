@@ -41,7 +41,10 @@ describe('historical deployment route uses the canonical workflow', () => {
     ['detect', 'detected'],
     ['rateCard', 'rateCard'],
   ])('keeps the %s data side-channel', async (query, key) => {
-    const payload = { marker: query };
+    const payload =
+      query === 'detect'
+        ? { marker: query, mode: 'static', framework: 'vite', pending: false, reason: 'Static site' }
+        : { marker: query };
     apiRequest.mockResolvedValueOnce(payload);
 
     const { loader } = await import('./projects.$projectId.deployments');

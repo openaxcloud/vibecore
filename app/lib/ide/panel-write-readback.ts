@@ -1,3 +1,5 @@
+import { validPublicationId } from '../../components/deploy/publication-selection';
+
 type PanelSnapshot = {
   status?: string;
   project?: { id?: string };
@@ -19,7 +21,7 @@ export function confirmsPanelWrite(
   panel: string,
   form: FormData,
   previous?: PanelSnapshot,
-  deploymentId?: string,
+  deploymentId?: unknown,
   workspaceId?: string,
 ): boolean {
   if (snapshot?.status !== 'ok' || snapshot.panel !== source || snapshot.project?.id !== projectId || !snapshot.data) {
@@ -54,9 +56,9 @@ export function confirmsPanelWrite(
       );
     case 'deployments':
       return Boolean(
-        deploymentId &&
+        validPublicationId(deploymentId) &&
           (!workspaceId || data.selectedWorkspaceId === workspaceId) &&
-          data.deployments?.some((row) => row.id === deploymentId) &&
+          data.deployments?.filter((row) => row.id === deploymentId).length === 1 &&
           !previous?.data?.deployments?.some((old) => old.id === deploymentId),
       );
     default:
