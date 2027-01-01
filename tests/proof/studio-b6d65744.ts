@@ -186,13 +186,19 @@ for (const lng of ['fr', 'en']) {
           : ['No consensus', 'No agent memories', 'No AI changes', 'No archived conversation']),
       );
 
+      const emptyChanges = host.querySelector('section p')?.textContent;
+      assert.equal(
+        emptyChanges,
+        fr ? 'Aucune modification de l’IA n’est en attente d’examen.' : 'No AI changes are waiting for review.',
+      );
+
       const toolbar = '.bolt-project-panel-toolbar button';
       await click(button(toolbar));
       assert.equal(refreshes, 1);
       assert.equal(memoryCalls, 6);
       await render([], true);
       assert(button(toolbar).disabled);
-      console.log(lng, 'busy:', button(toolbar).textContent);
+      assert.equal(button(toolbar).textContent, fr ? 'Actualisation en cours…' : 'Refreshing');
       await click(button(toolbar));
       assert.equal(refreshes, 1);
       await render(rows);
@@ -274,9 +280,19 @@ for (const lng of ['fr', 'en']) {
       has(fr ? '2 propositions' : '2 claims', 'Mixte-01');
       await render(rows, false, '');
       await click(row(3));
-      console.log(lng, 'without project:', host.querySelector('section:last-child p')?.textContent);
+
+      const noProject = fr ? 'Aucun projet sélectionné.' : 'No project selected.';
+      assert.equal(host.querySelector('section:last-child p')?.textContent, noProject);
+
+      const memoryMetric = host.querySelector('article:last-child small')?.textContent;
+      assert.equal(memoryMetric, noProject);
+      assert.equal(memoryCalls, 6);
       assert.equal(row(3).parentElement?.querySelector('p')?.textContent, fr ? 'Inconnu' : 'Unknown');
       assert.equal(calls.length, 6);
+      await render([]);
+      assert.equal(memoryCalls, 8);
+      assert(!host.textContent?.includes(noProject));
+      has(fr ? 'Aucun souvenir' : 'No agent memories');
       assert.deepEqual(unexpected, []);
     } finally {
       await act(async () => root.unmount());
