@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test('mobile Files keeps keyboard focus when project history replaces the startup shell', async ({ page, baseURL }) => {
+async function openFilesWithHistoryPending(page: Page, baseURL: string) {
   const api = process.env.SAAS_API_URL ?? 'http://127.0.0.1:3001';
 
   await page.setViewportSize({ width: 768, height: 1024 });
@@ -20,8 +20,8 @@ test('mobile Files keeps keyboard focus when project history replaces the startu
 
   const { project } = await created.json();
   await page.context().addCookies([
-    { name: 'vc_session', value: token, url: baseURL!, httpOnly: true },
-    { name: 'vibecore-lang', value: 'fr', url: baseURL! },
+    { name: 'vc_session', value: token, url: baseURL, httpOnly: true },
+    { name: 'vibecore-lang', value: 'fr', url: baseURL },
   ]);
   await page.route('**/api/models', (route) => route.fulfill({ json: { modelList: [] } }));
 
@@ -48,6 +48,18 @@ test('mobile Files keeps keyboard focus when project history replaces the startu
     await page.goto(`/projects/${project.id}/ide?panel=files`, { waitUntil: 'commit' });
     await file.waitFor({ state: 'visible' });
     await expect.poll(() => waiting).toBe(true);
+
+    return { file, release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+test('mobile Files keeps keyboard focus when project history replaces the startup shell', async ({ page, baseURL }) => {
+  const { file, release } = await openFilesWithHistoryPending(page, baseURL!);
+
+  try {
     await file.focus();
     await expect(file).toBeFocused();
 
@@ -68,4 +80,33 @@ test('mobile Files keeps keyboard focus when project history replaces the startu
   // A locator press would focus the replacement itself and mask a lost handoff.
   await page.keyboard.press('Enter');
   await expect(page.locator('.cm-content:visible,.monaco-editor .view-lines:visible').first()).toBeVisible();
+});
+
+test('opening README during startup keeps the first editable node through keyboard input', async ({
+  page,
+  baseURL,
+}) => {
+  const { file, release } = await openFilesWithHistoryPending(page, baseURL!);
+
+  try {
+    await file.press('Enter');
+
+    const editor = page.locator('.cm-content[contenteditable=true]:visible');
+    await editor.press('Control+End', { timeout: 5_000 });
+
+    const first = await editor.elementHandle();
+    await page.keyboard.type(' keyboard-');
+
+    const history = page.waitForResponse(
+      (response) => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/ide-state'),
+    );
+    release();
+    expect((await history).ok()).toBe(true);
+    await page.keyboard.type('run-marker');
+    await expect(editor).toContainText('keyboard-run-marker');
+    await expect(editor).toBeFocused();
+    expect(await first!.evaluate((node) => node === document.activeElement)).toBe(true);
+  } finally {
+    release();
+  }
 });

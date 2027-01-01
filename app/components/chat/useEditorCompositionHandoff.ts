@@ -1,5 +1,6 @@
 import { useDesktopEditorComposing } from '@vibecore/editor';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 const fileRowSelector = 'button.bolt-file-tree-node';
@@ -121,8 +122,31 @@ export function useEditorCompositionHandoff(ready: boolean) {
     }
 
     // A task boundary lets the final native input and its model update finish.
-    const timer = setTimeout(() => {
+    let focusedEditor: HTMLElement | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+
+    const resume = () => {
+      timer = setTimeout(activate, 0);
+    };
+
+    function activate() {
       const node = document.activeElement;
+
+      /*
+       * CodeMirror cannot receive keystrokes during a shell replacement. Keep this
+       * instance until focus leaves it, even when history finishes mid-keystroke.
+       */
+      if (
+        node instanceof HTMLElement &&
+        node.matches(
+          '[data-mobile-panel="editor"] [data-testid="mobile-workbench-keepalive"] .cm-content[contenteditable=true]',
+        )
+      ) {
+        focusedEditor = node;
+        node.addEventListener('blur', resume, { once: true });
+
+        return;
+      }
 
       if (node instanceof HTMLElement && node.matches(fileRowSelector)) {
         const path = rowPath(node);
@@ -147,10 +171,23 @@ export function useEditorCompositionHandoff(ready: boolean) {
         }
       }
 
-      setActivated(true);
-    }, 0);
+      /*
+       * Commit the mobile handoff in this task. Otherwise a concurrent render
+       * can yield after the focus check, then remove a newly focused editor.
+       */
+      if (document.querySelector('[data-mobile-panel="editor"] [data-testid="mobile-workbench-keepalive"]')) {
+        flushSync(() => setActivated(true));
+      } else {
+        setActivated(true);
+      }
+    }
 
-    return () => clearTimeout(timer);
+    resume();
+
+    return () => {
+      clearTimeout(timer);
+      focusedEditor?.removeEventListener('blur', resume);
+    };
   }, [ready, activated, composing, pointerActive]);
 
   // Once active, a later composition must never return ChatImpl to its fallback.

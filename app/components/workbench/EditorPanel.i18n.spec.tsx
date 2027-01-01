@@ -45,6 +45,7 @@ vi.mock('./terminal/TerminalTabs', () => ({
   TerminalTabs: () => <div data-testid="terminal-tabs" />,
 }));
 vi.mock('~/components/ui/PanelBoundary', () => ({
+  PanelLoading: ({ title }: { title: string }) => <div role="status">{title}</div>,
   PanelBoundary: ({ title, children }: { title: string; children: ReactNode }) => (
     <section aria-label={title}>{children}</section>
   ),
@@ -72,6 +73,7 @@ vi.mock('~/lib/stores/workbench', () => ({
 vi.mock('~/utils/mobile', () => ({ isMobile: () => false }));
 
 import { EditorPanel } from './EditorPanel';
+import { pendingProjectShellContext } from '~/components/chat/pending-project-shell';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 
 function renderFrench(node: ReactNode) {
@@ -150,5 +152,47 @@ describe('EditorPanel i18n', () => {
     expect(screen.getByLabelText('Shell (terminal)')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Terminal interactif' })).toBeTruthy();
     expect(screen.getByTestId('terminal-tabs')).toBeTruthy();
+  });
+});
+
+describe('project editor startup', () => {
+  it('opens Files immediately but exposes the tablet editor only once the Chat module loads', () => {
+    layoutState.isTablet = true;
+
+    const i18n = createI18nInstance('fr');
+
+    const panel = (shell: string, mobilePanel: 'files' | 'editor', filePath = 'README.md') => (
+      <I18nextProvider i18n={i18n}>
+        <pendingProjectShellContext.Provider key={shell} value={shell === 'module'}>
+          <EditorPanel mobilePanel={mobilePanel} editorDocument={{ filePath, value: 'first', isBinary: false }} />
+        </pendingProjectShellContext.Provider>
+      </I18nextProvider>
+    );
+
+    const view = render(panel('module', 'files'));
+    expect(screen.getByTestId('file-tree')).toBeTruthy();
+
+    view.rerender(panel('module', 'editor'));
+    expect(screen.queryByTestId('editor-adapter')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Chargement');
+    view.rerender(panel('history', 'editor'));
+
+    const editor = screen.getByTestId('editor-adapter');
+    expect(editor.textContent).toBe('README.md');
+    view.rerender(panel('history', 'editor', 'second.txt'));
+    expect(screen.getByTestId('editor-adapter')).toBe(editor);
+    expect(editor.textContent).toBe('second.txt');
+    view.rerender(panel('history', 'files'));
+    expect(editor.isConnected).toBe(false);
+    expect(screen.getByTestId('file-tree')).toBeTruthy();
+  });
+
+  it('keeps the desktop editor available during startup', () => {
+    renderFrench(
+      <pendingProjectShellContext.Provider value>
+        <EditorPanel editorDocument={{ filePath: 'README.md', value: 'first', isBinary: false }} />
+      </pendingProjectShellContext.Provider>,
+    );
+    expect(screen.getByTestId('editor-adapter').textContent).toBe('README.md');
   });
 });

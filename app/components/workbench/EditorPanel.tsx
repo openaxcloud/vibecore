@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { EditorAdapter, TouchSymbolToolbar, useResponsiveLayout } from '@vibecore/editor';
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useContext, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { EditorHistoryOverlay } from './EditorHistoryOverlay';
@@ -11,13 +11,14 @@ import { LockManager } from './LockManager'; // <-- Import LockManager
 import { Search } from './Search'; // <-- Ensure Search is imported
 import { shouldEditorBeReadOnly } from './editor-read-only';
 import { DEFAULT_TERMINAL_SIZE, TerminalTabs } from './terminal/TerminalTabs';
+import { pendingProjectShellContext } from '~/components/chat/pending-project-shell';
 import {
   type EditorDocument,
   type OnChangeCallback as OnEditorChange,
   type OnSaveCallback as OnEditorSave,
   type OnScrollCallback as OnEditorScroll,
 } from '~/components/editor/codemirror/CodeMirrorEditor';
-import { PanelBoundary } from '~/components/ui/PanelBoundary';
+import { PanelBoundary, PanelLoading } from '~/components/ui/PanelBoundary';
 import { PanelHeader } from '~/components/ui/PanelHeader';
 import { PanelHeaderButton } from '~/components/ui/PanelHeaderButton';
 import { toast } from '~/components/ui/use-toast';
@@ -69,6 +70,7 @@ export const EditorPanel = memo(
     const theme = useStore(themeStore);
     const showTerminal = useStore(workbenchStore.showTerminal);
     const layout = useResponsiveLayout();
+    const pendingProjectShell = useContext(pendingProjectShellContext);
     const useMobilePanelLayout = layout.isMobile || layout.isTablet;
 
     const activeFileSegments = useMemo(() => {
@@ -393,7 +395,15 @@ export const EditorPanel = memo(
         );
       }
 
-      return <PanelBoundary title={t('idePanels.editor.editor')}>{editorPane}</PanelBoundary>;
+      /*
+       * Files stays interactive during startup. Only expose CodeMirror once its host
+       * will survive typing: replacing a focused contenteditable sends subsequent keys to body.
+       */
+      return (
+        <PanelBoundary title={t('idePanels.editor.editor')}>
+          {pendingProjectShell ? <PanelLoading title={t('chat.copy.loadingWorkspacePanels_3d3423fa')} /> : editorPane}
+        </PanelBoundary>
+      );
     }
 
     return (

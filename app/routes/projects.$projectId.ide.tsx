@@ -49,6 +49,7 @@ import { ComposerToolsProvider } from '~/components/chat/ComposerToolsState';
 import { IdePaletteProvider } from '~/components/chat/IdePaletteState';
 import { MobileOverlayFocusProvider } from '~/components/chat/MobileOverlayFocus';
 import { PendingComposerShell } from '~/components/chat/PendingComposerShell';
+import { pendingProjectShellContext } from '~/components/chat/pending-project-shell';
 import { ProjectBreadcrumbSeparator } from '~/components/project-ide/ProjectBreadcrumbSeparator';
 import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
@@ -172,15 +173,17 @@ export default function ProjectIdeRoute() {
    * disparaissait en silence. `PendingComposerShell` la retient et la transmet.
    */
   const optimisticShell = (
-    <PendingComposerShell
-      key={JSON.stringify([projectId, viewerId])}
-      viewerId={viewerId}
-      chatStarted
-      projectIdeMode
-      projectId={projectId}
-      projectUrl={projectUrl}
-      initialIdePanels={initialIdePanels}
-    />
+    <pendingProjectShellContext.Provider value>
+      <PendingComposerShell
+        key={JSON.stringify([projectId, viewerId])}
+        viewerId={viewerId}
+        chatStarted
+        projectIdeMode
+        projectId={projectId}
+        projectUrl={projectUrl}
+        initialIdePanels={initialIdePanels}
+      />
+    </pendingProjectShellContext.Provider>
   );
 
   return (

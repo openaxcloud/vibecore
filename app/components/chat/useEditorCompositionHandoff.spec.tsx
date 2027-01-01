@@ -126,3 +126,31 @@ it('releases a pointer gesture that ends outside the window', () => {
   tick();
   expect(hook.result.current).toBe(true);
 });
+
+it('keeps the focused mobile editor while history resolves and activates after blur', () => {
+  const hook = renderHook(({ ready }) => useEditorCompositionHandoff(ready), { initialProps: { ready: false } });
+  const host = document.createElement('div');
+  host.dataset.mobilePanel = 'editor';
+  host.innerHTML =
+    '<div data-testid="mobile-workbench-keepalive"><div class="cm-content" contenteditable="true" tabindex="0"></div></div>';
+  document.body.append(host);
+
+  try {
+    const editor = host.querySelector<HTMLElement>('.cm-content')!;
+    editor.focus();
+    hook.rerender({ ready: true });
+    tick();
+    expect(hook.result.current).toBe(false);
+    expect(document.activeElement).toBe(editor);
+
+    editor.blur();
+    editor.focus();
+    tick();
+    expect(hook.result.current).toBe(false);
+    editor.blur();
+    tick();
+    expect(hook.result.current).toBe(true);
+  } finally {
+    host.remove();
+  }
+});
