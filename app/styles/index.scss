@@ -8695,6 +8695,32 @@ body :where(.lucide, svg[data-lucide]) {
   margin-inline: auto;
 }
 
+.bolt-project-chat-alert.bolt-project-save-notice {
+  display: flex;
+  align-items: flex-start;
+  padding: 4px 6px !important;
+  border-inline-start: 2px solid var(--bolt-elements-button-danger-text);
+  color: var(--bolt-elements-textPrimary);
+
+  p {
+    flex: 1;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: 0.8125rem;
+    line-height: 1.25;
+  }
+
+  button {
+    color: inherit;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 1.25rem;
+  }
+}
+
 .bolt-agent-tool-calls {
   display: grid;
   width: 100%;

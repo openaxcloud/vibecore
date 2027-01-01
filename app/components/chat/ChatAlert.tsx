@@ -19,8 +19,31 @@ export default function ChatAlert({ alert, clearAlert, postMessage, busy = false
 
   const isPreview = source === 'preview';
 
-  // Storage failures already carry localized guidance and cannot be repaired by a terminal prompt.
-  const useEngineMessage = source === 'storage' || (alert.type === 'warning' && Boolean(alert.title?.trim()));
+  // Keep the full guidance beside Dismiss in the phone composer's limited notice area.
+  if (source === 'storage') {
+    return (
+      <div
+        role="alert"
+        aria-label={alert.title}
+        data-busy={busy}
+        className="bolt-project-chat-alert bolt-project-save-notice"
+      >
+        <p>
+          <strong>{alert.title}</strong> — <span>{description}</span>
+        </p>
+        <button
+          type="button"
+          onClick={clearAlert}
+          aria-label={copy['chatAlert.dismiss']}
+          title={copy['chatAlert.dismiss']}
+        >
+          <span aria-hidden="true">×</span>
+        </button>
+      </div>
+    );
+  }
+
+  const useEngineMessage = alert.type === 'warning' && Boolean(alert.title?.trim());
 
   const title = useEngineMessage
     ? alert.title
