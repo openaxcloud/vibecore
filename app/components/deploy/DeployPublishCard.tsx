@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFetcher, useRevalidator } from 'react-router';
+import { parseDeployDetection } from './deploy-detection';
 import { Button } from '~/components/ui/Button';
 import {
   formatProjectUserAreaCurrency,
@@ -15,13 +16,7 @@ import {
 
 const DEPLOYMENT_DOMAIN_PLACEHOLDER = 'app.example.com';
 
-export type DeployDetect = {
-  mode: 'server' | 'static' | 'unknown';
-  framework: string;
-  reason: string;
-  error?: string;
-  pending?: boolean;
-};
+export type { DeployDetect } from './deploy-detection';
 
 /** The versioned rate card served by /projects/:id/deployments/rate-card. */
 export type DeployRateCard = {
@@ -80,7 +75,8 @@ export function DeployPublishCard({
   const { copy, language } = useProjectDeploymentsLocale();
   const publishHintId = useId();
   const detectionHelpId = useId();
-  const detectFetcher = useFetcher<{ detected: DeployDetect }>();
+  const detectFetcher = useFetcher<{ detected: unknown; invalidDetection?: boolean }>();
+  const [requested, setRequested] = useState(false);
   const rateCardFetcher = useFetcher<{ rateCard: DeployRateCard | null }>();
   const scopeKey = JSON.stringify([projectId, workspaceId]);
   const [draftState, setDraftState] = useState(() => ({ scopeKey, values: deploymentDrafts.get(scopeKey) ?? {} }));
@@ -99,6 +95,7 @@ export function DeployPublishCard({
 
   // Detect on mount and whenever the workspace changes.
   useEffect(() => {
+    setRequested(true);
     detectFetcher.load(detectHref);
   }, [detectHref]);
 
@@ -110,12 +107,16 @@ export function DeployPublishCard({
   const revalidator = useRevalidator();
   const rateCard = rateCardFetcher.data?.rateCard ?? null;
 
-  const detected = detectFetcher.data?.detected;
-  const detecting = detectFetcher.state !== 'idle' || !detected;
+  const detected = parseDeployDetection(detectFetcher.data?.detected);
+  const detecting = detectFetcher.state !== 'idle' || (!requested && detectFetcher.data === undefined);
+
+  const invalidDetection =
+    detectFetcher.data?.invalidDetection || (!detected && (detectFetcher.data !== undefined || !detecting));
+
   const detectedMode = detected?.mode ?? 'unknown';
 
-  // The effective mode: an explicit override wins; otherwise the detected mode.
-  const effectiveMode: 'server' | 'static' | 'unknown' = override === 'auto' ? detectedMode : override;
+  // A malformed response must not revive a remembered override.
+  const effectiveMode = invalidDetection ? 'unknown' : override === 'auto' ? detectedMode : override;
 
   const provider = effectiveMode === 'server' ? 'server' : 'static';
   const submitting = useRef(false);
@@ -147,13 +148,13 @@ export function DeployPublishCard({
           <p className="flex items-center gap-2 text-xs text-bolt-elements-textSecondary">
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> {copy.publish.detecting}
           </p>
-        ) : detectedMode === 'unknown' && override === 'auto' ? (
+        ) : effectiveMode === 'unknown' ? (
           <div id={detectionHelpId} className="grid gap-2">
             <p className="flex items-start gap-2 text-xs text-[var(--status-error-text)]">
               <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>
                 {detected?.reason?.trim() ||
-                  (detected?.pending ? copy.publish.detecting : copy.publish.detectionFailed)}
+                  (detected?.pending ? copy.errors.detectionUnavailable : copy.publish.detectionFailed)}
               </span>
             </p>
             <button

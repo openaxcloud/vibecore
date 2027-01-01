@@ -241,3 +241,59 @@ it('shows failure only after a settled inconclusive result and submits once when
   });
   expect(onSubmit).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['fr', 'Publier', 'Impossible de déterminer comment déployer cette application.', 'Relancer la détection'],
+  ['en', 'Publish', 'Could not detect how this app should deploy.', 'Re-detect'],
+])('offers a manual retry after a malformed response without submitting in %s', (lang, name, reason, retry) => {
+  locale.language = lang;
+
+  const original = fetchers.detect.data;
+  const submit = vi.fn();
+  const panel = () => <DeployPublishCard {...props} onSubmit={submit} />;
+  const view = render(panel());
+
+  try {
+    for (const detected of [
+      '',
+      null,
+      undefined,
+      [],
+      { mode: 'static' },
+      { mode: 'server', framework: 'node', reason: 7 },
+    ]) {
+      Object.assign(fetchers.detect, { data: { detected } });
+      view.rerender(panel());
+
+      const button = screen.getByRole('button', { name });
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(screen.getByText(reason)).toBeTruthy();
+      fireEvent.click(button);
+      fireEvent.submit(view.container.querySelector('form')!);
+      expect(submit).not.toHaveBeenCalled();
+    }
+
+    Object.assign(fetchers.detect, {
+      data: { invalidDetection: true, detected: { mode: 'unknown', framework: 'unknown', reason, pending: false } },
+    });
+    view.rerender(panel());
+    fireEvent.click(view.container.querySelector('input[value="static"]')!);
+    fireEvent.submit(view.container.querySelector('form')!);
+    expect(submit).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name }).getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(view.container.querySelector('input[value="auto"]')!);
+    expect(fetchers.detect.load).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: retry }));
+    expect(fetchers.detect.load).toHaveBeenCalledTimes(2);
+    fetchers.detect.state = 'loading';
+    view.rerender(panel());
+    expect(screen.queryByRole('button', { name: retry })).toBeNull();
+    fetchers.detect.state = 'idle';
+    fetchers.detect.data = original;
+    view.rerender(panel());
+    expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false);
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    fetchers.detect.data = original;
+  }
+});
