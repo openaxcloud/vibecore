@@ -9,9 +9,13 @@ section: "Agent et messages"
 
 Reproduit sous Chromium sur 10aa27f09 et 57847cb8c. La sonde passe de 502 à 200. L’iframe reste sur 502 après 22,5 s.
 
+Sur 0301588ad, le passage à ready efface également une saisie et le compteur d’une page saine, sur la même origine comme sur une autre.
+
 ## 💻 Codé
 
-Correctif local. Un événement de chargement reçu avant la disponibilité du port reste provisoire. Le passage à ready peut relancer une fois le cadre courant, sauf si son contenu a été signalé visible ou si une erreur applicative est présente.
+Correctif local uniquement. Le parent mémorise le focus du cadre même après le retour à la barre d’outils. Une relance automatique ou le délai de panne ne doit pas remplacer ce cadre. Le changement explicite de port ou de projet crée un nouveau cadre.
+
+Quand serving reste vrai, une relance sur le passage à ready exige une réponse 502 identifiée dans Resource Timing pour la navigation courante. La relance reste limitée à une fois par cadre. Une sonde positive décrit le serveur et ne valide pas le contenu. Le chemin de démarrage avec sonde négative conserve ses tentatives bornées.
 
 ## ✅ Testé live
 
@@ -19,6 +23,9 @@ Correctif local. Un événement de chargement reçu avant la disponibilité du p
 
 ## Reproduction
 
-Exécuter `node preview-port-proof.mjs stale fr-FR 390` puis répéter en anglais (en-US) et à 1440 px. Le serveur local renvoie une réponse 502 avec serving conservé à true, puis répond 200 à la sonde. Attendre deux navigations, 502 puis 200, et aucun succès déclaré dans le journal. Remplacer stale par cold pour serving initialement faux, stable pour un 200 disponible dès l’ouverture, visible pour une page qui signale son contenu avant ready, down pour une panne persistante et project pour réutiliser l’URL sur un autre projet. Sans argument, vérifier les changements de port.
+Exécuter `node preview-port-proof.mjs same fr-FR 390` et varier le scénario, la langue (en-US) et la largeur (1440).
 
-Un cadre d’une autre origine sans signal de contenu ne permet pas de distinguer son statut HTTP depuis l’IDE. Dans le cas ambigu où ready est initialement faux, un document sain sans ce signal peut donc lui aussi subir une relance unique.
+- `same` et `cross` chargent une page saine avant ready. Vérifier le compteur à 123 et le champ à draft123 après ready puis après 22 secondes de sonde négative et le retour du serveur. Une seule navigation 200 est attendue.
+- `stale` expose le statut 502 sur la même origine. Vérifier une seule relance automatique vers 200. `focus` ajoute une prise de focus puis un retour à la barre d’outils. Seul le clic explicite doit alors relancer.
+- `opaque` conserve la 502 d’une autre origine jusqu’au clic sur « Actualiser l’aperçu ». Chromium expose un statut nul pour cette réponse comme pour un 200 de cette origine. En l’absence de statut exploitable, le journal indique que le contenu reste non vérifié. Aucun accès au DOM du cadre ni changement de permissions n’est nécessaire.
+- `cold` démarre avec une sonde négative, `stable` avec un 200 immédiatement disponible, `visible` avec un signal de contenu avant ready, `down` avec une panne persistante et `project` avec une URL réutilisée par un autre projet. Sans argument, vérifier les changements de port.

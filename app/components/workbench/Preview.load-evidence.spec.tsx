@@ -108,8 +108,12 @@ it('closes the visible log region through its labelled close button', async () =
 });
 
 it('labels document load without claiming a functional application', () => {
-  expect(idePanelsEn['idePanels.preview.rendered']).toBe('Load event received. Content unverified.');
-  expect(idePanelsFr['idePanels.preview.rendered']).toBe('Signal de chargement reçu. Contenu non vérifié.');
+  expect(idePanelsEn['idePanels.preview.rendered']).toBe(
+    'Load event received. Content unverified. If needed, use “Refresh preview”.',
+  );
+  expect(idePanelsFr['idePanels.preview.rendered']).toBe(
+    'Signal de chargement reçu. Contenu non vérifié. Au besoin, utilisez « Actualiser l’aperçu ».',
+  );
 });
 it.each(['PREVIEW_ERROR', 'PREVIEW_UNHANDLED_REJECTION'])(
   'replaces the loaded status with %s from the current frame',
@@ -535,7 +539,7 @@ it.each([
   expect(toast.error).toHaveBeenCalledExactlyOnceWith(catalog['idePanels.preview.thumbnailFailed']);
 });
 
-it.each(['provisional', 'ready', 'visible', 'error', 'other-port'] as const)(
+it.each(['provisional', 'opaque', 'focused', 'healthy', 'ready', 'visible', 'error', 'other-port'] as const)(
   'limits a recovery edge to the current provisional frame (%s)',
   (mode) => {
     const port = { port: 5173, ready: mode === 'ready', serving: true, baseUrl: 'https://fixture.invalid' };
@@ -543,7 +547,23 @@ it.each(['provisional', 'ready', 'visible', 'error', 'other-port'] as const)(
 
     const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
     const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+
+    if (mode !== 'opaque') {
+      Object.defineProperty(performance, 'getEntriesByName', {
+        configurable: true,
+        value: () => [
+          { initiatorType: 'iframe', startTime: performance.now(), responseStatus: mode === 'healthy' ? 200 : 502 },
+        ],
+      });
+    }
+
     fireEvent.load(frame);
+    Reflect.deleteProperty(performance, 'getEntriesByName');
+
+    if (mode === 'focused') {
+      frame.focus();
+      frame.blur();
+    }
 
     const navigate = vi.spyOn(frame, 'src', 'set');
 

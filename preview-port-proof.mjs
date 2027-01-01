@@ -1,5 +1,5 @@
 /*
- * Run with node preview-port-proof.mjs [stale|cold|stable|visible|down|project] [fr-FR|en-US] [390|1440].
+ * Run with node preview-port-proof.mjs [same|cross|focus|opaque|stale|cold|stable|visible|down|project] [fr-FR|en-US] [390|1440].
  * Only synthetic loopback origins. Each recovery scenario observes 22.5s after the probe.
  */
 import assert from 'node:assert/strict';
@@ -105,19 +105,28 @@ const apps = new Map();
 const memory = new Map();
 const scenario = process.argv[2];
 
+const interactive = scenario === 'same' || scenario === 'cross';
+const sameOrigin = scenario === 'same' || scenario === 'stale' || scenario === 'focus';
+const frameUrl = () => (sameOrigin ? origin(proxy) + '/document' : origin(upstream) + '/');
+
 let recovered = false;
+let offline = false;
 
 const responses = [];
 const probes = [];
 
-const upstream = await listen((_, res) => {
-  const ok = recovered || scenario === 'stable' || scenario === 'visible';
+const serveDocument = (_, res) => {
+  const ok = !offline && (interactive || recovered || scenario === 'stable' || scenario === 'visible');
 
   const beacon =
     scenario === 'visible' ? '<script>parent.postMessage({type:"PREVIEW_CONTENT_VISIBLE"},"*")</script>' : '';
   res.writeHead(ok ? 200 : 502, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-  res.end(ok ? '<h1>Recovered</h1>' + beacon : '<h1>Unavailable</h1>');
-});
+  res.end(
+    ok ? '<h1>Recovered</h1><button onclick="this.textContent++">122</button><input>' + beacon : '<h1>Unavailable</h1>',
+  );
+};
+
+const upstream = await listen(serveDocument);
 
 const ports = { alpha: [4166], beta: [4166] };
 
@@ -130,8 +139,8 @@ const report = async (id, port) => {
       type: 'open',
       port,
       ready: probe.ok && (recovered || scenario === 'stable'),
-      serving: scenario !== 'cold' || probe.ok,
-      url: origin(upstream) + '/',
+      serving: !offline && (scenario !== 'cold' || probe.ok),
+      url: frameUrl(),
     };
   }
 
@@ -143,6 +152,10 @@ const report = async (id, port) => {
 const proxy = await listen(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const [, kind, id, port] = url.pathname.split('/');
+
+  if (kind === 'document') {
+    return serveDocument(req, res);
+  }
 
   if (kind === 'frame') {
     const app = apps.get(id + port);
@@ -201,11 +214,11 @@ async function checkRecovery() {
       : route.abort(),
   );
   page.on('response', (r) => {
-    if (r.url() === origin(upstream) + '/' && r.request().isNavigationRequest()) {
+    if (r.url() === frameUrl() && r.request().isNavigationRequest()) {
       responses.push(r.status());
     }
   });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(15000);
   await page.goto(origin(proxy));
 
   const body = page.frameLocator('[data-testid=preview-iframe]').locator('h1');
@@ -216,6 +229,34 @@ async function checkRecovery() {
   console.log(scenario, locale, width, await body.innerText(), await logs.innerText(), responses, probes);
 
   const initial = await logs.innerText();
+
+  if (scenario !== 'cold') {
+    assert.ok(initial.includes(locale === 'fr-FR' ? 'Contenu non vérifié' : 'Content unverified'));
+  }
+
+  console.log(
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType('resource')
+        .filter((e) => e.initiatorType === 'iframe')
+        .map((e) => [e.name, e.responseStatus]),
+    ),
+  );
+
+  const frame = page.frameLocator('[data-testid=preview-iframe]');
+
+  if (interactive) {
+    await frame.locator('button').click();
+    await frame.locator('input').pressSequentially('draft123');
+    assert.ok(await page.evaluate(() => document.activeElement === document.querySelector('iframe')));
+  }
+
+  if (scenario === 'focus') {
+    await body.click();
+    assert.ok(await page.evaluate(() => document.activeElement === document.querySelector('iframe')));
+    await page.getByTitle(locale === 'fr-FR' ? 'Actualiser l’aperçu' : 'Refresh preview').focus();
+  }
+
   recovered = scenario !== 'down';
 
   if (scenario === 'project') {
@@ -224,12 +265,45 @@ async function checkRecovery() {
     await page.evaluate(() => window.refreshPorts());
   }
 
-  await page.waitForTimeout(22500);
+  await page.waitForTimeout(500);
+
+  if (interactive) {
+    assert.equal(await frame.locator('input').inputValue(), 'draft123');
+    assert.equal(await frame.locator('button').innerText(), '123');
+  }
+
+  if (interactive) {
+    await page.getByTitle(locale === 'fr-FR' ? 'Actualiser l’aperçu' : 'Refresh preview').focus();
+    offline = true;
+    recovered = false;
+    await page.evaluate(() => window.refreshPorts());
+  }
+
+  await page.waitForTimeout(22000);
+
+  if (interactive) {
+    offline = false;
+    recovered = true;
+    await page.evaluate(() => window.refreshPorts());
+    await page.waitForTimeout(500);
+    assert.equal(await frame.locator('input').inputValue(), 'draft123');
+    assert.equal(await frame.locator('button').innerText(), '123');
+  }
+
+  if (scenario === 'opaque' || scenario === 'focus') {
+    assert.deepEqual(responses, [502]);
+    await page.getByTitle(locale === 'fr-FR' ? 'Actualiser l’aperçu' : 'Refresh preview').click();
+    await frame.getByText('Recovered').waitFor();
+  }
+
+  if (interactive) {
+    assert.ok(probes.includes(502));
+  }
 
   const final = await logs.innerText();
   console.log(scenario, locale, width, await body.innerText(), final, responses, probes);
 
-  const stable = scenario === 'stable' || scenario === 'visible';
+  const stable = interactive || scenario === 'stable' || scenario === 'visible';
   assert.deepEqual(responses, stable ? [200] : scenario === 'down' ? [502] : [502, 200]);
   assert.equal(await body.innerText(), scenario === 'down' ? 'Unavailable' : 'Recovered');
   assert.equal(probes.at(-1), scenario === 'down' ? 502 : 200);
@@ -259,7 +333,7 @@ async function checkPorts() {
 
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      page.setDefaultTimeout(4500);
+      page.setDefaultTimeout(15000);
 
       const frame = page.frameLocator('[data-testid=preview-iframe]');
       const label = page.locator('.bolt-preview-port-label');

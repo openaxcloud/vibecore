@@ -785,6 +785,37 @@ export const Preview = memo(
     const previewLoadRetryRef = useRef(0);
     const upstreamTimer = useRef<number | undefined>();
     const visibleFrame = useRef<HTMLIFrameElement>();
+
+    // Parent-side focus survives a return to the IDE, even for opaque documents.
+    const interactedFrame = useRef<HTMLIFrameElement>();
+
+    const protectFocusedFrame = useCallback(() => {
+      const frame = iframeRef.current;
+
+      if (frame && document.activeElement === frame) {
+        interactedFrame.current = frame;
+      }
+    }, []);
+    useEffect(() => {
+      const rememberFocus = () => {
+        protectFocusedFrame();
+
+        // Chromium can update activeElement after dispatching the parent blur.
+        queueMicrotask(protectFocusedFrame);
+      };
+      window.addEventListener('blur', rememberFocus);
+
+      return () => window.removeEventListener('blur', rememberFocus);
+    }, [protectFocusedFrame]);
+
+    const protectedFrame = useCallback(
+      (frame: HTMLIFrameElement) => {
+        protectFocusedFrame();
+        return interactedFrame.current === frame;
+      },
+      [protectFocusedFrame],
+    );
+
     const recoveredFrame = useRef<HTMLIFrameElement>();
     const [activePreviewIndex, setActivePreviewIndex] = useState(0);
     const [isPortDropdownOpen, setIsPortDropdownOpen] = useState(false);
@@ -945,6 +976,7 @@ export const Preview = memo(
       attempt?: symbol;
       frame: HTMLIFrameElement;
       provisional: boolean;
+      gatewayFailure: boolean;
     }>();
 
     const loadedPreviewUrl = loadedPreview?.url;
@@ -1124,6 +1156,9 @@ export const Preview = memo(
     });
 
     const runtimeFrameKey = JSON.stringify([endpoint, iframeUrl]);
+
+    // Ignore timing entries from a previous visit to the same URL.
+    const frameTiming = useMemo(() => ({ key: runtimeFrameKey, since: performance.now() }), [runtimeFrameKey]);
     useEffect(() => {
       const previewLoadIdentity = hasStaticPreview ? staticDocumentKey : iframeUrl ? runtimeFrameKey : undefined;
 
@@ -1627,6 +1662,10 @@ export const Preview = memo(
           return;
         }
 
+        if (reason !== 'manual' && protectedFrame(iframe)) {
+          return;
+        }
+
         const currentSrc = iframe.src;
         const target = iframeUrl ?? (currentSrc && currentSrc !== 'about:blank' ? currentSrc : undefined);
 
@@ -1669,7 +1708,7 @@ export const Preview = memo(
           ].slice(0, 80),
         );
       },
-      [refreshPorts, iframeUrl],
+      [refreshPorts, iframeUrl, protectedFrame],
     );
 
     useEffect(() => {
@@ -1703,8 +1742,8 @@ export const Preview = memo(
     }, [reloadPreview, t]);
 
     /*
-     * A cached serving=true may expose the frame before ready. Only a load
-     * observed during that uncertainty can consume the next recovery edge.
+     * A cached serving=true may expose the frame before ready. Require a matching
+     * gateway failure or a pending upstream retry before navigating.
      */
     const wasPreviewReadyRef = useRef<PreviewReadyEdgeState>({ key: undefined, ready: undefined });
     useEffect(() => {
@@ -1729,13 +1768,20 @@ export const Preview = memo(
         previewDocumentErrorRef.current ||
         previewServerState.status === 'error' ||
         (loadedPreview && loadedPreview.attempt !== latestStart.current && latestStart.current !== undefined) ||
+        protectedFrame(frame) ||
         recoveredFrame.current === frame
       ) {
         return;
       }
 
-      const provisional = loadedPreview?.frame === frame && loadedPreview.provisional;
-      const frameRendered = previewFrameLoaded && loadedPreviewUrl === iframeUrl && !provisional;
+      const gatewayFailure =
+        loadedPreview?.frame === frame && loadedPreview.provisional && loadedPreview.gatewayFailure;
+
+      if (!gatewayFailure && previewLoadRetryRef.current === 0) {
+        return;
+      }
+
+      const frameRendered = previewFrameLoaded && loadedPreviewUrl === iframeUrl && !gatewayFailure;
 
       if (shouldReloadPreviewOnReadyEdge({ readyEdgeReload: shouldReload, frameRendered })) {
         recoveredFrame.current = frame;
@@ -1751,6 +1797,7 @@ export const Preview = memo(
       activePreview?.ready,
       activePreview?.serving,
       runtimeFrameKey,
+      protectedFrame,
       reloadPreview,
       previewServerState.status,
       previewFrameLoaded,
@@ -2799,7 +2846,7 @@ export const Preview = memo(
     useEffect(() => () => window.clearTimeout(upstreamTimer.current), [runtimeFrameKey, previewStoppedByUser]);
 
     const failUpstream = useCallback(() => {
-      if (workbenchStore.previewStoppedByUser.get()) {
+      if (workbenchStore.previewStoppedByUser.get() || (iframeRef.current && protectedFrame(iframeRef.current))) {
         return;
       }
 
@@ -2808,7 +2855,7 @@ export const Preview = memo(
       setLoadedPreview(undefined);
       setIsStartingPreview(false);
       setUpstreamFailed(true);
-    }, []);
+    }, [protectedFrame]);
 
     /*
      * A lost process can leave an advertised port without another iframe event.
@@ -2940,8 +2987,18 @@ export const Preview = memo(
             ...events,
           ].slice(0, 80),
         );
+
+        // A zero or unavailable responseStatus is opaque. Never infer a 502 from ready alone.
+        const timings = (performance.getEntriesByName?.(frame.src, 'resource') ?? []) as PerformanceResourceTiming[];
+
+        const matches = timings.filter(
+          (entry) => entry.initiatorType === 'iframe' && entry.startTime >= frameTiming.since,
+        );
+        frameTiming.since = performance.now();
+
         setPreviewFrameLoaded(true);
         setLoadedPreview({
+          gatewayFailure: matches.length === 1 && matches[0].responseStatus === 502,
           url: targetUrl,
           frame,
           provisional: activePreview?.ready === false && visibleFrame.current !== frame,
@@ -2956,6 +3013,7 @@ export const Preview = memo(
       },
       [
         failUpstream,
+        frameTiming,
         activePreview?.port,
         activePreview?.ready,
         activePreview?.serving,
@@ -3527,6 +3585,7 @@ export const Preview = memo(
                         src={iframeUrl}
                         sandbox="allow-scripts allow-forms allow-popups allow-modals allow-storage-access-by-user-activation allow-same-origin"
                         allow="cross-origin-isolated"
+                        onFocus={protectFocusedFrame}
                         onLoad={() => recordPreviewLoad(iframeUrl)}
                         onError={handlePreviewFrameError}
                         data-testid="preview-iframe"
@@ -3542,6 +3601,7 @@ export const Preview = memo(
                     src={iframeUrl}
                     sandbox="allow-scripts allow-forms allow-popups allow-modals allow-storage-access-by-user-activation allow-same-origin"
                     allow="geolocation; ch-ua-full-version-list; cross-origin-isolated; screen-wake-lock; publickey-credentials-get; shared-storage-select-url; ch-ua-arch; bluetooth; compute-pressure; ch-prefers-reduced-transparency; deferred-fetch; usb; ch-save-data; publickey-credentials-create; shared-storage; deferred-fetch-minimal; run-ad-auction; ch-ua-form-factors; ch-downlink; otp-credentials; payment; ch-ua; ch-ua-model; ch-ect; autoplay; camera; private-state-token-issuance; accelerometer; ch-ua-platform-version; idle-detection; private-aggregation; interest-cohort; ch-viewport-height; local-fonts; ch-ua-platform; midi; ch-ua-full-version; xr-spatial-tracking; clipboard-read; gamepad; display-capture; keyboard-map; join-ad-interest-group; ch-width; ch-prefers-reduced-motion; browsing-topics; encrypted-media; gyroscope; serial; ch-rtt; ch-ua-mobile; window-management; unload; ch-dpr; ch-prefers-color-scheme; ch-ua-wow64; attribution-reporting; fullscreen; identity-credentials-get; private-state-token-redemption; hid; ch-ua-bitness; storage-access; sync-xhr; ch-device-memory; ch-viewport-width; picture-in-picture; magnetometer; clipboard-write; microphone"
+                    onFocus={protectFocusedFrame}
                     onLoad={() => recordPreviewLoad(iframeUrl)}
                     onError={handlePreviewFrameError}
                     data-testid="preview-iframe"

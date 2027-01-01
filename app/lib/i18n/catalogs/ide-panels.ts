@@ -372,7 +372,7 @@ export const idePanelsEn = {
   'idePanels.preview.thumbnailStorageDisabled': 'Object storage is not enabled — thumbnail was not saved.',
   'idePanels.preview.thumbnailFailed': 'Could not capture the thumbnail.',
   'idePanels.preview.serverStartingRetry': 'Preview server is still starting; retrying…',
-  'idePanels.preview.rendered': 'Load event received. Content unverified.',
+  'idePanels.preview.rendered': 'Load event received. Content unverified. If needed, use “Refresh preview”.',
   'idePanels.preview.previousContent': 'The latest changes could not be verified. Earlier content was observed at',
   'idePanels.preview.unconfirmedContent': 'The latest changes could not be verified. The preview may be out of date.',
   'idePanels.preview.openLive': 'Open preview',
@@ -903,7 +903,8 @@ export const idePanelsFr: Record<keyof typeof idePanelsEn, string> = {
     'Le stockage d’objets n’est pas activé — la miniature n’a pas été enregistrée.',
   'idePanels.preview.thumbnailFailed': 'Impossible de capturer la miniature.',
   'idePanels.preview.serverStartingRetry': 'Le serveur d’aperçu démarre encore ; nouvelle tentative…',
-  'idePanels.preview.rendered': 'Signal de chargement reçu. Contenu non vérifié.',
+  'idePanels.preview.rendered':
+    'Signal de chargement reçu. Contenu non vérifié. Au besoin, utilisez « Actualiser l’aperçu ».',
   'idePanels.preview.previousContent': 'Les dernières modifications restent à vérifier. Dernier contenu observé le',
   'idePanels.preview.unconfirmedContent': 'Les dernières modifications restent à vérifier. L’aperçu peut être ancien.',
   'idePanels.preview.openLive': 'Ouvrir l’aperçu',
