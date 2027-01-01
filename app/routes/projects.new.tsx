@@ -79,7 +79,7 @@ import { effacerLeJetonDuRelais, lireLeJetonDuRelais } from '~/lib/relais-idee.s
 import { providersStore } from '~/lib/stores/settings';
 import type { ProviderInfo } from '~/types/model';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_LIST } from '~/utils/constants';
-import { lireIdeeRelayee, oublierLeRelais, REGISTRATION_DRAFT_KEY } from '~/utils/idee-relayee';
+import { acknowledgeIdeaHandoff, prepareIdeaHandoff, REGISTRATION_DRAFT_KEY } from '~/utils/idee-relayee';
 import { clearModelHandoff, readModelHandoff, resolveHandoffModelSelection } from '~/utils/model-handoff';
 import { projectIdePath } from '~/utils/project-url';
 import { categorizeProjectsNewError, type ProjectsNewErrorDescriptor } from '~/utils/projects-new-error';
@@ -828,6 +828,7 @@ export async function action({ request, context }: EnterpriseActionArgs) {
 
 export async function clientAction({ request, serverAction }: ClientActionFunctionArgs) {
   const submittedDraft = firstIdea.current;
+  const submission = request.method === 'POST' ? request.clone() : null;
   const registration = new URL(request.url).searchParams.get('draft') === 'registration';
 
   try {
@@ -838,6 +839,27 @@ export async function clientAction({ request, serverAction }: ClientActionFuncti
 
     if (location && /^\/(?:@[^/?#]+\/[^/?#]+|projects\/[^/?#]+\/ide)(?:[?#]|$)/.test(location)) {
       if (!registration) {
+        /*
+         * Only the matching IDE redirect acknowledges this attempt. A failed
+         * prompt queue or a newer landing handoff must keep its original text.
+         */
+        if (
+          submission &&
+          result instanceof Response &&
+          (result.status === 302 || result.status === 303) &&
+          !new URL(location, request.url).searchParams.has('promptQueueError')
+        ) {
+          try {
+            const id = (await submission.formData()).get('ideaHandoffId');
+
+            if (typeof id === 'string') {
+              acknowledgeIdeaHandoff(sessionStorage, id);
+            }
+          } catch {
+            // Storage failure must not interrupt the server redirect.
+          }
+        }
+
         if (firstIdea.current === submittedDraft) {
           firstIdea.current = null;
         }
@@ -935,6 +957,7 @@ function NewProjectForm({ entry }: { entry: string }) {
   const [selectedProvider, setSelectedProvider] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const submit = useSubmit();
+  const [ideaHandoffId, setIdeaHandoffId] = useState('');
   const composerAutoSubmittedRef = useRef(false);
 
   /*
@@ -947,9 +970,8 @@ function NewProjectForm({ entry }: { entry: string }) {
    * creates the project and opens the IDE without a second click.
    *
    * A URL `?prompt=` (signup carry-through / shared link) is intentionally left
-   * for manual review and never auto-submits. The ref + immediate sessionStorage
-   * cleanup guarantee a single attempt, so a quota/validation error that returns
-   * to this form doesn't re-fire an infinite create loop.
+   * for manual review and never auto-submits. Only a fresh intent can auto-submit.
+   * Subsequent visits by the same owner restore the text for manual review.
    */
   useEffect(() => {
     if (initialModelsPayload.registrationDraft) {
@@ -974,24 +996,29 @@ function NewProjectForm({ entry }: { entry: string }) {
       return;
     }
 
-    let stashedPrompt: string | null = null;
+    if (!owner) {
+      return;
+    }
+
+    let relay;
 
     try {
-      /*
-       * BUG-QA0928-IDEE-PERDUE-INSCRIPTION — une idée sans date ou périmée est
-       * oubliée ici au lieu d'être soumise : restée dans l'onglet, elle créait
-       * des heures plus tard un projet que l'utilisateur n'avait pas redemandé.
-       */
-      stashedPrompt = lireIdeeRelayee(sessionStorage);
+      relay = prepareIdeaHandoff(sessionStorage, owner, createPendingPromptId);
     } catch {
       return;
     }
 
-    if (!stashedPrompt) {
+    if (!relay) {
       return;
     }
 
     composerAutoSubmittedRef.current = true;
+    setIdeaHandoffId(relay.id);
+    setPrompt(relay.text);
+
+    if (!relay.autoSubmit || relay.text.length > PROMPT_MAX_CHARS) {
+      return;
+    }
 
     /*
      * Resolve the visitor's chosen model from the same hand-off BEFORE clearing
@@ -1013,31 +1040,9 @@ function NewProjectForm({ entry }: { entry: string }) {
         )
       : null;
 
-    try {
-      oublierLeRelais(sessionStorage);
-    } catch {
-      // best-effort cleanup; the ref above already prevents a re-submit
-    }
-
     clearModelHandoff();
 
-    const handoffPrompt = stashedPrompt.trim();
-
-    /*
-     * BUG-QA0928-PROMPT-TRONQUE — plus de `slice(0, PROMPT_MAX_CHARS)` suivi d'un
-     * envoi : la fin de l'idée (souvent les exigences les plus précises) était
-     * coupée en silence. Trop longue, l'idée est posée ENTIÈRE dans le composeur,
-     * dont le compteur passe en erreur et bloque l'envoi : l'utilisateur voit le
-     * dépassement et raccourcit lui-même.
-     */
-    if (handoffPrompt.length > PROMPT_MAX_CHARS) {
-      setPrompt(handoffPrompt);
-      return;
-    }
-
-    setPrompt(handoffPrompt);
-
-    const submitBody: Record<string, string> = { prompt: handoffPrompt };
+    const submitBody: Record<string, string> = { prompt: relay.text, ideaHandoffId: relay.id };
 
     if (resolvedModel) {
       submitBody.model = resolvedModel.model;
@@ -1053,6 +1058,8 @@ function NewProjectForm({ entry }: { entry: string }) {
     initialModelsPayload.registrationDraft,
     initialModelsPayload.initialPrompt,
     initialModelsPayload.modelList,
+    initialModelsPayload.ideeRelayee,
+    owner,
     submit,
   ]);
 
@@ -1318,6 +1325,7 @@ function NewProjectForm({ entry }: { entry: string }) {
 
         <Form method="post" className="vc-new-project-form" aria-label={copy.formAria}>
           {/* AGM: no model/provider in the create form — the server resolves the default. */}
+          {ideaHandoffId && <input type="hidden" name="ideaHandoffId" value={ideaHandoffId} />}
           <input type="hidden" name="artifactType" value={selectedCategory} />
           <input type="hidden" name="framework" value={activeCategory.framework} />
 

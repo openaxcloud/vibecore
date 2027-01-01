@@ -135,6 +135,31 @@ describe('projects/new action', () => {
     expect(upstream).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    [401, 'AUTH_REQUIRED', '/login?returnTo=%2Fprojects%2Fnew'],
+    [403, 'MFA_REQUIRED', '/mfa-setup'],
+    [403, 'FORBIDDEN', null],
+  ] as const)('stops the POST before reading a prompt on %s %s', async (status, code, location) => {
+    const upstream = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ organizations: [{ id: 'org_1' }] }))
+      .mockResolvedValueOnce(jsonResponse({ code }, status));
+    vi.stubGlobal('fetch', upstream);
+
+    const args = buildActionArgs({ prompt: 'Synthetic idea for review' });
+    const result = await action(args).catch((error: Response) => error);
+
+    expect(result).toBeInstanceOf(Response);
+
+    if (result instanceof Response) {
+      expect(result.status).toBe(location ? 302 : 403);
+      expect(result.headers.get('location')).toBe(location);
+    }
+
+    expect(args.request.bodyUsed).toBe(false);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the relay through reload and consumes it only after identity recovers', async () => {
     const idea = 'Une liste de tâches & idées 🧪';
 

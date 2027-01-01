@@ -62,6 +62,49 @@ export function lireIdeeRelayee(rangement: Rangement, maintenant = Date.now()): 
   return idee;
 }
 
+/*
+ * Replace only the one-shot permission. The original text stays in this tab
+ * until the matching create succeeds, even if the form remounts after a 503.
+ */
+export function prepareIdeaHandoff(storage: Rangement, owner: string, newId: () => string) {
+  const intent = storage.getItem(CLE_INTENTION);
+  const text = storage.getItem(CLE_IDEE);
+
+  if (!text || !owner) {
+    return null;
+  }
+
+  const prefix = `review:${encodeURIComponent(owner)}:`;
+
+  if (intent?.startsWith(prefix)) {
+    return { text, id: intent.slice(prefix.length), autoSubmit: false };
+  }
+
+  if (!lireIdeeRelayee(storage)) {
+    return null;
+  }
+
+  const id = newId();
+
+  try {
+    storage.setItem(CLE_INTENTION, prefix + id);
+  } catch {
+    // A full tab store can still revoke permission before a manual retry.
+    storage.removeItem(CLE_INTENTION);
+    return { text, id: '', autoSubmit: false };
+  }
+
+  return { text, id, autoSubmit: true };
+}
+
+export function acknowledgeIdeaHandoff(storage: Rangement, id: string) {
+  const intent = storage.getItem(CLE_INTENTION);
+
+  if (id && intent?.startsWith('review:') && intent.split(':')[2] === id) {
+    oublierLeRelais(storage);
+  }
+}
+
 // A registration draft is for review. It never sets the homepage build intent.
 export const REGISTRATION_DRAFT_DESTINATION = '/projects/new?draft=registration';
 export const REGISTRATION_DRAFT_KEY = 'registrationReviewDraft';
