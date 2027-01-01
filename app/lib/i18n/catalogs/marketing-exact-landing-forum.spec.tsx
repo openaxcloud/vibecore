@@ -114,15 +114,15 @@ describe('exact landing and forum marketing catalogs', () => {
   it('renders the direct landing hero in French without replaced English copy', () => {
     const markup = renderInFrench(<LandingOptimized />);
 
-    expect(markup).toContain('Créez et déployez');
-    expect(markup).toContain('des applications de production');
+    expect(markup).toContain('Développez votre application');
+    expect(markup).toContain('avec l’aide de l’IA');
     expect(markup).toContain('Créer maintenant');
-    expect(markup).toContain('Voir la démo');
-    expect(markup).not.toContain('Voir la démo (');
+    expect(markup).toContain('Voir l’éditeur');
+    expect(markup).not.toContain('applications de production');
     expect(markup).toContain('Tableau de bord analytique');
     expect(markup).toContain('Aucune carte bancaire requise');
-    expect(markup).not.toContain('Build and deploy');
-    expect(markup).not.toContain('Watch demo');
+    expect(markup).not.toContain('Develop your app');
+    expect(markup).not.toContain('View the editor');
     expect(markup).not.toContain('No credit card required');
   });
 
@@ -189,6 +189,23 @@ describe('exact landing and forum marketing catalogs', () => {
     expect(source).toContain('aria-busy={isBuilding}');
     expect(source).not.toContain('window.location.href');
     expect(source).not.toContain("backgroundColor: 'var(--ecode-accent)'");
+  });
+
+  it.each(['en', 'fr'])('keeps homepage metadata factual in %s', (language) => {
+    const data = landingLoader({ request: new Request(`https://e-code.ai/?lang=${language}`) } as never);
+    const tags = landingMeta({ data } as never);
+    const image = 'https://e-code.ai/ecode-static/assets/product/ide.png';
+
+    expect(JSON.stringify(tags)).not.toMatch(/production|social_preview_index|platform-demo/i);
+    expect(tags).toEqual(
+      expect.arrayContaining([
+        { property: 'og:image', content: image },
+        { property: 'og:image:type', content: 'image/png' },
+        { property: 'og:image:width', content: '1440' },
+        { property: 'og:image:height', content: '900' },
+        { name: 'twitter:image', content: image },
+      ]),
+    );
   });
 
   it.each([

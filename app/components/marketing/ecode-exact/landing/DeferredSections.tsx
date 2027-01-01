@@ -1,10 +1,10 @@
 import { Suspense, type ReactNode } from 'react';
-import { SectionSkeleton, StatsSkeleton } from './LandingSkeleton';
+import { SectionSkeleton } from './LandingSkeleton';
 import { SectionLoadBoundary } from './SectionLoadBoundary';
+import LandingTools from './sections/LandingTools';
+import LandingPreview from './sections/LandingVideo';
 import { instrumentedLazy, useDeferredRender } from '~/components/marketing/ecode-exact/EcodeExactUi';
 
-const LandingTools = instrumentedLazy(() => import('./sections/LandingTools'), 'LandingTools');
-const LandingVideo = instrumentedLazy(() => import('./sections/LandingVideo'), 'LandingVideo');
 const LandingTemplates = instrumentedLazy(() => import('./sections/LandingTemplates'), 'LandingTemplates');
 const LandingLanguages = instrumentedLazy(() => import('./sections/LandingLanguages'), 'LandingLanguages');
 const LandingCta = instrumentedLazy(() => import('./sections/LandingCTA'), 'LandingCTA');
@@ -43,31 +43,15 @@ function DeferredSection({ innerRef, shouldRender, name, fallback, children }: D
 }
 
 export function DeferredSections({ templates, templatesLoading }: DeferredSectionsProps) {
-  const toolsSection = useDeferredRender({ rootMargin: '200px' });
-  const videoSection = useDeferredRender({ rootMargin: '200px' });
   const templatesSection = useDeferredRender({ rootMargin: '200px' });
   const languagesSection = useDeferredRender({ rootMargin: '200px' });
   const ctaSection = useDeferredRender({ rootMargin: '200px' });
 
   return (
     <>
-      <DeferredSection
-        innerRef={toolsSection.ref}
-        shouldRender={toolsSection.shouldRender}
-        name="LandingTools"
-        fallback={<StatsSkeleton />}
-      >
-        <LandingTools />
-      </DeferredSection>
-
-      <DeferredSection
-        innerRef={videoSection.ref}
-        shouldRender={videoSection.shouldRender}
-        name="LandingVideo"
-        fallback={<SectionSkeleton height="h-[600px]" />}
-      >
-        <LandingVideo />
-      </DeferredSection>
+      {/* Mount the tools above the anchor too, so a placeholder swap cannot move the screenshot mid-scroll. */}
+      <LandingTools />
+      <LandingPreview />
 
       <DeferredSection
         innerRef={templatesSection.ref}

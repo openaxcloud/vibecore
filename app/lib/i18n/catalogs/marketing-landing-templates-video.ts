@@ -65,53 +65,21 @@ export const marketingLandingTemplatesFr: MarketingLandingTemplatesCopy = {
 };
 
 export const marketingLandingVideoEn = {
-  'marketingLandingVideo.title': 'See E-Code Platform in action',
-  'marketingLandingVideo.subtitle': 'Watch an illustration of a development workflow.',
-  'marketingLandingVideo.mediaLabel': 'E-Code Platform product demonstration',
-  'marketingLandingVideo.mediaFallback': 'Your browser does not support HTML video.',
-  'marketingLandingVideo.trackLabel': 'English',
-  'marketingLandingVideo.controlsLabel': 'Video controls',
-  'marketingLandingVideo.play': 'Play demo video',
-  'marketingLandingVideo.pause': 'Pause demo video',
-  'marketingLandingVideo.unmute': 'Unmute demo video',
-  'marketingLandingVideo.mute': 'Mute demo video',
-  'marketingLandingVideo.showCaptions': 'Show captions',
-  'marketingLandingVideo.hideCaptions': 'Hide captions',
-  'marketingLandingVideo.fullscreen': 'Enter fullscreen',
-  'marketingLandingVideo.playbackError': 'The demo video could not be played. Please try again.',
-  'marketingLandingVideo.fullscreenError': 'Fullscreen mode is unavailable in this browser.',
-  'marketingLandingVideo.demoTitle': 'Development workflow',
-  'marketingLandingVideo.demoDescription': 'The animation shows planning, coding, review and deployment.',
-  'marketingLandingVideo.badge.planning': 'Planning',
-  'marketingLandingVideo.badge.code': 'Code',
-  'marketingLandingVideo.badge.review': 'Review',
+  'marketingLandingVideo.title': 'Inside the editor',
+  'marketingLandingVideo.mediaLabel':
+    'Sample E-Code project with the assistant on the left, editor in the centre and files on the right.',
+  'marketingLandingVideo.caption': 'Example workspace. The interface and cost estimate shown are illustrative.',
 } as const;
 
 export type MarketingLandingVideoKey = keyof typeof marketingLandingVideoEn;
 export type MarketingLandingVideoCopy = Readonly<Record<MarketingLandingVideoKey, string>>;
 
 export const marketingLandingVideoFr: MarketingLandingVideoCopy = {
-  'marketingLandingVideo.title': 'Découvrez E-Code Platform en action',
-  'marketingLandingVideo.subtitle': 'Découvrez une illustration des étapes de développement.',
-  'marketingLandingVideo.mediaLabel': 'Démonstration produit d’E-Code Platform',
-  'marketingLandingVideo.mediaFallback': 'Votre navigateur ne prend pas en charge la vidéo HTML.',
-  'marketingLandingVideo.trackLabel': 'Français',
-  'marketingLandingVideo.controlsLabel': 'Commandes de la vidéo',
-  'marketingLandingVideo.play': 'Lire la vidéo de démonstration',
-  'marketingLandingVideo.pause': 'Mettre la vidéo de démonstration en pause',
-  'marketingLandingVideo.unmute': 'Activer le son de la vidéo de démonstration',
-  'marketingLandingVideo.mute': 'Couper le son de la vidéo de démonstration',
-  'marketingLandingVideo.showCaptions': 'Afficher les sous-titres',
-  'marketingLandingVideo.hideCaptions': 'Masquer les sous-titres',
-  'marketingLandingVideo.fullscreen': 'Passer en plein écran',
-  'marketingLandingVideo.playbackError': 'Impossible de lire la vidéo de démonstration. Veuillez réessayer.',
-  'marketingLandingVideo.fullscreenError': 'Le mode plein écran n’est pas disponible dans ce navigateur.',
-  'marketingLandingVideo.demoTitle': 'Étapes du développement',
-  'marketingLandingVideo.demoDescription':
-    'L’animation présente la planification, le code, la revue et le déploiement.',
-  'marketingLandingVideo.badge.planning': 'Planification',
-  'marketingLandingVideo.badge.code': 'Code',
-  'marketingLandingVideo.badge.review': 'Revue',
+  'marketingLandingVideo.title': 'Aperçu de l’éditeur',
+  'marketingLandingVideo.mediaLabel':
+    'Projet de démonstration E-Code avec l’assistant à gauche, l’éditeur au centre et les fichiers à droite.',
+  'marketingLandingVideo.caption':
+    'Exemple de projet. L’interface et l’estimation du coût sont présentées à titre indicatif.',
 };
 
 type MarketingLandingInterpolationValue = string | number | bigint;

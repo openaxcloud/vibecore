@@ -496,8 +496,7 @@ const en = {
   footer: {
     eyebrow: 'Prompt, code, preview, deploy',
     title: 'Build inspectable software with your team',
-    description:
-      'E-Code keeps generated files, runtime feedback, preview state, and release controls together from the first prompt to the live application.',
+    description: 'Browse project files, edit code and open the preview in the same workspace.',
     contactSales: 'Talk to sales',
     startBuilding: 'Start building',
     facts: {
@@ -781,7 +780,7 @@ const fr = {
     eyebrow: 'Prompt, code, aperçu, mise en ligne',
     title: 'Créez des logiciels inspectables avec votre équipe',
     description:
-      'E-Code réunit les fichiers générés, les retours d’exécution, l’état de l’aperçu et les contrôles de mise en ligne, du premier prompt à l’application en production.',
+      'Parcourez les fichiers du projet, modifiez le code et ouvrez l’aperçu dans le même espace de travail.',
     contactSales: 'Contacter l’équipe commerciale',
     startBuilding: 'Commencer à créer',
     facts: {

@@ -541,22 +541,18 @@ test('public homepage light theme keeps the media section readable', async ({ pa
   await seedLightTheme(page);
 
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { level: 1, name: 'Build and deploy', exact: true })).toBeVisible({
+  await expect(page.getByRole('heading', { level: 1, name: 'Develop your app', exact: true })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText('production apps at your pace', { exact: true })).toBeVisible();
+  await expect(page.getByText('with AI assistance at your pace', { exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-  /*
-   * LandingVideo is lazy: it mounts through IntersectionObserver + Suspense, so
-   * neither scrollIntoViewIfNeeded nor a one-shot window.scrollTo reliably
-   * brings it in (the page height changes as other sections mount). Use the
-   * product's own reveal path — the "Watch demo" CTA performs a
-   * reveal-and-retry smooth scroll until the section exists.
-   */
+  // Exercise the hero button and verify that the screenshot actually enters the viewport.
   const videoSection = page.getByTestId('section-video-demo');
   await page.getByTestId('button-watch-demo').first().click();
-  await expect(videoSection).toBeVisible({ timeout: 30_000 });
+  await expect(videoSection).toBeInViewport({ timeout: 30_000 });
+  await expect(videoSection.getByRole('img')).toHaveAttribute('src', '/ecode-static/assets/product/ide.png');
+  await expect(videoSection.locator('video, source')).toHaveCount(0);
 
   const probe = await page.evaluate(() => {
     const section = document.querySelector('[data-testid="section-video-demo"]')!;

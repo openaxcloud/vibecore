@@ -344,15 +344,6 @@
       "expiresOn": "2027-08-04"
     },
     {
-      "id": "landing-video-media-error-discriminants",
-      "path": "app/components/marketing/ecode-exact/landing/sections/LandingVideo.tsx",
-      "rule": "user-message-call",
-      "textPattern": "^(?:playback|fullscreen)$",
-      "justification": "These values are TypeScript media-error discriminants passed to setMediaError. The component renders only the localized catalogue entry selected by that code; the codes themselves never appear in the DOM.",
-      "owner": "marketing-media-and-i18n",
-      "expiresOn": "2027-08-04"
-    },
-    {
       "id": "status-page-css-color-token",
       "path": "app/components/marketing/ecode-exact/pages/StatusPage.tsx",
       "rule": "visible-object-copy",
