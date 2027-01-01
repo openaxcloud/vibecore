@@ -16,15 +16,18 @@ describe('root revalidation during IDE panel navigation', () => {
     'commits panel-only navigation without a root request on %s',
     (path) => {
       expect(check(`${path}?panel=files&lang=fr`, `${path}?panel=editor&lang=fr`)).toBe(false);
-      expect(check(`${path}`, `${path}?panel=editor`)).toBe(false);
+      expect(check(path, `${path}?panel=editor`)).toBe(false);
+      expect(check(`${path}?panel=editor`, `${path}?panel=files`)).toBe(false);
+      expect(check(`${path}?panel=editor`, path)).toBe(false);
+      expect(check(`${path}?panel=env`, `${path}?panel=secrets`)).toBe(false);
+      expect(check(`${path}?panel=secrets`, `${path}?panel=env`)).toBe(false);
     },
   );
 
   it.each([
     ['/projects/p1/ide?panel=files', '/projects/p1/ide?panel=files'],
     ['/projects/p1/ide?panel=editor', '/projects/p1/ide?panel=editor'],
-    ['/projects/p1/ide?panel=editor', '/projects/p1/ide?panel=files'],
-    ['/projects/p1/ide?panel=editor', '/projects/p1/ide'],
+    ['/projects/p1/ide?panel=env', '/projects/p1/ide?panel=secrets&workspace=w2'],
     ['/projects/p1/ide?panel=files&lang=en', '/projects/p1/ide?panel=editor&lang=fr'],
     ['/projects/p1/ide?panel=files', '/projects/p2/ide?panel=editor'],
     ['/projects/p1/ide?panel=files', '/dashboard'],
