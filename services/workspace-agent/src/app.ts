@@ -1081,7 +1081,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
     return await listTree(root, start).catch(rethrowFsError);
   });
   app.get('/files/read', async (request) => {
-    const { path } = filePathSchema.parse(request.query);
+    const { path, encoding } = filePathSchema.extend({ encoding: z.literal('base64').optional() }).parse(request.query);
     const safePath = resolveWorkspacePath(root, path);
 
     /*
@@ -1125,7 +1125,7 @@ export function buildWorkspaceAgentApp(options: WorkspaceAgentOptions = {}) {
      */
     const buffer = await readFile(realPath).catch(rethrowFsError);
 
-    if (isBinaryBuffer(buffer)) {
+    if (encoding === 'base64' || isBinaryBuffer(buffer)) {
       return { path, content: buffer.toString('base64'), encoding: 'base64' as const, size: fileStat.size };
     }
 

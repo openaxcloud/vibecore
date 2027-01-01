@@ -274,7 +274,10 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
     return this.#listFiles(webcontainer, this.#toRuntimePath(path));
   }
 
-  async readFile(path: string): Promise<{ content: string; encoding?: 'utf8' | 'base64' }> {
+  async readFile(
+    path: string,
+    options?: { encoding: 'base64' },
+  ): Promise<{ content: string; encoding?: 'utf8' | 'base64' }> {
     const webcontainer = await this.#getWebContainer();
 
     /*
@@ -284,6 +287,16 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
      * read path and the remote adapter so consumers handle both identically.
      */
     const raw = await webcontainer.fs.readFile(this.#toRuntimePath(path));
+
+    if (options?.encoding === 'base64') {
+      // A string may already have lost a BOM or invalid bytes. Only export raw bytes.
+      if (typeof raw === 'string') {
+        throw new TypeError();
+      }
+
+      return { content: toBase64(raw), encoding: 'base64' };
+    }
+
     const bytes = typeof raw === 'string' ? new TextEncoder().encode(raw) : raw;
 
     if (isUtf8(bytes)) {

@@ -252,12 +252,14 @@ export interface RuntimeAdapter {
   listFiles(path?: string, options?: ListFilesOptions): Promise<FileNode[]>;
 
   /**
-   * Read a file's content. Binary files (images/fonts/wasm) come back base64-
+   * Request base64 explicitly for downloads to preserve every byte, including a UTF-8 BOM.
+   * Reject a text response in this mode if an older server ignores the request.
+   * By default, binary files (images/fonts/wasm) come back base64-
    * encoded with `encoding: 'base64'`; text comes back as utf8 (encoding 'utf8'
    * or omitted). Callers that only handle text take `.content`; callers that
    * hydrate a file-store entry must set `isBinary` from `encoding === 'base64'`.
    */
-  readFile(path: string): Promise<{ content: string; encoding?: 'utf8' | 'base64' }>;
+  readFile(path: string, options?: { encoding: 'base64' }): Promise<{ content: string; encoding?: 'utf8' | 'base64' }>;
 
   /** Save an editor buffer only while the previously read text still matches. */
   writeFileIfCurrent?(path: string, content: string, previous: string, receipt?: FileWriteReceipt): Promise<void>;
