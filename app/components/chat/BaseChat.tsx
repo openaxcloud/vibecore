@@ -10754,17 +10754,48 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      * « + » (mesuré en prod le 30/09). Épinglé par ide-mobile-chrome.spec.ts.
      */
     const bandeOngletsBasRef = useRef<HTMLDivElement>(null);
-    const focusAfterMobileTerminalClose = useRef(false);
+    const mobileShellReturnTab = useRef('editor');
+    const mobileShellFocus = useRef<{ destination: string; source: Element | null }>();
 
-    // Closing the mobile tab activates its successor asynchronously.
+    // The initial dock order ends in Publish. Only a visited panel is a return destination.
     useLayoutEffect(() => {
-      if (activeMobileOpenTabId !== 'terminal' && focusAfterMobileTerminalClose.current) {
-        focusAfterMobileTerminalClose.current = false;
-        restoreTerminalHostFocus(0, () =>
-          bandeOngletsBasRef.current?.querySelector<HTMLElement>('[aria-current="page"]'),
-        );
+      if (!useMobileIde) {
+        mobileShellFocus.current = undefined;
+        mobileShellReturnTab.current = 'editor';
+
+        return;
       }
-    }, [activeMobileOpenTabId]);
+
+      if (activeMobileOpenTabId === 'terminal') {
+        return;
+      }
+
+      if (activeMobileOpenTabId !== 'deployments') {
+        mobileShellReturnTab.current = activeMobileOpenTabId;
+      }
+
+      const pending = mobileShellFocus.current;
+      mobileShellFocus.current = undefined;
+
+      // The hidden workbench may keep the old Shell control focused until the next paint.
+      if (
+        pending?.destination === activeMobileOpenTabId &&
+        (document.activeElement === document.body || pending.source?.contains(document.activeElement))
+      ) {
+        bandeOngletsBasRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus({ preventScroll: true });
+      }
+    }, [activeMobileOpenTabId, useMobileIde]);
+
+    const closeMobileShell = (event: React.MouseEvent<HTMLButtonElement>) => {
+      const previous = mobileShellReturnTab.current;
+      const destination = mobileOpenTabs.some((tab) => tab.id === previous) ? previous : 'editor';
+      mobileShellFocus.current =
+        event.detail === 0
+          ? { destination, source: event.currentTarget.closest('.bolt-terminal-tabs-shell') }
+          : undefined;
+      setMobileOpenTabs((tabs) => tabs.filter((tab) => tab.id !== 'terminal'));
+      activateMobileTool(destination);
+    };
 
     useLayoutEffect(() => {
       const bande = bandeOngletsBasRef.current;
@@ -11169,10 +11200,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                                 projectId={projectId}
                                 paneId={projectIdeMode ? activePaneId : undefined}
                                 onUserFileSelect={onUserProjectFileSelect}
-                                onCloseMobileTerminal={(event) => {
-                                  focusAfterMobileTerminalClose.current = event.detail === 0;
-                                  closeMobileOpenTab('terminal');
-                                }}
+                                onCloseMobileTerminal={closeMobileShell}
                                 onMobilePanelChange={(panel) => {
                                   if (panel === 'editor') {
                                     setMobileIdePanel('editor');
