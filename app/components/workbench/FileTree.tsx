@@ -1099,7 +1099,9 @@ function FileContextMenu({
     const sameRuntime = workbenchStore.captureRuntimeScope();
 
     try {
-      const result = await runtimeAdapter.readFile(toRuntimeRelativePath(fullPath, runtimeAdapter.workdir));
+      const result = await runtimeAdapter.readFile(toRuntimeRelativePath(fullPath, runtimeAdapter.workdir), {
+        encoding: 'base64',
+      });
 
       if (inProject() && sameRuntime()) {
         downloadFile(fileName, result);

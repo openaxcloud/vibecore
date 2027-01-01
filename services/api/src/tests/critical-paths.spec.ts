@@ -125,7 +125,14 @@ async function startRuntimeServices() {
       if (request.method === 'GET' && url.pathname === '/files/tree') {
         response.end(JSON.stringify([...files.keys()].map((path) => ({ path, type: 'file' }))));
       } else if (request.method === 'GET' && url.pathname === '/files/read') {
-        response.end(JSON.stringify({ content: files.get(url.searchParams.get('path') ?? '') ?? '' }));
+        const content = files.get(url.searchParams.get('path') ?? '') ?? '';
+        response.end(
+          JSON.stringify(
+            url.searchParams.get('encoding') === 'base64'
+              ? { content: Buffer.from(content).toString('base64'), encoding: 'base64' }
+              : { content },
+          ),
+        );
       } else if (request.method === 'POST' && (url.pathname === '/files/write' || url.pathname === '/files/create')) {
         files.set(payload.path, payload.content ?? '');
         response.end(JSON.stringify({ ok: true }));
@@ -233,6 +240,22 @@ describe('critical API paths', () => {
         headers: { authorization: `Bearer ${auth.token}` },
       });
       expect(read.json()).toMatchObject({ content: 'export const created = true;' });
+
+      const downloadUrl = `/api/runtime/workspaces/${projectId}/files/read?path=src/created.ts&encoding=base64`;
+
+      const download = await app.inject({
+        method: 'GET',
+        url: downloadUrl,
+        headers: { authorization: `Bearer ${auth.token}` },
+      });
+      expect(download.json()).toMatchObject({
+        content: Buffer.from('export const created = true;').toString('base64'),
+        encoding: 'base64',
+      });
+
+      const beforeDenied = runtime.calls.length;
+      expect((await app.inject({ method: 'GET', url: downloadUrl })).statusCode).toBe(401);
+      expect(runtime.calls).toHaveLength(beforeDenied);
 
       const write = await app.inject({
         method: 'PUT',

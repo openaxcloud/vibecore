@@ -334,12 +334,32 @@ describe('individual file download', () => {
 
   it('discards a completed read after switching project', async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
-    fixture.read.mockResolvedValueOnce({ content: 'saved', encoding: 'utf8' });
+    fixture.read.mockResolvedValueOnce({ content: 'c2F2ZWQ=', encoding: 'base64' });
     selectAction('Download file');
     await act(async () => {
       fixture.scope = 'B';
     });
-    expect(fixture.read).toHaveBeenCalledWith('src/item.txt');
+    expect(fixture.read).toHaveBeenCalledWith('src/item.txt', { encoding: 'base64' });
+    expect(click).not.toHaveBeenCalled();
+    expect(fixture.error).not.toHaveBeenCalled();
+  });
+
+  it('discards an earlier download after returning to the original project', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+    fixture.read.mockResolvedValueOnce({ content: '77u/YWJj', encoding: 'base64' });
+
+    const view = selectAction('Download file');
+
+    for (const scope of ['B', 'A']) {
+      fixture.scope = scope;
+      fixture.files = { [source]: { ...file, content: scope } };
+      view.rerender(
+        <FileTree files={fixture.files} rootFolder="/home/project" hideRoot onPathRenamed={fixture.renamed} />,
+      );
+    }
+
+    await act(async () => Promise.resolve());
+    expect(fixture.read).toHaveBeenCalledOnce();
     expect(click).not.toHaveBeenCalled();
     expect(fixture.error).not.toHaveBeenCalled();
   });
@@ -352,10 +372,14 @@ describe('individual file download', () => {
   });
 
   it.each([
-    ['utf8', 'Été\r\n'],
-    ['utf8', ''],
-    ['base64', 'AP+A'],
-  ] as const)('downloads the saved %s bytes with the basename and no writes', async (encoding, content) => {
+    ['UTF-8', Buffer.from('Été\r\n')],
+    ['empty', Buffer.alloc(0)],
+    ['BOM', Buffer.from('efbbbf616263', 'hex')],
+    ['U+FFFD', Buffer.from('efbfbd', 'hex')],
+    ['invalid UTF-8', Buffer.from([255])],
+    ['NUL', Buffer.from([0])],
+  ] as const)('downloads the saved %s bytes with the basename and no writes', async (_, bytes) => {
+    const content = bytes.toString('base64');
     const createObjectURL = vi.fn((_blob: Blob) => 'blob:test');
     vi.stubGlobal(
       'URL',
@@ -365,10 +389,10 @@ describe('individual file download', () => {
     );
 
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    fixture.read.mockResolvedValueOnce({ content, encoding });
+    fixture.read.mockResolvedValueOnce({ content, encoding: 'base64' });
     selectAction('Download file');
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
-    expect(fixture.read).toHaveBeenCalledWith('src/item.txt');
+    expect(fixture.read).toHaveBeenCalledWith('src/item.txt', { encoding: 'base64' });
     expect(click.mock.contexts[0].download).toBe('item.txt');
     expect(document.querySelector('a[download]')).toBeNull();
 
@@ -378,16 +402,14 @@ describe('individual file download', () => {
       reader.onload = () => resolve(reader.result);
     });
     reader.readAsDataURL(createObjectURL.mock.calls[0][0]);
-    expect(await read).toBe(
-      'data:application/octet-stream;base64,' +
-        (encoding === 'utf8' ? Buffer.from(content).toString('base64') : content),
-    );
+    expect(await read).toBe('data:application/octet-stream;base64,' + content);
     expect(fixture.createFile).not.toHaveBeenCalled();
     expect(fixture.deleteFile).not.toHaveBeenCalled();
   });
 
   it.each([
     { content: 'unclassified' },
+    { content: 'abc', encoding: 'utf8' },
     { content: '!!!', encoding: 'base64' },
     { content: '\uFFFD', encoding: 'utf8' },
   ] as const)('fails closed for ambiguous or malformed reads %j', async (result) => {
