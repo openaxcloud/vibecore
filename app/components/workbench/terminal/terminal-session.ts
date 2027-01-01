@@ -62,7 +62,7 @@ export function getSessionLabel(index: number, profileId: TerminalProfileId): st
  * Managed/remote shells can take 30–60s to cold-start a workspace pod; without
  * this the user stares at an empty black panel with no spinner and no cursor
  * activity, which looks broken even when provisioning is healthy. The notice is
- * dim/italic so it reads as transient status, and ends with CRLF so the real
+ * italic at full contrast for readability, and ends with CRLF so the real
  * shell prompt prints cleanly underneath it once the OSC 'interactive' arrives.
  */
 export function buildConnectingNotice(profileId: TerminalProfileId, language?: string | null): string {
@@ -77,6 +77,6 @@ export function buildConnectingNotice(profileId: TerminalProfileId, language?: s
 
   const message = formatTerminalSessionCopy(copy['terminalSession.status.connecting'], { target });
 
-  /* \x1b[2m = dim, \x1b[3m = italic, \x1b[0m = reset. */
-  return `\x1b[2m\x1b[3m${message}\x1b[0m\r\n`;
+  /* \x1b[3m = italic, \x1b[0m = reset. */
+  return `\x1b[3m${message}\x1b[0m\r\n`;
 }

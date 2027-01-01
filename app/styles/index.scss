@@ -12626,6 +12626,11 @@ body :where(.lucide, svg[data-lucide]) {
   padding: 0 8px;
 }
 
+:root[data-theme='light'] .bolt-project-files-search input::placeholder,
+:root[data-theme='light'] .bolt-project-integrations-tabs input::placeholder {
+  color: var(--vc-ide-text-muted);
+}
+
 .bolt-project-files-search input:focus {
   border-color: var(--vc-ide-accent-action);
 }

@@ -48,8 +48,9 @@ describe('buildConnectingNotice', () => {
     // Ends with CRLF so the real prompt prints cleanly beneath it.
     expect(notice.endsWith('\r\n')).toBe(true);
 
-    // Carries ANSI dim/italic styling and a reset.
-    expect(notice).toContain('\x1b[2m');
+    // Keep the terminal foreground at full contrast while the workspace starts.
+    expect(notice).not.toContain('\x1b[2m');
+    expect(notice).toContain('\x1b[3m');
     expect(notice).toContain('\x1b[0m');
   });
 
