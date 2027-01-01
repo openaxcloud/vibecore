@@ -413,7 +413,10 @@ test(
       const menu = page.locator('.bolt-preview-window-menu').first();
       await expect(menu).toBeVisible();
       await expect(menu.getByText('Responsive presets')).toBeVisible();
-      await expect(menu.getByRole('button', { name: /Show device frame/ })).toHaveAttribute('aria-pressed', 'true');
+
+      const isStatic = (await page.getByTestId('preview-iframe').first().getAttribute('srcdoc')) !== null;
+      const frameToggle = menu.getByRole('button', { name: /Show device frame/ });
+      await expect(frameToggle).toHaveAttribute('aria-pressed', String(!isStatic));
       await expect(menu.getByRole('button', { name: /Landscape mode/ })).toHaveAttribute('aria-pressed', 'false');
 
       const metrics = await menu.evaluate((element) => {
@@ -475,8 +478,8 @@ test(
       expect(metrics.presetGridColumns).toContain('18px');
       expect(metrics.presetTextLeft).toBeGreaterThanOrEqual(26);
 
-      await menu.getByRole('button', { name: /Show device frame/ }).click();
-      await expect(menu.getByRole('button', { name: /Show device frame/ })).toHaveAttribute('aria-pressed', 'false');
+      await frameToggle.click();
+      await expect(frameToggle).toHaveAttribute('aria-pressed', String(isStatic));
       await menu.getByRole('button', { name: /Landscape mode/ }).click();
       await expect(menu.getByRole('button', { name: /Landscape mode/ })).toHaveAttribute('aria-pressed', 'true');
     });

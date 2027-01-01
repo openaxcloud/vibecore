@@ -22,6 +22,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -1911,6 +1912,10 @@ export const Preview = memo(
      * navigation and discard the frame's forward entries.
      */
     const previewBase = iframeUrl ? activePreview?.baseUrl : undefined;
+    const historyDisabled = !previewBase || unavailable;
+    const canOpenWindow = Boolean(activePreview?.baseUrl);
+    const windowHelpId = useId();
+    const staticFrame = hasStaticPreview && isDeviceModeOn && showDeviceFrameInPreview;
 
     useEffect(() => {
       const frame = iframeRef.current;
@@ -2984,14 +2989,16 @@ export const Preview = memo(
             <IconButton
               icon="i-ph:arrow-left"
               onClick={() => navigatePreviewHistory('back')}
-              disabled={unavailable}
-              title={unavailable ? t('idePanels.preview.historyUnavailable') : t('idePanels.preview.back')}
+              disabled={historyDisabled}
+              title={t('idePanels.preview.back')}
+              tooltip={historyDisabled ? t('idePanels.preview.historyUnavailable') : undefined}
             />
             <IconButton
               icon="i-ph:arrow-right"
               onClick={() => navigatePreviewHistory('forward')}
-              disabled={unavailable}
-              title={unavailable ? t('idePanels.preview.historyUnavailable') : t('idePanels.preview.forward')}
+              disabled={historyDisabled}
+              title={t('idePanels.preview.forward')}
+              tooltip={historyDisabled ? t('idePanels.preview.historyUnavailable') : undefined}
             />
             <IconButton
               icon="i-ph:arrow-clockwise"
@@ -3206,17 +3213,24 @@ export const Preview = memo(
                     <div className="bolt-preview-window-menu-header">
                       <div>
                         <strong>{t('idePanels.preview.window')}</strong>
-                        <span>{t('idePanels.preview.windowBody')}</span>
+                        <span id={windowHelpId}>
+                          {canOpenWindow ? t('idePanels.preview.windowBody') : t('idePanels.preview.portRequired')}
+                        </span>
                       </div>
                       <span className="i-ph:browser" aria-hidden />
                     </div>
                     <div className="bolt-preview-window-menu-actions">
-                      <button onClick={openInNewTab} disabled={!activePreview || unavailable}>
+                      <button
+                        onClick={openInNewTab}
+                        disabled={!canOpenWindow || unavailable}
+                        aria-describedby={!canOpenWindow ? windowHelpId : undefined}
+                      >
                         <span className="i-ph:arrow-square-out" aria-hidden />
                         <strong>{t('idePanels.preview.newTab')}</strong>
                       </button>
                       <button
-                        disabled={!activePreview?.baseUrl}
+                        disabled={!canOpenWindow}
+                        aria-describedby={!canOpenWindow ? windowHelpId : undefined}
                         onClick={() => {
                           if (!activePreview?.baseUrl) {
                             return;
@@ -3239,8 +3253,17 @@ export const Preview = memo(
                       <button
                         type="button"
                         className="bolt-preview-window-menu-toggle"
-                        aria-pressed={showDeviceFrame}
-                        onClick={() => setShowDeviceFrame(!showDeviceFrame)}
+                        disabled={!canOpenWindow && !hasStaticPreview}
+                        aria-describedby={!canOpenWindow ? windowHelpId : undefined}
+                        aria-pressed={hasStaticPreview ? staticFrame : showDeviceFrame}
+                        onClick={() => {
+                          if (hasStaticPreview) {
+                            setIsDeviceModeOn(!staticFrame);
+                            setShowDeviceFrameInPreview(!staticFrame);
+                          } else {
+                            setShowDeviceFrame(!showDeviceFrame);
+                          }
+                        }}
                       >
                         <span>{t('idePanels.preview.showDeviceFrame')}</span>
                         <span className="bolt-preview-window-switch" aria-hidden>
@@ -3250,6 +3273,7 @@ export const Preview = memo(
                       <button
                         type="button"
                         className="bolt-preview-window-menu-toggle"
+                        disabled={!canOpenWindow && !staticFrame}
                         aria-pressed={isLandscape}
                         onClick={() => setIsLandscape(!isLandscape)}
                       >
@@ -3265,6 +3289,8 @@ export const Preview = memo(
                         <button
                           key={size.name}
                           className="bolt-preview-window-size"
+                          disabled={!canOpenWindow}
+                          aria-describedby={!canOpenWindow ? windowHelpId : undefined}
                           onClick={() => {
                             setSelectedWindowSize(size);
                             setIsWindowSizeDropdownOpen(false);
@@ -3278,10 +3304,14 @@ export const Preview = memo(
                               {isLandscape && (size.frameType === 'mobile' || size.frameType === 'tablet')
                                 ? `${size.height} × ${size.width}`
                                 : `${size.width} × ${size.height}`}
-                              {size.hasFrame && showDeviceFrame ? ` (${t('idePanels.preview.withFrame')})` : ''}
+                              {canOpenWindow && size.hasFrame && showDeviceFrame
+                                ? ` (${t('idePanels.preview.withFrame')})`
+                                : ''}
                             </small>
                           </div>
-                          {selectedWindowSize.name === size.name && <span className="i-ph:check" aria-hidden />}
+                          {canOpenWindow && selectedWindowSize.name === size.name && (
+                            <span className="i-ph:check" aria-hidden />
+                          )}
                         </button>
                       ))}
                     </div>
@@ -3385,6 +3415,17 @@ export const Preview = memo(
                     ref={iframeRef}
                     title={t('idePanels.preview.iframeTitle')}
                     className="border-none w-full h-full bg-white"
+                    style={
+                      staticFrame
+                        ? {
+                            width: `min(100%, ${isLandscape ? selectedWindowSize.height : selectedWindowSize.width}px)`,
+                            height: `min(100%, ${isLandscape ? selectedWindowSize.width : selectedWindowSize.height}px)`,
+                            border: '10px solid var(--vc-ide-bg-hover, #111827)',
+                            borderRadius: '24px',
+                            boxSizing: 'border-box',
+                          }
+                        : undefined
+                    }
                     srcDoc={staticPreviewHtml}
                     sandbox="allow-scripts allow-forms allow-modals"
                     allow="cross-origin-isolated"

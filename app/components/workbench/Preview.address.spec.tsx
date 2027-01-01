@@ -162,15 +162,66 @@ it('leaves viewport settings usable when a static preview has no port to open', 
       fireEvent.click(action);
     }
 
-    expect(window.open).not.toHaveBeenCalled();
+    const presets = view.container.querySelectorAll<HTMLButtonElement>('.bolt-preview-window-size');
+    expect(presets).toHaveLength(12);
 
+    for (const preset of presets) {
+      expect(preset.disabled).toBe(true);
+      fireEvent.click(preset);
+    }
+
+    for (const key of ['back', 'forward']) {
+      expect((view.getByTitle(`idePanels.preview.${key}`) as HTMLButtonElement).disabled).toBe(true);
+    }
+
+    expect(window.open).not.toHaveBeenCalled();
+    expect(view.getByText('idePanels.preview.portRequired')).toBeTruthy();
+
+    const frame = view.getByTestId('preview-iframe');
     const toggle = view.getByRole('button', { name: 'idePanels.preview.showDeviceFrame' });
-    const before = toggle.getAttribute('aria-pressed');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle.getAttribute('aria-describedby')).toBe(view.getByText('idePanels.preview.portRequired').id);
     fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-pressed')).not.toBe(before);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(view.getByTestId('preview-iframe')).toBe(frame);
+    expect(frame.style.width).toContain('375px');
+    fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.landscapeMode' }));
+    expect(frame.style.width).toContain('667px');
+    fireEvent.click(toggle);
+    expect(frame.style.width).toBe('');
   } finally {
     cleanup();
     workbenchStore.previews.set(previews);
     workbenchStore.files.set(files);
+  }
+});
+
+it.each([true, false])('opens all 12 presets from the port even when readability is %s', (readable) => {
+  const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+  const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+
+  if (!readable) {
+    vi.spyOn(frame, 'contentDocument', 'get').mockReturnValue(null);
+  }
+
+  fireEvent.load(frame);
+
+  const trigger = view.getByTitle('idePanels.preview.windowOptions');
+  fireEvent.click(trigger);
+  fireEvent.click(view.getByRole('button', { name: 'idePanels.preview.showDeviceFrame' }));
+
+  for (let i = 0; i < 12; i++) {
+    const presets = view.container.querySelectorAll<HTMLButtonElement>('.bolt-preview-window-size');
+    expect(presets).toHaveLength(12);
+
+    const [width, height] = presets[i].querySelector('small')!.textContent!.split(' × ');
+    fireEvent.click(presets[i]);
+    expect(window.open).toHaveBeenNthCalledWith(
+      i + 1,
+      window.location.origin,
+      '_blank',
+      expect.stringContaining(`width=${width},height=${height},`),
+    );
+    fireEvent.click(trigger);
   }
 });

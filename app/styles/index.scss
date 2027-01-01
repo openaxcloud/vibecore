@@ -13294,6 +13294,11 @@ body :where(.lucide, svg[data-lucide]) {
   padding: 0;
 }
 
+.bolt-project-webview-toolbar .bolt-preview-window-menu button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .bolt-project-webview-toolbar .bolt-preview-window-menu button span,
 .bolt-project-webview-toolbar .bolt-preview-window-menu button [class*='i-ph:'] {
   width: auto;
@@ -13364,7 +13369,7 @@ body :where(.lucide, svg[data-lucide]) {
   text-align: center;
 }
 
-.bolt-project-webview-toolbar .bolt-preview-window-menu-actions button:hover {
+.bolt-project-webview-toolbar .bolt-preview-window-menu-actions button:enabled:hover {
   border-color: var(--vc-ide-border-visible) !important;
   background: var(--vc-ide-bg-hover) !important;
 }
@@ -13404,7 +13409,7 @@ body :where(.lucide, svg[data-lucide]) {
 }
 
 .bolt-preview-window-menu-action:hover,
-.bolt-preview-window-size:hover {
+.bolt-preview-window-size:enabled:hover {
   background: var(--vc-ide-bg-hover);
   color: var(--vc-ide-text-primary);
 }
@@ -13429,7 +13434,7 @@ body :where(.lucide, svg[data-lucide]) {
   text-align: left;
 }
 
-.bolt-preview-window-menu-toggle:hover {
+.bolt-preview-window-menu-toggle:enabled:hover {
   background: var(--vc-ide-bg-hover);
   color: var(--vc-ide-text-primary);
 }
@@ -13526,7 +13531,7 @@ body :where(.lucide, svg[data-lucide]) {
   font-size: 16px !important;
 }
 
-.bolt-preview-window-size:hover > span:first-child,
+.bolt-preview-window-size:enabled:hover > span:first-child,
 .bolt-preview-window-size > span:last-child {
   color: var(--vc-ide-accent-action);
 }

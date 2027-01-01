@@ -32,3 +32,9 @@ Chromium 154, composants Preview et FileTree montés côte à côte avec index.h
 | Document lisible dans le périmètre de l’aperçu | Nouvel onglet / New tab |
 
 « Fenêtre » ouvre la base du port. « Nouvel onglet » exige l’adresse courante vérifiée. Même sans commande externe, le réglage du cadre reste utilisable. Échap revient au déclencheur et Maj+Tab depuis le déclencheur revient aux journaux. Aucun débordement des commandes observé à 1 440, 1 200 et 1 920 px de large sur 900 px de haut dans ce montage isolé.
+
+## Complément de revue sur 0e9313710
+
+Sans port, les douze préréglages déplaçaient la coche sans ouvrir de fenêtre ni redimensionner le document. Précédent et Suivant restaient actifs malgré l’absence d’historique accessible. Ces commandes sont maintenant désactivées. Le cadre interne est initialement masqué. Son activation puis l’orientation paysage modifient les dimensions du même iframe statique.
+
+Sur le montage Chromium local, l’ancienne assertion acceptait « Window » si « New tab » était désactivé à tort et « Show device frame » si « Window » était désactivé à tort. Le test déduit désormais la cible du document chargé et exige son activation et son focus. Vérification locale par désactivation de chaque cible, puis de tous les boutons. Les ouvertures sont interceptées, sans compte ni test en production.

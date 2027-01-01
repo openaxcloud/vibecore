@@ -96,6 +96,47 @@ async function clippedControls(toolbar: Locator) {
   });
 }
 
+async function checkWindowMenuFocus(page: Page, menu: Locator, frame: Locator) {
+  // Determine the expected action from the loaded fixture, independently of the buttons.
+  const mode = await frame.evaluate((element: HTMLIFrameElement) => {
+    if (element.hasAttribute('srcdoc')) {
+      return 'static';
+    }
+
+    const location = element.contentDocument?.location;
+
+    return location && location.origin === window.location.origin ? 'readable' : 'unreadable';
+  });
+
+  const newTab = menu.getByRole('button', { name: 'New tab', exact: true });
+  const openWindow = menu.getByRole('button', { name: 'Window', exact: true });
+  const deviceFrame = menu.getByRole('button', { name: 'Show device frame', exact: true });
+
+  if (mode === 'static') {
+    await expect(openWindow).toBeDisabled();
+    await expect(menu.locator('.bolt-preview-window-size:disabled')).toHaveCount(12);
+
+    for (const name of ['Back', 'Forward']) {
+      await expect(
+        page.locator('.bolt-project-webview-toolbar').getByRole('button', { name, exact: true }),
+      ).toBeDisabled();
+    }
+  } else {
+    await expect(openWindow).toBeEnabled();
+    await expect(menu.locator('.bolt-preview-window-size:enabled')).toHaveCount(12);
+  }
+
+  if (mode !== 'readable') {
+    await expect(newTab).toBeDisabled();
+  }
+
+  const expected = mode === 'static' ? deviceFrame : mode === 'readable' ? newTab : openWindow;
+  await expect(expected).toBeEnabled();
+  await page.keyboard.press('Tab');
+  await expect(menu).toBeVisible();
+  await expect(expected).toBeFocused();
+}
+
 test('desktop Webview keeps commands visible beside Library and after resizing', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await openPreviewWithLibrary(page);
@@ -139,17 +180,9 @@ test('desktop Webview keeps commands visible beside Library and after resizing',
   const menu = page.locator('.bolt-preview-window-menu');
   await windowOptions.click();
   await expect(menu).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(menu).toBeVisible();
 
-  // A static srcdoc has no port. Neither external action can run, but viewport settings still can.
-  if ((await page.getByTestId('preview-iframe').first().getAttribute('srcdoc')) !== null) {
-    await expect(menu.getByRole('button', { name: 'New tab', exact: true })).toBeDisabled();
-    await expect(menu.getByRole('button', { name: 'Window', exact: true })).toBeDisabled();
-    await expect(menu.getByRole('button', { name: 'Show device frame' })).toBeFocused();
-  }
-
-  await expect(menu.locator('button:enabled:visible').first()).toBeFocused();
+  const frame = page.getByTestId('preview-iframe').first();
+  await checkWindowMenuFocus(page, menu, frame);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(windowOptions).toBeFocused();
@@ -169,7 +202,6 @@ test('desktop Webview keeps commands visible beside Library and after resizing',
   await windowOptions.click();
   await expect(menu).toBeVisible();
 
-  const frame = page.locator('[data-testid="preview-iframe"]').first();
   const frameBounds = await frame.boundingBox();
   expect(frameBounds).not.toBeNull();
   await page.mouse.click(frameBounds!.x + 20, frameBounds!.y + frameBounds!.height - 20);
