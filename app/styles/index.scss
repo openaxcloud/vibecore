@@ -2391,6 +2391,13 @@ body
 }
 
 @media (max-width: 1024px) {
+  // Radix translates the portal wrapper to the trigger. On mobile the fixed
+  // context sheet needs the viewport as its containing block instead.
+  [data-radix-popper-content-wrapper]:has(> .bolt-message-context-popover) {
+    transform: none !important;
+    will-change: auto !important;
+  }
+
   body .bolt-message-context-popover {
     box-sizing: border-box;
     position: fixed !important;
