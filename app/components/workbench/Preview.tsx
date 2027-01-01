@@ -3216,9 +3216,9 @@ export const Preview = memo(
                         <strong>{t('idePanels.preview.newTab')}</strong>
                       </button>
                       <button
+                        disabled={!activePreview?.baseUrl}
                         onClick={() => {
                           if (!activePreview?.baseUrl) {
-                            console.warn('[Preview] No active preview available');
                             return;
                           }
 

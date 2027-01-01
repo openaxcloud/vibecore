@@ -136,35 +136,44 @@ test('desktop Webview keeps commands visible beside Library and after resizing',
   await expect(devTools).toBeHidden();
 
   const windowOptions = toolbar.getByRole('button', { name: 'Preview window options', exact: true });
+  const menu = page.locator('.bolt-preview-window-menu');
   await windowOptions.click();
-  await expect(page.locator('.bolt-preview-window-menu')).toBeVisible();
+  await expect(menu).toBeVisible();
   await page.keyboard.press('Tab');
-  await expect(page.locator('.bolt-preview-window-menu')).toBeVisible();
-  await expect(page.locator('.bolt-preview-window-menu button').first()).toBeFocused();
+  await expect(menu).toBeVisible();
+
+  // A static srcdoc has no port. Neither external action can run, but viewport settings still can.
+  if ((await page.getByTestId('preview-iframe').first().getAttribute('srcdoc')) !== null) {
+    await expect(menu.getByRole('button', { name: 'New tab', exact: true })).toBeDisabled();
+    await expect(menu.getByRole('button', { name: 'Window', exact: true })).toBeDisabled();
+    await expect(menu.getByRole('button', { name: 'Show device frame' })).toBeFocused();
+  }
+
+  await expect(menu.locator('button:enabled:visible').first()).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.bolt-preview-window-menu')).toBeHidden();
+  await expect(menu).toBeHidden();
   await expect(windowOptions).toBeFocused();
 
   await windowOptions.click();
-  await expect(page.locator('.bolt-preview-window-menu')).toBeVisible();
+  await expect(menu).toBeVisible();
   await expect(windowOptions).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(page.locator('.bolt-preview-window-menu')).toBeHidden();
+  await expect(menu).toBeHidden();
   await expect(logs).toBeFocused();
 
   await windowOptions.click();
-  await expect(page.locator('.bolt-preview-window-menu')).toBeVisible();
+  await expect(menu).toBeVisible();
   await page.mouse.click(80, 500);
-  await expect(page.locator('.bolt-preview-window-menu')).toBeHidden();
+  await expect(menu).toBeHidden();
 
   await windowOptions.click();
-  await expect(page.locator('.bolt-preview-window-menu')).toBeVisible();
+  await expect(menu).toBeVisible();
 
   const frame = page.locator('[data-testid="preview-iframe"]').first();
   const frameBounds = await frame.boundingBox();
   expect(frameBounds).not.toBeNull();
   await page.mouse.click(frameBounds!.x + 20, frameBounds!.y + frameBounds!.height - 20);
-  await expect(page.locator('.bolt-preview-window-menu')).toBeHidden();
+  await expect(menu).toBeHidden();
   await expect(
     page
       .frameLocator('[data-testid="preview-iframe"]')

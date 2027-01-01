@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-634 entrées.
+635 entrées.
 
 ## Sans section
 
@@ -909,6 +909,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 ## Preview et vignettes
 
 - [BUG-PREVIEW-THUMBNAIL-AUTO-001](docs/bugs/BUG-PREVIEW-THUMBNAIL-AUTO-001.md) — Une miniature automatique non confirmée ou en échec déclenche une alerte pendant l’utilisation de l’Agent. — 📤 Dispatché : ☑ Signalement d’Avi reproduit sur le composant Preview en français et en anglais. · 💻 Codé : ☐ Correctif testé localement sur la base de37826, sans intégration sur main. · ✅ Testé live : ☐ Vérification en production non effectuée.
+- [BUG-PREVIEW-WINDOW-FOCUS](docs/bugs/BUG-PREVIEW-WINDOW-FOCUS.md) — Sans port, Tab atteint une commande « Fenêtre » sans effet après avoir sauté « Nouvel onglet ». — 📤 Dispatché : ☑ #1225, run 53078940496, job 164442808608, preview-desktop-toolbar.spec.ts ligne 143. · 💻 Codé : ☐ Correctif local. Sans URL de base, « Fenêtre » est désactivé et Tab atteint le réglage du cadre. · ✅ Testé live : ☐ Aucun essai en production ou avec compte. Validation locale des composants uniquement.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

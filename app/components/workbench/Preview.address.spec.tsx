@@ -125,6 +125,9 @@ it('clears an unreadable address, blocks stale actions and recovers on a readabl
     (name) => view.getByTitle(`idePanels.preview.${name}`) as HTMLButtonElement,
   );
 
+  fireEvent.click(view.getByTitle('idePanels.preview.windowOptions'));
+  actions.push(view.getByRole('button', { name: 'idePanels.preview.newTab' }) as HTMLButtonElement);
+
   const documentAccess = vi.spyOn(frame, 'contentDocument', 'get').mockReturnValue(null);
   fireEvent.load(frame);
   expect(input.value).toBe('');
@@ -132,9 +135,42 @@ it('clears an unreadable address, blocks stale actions and recovers on a readabl
   expect(input.disabled).toBe(false);
   expect(actions.every((button) => button.disabled)).toBe(true);
   fireEvent.click(actions[4]);
+  fireEvent.click(actions[5]);
   expect(window.open).not.toHaveBeenCalled();
   documentAccess.mockRestore();
   fireEvent.load(frame);
   expect(input.value).toBe(`${window.location.origin}/`);
   expect(actions.every((button) => !button.disabled)).toBe(true);
+});
+
+it('leaves viewport settings usable when a static preview has no port to open', async () => {
+  const { workbenchStore } = await import('~/lib/stores/workbench');
+  const previews = workbenchStore.previews.get();
+  const files = workbenchStore.files.get();
+
+  try {
+    workbenchStore.previews.set([]);
+    workbenchStore.files.set({ 'index.html': { type: 'file', content: '<h1>Toolbar audit</h1>', isBinary: false } });
+
+    const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+    expect(view.getByTestId('preview-iframe').hasAttribute('srcdoc')).toBe(true);
+    fireEvent.click(view.getByTitle('idePanels.preview.windowOptions'));
+
+    for (const key of ['newTab', 'windowShort']) {
+      const action = view.getByRole('button', { name: `idePanels.preview.${key}` }) as HTMLButtonElement;
+      expect(action.disabled).toBe(true);
+      fireEvent.click(action);
+    }
+
+    expect(window.open).not.toHaveBeenCalled();
+
+    const toggle = view.getByRole('button', { name: 'idePanels.preview.showDeviceFrame' });
+    const before = toggle.getAttribute('aria-pressed');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).not.toBe(before);
+  } finally {
+    cleanup();
+    workbenchStore.previews.set(previews);
+    workbenchStore.files.set(files);
+  }
 });
