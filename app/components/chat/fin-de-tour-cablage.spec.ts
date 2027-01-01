@@ -81,7 +81,9 @@ describe('fin de tour — câblage', () => {
     expect(baseChat).toMatch(
       /pointsDeRestaurationParMessage\(projectSnapshots,\s*\{\s*messages: messages \?\? \[\],\s*conversationId: currentAiConversationId,/u,
     );
-    expect(baseChat).toContain("window.addEventListener('vibecore:snapshots-changed', handleSnapshotsChanged);");
+    expect(baseChat).toContain("window.addEventListener('vibecore:snapshots-changed', invalidate);");
+    expect(baseChat).toContain("window.removeEventListener('vibecore:snapshots-changed', invalidate);");
+    expect(baseChat).toContain('const projectSnapshots = useSnapshotHistory(snapshotReads);');
     expect(baseChat).toContain('commitDemande.set(point.commitSha);');
     expect(baseChat).toContain("form.set('restoreAgentMemory', 'true');");
     expect(baseChat).toContain('data-testid="rollback-impact"');
