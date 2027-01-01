@@ -214,6 +214,7 @@ import {
 } from '~/lib/persistence/projectMemoryLoadFailure';
 import { projectAiMessagesToChatMessages, type ProjectAiMessagesResponse } from './projectAiTranscript';
 import {
+  clavierEnPaysageCourt,
   clavierProbablementOuvert,
   decalageAAnnulerClavierOuvert,
   recouvrementBasDuNavigateur,
@@ -3238,7 +3239,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
          * se lit depuis le haut du document — décalée, elle sort de l'écran
          * (page blanche, socle flottant, zone de saisie invisible).
          */
-        if (clavierProbablementOuvert(retrecissementDeLaVue(repos.hauteur, vue ?? undefined))) {
+        const dejaOuvert = document.documentElement.dataset.vcClavier === 'ouvert';
+
+        if (
+          clavierProbablementOuvert(retrecissementDeLaVue(repos.hauteur, vue ?? undefined)) ||
+          clavierEnPaysageCourt(repos, height, dejaOuvert)
+        ) {
           document.documentElement.setAttribute('data-vc-clavier', 'ouvert');
 
           if (decalageAAnnulerClavierOuvert(repos.hauteur, vue ?? undefined) > 0) {

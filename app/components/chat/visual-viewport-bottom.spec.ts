@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import {
+  clavierEnPaysageCourt,
   clavierProbablementOuvert,
   decalageAAnnulerClavierOuvert,
   recouvrementBasDuNavigateur,
@@ -102,6 +103,26 @@ describe('BUG-KEYBOARD-ZOOM-001 — clavier iOS : détection par le rétrécisse
     expect(baseChat).not.toMatch(/retrecissementDeLaVue\(window\.innerHeight/u);
     expect(baseChat).not.toMatch(/decalageAAnnulerClavierOuvert\(window\.innerHeight/u);
     expect(baseChat).toContain('window.scrollTo(0, 0);');
+  });
+});
+
+describe('clavier en paysage court', () => {
+  it('conserve le clavier en rotation directe, puis restitue la navigation', () => {
+    const portrait = suivreHauteurDeRepos(undefined, 390, 844);
+    const paysage = suivreHauteurDeRepos(portrait, 667, 180);
+
+    expect(clavierEnPaysageCourt(paysage, 180, true)).toBe(true);
+    expect(clavierEnPaysageCourt(paysage, 180, false)).toBe(false);
+    expect(clavierEnPaysageCourt(suivreHauteurDeRepos(paysage, 667, 375), 375, true)).toBe(false);
+  });
+
+  it('reconnaît 140 px sur 320 sans généraliser le seuil aux barres ou au portrait', () => {
+    const repos = { largeur: 568, hauteur: 320 };
+
+    expect(clavierEnPaysageCourt(repos, 180, false)).toBe(true);
+    expect(clavierEnPaysageCourt({ ...repos, hauteur: 300 }, 213, false)).toBe(false);
+    expect(clavierEnPaysageCourt({ ...repos, largeur: 390 }, 180, false)).toBe(false);
+    expect(clavierEnPaysageCourt({ largeur: 844, hauteur: 390 }, 270, false)).toBe(false);
   });
 });
 
@@ -268,7 +289,7 @@ describe('clavier levé : le champ actif reste visible (Paramètres, 30/09)', ()
     const baseChat = readFileSync(new URL('./BaseChat.tsx', import.meta.url).pathname, 'utf8');
 
     const branche = baseChat.slice(
-      baseChat.indexOf('if (clavierProbablementOuvert(retrecissementDeLaVue(repos.hauteur'),
+      baseChat.indexOf('clavierProbablementOuvert(retrecissementDeLaVue(repos.hauteur'),
       baseChat.indexOf("document.documentElement.removeAttribute('data-vc-clavier');"),
     );
 

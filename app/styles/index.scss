@@ -33825,6 +33825,49 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
     }
 
     @media (max-width: 639px) {
+      /* À 481 px moins deux encoches de 47 px, laisser au moins 6 × 44 px
+       * aux commandes, plus la bordure et le rembourrage du champ. */
+      flex-basis: clamp(94px, 100% - 370px, 32%);
+
+      .bolt-mobile-agent-start-actions button {
+        min-height: var(--vc-touch-min, 44px);
+        padding-inline: 3px;
+      }
+
+      .bolt-mobile-agent-start-actions button span:first-child,
+      .bolt-mobile-agent-start-icon {
+        display: none !important;
+      }
+
+      .bolt-mobile-agent-start-card header {
+        grid-template-columns: 1fr;
+      }
+
+      ~ .bolt-project-agent-scroll .bolt-project-chatbox {
+        padding: 2px !important;
+
+        :is(.bolt-chatbox-toolbar, .bolt-chatbox-toolbar-primary, .bolt-chatbox-toolbar-secondary) {
+          gap: 0;
+          padding-inline: 0;
+        }
+
+        :is(.bolt-composer-chip-caret, .bolt-chatbox-mode-trigger-icon, .bolt-composer-chip-divider) {
+          display: none;
+        }
+
+        :is(.bolt-chatbox-mode-trigger, .bolt-composer-chip) {
+          padding-inline: 1px;
+          gap: 0;
+          min-width: 44px;
+          max-width: 100%;
+        }
+
+        .bolt-chatbox-mode-dropdown {
+          min-width: 44px;
+          max-width: 50%;
+        }
+      }
+
       .bolt-mobile-agent-start-steps {
         grid-template-columns: minmax(0, 1fr);
       }
