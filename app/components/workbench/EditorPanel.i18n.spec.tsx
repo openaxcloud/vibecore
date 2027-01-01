@@ -142,6 +142,24 @@ describe('EditorPanel i18n', () => {
     expect(screen.getByTestId('editor-adapter').textContent).toBe(filePath);
   });
 
+  it('routes mobile binary selections to a read-only preview without text controls', () => {
+    layoutState.isMobile = true;
+
+    const filePath = '/home/project/broken.png';
+
+    renderFrench(
+      <EditorPanel
+        mobilePanel="editor"
+        selectedFile={filePath}
+        editorDocument={{ filePath, value: 'iVBORw0KGgo=', isBinary: true }}
+      />,
+    );
+
+    expect(screen.getByRole('status').textContent).toBe('Impossible de lire cette image PNG.');
+    expect(screen.queryByTestId('editor-adapter')).toBeNull();
+    expect(screen.queryByTestId('touch-symbol-toolbar')).toBeNull();
+  });
+
   it('localizes the tablet/mobile wrapper without changing TerminalTabs', () => {
     layoutState.isMobile = true;
 
