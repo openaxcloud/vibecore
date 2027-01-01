@@ -78,12 +78,17 @@ function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
         restoreFocus.current = false;
       };
 
-      document.addEventListener('focusin', cancel, true);
-      document.addEventListener('pointerdown', cancel, true);
+      // Escape and scrolling can leave focus on the document even after the user moves on.
+      const events = ['focusin', 'pointerdown', 'keydown', 'wheel'] as const;
+
+      for (const event of events) {
+        document.addEventListener(event, cancel, { capture: true, passive: true });
+      }
 
       return () => {
-        document.removeEventListener('focusin', cancel, true);
-        document.removeEventListener('pointerdown', cancel, true);
+        for (const event of events) {
+          document.removeEventListener(event, cancel, true);
+        }
       };
     }
 
