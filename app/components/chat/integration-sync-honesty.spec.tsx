@@ -119,6 +119,30 @@ async function mount(
 
 for (const language of ['en', 'fr'] as const) {
   describe(`Sync UI ${language}`, () => {
+    it('explains an empty search and restores the catalog when cleared', async () => {
+      const { container, onSubmit } = await mount(language, true);
+      const input = container.querySelector<HTMLInputElement>('.bolt-project-integrations-tabs input')!;
+      const grid = container.querySelector('[data-testid="grid-integrations"]')!;
+      const count = grid.querySelectorAll('article').length;
+
+      const search = (value: string) =>
+        act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+      expect(count).toBeGreaterThan(0);
+      await search('zz-no-such-integration');
+      expect(grid.querySelectorAll('article')).toHaveLength(0);
+      expect(grid.querySelector('[role="status"]')?.textContent).toContain(
+        language === 'fr' ? 'Aucune intégration' : 'No integrations',
+      );
+      await search('');
+      expect(grid.querySelector('[role="status"]')).toBeNull();
+      expect(grid.querySelectorAll('article')).toHaveLength(count);
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     for (const capability of [true, false]) {
       it(`keeps Sync disabled with ${capability ? 'explicit false' : 'missing'} capability and explains why`, async () => {
         const { container, onSubmit } = await mount(language, capability);
