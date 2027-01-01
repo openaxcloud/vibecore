@@ -33,7 +33,7 @@ describe.each([
     'Arrêter l’aperçu',
     'Arrêt du projet',
     'Réessayer',
-    'Relancer le projet',
+    'Réessayer de lancer le projet',
     'Impossible de démarrer l’aperçu',
     'Impossible d’arrêter l’aperçu',
   ],
@@ -84,6 +84,7 @@ describe.each([
 
     const button = await screen.findByRole('button', { name: retryLabel, description: startFailure });
     expect(button.textContent).toBe(retry);
+    expect(button.getAttribute('aria-label')).toContain(button.textContent);
     expect(button.title).toBe(startFailure);
     expect(screen.getByRole('status').textContent).toBe(startFailure);
     expect(document.body.textContent).not.toContain('internal detail');

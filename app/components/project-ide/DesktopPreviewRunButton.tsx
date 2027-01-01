@@ -1,12 +1,12 @@
 import { useStore } from '@nanostores/react';
 import { Play, Square } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { getProjectIdeCopy } from '~/lib/i18n/catalogs/project-ide';
 import { getWorkbenchSurfaceCopy } from '~/lib/i18n/catalogs/workbench-surface';
 import { isCompactPreviewRunActive, resolveCompactPreviewRunState } from '~/lib/runtime/preview-run-state';
 import { workbenchStore, type PreviewServerState } from '~/lib/stores/workbench';
 
-type Attempt = { snapshot: PreviewServerState; action: 'start' | 'stop' };
+type Attempt = { snapshot: PreviewServerState; action: 'start' | 'stop'; hadFocus: boolean };
 
 type ButtonProps = { language: string; runtimeRunning: boolean };
 
@@ -29,6 +29,8 @@ function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
 
   const busy = state === 'starting' || state === 'stopping';
   const statusId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const pending = useRef<Attempt | null>(null);
   const [failure, setFailure] = useState<Attempt | null>(null);
 
@@ -53,7 +55,7 @@ function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
   const label = retryStop
     ? text
     : retryRun
-      ? surface['workbenchSurface.run.retryAria']
+      ? copy['projectIde.retryRun']
       : state === 'stopping'
         ? surface['workbenchSurface.run.stoppingAria']
         : active
@@ -61,6 +63,38 @@ function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
           : text;
 
   const Icon = active ? Square : Play;
+
+  useEffect(() => {
+    // Native disabling can send focus to the document. Only our own focused Stop may reclaim it.
+    if (state === 'stopping') {
+      const attempt = pending.current;
+      restoreFocus.current = attempt?.action === 'stop' && attempt.hadFocus;
+
+      if (!restoreFocus.current) {
+        return undefined;
+      }
+
+      const cancel = () => {
+        restoreFocus.current = false;
+      };
+
+      document.addEventListener('focusin', cancel, true);
+      document.addEventListener('pointerdown', cancel, true);
+
+      return () => {
+        document.removeEventListener('focusin', cancel, true);
+        document.removeEventListener('pointerdown', cancel, true);
+      };
+    }
+
+    if (restoreFocus.current && retryStop && document.activeElement === document.body) {
+      button.current?.focus({ preventScroll: true });
+    }
+
+    restoreFocus.current = false;
+
+    return undefined;
+  }, [state, retryStop]);
 
   async function toggle() {
     const action = active ? 'stop' : 'start';
@@ -72,7 +106,7 @@ function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
       return;
     }
 
-    const current = { snapshot, action } satisfies Attempt;
+    const current = { snapshot, action, hadFocus: document.activeElement === button.current } satisfies Attempt;
     pending.current = current;
 
     if (!retryStop) {
@@ -100,6 +134,7 @@ function ProjectPreviewButton({ language, runtimeRunning }: ButtonProps) {
   return (
     <>
       <button
+        ref={button}
         type="button"
         data-testid="button-run-stop"
         aria-label={label}
