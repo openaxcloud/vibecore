@@ -59,6 +59,31 @@ describe('BaseChat EN/FR catalog', () => {
     expect(identical.filter((value) => !approvedFrenchIdentity.some((pattern) => pattern.test(value)))).toEqual([]);
   });
 
+  it('uses readable Studio vote and conflict labels in both languages', () => {
+    const labels = {
+      accepted: 'Accepté',
+      rejected: 'Rejeté',
+      inconclusive: 'Non concluant',
+      risk: 'Risque',
+      file: 'Fichier',
+      high: 'Élevée',
+      medium: 'Moyenne',
+      'file-overlap': 'Fichiers en commun',
+      'risk-disagreement': 'Désaccord sur les risques',
+      'role-failure': 'Échec d’un rôle',
+      verification: 'Vérification',
+      low: 'Faible',
+      'verification-gap': 'Vérification manquante',
+    } as const;
+
+    for (const code of Object.keys(labels) as Array<keyof typeof labels>) {
+      const key = `chat.consensus.detail.${code}` as const;
+
+      expect(chatFr[key]).toBe(labels[code]);
+      expect(chatEn[key]).toBe(code.charAt(0).toUpperCase() + code.slice(1).replace('-', ' '));
+    }
+  });
+
   it('uses reviewed French terminology for core IDE actions', () => {
     expect(chatFr['chat.copy.deployProject_9e37b103']).toBe('Déployer le projet');
     expect(chatFr['chat.copy.workspace_4ca0a75c']).toBe('Espace de travail');

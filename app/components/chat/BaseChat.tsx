@@ -255,6 +255,7 @@ import {
   PanelSectionTitle,
   PanelToolTabs,
 } from '~/components/project-ide/PanelPrimitives';
+import { consensusDetailLabel } from './consensus-detail-label';
 import { Badge } from '~/components/ui/Badge';
 import { UnsavedDraftNotice } from '~/components/project-ide/UnsavedDraftNotice';
 import { ProjectEditorToolbar } from '~/components/project-ide/ProjectEditorToolbar';
@@ -21008,25 +21009,29 @@ const CONSENSUS_ALGORITHM_LABEL: Record<string, string> = {
 
 function AgentConsensusOutcomeBadge({ outcome }: { outcome: string }) {
   const { t } = useTranslation();
-  const label = CONSENSUS_OUTCOME_LABEL[outcome] ?? outcome;
+  const label = Object.hasOwn(CONSENSUS_OUTCOME_LABEL, outcome) ? CONSENSUS_OUTCOME_LABEL[outcome] : undefined;
 
   const className =
     CONSENSUS_OUTCOME_CLASS[outcome] ?? 'text-bolt-elements-textSecondary border-bolt-elements-borderColor';
 
-  return <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${className}`}>{t(label)}</span>;
+  return (
+    <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${className}`}>
+      {label ? t(label) : outcome}
+    </span>
+  );
 }
 
 function formatConsensusScore(t: TFunction, score: number) {
-  if (!Number.isFinite(score)) {
+  if (!Number.isFinite(score) || score < 0 || score > 1) {
     return '—';
   }
 
   // Scores are 0–1 agreement ratios; show as a percentage.
-  return t('chat.copy.consensusAgreement', { value: Math.round(Math.max(0, Math.min(1, score)) * 100) });
+  return t('chat.copy.consensusAgreement', { value: Math.round(score * 100) });
 }
 
 function formatConsensusAlgorithm(t: TFunction, algorithm: string) {
-  return t(CONSENSUS_ALGORITHM_LABEL[algorithm] ?? algorithm);
+  return Object.hasOwn(CONSENSUS_ALGORITHM_LABEL, algorithm) ? t(CONSENSUS_ALGORITHM_LABEL[algorithm]) : algorithm;
 }
 
 function formatConsensusDuration(language: string, durationMs: number) {
@@ -21090,7 +21095,7 @@ const CONSENSUS_LANE_LABEL: Record<string, string> = {
 };
 
 function consensusLaneLabel(t: TFunction, roleId: string): string {
-  return t(CONSENSUS_LANE_LABEL[roleId] ?? roleId);
+  return Object.hasOwn(CONSENSUS_LANE_LABEL, roleId) ? t(CONSENSUS_LANE_LABEL[roleId]) : roleId;
 }
 
 /** A row of lane chips (supporters / dissenters / abstainers) for one claim. */
@@ -21136,8 +21141,7 @@ function ConsensusVoteDetail({ detail }: { detail: ConsensusRecordDetailView }) 
     <>
       <div>
         <PanelSectionTitle level="group">
-          {t('chat.copy.vote_f3f11c36')}
-          {detail.claimVotes.length}{' '}
+          {t('chat.copy.vote_f3f11c36')} {detail.claimVotes.length}{' '}
           {detail.claimVotes.length === 1 ? t('chat.copy.claim_013872e3') : t('chat.copy.claims_d72041bc')}
         </PanelSectionTitle>
         {detail.claimVotes.length ? (
@@ -21150,14 +21154,13 @@ function ConsensusVoteDetail({ detail }: { detail: ConsensusRecordDetailView }) 
                       CONSENSUS_DECISION_CLASS[vote.decision] ?? 'text-bolt-elements-textSecondary'
                     }`}
                   >
-                    {vote.decision}
+                    {consensusDetailLabel(t, 'decision', vote.decision)}
                   </span>
                   <span className="text-[11px] uppercase tracking-wide text-bolt-elements-textSecondary">
-                    {vote.type}
+                    {consensusDetailLabel(t, 'claim', vote.type)}
                   </span>
                   <span className="ml-auto text-[11px] text-bolt-elements-textSecondary">
-                    {Math.round(Math.max(0, Math.min(1, vote.agreementRatio)) * 100)}
-                    {t('chat.copy.agreement_fc61aa8b')}
+                    {formatConsensusScore(t, vote.agreementRatio)}
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-bolt-elements-textPrimary">{vote.claim}</p>
@@ -21191,8 +21194,7 @@ function ConsensusVoteDetail({ detail }: { detail: ConsensusRecordDetailView }) 
       {detail.conflicts.length ? (
         <div>
           <PanelSectionTitle level="group">
-            {t('chat.copy.conflicts_19401428')}
-            {detail.conflicts.length}
+            {t('chat.copy.conflicts_19401428')} {detail.conflicts.length}
           </PanelSectionTitle>
           <ul className="mt-1 space-y-1">
             {detail.conflicts.map((conflict, index) => (
@@ -21203,9 +21205,11 @@ function ConsensusVoteDetail({ detail }: { detail: ConsensusRecordDetailView }) 
                     'text-bolt-elements-textSecondary border-bolt-elements-borderColor'
                   }`}
                 >
-                  {conflict.severity}
+                  {consensusDetailLabel(t, 'severity', conflict.severity)}
                 </span>
-                <span className="text-bolt-elements-textSecondary">{conflict.type}</span>
+                <span className="text-bolt-elements-textSecondary">
+                  {consensusDetailLabel(t, 'conflict', conflict.type)}
+                </span>
                 <span className="text-bolt-elements-textPrimary">{conflict.description}</span>
                 {conflict.involvedRoles.length ? (
                   <span className="text-bolt-elements-textSecondary">
@@ -21300,7 +21304,12 @@ function ProjectAgentStudioPanel({
 
       const existing = consensusDetails[runId];
 
-      if (!projectId || existing === 'loading' || (existing && existing !== 'error')) {
+      if (
+        expandedConsensusRunId === runId ||
+        !projectId ||
+        existing === 'loading' ||
+        (existing && existing !== 'error')
+      ) {
         return;
       }
 
@@ -21316,11 +21325,17 @@ function ProjectAgentStudioPanel({
           }
 
           const payload = (await response.json()) as { record?: ConsensusRecordDetailView };
-          setConsensusDetails((current) => ({ ...current, [runId]: payload.record ?? 'error' }));
+          const record = payload.record;
+
+          if (record?.runId !== runId || !Array.isArray(record.claimVotes) || !Array.isArray(record.conflicts)) {
+            throw new Error();
+          }
+
+          setConsensusDetails((current) => ({ ...current, [runId]: record }));
         })
         .catch(() => setConsensusDetails((current) => ({ ...current, [runId]: 'error' })));
     },
-    [projectId, consensusDetails],
+    [projectId, consensusDetails, expandedConsensusRunId],
   );
 
   const [memory, setMemory] = useState<StudioMemorySummary | undefined>();
@@ -21494,7 +21509,7 @@ function ProjectAgentStudioPanel({
       ) : null}
 
       <section
-        className="mt-3 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-3"
+        className="mt-3 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-3 [overflow-wrap:anywhere]"
         aria-label={t('chat.copy.multiAgentConsensus_6ab6c619')}
       >
         <PanelSectionTitle className="mb-2">
@@ -21540,7 +21555,9 @@ function ProjectAgentStudioPanel({
 
                   {expanded ? (
                     <div className="mt-2 space-y-3 border-l-2 border-bolt-elements-borderColor pl-3">
-                      {detail === 'loading' || detail === undefined ? (
+                      {!projectId ? (
+                        <p>{unknown}</p>
+                      ) : detail === 'loading' || detail === undefined ? (
                         <p className="text-xs text-bolt-elements-textSecondary">
                           {t('chat.copy.loadingTheVote_56f791d9')}
                         </p>
