@@ -1,0 +1,253 @@
+import { JSDOM } from 'jsdom';
+import { createHash } from 'node:crypto';
+import { action } from '~/routes/api.projects.$projectId.thumbnail.refresh';
+import { useAutomaticThumbnail } from '~/components/workbench/useAutomaticThumbnail';
+import { createHmac, randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+// eslint-disable-next-line no-restricted-imports -- Cross-service integration fixture.
+import { buildApiApp } from '../../api/src/app.js';
+// eslint-disable-next-line no-restricted-imports -- Cross-service integration fixture.
+import { NoopObjectStorage, PROJECT_THUMBNAIL_KEY } from '../../api/src/object-storage.js';
+// eslint-disable-next-line no-restricted-imports -- Existing synthetic store.
+import { TestApiStore } from '../../api/src/tests/test-api-store.js';
+// eslint-disable-next-line no-restricted-imports -- Actual capturer paired with this branch.
+import { ThumbnailCapturer } from '../../api/src/thumbnail-capture.js';
+import { buildScreenshotterApp } from './app.js';
+import { PlaywrightPageRenderer } from './browser.js';
+
+const executable = process.env.SCREENSHOTTER_PROOF_EXECUTABLE;
+
+async function listen(server: Server) {
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+
+/*
+ * Real Chromium + screenshotter HTTP + ThumbnailCapturer + filesystem bytes.
+ * Synthetic public-preview HTTP replaces the proxy/agent boundary; no cloud storage,
+ * user data, external networking or live API authentication is exercised here.
+ * Uses the capturer from this branch; the original815 proof was run before the local merge.
+ */
+describe.skipIf(!executable)('automatic thumbnail: public preview recovery with real pixels', () => {
+  it('normal automatic receipt and readback', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'thumbnail-proof-'));
+    const pngPath = join(root, 'project', PROJECT_THUMBNAIL_KEY);
+    const store = new TestApiStore();
+
+    const user = await store.createUser({
+      email: 'thumbnail@example.test',
+      name: 'Synthetic owner',
+      passwordHash: 'unused-fixture-hash',
+    });
+
+    const org = await store.createOrganization({ name: 'Synthetic', slug: 'synthetic', ownerUserId: user.id });
+    const project = await store.createProject({ organizationId: org.id, name: 'Synthetic', slug: 'synthetic' });
+    const session = randomUUID();
+    await store.createSession({ userId: user.id, token: session, expiresAt: new Date(Date.now() + 60_000) });
+
+    const readSecret = randomUUID();
+    const expiresAt = Date.now() + 60_000;
+
+    const readSignature = createHmac('sha256', readSecret)
+      .update(`${project.id}:${PROJECT_THUMBNAIL_KEY}:${expiresAt}`)
+      .digest('hex');
+
+    let documentRequests = 0;
+
+    const preview = createServer((request, response) => {
+      if (request.url?.startsWith('/stored-thumbnail')) {
+        const url = new URL(request.url, 'http://fixture');
+
+        if (url.searchParams.get('signature') !== readSignature || Date.now() > expiresAt) {
+          response.writeHead(403).end();
+          return;
+        }
+
+        void readFile(pngPath).then(
+          (bytes) => {
+            response.writeHead(200, { 'content-type': 'image/png' });
+            response.end(bytes);
+          },
+          () => response.writeHead(404).end(),
+        );
+
+        return;
+      }
+
+      documentRequests++;
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end('<!doctype html><html><body style="background:#142b41;color:white"><h1>Synthetic public preview ready</h1></body></html>');
+    });
+
+    const previewUrl = await listen(preview);
+
+    const renderer = new PlaywrightPageRenderer({
+      chromiumExecutablePath: executable,
+      previewProxyUrl: previewUrl,
+      previewHostSuffixes: ['preview.fixture.test'],
+      settleMs: 0,
+      navTimeoutMs: 5000,
+    });
+
+    const secret = randomUUID();
+
+    const screenshotter = await buildScreenshotterApp({
+      renderer,
+      sharedSecret: secret,
+      allowedHostSuffixes: ['preview.fixture.test'],
+      resolveHost: async () => ['93.184.216.34'],
+    });
+    await screenshotter.listen({ port: 0, host: '127.0.0.1' });
+
+    const screenshotterUrl = `http://127.0.0.1:${(screenshotter.server.address() as { port: number }).port}`;
+
+    class LocalStorage extends NoopObjectStorage {
+      override async ensureBucket() {
+        await mkdir(join(root, 'project', 'thumbnails'), { recursive: true });
+        return { bucket: 'synthetic-project', created: true, location: 'local-tempdir' };
+      }
+      override async putObject(projectId?: string, input?: { key: string; body: Uint8Array; contentType?: string }) {
+        if (!input) {
+          throw new Error('Missing fixture object input');
+        }
+
+        expect(projectId).toBe(project.id);
+        expect(input.key).toBe(PROJECT_THUMBNAIL_KEY);
+        expect(input.contentType).toBe('image/png');
+        await writeFile(pngPath, input.body);
+
+        return { key: input.key, size: input.body.length };
+      }
+      override async listObjects() {
+        try {
+          const bytes = await readFile(pngPath);
+          return {
+            objects: [
+              {
+                key: PROJECT_THUMBNAIL_KEY,
+                size: bytes.length,
+                updated: new Date().toISOString(),
+                contentType: 'image/png',
+                etag: 'fixture',
+              },
+            ],
+            folders: [],
+          };
+        } catch {
+          return { objects: [], folders: [] };
+        }
+      }
+      override async createDownloadUrl() {
+        return {
+          url: `${previewUrl}/stored-thumbnail?signature=${readSignature}`,
+          expiresAt: new Date(expiresAt).toISOString(),
+        };
+      }
+    }
+
+    let now = Date.now();
+
+    const warnings: unknown[] = [];
+
+    const storage = new LocalStorage();
+
+    const capturer = new ThumbnailCapturer({
+      storage,
+      screenshotterUrl,
+      sharedSecret: secret,
+      now: () => now,
+      log: {
+        info: () => undefined,
+        warn: (value: unknown) => {
+          warnings.push(value);
+        },
+      },
+    });
+
+    const previousStorageFlag = process.env.OBJECT_STORAGE_ENABLED;
+    process.env.OBJECT_STORAGE_ENABLED = 'true';
+
+    const api = await buildApiApp({
+      store,
+      objectStorage: storage,
+      thumbnailCapturer: capturer,
+      emailProvider: { send: async () => undefined },
+    });
+
+    try {
+      const apiUrl = await api.listen({host:'127.0.0.1',port:0});
+      process.env.SAAS_API_URL = apiUrl;
+      const dom = new JSDOM('<!doctype html><body></body>');
+      Object.assign(globalThis,{window:dom.window,document:dom.window.document});
+      const { renderHook,waitFor } = await import('@testing-library/react');
+      const realFetch = globalThis.fetch;
+      const results:unknown[]=[];
+      const events:string[]=[];
+      globalThis.fetch = async (path,init)=>{
+        if(path === '/api/projects/'+project.id+'/thumbnail/refresh'){
+          const request = new Request(previewUrl+path,{...init,headers:{cookie:'vc_session='+session}});
+          const out = await action({request,params:{projectId:project.id},context:{}});
+          results.push(out.data);
+          return Response.json(out.data,out.init ?? {});
+        }
+        if(String(path)===apiUrl+'/projects/'+project.id+'/thumbnail/refresh'){
+          const r = await realFetch(path,init);
+          console.log('API',r.status,await r.clone().text());
+          return r;
+        }
+        return realFetch(path,init);
+      };
+      const hook = renderHook(()=>useAutomaticThumbnail({projectId:project.id,baseUrl:'http://ws-fixture-5173.preview.fixture.test/',ready:true,frameRendered:true,onFailure:()=>events.push('failed'),onUnconfirmed:()=>events.push('unknown')}));
+      try {
+        await waitFor(()=>expect(hook.result.current.status).toBe('stored'),{timeout:20000});
+        expect(hook.result.current.attempts).toBe(1);
+        expect(results).toEqual([{ok:true,enabled:true,status:'stored'}]);
+        expect(events).toEqual([]);
+        expect(documentRequests).toBeGreaterThan(0);
+      } finally {
+        console.log(JSON.stringify({results,hook:hook.result.current,events,documentRequests,warnings}));
+        hook.unmount();
+        globalThis.fetch=realFetch;
+      }
+      const png = await readFile(pngPath);
+      expect(png.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      expect(png.readUInt32BE(16)).toBe(1280);
+      expect(png.readUInt32BE(20)).toBe(800);
+      const thumbnail = await api.inject({
+        method: 'GET',
+        url: `/projects/${project.id}/thumbnail`,
+        headers: { authorization: `Bearer ${session}` },
+      });
+      expect(thumbnail.statusCode).toBe(200);
+
+      const target=thumbnail.json<{ url: string }>().url;
+      expect(new URL(target).origin).toBe(previewUrl);
+      const download = await fetch(target,{redirect:'error'});
+      expect(download.status).toBe(200);
+      expect(download.headers.get('content-type')).toBe('image/png');
+      expect(Buffer.from(await download.arrayBuffer())).toEqual(png);
+
+      console.log('PNG',png.length,createHash('sha256').update(png).digest('hex'));
+      await writeFile('/tmp/nominal-proof.png',png);
+    } finally {
+      await api.close();
+
+      if (previousStorageFlag === undefined) {
+        delete process.env.OBJECT_STORAGE_ENABLED;
+      } else {
+        process.env.OBJECT_STORAGE_ENABLED = previousStorageFlag;
+      }
+
+      await renderer.close();
+      await screenshotter.close();
+      preview.closeAllConnections();
+      await new Promise<void>((resolve, reject) => preview.close((error) => (error ? reject(error) : resolve())));
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

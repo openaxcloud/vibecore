@@ -1,0 +1,1 @@
+export default {resolve:{alias:{'~':'/tmp/thumb-nominal/app'}}}

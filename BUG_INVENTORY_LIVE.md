@@ -908,6 +908,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 
 ## Preview et vignettes
 
+- [Confirmation de la miniature automatique](docs/bugs/thumbnail-normal-5a71e3b/README.md) — 📤 Dispatché ☑ · 💻 Codé ☐ Défaut non reproduit en scénario nominal local · ✅ Testé live ☐
 - [BUG-PREVIEW-THUMBNAIL-AUTO-001](docs/bugs/BUG-PREVIEW-THUMBNAIL-AUTO-001.md) — Une miniature automatique non confirmée ou en échec déclenche une alerte pendant l’utilisation de l’Agent. — 📤 Dispatché : ☑ Signalement d’Avi reproduit sur le composant Preview en français et en anglais. · 💻 Codé : ☐ Correctif testé localement sur la base de37826, sans intégration sur main. · ✅ Testé live : ☐ Vérification en production non effectuée.
 
 ## Agent et messages
