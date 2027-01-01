@@ -1442,6 +1442,22 @@ describe('BUG-AGENT-001 — writeFile déduplique seulement les fragments de flu
     expect(writesOf(fetchMock)).toHaveLength(1);
   });
 
+  it('distinguishes encoded bytes from the same literal text in a later stream', async () => {
+    const { adapter, fetchMock } = makeAdapter();
+    const path = 'été.bin';
+    const content = 'AP8=';
+    await adapter.writeFile(path, content, 'base64');
+    await adapter.writeFile(path, content, { streaming: true });
+    await adapter.writeFile('café.txt', 'déjà', 'utf8');
+
+    const writes = writesOf(fetchMock);
+    expect(writes.map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([
+      { path, content, encoding: 'base64' },
+      { path, content },
+      { path: 'café.txt', content: 'déjà', encoding: 'utf8' },
+    ]);
+  });
+
   it('a human save after an identical streaming write still reaches the durable API', async () => {
     const { adapter, fetchMock } = makeAdapter();
     await adapter.writeFile('config.jsonc', '{"value":1}', { streaming: true });
