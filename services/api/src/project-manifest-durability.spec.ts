@@ -112,7 +112,15 @@ describe('MANIFEST-DURABILITY-001 — l’archive du projet suit les écritures 
     const corps = corpsDuHandler(ancre);
     const bloc = corps.slice(corps.indexOf('await persistProjectFileEntry('));
 
-    expect(bloc).toMatch(/catch\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*)?return filePersistenceFailure\(request, reply, true\);/);
+    if (ancre === ROUTES_MUTATION[1]) {
+      expect(corps).toContain('await createExclusiveProjectFile(');
+      expect(corps).toMatch(/case 'applied-unconfirmed':\s*return filePersistenceFailure\(request, reply, true\);/);
+      expect(corps).toMatch(/case 'occupied':\s*return reply\.code\(409\).*'EEXIST'.*'not_applied'/);
+    } else {
+      expect(bloc).toMatch(
+        /catch\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*)?return filePersistenceFailure\(request, reply, true\);/,
+      );
+    }
 
     const echec = APP.slice(APP.indexOf('const filePersistenceFailure ='), APP.indexOf(ROUTES_MUTATION[0]!));
 
@@ -129,6 +137,18 @@ describe('MANIFEST-DURABILITY-001 — l’archive du projet suit les écritures 
      * le supprimé ressuscitait, le renommage revenait en arrière.
      */
     const corps = corpsDuHandler(ancre);
+
+    if (ancre === ROUTES_MUTATION[1]) {
+      expect(corps).toContain('await createExclusiveProjectFile(');
+
+      const create = APP.slice(
+        APP.indexOf('export async function createExclusiveProjectFile('),
+        APP.indexOf('async function persistProjectFileEntry('),
+      );
+      expect(create).toContain("await persistProjectFileEntry(store, projectId, file, updatedByUserId, 'create')");
+
+      return;
+    }
 
     expect(corps, `aucune persistance du manifeste sur ${ancre}`).toMatch(
       /(persistProjectFileEntry|removeProjectFileEntries|moveProjectFileEntries)\(/,
@@ -150,10 +170,7 @@ describe('MANIFEST-DURABILITY-001 — l’archive du projet suit les écritures 
      * Les quatre mutations unitaires passent par un seul point, et ce point
      * renonce quand il n'y a pas déjà un manifeste.
      */
-    const bloc = APP.slice(
-      APP.indexOf('function entreesDuManifeste('),
-      APP.indexOf('function cheminDansLeSousArbre('),
-    );
+    const bloc = APP.slice(APP.indexOf('function entreesDuManifeste('), APP.indexOf('function cheminDansLeSousArbre('));
 
     expect(bloc, 'le point de passage unique a disparu').not.toHaveLength(0);
 

@@ -5539,11 +5539,76 @@ function cheminDansLeSousArbre(candidat: string, racine: string) {
   return normalise === racine || normalise.startsWith(`${racine}/`);
 }
 
+/*
+ * A manifest can outlive the workspace. Treat both a file and an implicit
+ * directory as occupied, including older entries with redundant separators.
+ */
+function manifestPathOccupied(entries: EntreeDeManifeste[], path: string) {
+  return entries.some((entry) => {
+    const other = entry.path.replace(/\/+/g, '/').replace(/\/$/, '');
+    return other === path || other.startsWith(path + '/') || path.startsWith(other + '/');
+  });
+}
+
+/**
+ * Called after workspace authorization. The lock orders cooperating project
+ * operations. The versioned manifest update must also reject competing writers
+ * outside that lock. Agent and manifest commits are separate.
+ */
+export async function createExclusiveProjectFile(
+  store: ApiStore,
+  projectId: string,
+  file: { path: string; content: string; encoding?: FileEncoding },
+  updatedByUserId: string | undefined,
+  barrierActive: () => Promise<boolean>,
+  createOnAgent: () => Promise<unknown>,
+) {
+  const path = normalizeProjectPath(file.path);
+
+  if (!path || path !== file.path || path.includes('//') || path.endsWith('/')) {
+    throw Object.assign(new Error(appPublicEnglish('INVALID_PROJECT_PATH')), {
+      statusCode: 400,
+      code: 'INVALID_PROJECT_PATH',
+    });
+  }
+
+  return withProjectLock(projectId, async () => {
+    if (await barrierActive()) {
+      return 'blocked' as const;
+    }
+
+    try {
+      const entries = entreesDuManifeste((await store.getProjectIdeState(projectId))?.state);
+
+      if (!entries) {
+        return 'unavailable' as const;
+      }
+
+      if (manifestPathOccupied(entries, path)) {
+        return 'occupied' as const;
+      }
+    } catch {
+      return 'unavailable' as const;
+    }
+
+    // Preserve agent errors (including exclusive create conflicts and unknown delivery).
+    await createOnAgent();
+
+    try {
+      await persistProjectFileEntry(store, projectId, file, updatedByUserId, 'create');
+      return 'created' as const;
+    } catch {
+      return 'applied-unconfirmed' as const;
+    }
+  });
+}
+
 async function persistProjectFileEntry(
   store: ApiStore,
   projectId: string,
   file: { path: string; content: string; encoding?: FileEncoding },
   updatedByUserId?: string,
+  mode: 'upsert' | 'create' = 'upsert',
 ) {
   const chemin = normalizeProjectPath(file.path);
 
@@ -5556,6 +5621,11 @@ async function persistProjectFileEntry(
     projectId,
     updatedByUserId,
     (entrees) => {
+      // Recheck on every optimistic retry, even when the bytes are identical.
+      if (mode === 'create' && manifestPathOccupied(entrees, chemin)) {
+        throw new Error('Manifest path became occupied during creation');
+      }
+
       const entree: EntreeDeManifeste = {
         path: chemin,
         content: file.content,
@@ -20062,31 +20132,33 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     // Directories have no manifest entry; streaming persists at artifact close.
     const durable = authorized.projectId && !body.directory && !estEcritureDeFlux(request);
 
-    if (durable) {
-      try {
-        await requireFileManifest(authorized.projectId!);
-      } catch {
-        return filePersistenceFailure(request, reply, false);
-      }
-    }
-
-    await agentMutateEnsuring(request, authorized, '/files/create', { method: 'POST', body: JSON.stringify(body) });
+    const createOnAgent = () =>
+      agentMutateEnsuring(request, authorized, '/files/create', { method: 'POST', body: JSON.stringify(body) });
 
     if (durable) {
-      try {
-        await persistProjectFileEntry(
-          store,
-          authorized.projectId!,
-          { path: body.path, content: body.content ?? '', encoding: body.encoding },
-          request.currentUser?.id,
-        );
-      } catch {
-        /*
-         * Creation is exclusive: a repeated POST must still fail on EEXIST.
-         * Explicit recovery uses PUT with the intended content, never an overwrite hidden in POST.
-         */
-        return filePersistenceFailure(request, reply, true);
+      const result = await createExclusiveProjectFile(
+        store,
+        authorized.projectId!,
+        { path: body.path, content: body.content ?? '', encoding: body.encoding },
+        request.currentUser?.id,
+        () => rejectIfCheckpointBarrier(reply, authorized.projectId!),
+        createOnAgent,
+      );
+
+      switch (result) {
+        case 'blocked':
+          return reply;
+        case 'unavailable':
+          return filePersistenceFailure(request, reply, false);
+        case 'occupied':
+          return reply.code(409).send({ code: 'EEXIST', persistence: { runtime: 'not_applied' }, retryable: false });
+        case 'applied-unconfirmed':
+          return filePersistenceFailure(request, reply, true);
+        case 'created':
+          break;
       }
+    } else {
+      await createOnAgent();
     }
 
     return reply
