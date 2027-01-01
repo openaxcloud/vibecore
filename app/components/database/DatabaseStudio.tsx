@@ -468,11 +468,11 @@ function ConnectionStudio({
     }
   }, [queryFetcher.state, queryFetcher.data, projectId]);
 
-  let result: ReturnType<typeof normalizeRows> | null = null;
+  let normalized: ReturnType<typeof normalizeRows> | null = null;
   let invalidResult = false;
 
   try {
-    result = queryFetcher.data?.result ? normalizeRows(queryFetcher.data.result) : null;
+    normalized = queryFetcher.data?.result ? normalizeRows(queryFetcher.data.result) : null;
   } catch {
     invalidResult = true;
   }
@@ -488,6 +488,33 @@ function ConnectionStudio({
       : undefined;
 
   const visibleQueryError = queryError ? copy['databaseStudio.safeQueryError'] : undefined;
+
+  /*
+   * A navigation can change the page before the fetcher leaves idle. Never
+   * assign the previous response to the new page during that render.
+   */
+  const pageScope = selectedTable ? JSON.stringify([insertionScope, decalage]) : null;
+
+  const [settled, setSettled] = useState<{
+    source: typeof queryFetcher.data;
+    scope: string | null;
+    page: ReturnType<typeof normalizeRows> | null;
+  }>();
+
+  useEffect(() => {
+    if (!running && settled?.source !== queryFetcher.data) {
+      setSettled({
+        source: queryFetcher.data,
+        scope: pageScope,
+        page: pageScope && !queryError && normalized?.rows.length ? normalized : null,
+      });
+    }
+  }, [running, settled, queryFetcher.data, pageScope, queryError, normalized]);
+
+  const samePage = pageScope !== null && settled?.scope === pageScope;
+  const refreshing = running && samePage && !queryError && Boolean(settled?.page);
+  const previousPage = settled && settled.source === queryFetcher.data && settled.scope !== pageScope;
+  const result = refreshing ? settled?.page : previousPage ? null : normalized;
 
   return (
     <div className="bolt-database-studio flex h-full min-h-0 flex-col gap-3">
@@ -700,7 +727,7 @@ function ConnectionStudio({
                             selectedTable ? (colonnesParTable.get(columnLookupKey(selectedTable)) ?? []) : []
                           ).map((c) => c.nom);
 
-                          const colonnes = cols.length ? cols : (result?.columns ?? []);
+                          const colonnes = cols.length ? cols : (normalized?.columns ?? []);
 
                           setSql(
                             `INSERT INTO ${tableSql(selectedTable, activeConnection?.kind)} (${colonnes.map((c) => quoteIdentifier(c, activeConnection?.kind)).join(', ')})\nVALUES (${colonnes
@@ -736,11 +763,17 @@ function ConnectionStudio({
                 </div>
               </div>
 
+              {refreshing ? (
+                <div role="status" className="flex items-center gap-2 text-sm text-bolt-elements-textSecondary">
+                  <RefreshCw className="h-4 w-4 animate-spin" aria-hidden />
+                  {copy['databaseStudio.refreshingRows']}
+                </div>
+              ) : null}
               <div
                 aria-busy={running}
                 className="bolt-database-studio-results min-h-0 flex-1 overflow-auto rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2"
               >
-                {running ? (
+                {running && !refreshing ? (
                   <div
                     role="status"
                     className="flex items-center justify-center gap-2 p-4 text-sm text-bolt-elements-textSecondary"

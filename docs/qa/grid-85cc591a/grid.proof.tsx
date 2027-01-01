@@ -13,7 +13,11 @@ vi.mock('react-router', () => ({
   useFetcher: () => [{ state: 'idle', data: {} }, state.schema, state.grid][state.index++ % 3],
 }));
 vi.mock('~/components/database/tables-du-schema', () => ({
-  tablesDuSchema: () => [{ nom: 'demo' }],
+  tablesDuSchema: () => [
+    { nom: 'demo', schema: 'a' },
+    { nom: 'demo', schema: 'b' },
+    { nom: 'other', schema: 'a' },
+  ],
   colonnesDuSchema: () => new Map(),
 }));
 vi.mock('~/components/database/sql-grid', () => ({ columnLookupKey: () => 'demo' }));
@@ -36,11 +40,13 @@ for (const lang of ['fr', 'en']) {
     state.lang = lang;
     state.index = 0;
     state.schema.state = 'idle';
-    state.grid = { state: 'idle', data: { ok: true, result: page(0) } };
+    state.grid = { state: 'idle', data: {} };
 
     const view = () => <DatabaseStudio projectId="demo" />;
     const ui = render(view());
-    fireEvent.click(ui.getByTestId('studio-table'));
+    fireEvent.click(ui.getByText('a.demo'));
+    state.grid.data = { ok: true, result: page(0) };
+    ui.rerender(view());
 
     const grid = ui.container.querySelector('.bolt-database-studio-results')!;
     const button = (suffix: string) => ui.getByTestId('studio-page-' + suffix) as HTMLButtonElement;
@@ -75,7 +81,7 @@ for (const lang of ['fr', 'en']) {
     ui.getByText(fr ? 'Chargement du schéma…' : 'Loading schema…');
     expect(grid.querySelectorAll('tbody tr')).toHaveLength(50);
   });
-  it(lang + ' refresh: characterize hidden rows', () => {
+  it(lang + ' refresh keeps the same page', () => {
     const { ui, grid, next, prev, update } = mount();
     fireEvent.click(next);
     state.grid.data = { ok: true, result: page(50) };
@@ -84,17 +90,59 @@ for (const lang of ['fr', 'en']) {
     state.grid.state = 'loading';
     update();
     expect(grid.getAttribute('aria-busy')).toBe('true');
-    expect(grid.querySelector('[role=status]')?.textContent).toBe(fr ? 'Exécution de la requête…' : 'Running query…');
-    expect(grid.querySelectorAll('tbody tr')).toHaveLength(0);
-    expect([prev.disabled, next.disabled]).toEqual([true, true]);
-    state.grid.state = 'idle';
+    ui.getByText(fr ? 'Actualisation des lignes…' : 'Refreshing rows…');
+    expect(grid.querySelectorAll('tbody tr')).toHaveLength(1);
+    ui.getByText('demo-51');
+    state.grid.data = {};
     update();
     ui.getByText('demo-51');
+    expect([prev.disabled, next.disabled]).toEqual([true, true]);
+    state.grid = { state: 'idle', data: { ok: true, result: { columns: ['item'], rows: [['updated']] } } };
+    update();
+    ui.getByText('updated');
+    expect(ui.queryByText('demo-51')).toBeNull();
+    expect(ui.queryByRole('status')).toBeNull();
+  });
+
+  for (const target of ['next', 'b.demo', 'a.other']) {
+    it(lang + ' isolates ' + target, () => {
+      const { ui, grid, next, update } = mount();
+      fireEvent.click(target === 'next' ? next : ui.getByText(target));
+      expect(grid.querySelector('table')).toBeNull();
+      state.grid.state = 'submitting';
+      update();
+      expect(grid.querySelector('table')).toBeNull();
+      expect(grid.querySelector('[role=status]')?.textContent).toBe(fr ? 'Exécution de la requête…' : 'Running query…');
+      state.grid.state = 'loading';
+      update();
+      expect(grid.querySelector('table')).toBeNull();
+    });
+  }
+  it(lang + ' isolates project changes', () => {
+    const { ui } = mount();
+    state.grid.state = 'loading';
+    ui.rerender(<DatabaseStudio projectId="second" />);
+    expect(ui.queryByRole('table')).toBeNull();
+  });
+  it(lang + ' isolates a different synthetic connection key', () => {
+    const { ui } = mount();
+    state.grid.state = 'loading';
+    ui.rerender(<DatabaseStudio projectId="demo" connexionFournie="synthetic" schemaFourni={{}} />);
+    expect(ui.queryByRole('table')).toBeNull();
+  });
+  it(lang + ' retains the first page on repeated selection', () => {
+    const { ui, grid, update } = mount();
+    fireEvent.click(ui.getByText('a.demo'));
+    state.grid.state = 'submitting';
+    update();
+    expect(grid.querySelectorAll('tbody tr')).toHaveLength(50);
+    ui.getByText(fr ? 'Actualisation des lignes…' : 'Refreshing rows…');
   });
   it(lang + ' error', () => {
     const { ui, grid, next, update } = mount();
     state.grid.state = 'loading';
     update();
+    ui.getByText('demo-1');
     state.grid = { state: 'idle', data: { ok: false, error: 'demo-error', result: page(0) } };
     update();
     expect(grid.querySelector('[role=alert]')?.textContent).toBe(
@@ -103,5 +151,9 @@ for (const lang of ['fr', 'en']) {
     expect(grid.querySelector('table,[role=status]')).toBeNull();
     expect(ui.queryByText(fr ? 'Exporter en CSV' : 'Export CSV')).toBeNull();
     expect(next.disabled).toBe(true);
+    expect(ui.queryByRole('status')).toBeNull();
+    state.grid = { state: 'loading', data: {} };
+    update();
+    expect(grid.querySelector('table')).toBeNull();
   });
 }
