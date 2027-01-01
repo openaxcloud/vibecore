@@ -116,6 +116,20 @@ describe('apiRequest', () => {
     }
   });
 
+  it.each(['0', '19'])('preserves the 429 remaining count %s without retrying a mutation', async (remaining) => {
+    const send = vi.fn(
+      async () => new Response(null, { status: 429, headers: { 'x-ratelimit-remaining': remaining } }),
+    );
+    vi.stubGlobal('fetch', send);
+
+    const request = new Request('https://app.example.com/api/projects/p/ide-panel/extensions');
+    const error = await apiRequest(request, '/mcp/installs', { method: 'POST' }).catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(Response);
+    expect((error as Response).headers.get('x-ratelimit-remaining')).toBe(remaining);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('forwards only the normalized manual locale and never proxies browser cookies', async () => {
     const fetchSpy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
       return new Response(JSON.stringify({ ok: true }), {

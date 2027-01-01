@@ -385,6 +385,13 @@ export async function apiRequest<T = unknown>(request: Request, path: string, in
       errorHeaders.set('retry-after', retryAfter);
     }
 
+    // The panel distinguishes request throttling (zero remaining) from a plan quota.
+    const remaining = response.headers.get('x-ratelimit-remaining');
+
+    if (response.status === 429 && remaining && /^\d+$/.test(remaining)) {
+      errorHeaders.set('x-ratelimit-remaining', remaining);
+    }
+
     const champ = (nom: 'error' | 'message') =>
       typeof payload === 'object' && payload && typeof (payload as Record<string, unknown>)[nom] === 'string'
         ? (payload as Record<string, string>)[nom].trim()

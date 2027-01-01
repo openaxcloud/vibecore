@@ -1,10 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DEPLOY_REQUEST_TIMEOUT_MS } from './projects.$projectId.deployments.view';
 import { shouldRestoreDatabase } from './snapshot-restore-database';
+import { getWebReferenceRateLimitRedis, readRedisUrl } from '~/lib/.server/web/rate-limit-redis.server';
 import {
   apiRequest,
   clearSessionCookie,
   formObject,
+  readSessionToken,
   json,
   type EnterpriseActionArgs,
   type EnterpriseLoaderArgs,
@@ -1495,6 +1497,43 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
   }
 }
 
+/*
+ * A browser may replay a POST on a reused connection after losing the response.
+ * Reserve before awaiting MCP, including when the outcome stays unknown.
+ * A missing shared store is as unsafe as a failed reservation. Never fall
+ * back to independent per-process state when a replay can reach another pod.
+ */
+const EXTENSION_REPLAY_WINDOW_MS = 120_000;
+
+async function reserveExtensionMutation(request: Request, projectId: string, mutationId: string) {
+  if (!readRedisUrl()) {
+    return 'unavailable';
+  }
+
+  const key = createHash('sha256')
+    .update(JSON.stringify([readSessionToken(request), projectId, mutationId]))
+    .digest('hex');
+
+  try {
+    const redis = await getWebReferenceRateLimitRedis();
+
+    if (!redis) {
+      return 'unavailable';
+    }
+
+    const reserved = await redis.eval(
+      "return redis.call('SET', KEYS[1], '1', 'NX', 'PX', ARGV[1])",
+      1,
+      `ide:extensions:mutation:${key}`,
+      EXTENSION_REPLAY_WINDOW_MS,
+    );
+
+    return reserved === 'OK' ? 'reserved' : 'duplicate';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 async function actionHandler({ request, params }: EnterpriseActionArgs) {
   const language = resolveRequestLocale(request).language;
   const copy = getApiRuntimeRoutesCopy(language);
@@ -2962,6 +3001,21 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
      */
     const action = body.extensionAction ?? 'install';
 
+    const unconfirmed = (status: number) =>
+      json({ error: copy['apiRuntime.panel.extensionUnconfirmed'], code: 'EXTENSION_UNCONFIRMED' }, { status });
+
+    if (typeof body.mutationId !== 'string' || !body.mutationId.trim()) {
+      throw unconfirmed(400);
+    }
+
+    const reservation = await reserveExtensionMutation(request, projectId, body.mutationId);
+
+    if (reservation !== 'reserved') {
+      throw unconfirmed(reservation === 'duplicate' ? 409 : 503);
+    }
+
+    let receipt: { install?: { id?: string; enabled?: boolean }; ok?: boolean };
+
     if (action === 'install') {
       const slug = (body.extension ?? '').trim();
 
@@ -2977,7 +3031,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
           .replace(/^-+|-+$/g, '')
           .slice(0, 64) || 'mcp';
 
-      await apiRequest(request, `/mcp/installs`, {
+      receipt = await apiRequest(request, `/mcp/installs`, {
         method: 'POST',
         body: JSON.stringify({ catalogEntrySlug: slug, alias, config: {} }),
       });
@@ -2988,7 +3042,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         throw json({ error: copy['apiRuntime.panel.installRequired'] }, { status: 400 });
       }
 
-      await apiRequest(request, `/mcp/installs/${encodeURIComponent(installId)}`, { method: 'DELETE' });
+      receipt = await apiRequest(request, `/mcp/installs/${encodeURIComponent(installId)}`, { method: 'DELETE' });
     } else if (action === 'enable' || action === 'disable') {
       const installId = (body.installId ?? '').trim();
 
@@ -2996,7 +3050,7 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         throw json({ error: copy['apiRuntime.panel.installRequired'] }, { status: 400 });
       }
 
-      await apiRequest(request, `/mcp/installs/${encodeURIComponent(installId)}`, {
+      receipt = await apiRequest(request, `/mcp/installs/${encodeURIComponent(installId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ enabled: action === 'enable' }),
       });
@@ -3005,6 +3059,18 @@ async function actionHandler({ request, params }: EnterpriseActionArgs) {
         { error: formatApiRuntimeRoutesCopy(copy['apiRuntime.panel.unsupportedExtensionAction'], { action }) },
         { status: 400 },
       );
+    }
+
+    const id = receipt?.install?.id;
+
+    if (
+      receipt?.ok === false ||
+      typeof id !== 'string' ||
+      !id.trim() ||
+      (action !== 'install' && id !== body.installId.trim()) ||
+      ((action === 'enable' || action === 'disable') && receipt.install?.enabled !== (action === 'enable'))
+    ) {
+      throw unconfirmed(502);
     }
   } else if (panel === 'integrations') {
     // Retain the project-scoped read/authorization before exposing the capability.
@@ -4094,6 +4160,12 @@ async function runLocalizedRoute<TArgs extends EnterpriseLoaderArgs | Enterprise
           ? Number((error as { status?: unknown }).status)
           : 500;
 
+    const extensionWrite = args.params.panel === 'extensions' && request.method === 'POST';
+
+    const quotaMessage = extensionWrite
+      ? copy['apiRuntime.panel.extensionQuota']
+      : copy['apiRuntime.panel.quotaExceeded'];
+
     // Même masquage du 429 que dans panelEnvelopeError — voir BUG-QA-PANEL-429-MASKED-001.
     const message =
       status === 401
@@ -4105,10 +4177,12 @@ async function runLocalizedRoute<TArgs extends EnterpriseLoaderArgs | Enterprise
             : status === 429
               ? causeDu429((error as { headers?: Headers } | undefined)?.headers) === 'debit'
                 ? copy['apiRuntime.panel.rateLimited']
-                : copy['apiRuntime.panel.quotaExceeded']
+                : quotaMessage
               : status >= 500
                 ? copy['apiRuntime.panel.backendUnavailable']
-                : copy['apiRuntime.panel.loadFailed'];
+                : extensionWrite
+                  ? copy['apiRuntime.panel.extensionRejected']
+                  : copy['apiRuntime.panel.loadFailed'];
 
     throw json(
       {

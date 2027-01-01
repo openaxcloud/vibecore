@@ -103,6 +103,10 @@ export const baseChatAstEn = {
   'baseChatAst.panel.snapshotRestoreRefreshUnavailable':
     'The editor could not confirm the restored files. Check the checkpoint history and reload the editor.',
   'baseChatAst.panel.workflowUnconfirmed': 'Workflow action unconfirmed. Check the current state before trying again.',
+  'baseChatAst.panel.extensionRefresh': 'Refresh catalog',
+  'baseChatAst.panel.extensionRetry':
+    'Refreshing only checks the current state. To try again, use the action on the extension card.',
+  'baseChatAst.panel.extensionUnknown': 'The extension change could not be confirmed.',
   'baseChatAst.panel.actionFailedHttp': 'The panel action failed (HTTP {status}).',
   'baseChatAst.panel.actionFailed': 'The panel action failed. Try again.',
   'baseChatAst.panel.publicationLegacyTarget':
@@ -920,6 +924,10 @@ export const baseChatAstFr: BaseChatAstCopy = {
     'L’éditeur n’a pas pu confirmer les fichiers restaurés. Vérifiez l’historique des points de contrôle et rechargez l’éditeur.',
   'baseChatAst.panel.workflowUnconfirmed':
     'Action du flux de travail non confirmée. Vérifiez son état avant de réessayer.',
+  'baseChatAst.panel.extensionRefresh': 'Actualiser le catalogue',
+  'baseChatAst.panel.extensionRetry':
+    'L’actualisation vérifie uniquement l’état actuel. Pour réessayer, utilisez le bouton de la fiche de l’extension.',
+  'baseChatAst.panel.extensionUnknown': 'La modification de l’extension n’a pas pu être confirmée.',
   'baseChatAst.panel.actionFailedHttp': 'Échec de l’action du panneau (HTTP {status}).',
   'baseChatAst.panel.actionFailed': 'Échec de l’action du panneau. Réessayez.',
   'baseChatAst.panel.publicationLegacyTarget':

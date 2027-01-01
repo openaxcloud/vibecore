@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
  * The IDE Extensions panel (ProjectExtensionsPanel) IS the MCP marketplace: the
@@ -17,6 +17,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  *   - an unknown extensionAction 400s rather than silently no-op'ing.
  */
 const apiRequest = vi.fn();
+const redisUrl = vi.fn();
+const reserve = vi.fn();
+
+vi.mock('~/lib/.server/web/rate-limit-redis.server', () => ({
+  readRedisUrl: () => redisUrl(),
+  getWebReferenceRateLimitRedis: async () => ({ eval: reserve }),
+}));
 
 vi.mock('~/lib/enterprise-api.server', async () => {
   const actual = await vi.importActual<typeof import('~/lib/enterprise-api.server')>('~/lib/enterprise-api.server');
@@ -29,9 +36,10 @@ vi.mock('~/lib/enterprise-api.server', async () => {
 
 function actionArgs(fields: Record<string, string>, projectId = 'proj-77') {
   const form = new FormData();
+  form.set('mutationId', crypto.randomUUID());
 
   for (const [key, value] of Object.entries(fields)) {
-    form.append(key, value);
+    form.set(key, value);
   }
 
   return {
@@ -49,8 +57,141 @@ function readJson(result: any): any {
 }
 
 describe('ide-panel extensions action (MCP marketplace lifecycle round-trip)', () => {
+  beforeEach(() => {
+    redisUrl.mockReset().mockReturnValue('redis://fixture');
+    reserve.mockReset().mockResolvedValue('OK');
+  });
+
+  it.each(['install', 'remove'])('fails closed without shared storage for %s', async (extensionAction) => {
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+    redisUrl.mockReturnValue(undefined);
+    apiRequest.mockResolvedValue({ install: { id: 'installed' } });
+
+    const args = actionArgs({ extensionAction, extension: 'alpha', installId: 'installed' });
+    await expect(action(args)).rejects.toMatchObject({
+      init: { status: 503 },
+      data: { code: 'EXTENSION_UNCONFIRMED' },
+    });
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+
+  it('rejects an extension write without a mutation ID', async () => {
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+    apiRequest.mockResolvedValue({ install: { id: 'installed' } });
+
+    const args = actionArgs({ extension: 'alpha', mutationId: '' });
+    await expect(action(args)).rejects.toMatchObject({
+      init: { status: 400 },
+      data: { code: 'EXTENSION_UNCONFIRMED' },
+    });
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     apiRequest.mockReset();
+  });
+
+  it.each([
+    ['en', 'install', 'POST', 'The extension change was rejected.'],
+    ['en', 'remove', 'DELETE', 'The extension change was rejected.'],
+    ['fr', 'install', 'POST', 'La modification de l’extension a été refusée.'],
+    ['fr', 'remove', 'DELETE', 'La modification de l’extension a été refusée.'],
+  ])('reports a %s %s conflict as a write failure without replay', async (locale, extensionAction, method, message) => {
+    const args = actionArgs({ extensionAction, extension: 'alpha', installId: 'installed' });
+    args.request.headers.set('Accept-Language', locale);
+    apiRequest.mockRejectedValueOnce(new Response(null, { status: 409 }));
+
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+
+    await expect(action(args)).rejects.toMatchObject({ init: { status: 409 }, data: { error: message } });
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    expect(apiRequest.mock.calls[0][2].method).toBe(method);
+  });
+
+  it.each(['install', 'remove', 'enable', 'disable'])(
+    'does not confirm %s without an MCP receipt',
+    async (extensionAction) => {
+      const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+      apiRequest.mockResolvedValueOnce({});
+
+      const args = actionArgs({ extensionAction, extension: 'alpha', installId: 'installed' });
+      await expect(action(args)).rejects.toMatchObject({
+        init: { status: 502 },
+        data: { code: 'EXTENSION_UNCONFIRMED' },
+      });
+      expect(apiRequest).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['install', 'remove'])('blocks concurrent and late transport replays of %s', async (extensionAction) => {
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+    const fields = { extensionAction, extension: 'alpha', installId: 'installed', mutationId: crypto.randomUUID() };
+    apiRequest.mockResolvedValue({ install: { id: 'installed' } });
+
+    const seen = new Set<string>();
+    reserve.mockImplementation(async (_script, _count, key: string) => {
+      if (seen.has(key)) {
+        return null;
+      }
+
+      seen.add(key);
+
+      return 'OK';
+    });
+
+    const attempts = await Promise.allSettled([action(actionArgs(fields)), action(actionArgs(fields))]);
+    expect(attempts.filter((entry) => entry.status === 'fulfilled')).toHaveLength(1);
+    await expect(action(actionArgs(fields))).rejects.toMatchObject({ data: { code: 'EXTENSION_UNCONFIRMED' } });
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    await action(actionArgs({ ...fields, mutationId: crypto.randomUUID() }));
+    expect(apiRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['en', 'fr'])('distinguishes %s write quota from throttling', async (locale) => {
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+
+    for (const remaining of ['0', '3']) {
+      const args = actionArgs({ extensionAction: 'install', extension: 'alpha' });
+      args.request.headers.set('Accept-Language', locale);
+      apiRequest.mockRejectedValueOnce(
+        new Response(null, { status: 429, headers: { 'x-ratelimit-remaining': remaining } }),
+      );
+      await expect(action(args)).rejects.toMatchObject({
+        init: { status: 429 },
+        data: {
+          code: remaining === '0' ? 'PANEL_RATE_LIMITED' : 'PANEL_QUOTA_EXCEEDED',
+          error: expect.stringMatching(remaining === '0' ? /Too many requests|Trop de requêtes/ : /quota/i),
+        },
+      });
+    }
+    expect(apiRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses one shared reservation and never retries locally when Redis fails', async () => {
+    const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
+    const fields = { extensionAction: 'install', extension: 'alpha', mutationId: crypto.randomUUID() };
+    redisUrl.mockReturnValue('redis://fixture');
+    reserve.mockResolvedValueOnce('OK').mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('offline'));
+    apiRequest.mockResolvedValue({ install: { id: 'installed' } });
+
+    try {
+      await action(actionArgs(fields));
+      await expect(action(actionArgs(fields))).rejects.toMatchObject({ data: { code: 'EXTENSION_UNCONFIRMED' } });
+      await expect(action(actionArgs({ ...fields, mutationId: crypto.randomUUID() }))).rejects.toMatchObject({
+        data: { code: 'EXTENSION_UNCONFIRMED' },
+      });
+      expect(reserve.mock.calls[0]).toEqual([
+        expect.stringContaining("'NX'"),
+        1,
+        expect.stringMatching(/^ide:extensions:mutation:/),
+        120000,
+      ]);
+      expect(reserve.mock.calls[1]).toEqual(reserve.mock.calls[0]);
+      expect(apiRequest).toHaveBeenCalledTimes(1);
+    } finally {
+      redisUrl.mockReset();
+      reserve.mockReset();
+    }
   });
 
   it('install: POSTs the catalog slug + a slug-derived alias to /mcp/installs and returns ok', async () => {
@@ -142,7 +283,7 @@ describe('ide-panel extensions action (MCP marketplace lifecycle round-trip)', (
   });
 
   it('remove: DELETEs the install by (url-encoded) id', async () => {
-    apiRequest.mockResolvedValueOnce({ ok: true });
+    apiRequest.mockResolvedValueOnce({ install: { id: 'inst 5/weird' } });
 
     const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
     const body = readJson(await action(actionArgs({ extensionAction: 'remove', installId: 'inst 5/weird' })));
@@ -180,7 +321,11 @@ describe('ide-panel extensions action (MCP marketplace lifecycle round-trip)', (
   });
 
   it('lifecycle: install -> disable -> enable -> remove each hits the real MCP endpoint in order', async () => {
-    apiRequest.mockResolvedValue({ ok: true });
+    apiRequest
+      .mockResolvedValueOnce({ install: { id: 'inst-life' } })
+      .mockResolvedValueOnce({ install: { id: 'inst-life', enabled: false } })
+      .mockResolvedValueOnce({ install: { id: 'inst-life', enabled: true } })
+      .mockResolvedValueOnce({ install: { id: 'inst-life' } });
 
     const { action } = await import('./api.projects.$projectId.ide-panel.$panel');
 

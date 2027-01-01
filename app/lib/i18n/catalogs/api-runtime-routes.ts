@@ -72,6 +72,9 @@ export const apiRuntimeRoutesEn = {
     'Select a checkpoint with a valid date to restore agent memory. No changes were made.',
   'apiRuntime.snapshot.memoryFailed':
     'Files were restored, but agent memory could not be restored. Review the project before continuing.',
+  'apiRuntime.panel.extensionUnconfirmed': 'The extension change could not be confirmed.',
+  'apiRuntime.panel.extensionQuota': 'The extension change was refused because your plan quota was reached.',
+  'apiRuntime.panel.extensionRejected': 'The extension change was rejected.',
   'apiRuntime.panel.loadFailed': 'The panel data could not be loaded. Please try again.',
   'apiRuntime.panel.authenticationRequired': 'Sign in again to load this panel.',
   'apiRuntime.panel.collaboratorAddFailed':
@@ -272,6 +275,10 @@ export const apiRuntimeRoutesFr: ApiRuntimeRoutesCopy = {
     'Sélectionnez un point de restauration avec une date valide pour restaurer la mémoire de l’agent. Aucune modification n’a été apportée.',
   'apiRuntime.snapshot.memoryFailed':
     'Les fichiers ont été restaurés, mais la mémoire de l’agent n’a pas pu être restaurée. Vérifiez le projet avant de continuer.',
+  'apiRuntime.panel.extensionUnconfirmed': 'La modification de l’extension n’a pas pu être confirmée.',
+  'apiRuntime.panel.extensionQuota':
+    'La modification de l’extension a été refusée car le quota de votre offre est atteint.',
+  'apiRuntime.panel.extensionRejected': 'La modification de l’extension a été refusée.',
   'apiRuntime.panel.loadFailed': 'Les données du panneau n’ont pas pu être chargées. Veuillez réessayer.',
   'apiRuntime.panel.authenticationRequired': 'Reconnectez-vous pour charger ce panneau.',
   'apiRuntime.panel.collaboratorAddFailed':

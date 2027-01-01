@@ -21,6 +21,7 @@ import {
 } from '~/lib/ide/panel-payload-cache';
 import { createPanelRequest, waitForPanelRetry } from '~/lib/ide/panel-request';
 import { createSingleFlight } from '~/lib/ide/single-flight';
+import { panelActionFailureMessage } from '~/lib/panel-action-failure';
 import { classNames } from '~/utils/classNames';
 import { projectPanelRefreshIntervalMs } from '~/utils/project-panel-refresh';
 
@@ -191,6 +192,7 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
       </div>
     ),
     PanelEmptyState: () => <div data-empty />,
+    panelActionFailureMessage,
     fetch: fetcher,
   };
   return new Function(...Object.keys(bindings), compiled)(...Object.values(bindings)) as Extracted;
@@ -1079,6 +1081,112 @@ describe('Extensions panel availability', () => {
 });
 
 describe('Extensions readback', () => {
+  it.each([409, 429, 200])(
+    'keeps confirmed cards and only retries on explicit submit after HTTP %i',
+    async (status) => {
+      const reply = (attempt: string) =>
+        Response.json({
+          status: 'ok',
+          panel: 'extensions',
+          project: { id: 'extension-retry' },
+          data: { attempt, mcpInstalls: [], mcpCatalog: [] },
+        });
+
+      const methods: string[] = [];
+
+      let writes = 0;
+
+      const { Panel } = wrapper(async (_, init) => {
+        methods.push(init?.method ?? 'GET');
+
+        if (init?.method !== 'POST') {
+          return reply(writes === 2 ? 'installed' : 'confirmed');
+        }
+
+        writes++;
+
+        if (writes === 1) {
+          return status === 200 ? new Response('{') : Response.json({ error: 'rejected' }, { status });
+        }
+
+        return Response.json({ ok: true });
+      });
+
+      root = createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () => renderInRouter(<Panel projectId="extension-retry" panel="extensions" />));
+
+      const install = () => document.querySelector<HTMLButtonElement>('[data-test-install]')!.click();
+
+      await act(async () => {
+        install();
+        install();
+      });
+
+      const expected = status === 200 ? ['GET', 'POST', 'GET'] : ['GET', 'POST'];
+      expect(methods).toEqual(expected);
+      expect(document.querySelector('[data-attempt="confirmed"]')).not.toBeNull();
+
+      const alert = document.querySelector('[role="alert"]')!;
+      expect(alert.textContent).toContain(status === 200 ? 'baseChatAst.panel.extensionUnknown' : 'rejected');
+      expect(alert.querySelector('button')?.textContent).toBe('baseChatAst.panel.extensionRefresh');
+      await act(async () => alert.querySelector('button')!.click());
+      expect(methods).toEqual([...expected, 'GET']);
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+
+      await act(async () => install());
+      expect(methods).toEqual([...expected, 'GET', 'POST', 'GET']);
+      expect(document.querySelector('[data-attempt="installed"]')).not.toBeNull();
+    },
+  );
+
+  it.each(['disconnect', 'duplicate'])(
+    'locks extension writes through authoritative recovery after %s',
+    async (mode) => {
+      const confirmed = (attempt: string) =>
+        Response.json({
+          panel: 'extensions',
+          status: 'ok',
+          project: { id: 'fixture' },
+          data: { attempt, mcpInstalls: [], mcpCatalog: [] },
+        });
+
+      let finish!: (response: Response) => void;
+
+      const pending = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+
+      const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(confirmed('old'));
+
+      if (mode === 'disconnect') {
+        transport.mockRejectedValueOnce(new TypeError('connection closed'));
+      } else {
+        transport.mockResolvedValueOnce(Response.json({ code: 'EXTENSION_UNCONFIRMED' }, { status: 409 }));
+      }
+
+      transport.mockReturnValueOnce(pending).mockResolvedValueOnce(confirmed('fresh'));
+
+      const { Panel } = wrapper(transport);
+      root = createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () => renderInRouter(<Panel projectId="fixture" panel="extensions" />));
+
+      const button = () => document.querySelector<HTMLButtonElement>('[data-test-install]')!;
+      await act(async () => button().click());
+      expect(transport.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
+      expect(transport.mock.calls[1][1]?.redirect).toBe('error');
+      expect(transport.mock.calls[2][1]?.cache).toBe('no-store');
+      expect(button().disabled).toBe(true);
+      await act(async () => button().click());
+      await act(async () => finish(Response.json({ status: 'ok', data: {} })));
+      expect(button().disabled).toBe(true);
+      expect(document.querySelector('[data-attempt="old"]')).not.toBeNull();
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+      expect(document.querySelector('[data-attempt="fresh"]')).not.toBeNull();
+      expect(button().disabled).toBe(false);
+      expect(transport.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET', 'GET']);
+    },
+  );
+
   it('replaces a pending opening GET after install and ignores its late response', async () => {
     const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt } });
 
