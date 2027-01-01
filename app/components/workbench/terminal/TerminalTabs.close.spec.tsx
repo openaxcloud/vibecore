@@ -1,12 +1,13 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useRef, useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalTabs } from './TerminalTabs';
+import { restoreTerminalHostFocus } from './terminal-host-focus';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -54,17 +55,22 @@ vi.mock('./TerminalManager', () => ({ TerminalManager: () => null }));
  */
 function Host({ mobile }: { mobile: boolean }) {
   const [open, setOpen] = useState(true);
+  const target = useRef<HTMLButtonElement>(null);
+
   return open ? (
     <PanelGroup direction="vertical">
       <TerminalTabs
         panelDefaultSize={100}
         paneId={mobile ? 'mobile-pane' : 'project-bottom-terminal'}
         handoffSlot={mobile ? 'editor' : 'bottom'}
-        onClosePanel={() => setOpen(false)}
+        onClosePanel={(event) => {
+          setOpen(false);
+          restoreTerminalHostFocus(event.detail, () => target.current);
+        }}
       />
     </PanelGroup>
   ) : (
-    <button type="button" onClick={() => setOpen(true)}>
+    <button ref={target} type="button" onClick={() => setOpen(true)}>
       {mobile ? 'Previous tab' : 'Editor'}
     </button>
   );
@@ -82,31 +88,81 @@ describe.each(['fr', 'en'] as const)('Shell close (%s)', (language) => {
   const more = language === 'fr' ? 'Plus d’actions du shell' : 'More Shell actions';
 
   describe.each(['mobile', 'bottom'])('%s', (host) => {
-    it.each(['toolbar', 'menu'])('returns to host via %s and can reopen', (action) => {
-      const mobile = host === 'mobile';
-      render(
-        <I18nextProvider i18n={createI18nInstance(language)}>
-          <Host mobile={mobile} />
-        </I18nextProvider>,
-      );
-      expect(screen.getByTestId('terminal_0')).toBeTruthy();
-      vi.clearAllMocks();
+    it.each(['toolbar', 'menu'])(
+      'returns keyboard focus via %s and reopens without expanding the editor terminal',
+      async (action) => {
+        const mobile = host === 'mobile';
+        workbenchStore.showTerminal.set(false);
+        render(
+          <I18nextProvider i18n={createI18nInstance(language)}>
+            <PanelGroup direction="vertical">
+              <Panel defaultSize={100}>Editor</Panel>
+              <PanelResizeHandle />
+              <TerminalTabs />
+            </PanelGroup>
+            <section aria-label="Standalone">
+              <Host mobile={mobile} />
+            </section>
+          </I18nextProvider>,
+        );
 
-      if (action === 'menu') {
-        fireEvent.click(screen.getByRole('button', { name: more }));
-      }
+        const standalone = within(screen.getByRole('region', { name: 'Standalone' }));
+        const editorTerminal = screen.getAllByTestId('terminal-tabs-bar')[0].closest('[data-panel]');
 
-      fireEvent.click(screen.getByRole(action === 'menu' ? 'menuitem' : 'button', { name: close }));
-      expect(screen.queryByTestId('terminal-tabs-bar')).toBeNull();
-      expect(workbenchStore.toggleTerminal).not.toHaveBeenCalled();
-      expect(workbenchStore.detachTerminal).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole('button', { name: mobile ? 'Previous tab' : 'Editor' }));
-      expect(screen.getByTestId('terminal_0')).toBeTruthy();
-      expect(screen.queryByRole('menu')).toBeNull();
-      act(() => workbenchStore.showTerminal.set(false));
-      expect(screen.getByTestId('terminal-tabs-bar')).toBeTruthy();
-    });
+        const expectIsolated = () => {
+          expect(workbenchStore.showTerminal.get()).toBe(false);
+          expect(workbenchStore.toggleTerminal).not.toHaveBeenCalledWith(true);
+          expect(editorTerminal?.getAttribute('data-panel-size')).toBe('0.0');
+        };
+
+        expectIsolated();
+        expect(standalone.getByTestId('terminal_0')).toBeTruthy();
+
+        if (action === 'menu') {
+          fireEvent.click(standalone.getByRole('button', { name: more }));
+        }
+
+        const button = standalone.getByRole(action === 'menu' ? 'menuitem' : 'button', { name: close });
+        button.focus();
+        fireEvent.click(button, { detail: 0 });
+        expect(standalone.queryByTestId('terminal-tabs-bar')).toBeNull();
+        expect(workbenchStore.detachTerminal).not.toHaveBeenCalled();
+        expectIsolated();
+
+        const target = standalone.getByRole('button', { name: mobile ? 'Previous tab' : 'Editor' });
+        await waitFor(() => expect(document.activeElement).toBe(target));
+        fireEvent.click(target);
+        expect(standalone.getByTestId('terminal_0')).toBeTruthy();
+        expect(standalone.queryByRole('menu')).toBeNull();
+        expectIsolated();
+
+        act(() => workbenchStore.showTerminal.set(true));
+        expect(Number(editorTerminal?.getAttribute('data-panel-size'))).toBeGreaterThan(0);
+        act(() => workbenchStore.showTerminal.set(false));
+        expect(standalone.getByTestId('terminal-tabs-bar')).toBeTruthy();
+      },
+    );
   });
+});
+
+it('leaves pointer focus alone and respects a newer keyboard destination', async () => {
+  render(
+    <I18nextProvider i18n={createI18nInstance('en')}>
+      <Host mobile={false} />
+      <button type="button">Elsewhere</button>
+    </I18nextProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close tab' }), { detail: 1 });
+  await new Promise(requestAnimationFrame);
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close tab' }), { detail: 0 });
+
+  const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+  elsewhere.focus();
+  await new Promise(requestAnimationFrame);
+  expect(document.activeElement).toBe(elsewhere);
 });
 
 it('closes an extra shell locally without closing the host', () => {

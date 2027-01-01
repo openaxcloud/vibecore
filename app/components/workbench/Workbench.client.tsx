@@ -63,7 +63,7 @@ interface WorkspaceProps {
   updateChatMestaData?: (metadata: any) => void;
   setSelectedElement?: (element: ElementInfo | null) => void;
   mobilePanel?: MobileWorkbenchPanel;
-  onCloseMobileTerminal?: () => void;
+  onCloseMobileTerminal?: React.MouseEventHandler<HTMLButtonElement>;
   onMobilePanelChange?: (panel: MobileWorkbenchPanel) => void;
   onUserFileSelect?: (filePath: string) => void;
   projectId?: string;
@@ -465,12 +465,6 @@ export const Workbench = memo(
     useEffect(() => {
       workbenchStore.setDocuments(files);
     }, [files]);
-
-    useEffect(() => {
-      if (useMobileWorkbench && mobilePanel === 'terminal') {
-        workbenchStore.toggleTerminal(true);
-      }
-    }, [mobilePanel, useMobileWorkbench]);
 
     const onEditorChange = useCallback<OnEditorChange>((update) => {
       workbenchStore.setCurrentDocumentContent(update.content);

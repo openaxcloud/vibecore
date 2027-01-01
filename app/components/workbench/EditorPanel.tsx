@@ -43,7 +43,7 @@ interface EditorPanelProps {
   onFileSelect?: (value?: string) => void;
   onFileSave?: OnEditorSave;
   onFileReset?: () => void;
-  onCloseMobileTerminal?: () => void;
+  onCloseMobileTerminal?: React.MouseEventHandler<HTMLButtonElement>;
   mobilePanel?: 'files' | 'editor' | 'search' | 'locks' | 'terminal';
 }
 

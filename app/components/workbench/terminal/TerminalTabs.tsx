@@ -98,7 +98,7 @@ interface TerminalTabsProps {
   handoffSlot?: string;
 
   // A standalone PanelGroup has no sibling to absorb a collapse. Its host owns visibility.
-  onClosePanel?: () => void;
+  onClosePanel?: React.MouseEventHandler<HTMLButtonElement>;
 }
 
 export const TerminalTabs = memo((props: TerminalTabsProps) => {
@@ -432,21 +432,24 @@ export const TerminalTabs = memo((props: TerminalTabsProps) => {
     terminalRefs.current.get(activeTerminal)?.getTerminal()?.focus();
   }, [activeTerminal]);
 
-  const closeActiveShellTab = useCallback(() => {
-    setMoreMenuOpen(false);
+  const closeActiveShellTab = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      setMoreMenuOpen(false);
 
-    if (activeTerminal > 0) {
-      closeTerminal(activeTerminal);
+      if (activeTerminal > 0) {
+        closeTerminal(activeTerminal);
 
-      return;
-    }
+        return;
+      }
 
-    if (onClosePanel) {
-      onClosePanel();
-    } else {
-      workbenchStore.toggleTerminal(false);
-    }
-  }, [activeTerminal, closeTerminal, onClosePanel]);
+      if (onClosePanel) {
+        onClosePanel(event);
+      } else {
+        workbenchStore.toggleTerminal(false);
+      }
+    },
+    [activeTerminal, closeTerminal, onClosePanel],
+  );
 
   const copyActiveTerminal = useCallback(() => {
     setMoreMenuOpen(false);
@@ -625,12 +628,12 @@ export const TerminalTabs = memo((props: TerminalTabsProps) => {
       minSize={10}
       collapsible
       onExpand={() => {
-        if (!terminalToggledByShortcut.current) {
+        if (!onClosePanel && !terminalToggledByShortcut.current) {
           workbenchStore.toggleTerminal(true);
         }
       }}
       onCollapse={() => {
-        if (!terminalToggledByShortcut.current) {
+        if (!onClosePanel && !terminalToggledByShortcut.current) {
           workbenchStore.toggleTerminal(false);
         }
       }}

@@ -129,6 +129,7 @@ import {
   useComposerHandoffLayoutEffect,
 } from './composer-handoff';
 import { devServerStatusText } from './dev-server-status';
+import { restoreTerminalHostFocus } from '~/components/workbench/terminal/terminal-host-focus';
 import { clampTerminalHeight, terminalDragHeight } from './pinned-terminal-layout';
 import { matchingIdeFiles, matchesToolAlias, mobileToolResults } from './ide-tool-search';
 import { etatDeConnexionBarre } from './connexion-barre-etat';
@@ -3883,6 +3884,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const initialBottomTerminalUiState = useMemo(readProjectBottomTerminalUiState, []);
     const [terminalBottomOpen, setTerminalBottomOpen] = useState<boolean>(initialBottomTerminalUiState.open);
+    const terminalToggleRef = useRef<HTMLButtonElement>(null);
     const [terminalBottomHeight, setTerminalBottomHeight] = useState<number>(initialBottomTerminalUiState.height);
     const [bottomTerminalView, setBottomTerminalView] = useBottomTerminalView(terminalBottomOpen && !useMobileIde);
     const showingPinnedLogs = !useMobileIde && terminalBottomOpen && bottomTerminalView === 'output';
@@ -6258,7 +6260,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         if (panel === 'terminal') {
           workbenchStore.currentView.set('code');
           workbenchStore.setShowWorkbench(true);
-          workbenchStore.toggleTerminal(true);
         }
 
         if (options.replaceUrl !== false) {
@@ -8879,7 +8880,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         if (panel === 'terminal') {
           workbenchStore.currentView.set('code');
           workbenchStore.setShowWorkbench(true);
-          workbenchStore.toggleTerminal(true);
         }
       },
       [paneTree, setProjectPanelSearchParam],
@@ -9425,7 +9425,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             <ProjectInteractiveTerminalPanel
               projectId={projectId}
               paneId={paneId}
-              onClose={() => closeWorkspacePanel('terminal', paneId, tabId)}
+              onClose={(event) => {
+                const pane = event.currentTarget.closest('.bolt-project-pane-leaf');
+                closeWorkspacePanel('terminal', paneId, tabId);
+                restoreTerminalHostFocus(
+                  event.detail,
+                  () =>
+                    pane?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+                    pane?.querySelector<HTMLElement>('.bolt-project-add-tab-action'),
+                );
+              }}
             />
           );
         }
@@ -10071,7 +10080,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                             runtimeWorkspace={projectRuntimeState.workspace}
                             initialIdePanels={initialIdePanels}
                             onActiveChange={setBottomTerminalView}
-                            onClose={() => setTerminalBottomOpen(false)}
+                            onClose={(event) => {
+                              setTerminalBottomOpen(false);
+                              restoreTerminalHostFocus(event.detail, () => terminalToggleRef.current);
+                            }}
                           />
                         </div>
                       </div>
@@ -10736,6 +10748,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
      * « + » (mesuré en prod le 30/09). Épinglé par ide-mobile-chrome.spec.ts.
      */
     const bandeOngletsBasRef = useRef<HTMLDivElement>(null);
+    const focusAfterMobileTerminalClose = useRef(false);
+
+    // Closing the mobile tab activates its successor asynchronously.
+    useLayoutEffect(() => {
+      if (activeMobileOpenTabId !== 'terminal' && focusAfterMobileTerminalClose.current) {
+        focusAfterMobileTerminalClose.current = false;
+        restoreTerminalHostFocus(0, () =>
+          bandeOngletsBasRef.current?.querySelector<HTMLElement>('[aria-current="page"]'),
+        );
+      }
+    }, [activeMobileOpenTabId]);
 
     useLayoutEffect(() => {
       const bande = bandeOngletsBasRef.current;
@@ -11140,7 +11163,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                                 projectId={projectId}
                                 paneId={projectIdeMode ? activePaneId : undefined}
                                 onUserFileSelect={onUserProjectFileSelect}
-                                onCloseMobileTerminal={() => closeMobileOpenTab('terminal')}
+                                onCloseMobileTerminal={(event) => {
+                                  focusAfterMobileTerminalClose.current = event.detail === 0;
+                                  closeMobileOpenTab('terminal');
+                                }}
                                 onMobilePanelChange={(panel) => {
                                   if (panel === 'editor') {
                                     setMobileIdePanel('editor');
@@ -12005,6 +12031,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               })()}
               <button
                 type="button"
+                ref={terminalToggleRef}
                 aria-label={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 title={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 className="bolt-project-statusbar-icon-button"
@@ -13288,7 +13315,7 @@ function ProjectBottomTerminal({
   runtimeWorkspace?: ProjectIdeBackendState['workspace'];
   initialIdePanels?: Record<string, any>;
   onActiveChange: (view: ProjectBottomTerminalView) => void;
-  onClose: () => void;
+  onClose: React.MouseEventHandler<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
   const workspaceStatus = useStore(workbenchStore.workspaceStatus);
@@ -13660,7 +13687,7 @@ function ProjectInteractiveTerminalPanel({
 }: {
   projectId?: string;
   paneId?: string;
-  onClose: () => void;
+  onClose: React.MouseEventHandler<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -13687,7 +13714,17 @@ function ProjectInteractiveTerminalPanel({
         </button>
       </div>
       {toolsOpen ? (
-        <ProjectTerminalPanel projectId={projectId} paneId={paneId} onClose={() => setToolsOpen(false)} />
+        <ProjectTerminalPanel
+          projectId={projectId}
+          paneId={paneId}
+          onClose={(event) => {
+            const host = event.currentTarget.closest('.bolt-project-terminal-direct-panel');
+            setToolsOpen(false);
+            restoreTerminalHostFocus(event.detail, () =>
+              host?.querySelector<HTMLElement>('.bolt-project-terminal-direct-tools button'),
+            );
+          }}
+        />
       ) : null}
     </section>
   );
@@ -13700,7 +13737,7 @@ function ProjectTerminalPanel({
 }: {
   projectId?: string;
   paneId?: string;
-  onClose: () => void;
+  onClose: React.MouseEventHandler<HTMLButtonElement>;
 }) {
   const { t, i18n } = useTranslation();
   const language = resolvedBaseChatLanguage(i18n);
