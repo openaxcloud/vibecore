@@ -992,15 +992,20 @@ async function loaderHandler({ request, params }: EnterpriseLoaderArgs) {
         const [envVars, catalog, installs] = await Promise.all([
           apiRequest(request, `/projects/${projectId}/env-vars`),
           apiRequest(request, `/mcp/catalog?limit=100`),
-          apiRequest(request, `/mcp/installs`),
+          apiRequest<{ installs?: unknown }>(request, `/mcp/installs`),
         ]);
+
+        // Only an explicit list can establish that a removed extension is absent.
+        if (!Array.isArray(installs?.installs)) {
+          return json(panelEnvelopeError(panel, project.project, new Error('Missing extension list'), language));
+        }
 
         return json(
           panelEnvelope(panel, project.project, {
             ...(envVars as any),
             extensionsState: readExtensionsState(envVars),
             mcpCatalog: (catalog as any)?.items ?? [],
-            mcpInstalls: (installs as any)?.installs ?? [],
+            mcpInstalls: installs.installs,
           }),
         );
       } catch (error) {

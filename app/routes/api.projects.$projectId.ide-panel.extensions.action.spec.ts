@@ -348,6 +348,36 @@ describe('Extensions loader availability', () => {
     apiRequest.mockReset();
   });
 
+  async function readWithInstalls(response: unknown) {
+    apiRequest.mockImplementation(async (_, path) =>
+      path === '/mcp/installs' ? response : { project: { id: 'fixture' }, items: [], envVars: [] },
+    );
+
+    const { loader } = await import('./api.projects.$projectId.ide-panel.$panel');
+
+    const result = await loader({
+      request: new Request('https://app.test/api/projects/fixture/ide-panel/extensions'),
+      params: { projectId: 'fixture', panel: 'extensions' },
+    } as Parameters<typeof loader>[0]);
+
+    return readJson(result);
+  }
+
+  it.each([{}, { installs: null }, { installs: {} }])(
+    'keeps an unavailable list retryable instead of confirming removal for %j',
+    async (response) => {
+      expect(await readWithInstalls(response)).toMatchObject({
+        status: 'error',
+        data: null,
+        error: { retryable: true },
+      });
+    },
+  );
+
+  it('accepts an explicitly empty list after removing the last extension', async () => {
+    expect(await readWithInstalls({ installs: [] })).toMatchObject({ data: { mcpInstalls: [] } });
+  });
+
   it.each(['/mcp/catalog?limit=100', '/mcp/installs', '/projects/fixture/env-vars'])(
     'reports a failed read instead of an empty marketplace when %s returns 503',
     async (failedPath) => {

@@ -1092,7 +1092,8 @@ describe('Extensions readback', () => {
     { action: 'enable', old: [disabled, other], fresh: [installed] },
     { action: 'disable', old: [installed], fresh: [disabled] },
     { action: 'remove', old: [installed], fresh: [other] },
-  ])('keeps $action locked after a stale GET and recovers by reading only', async ({ action, old, fresh }) => {
+    { action: 'remove', old: [installed], fresh: [] },
+  ])('keeps $action locked after a stale GET and recovers by reading only (#$#)', async ({ action, old, fresh }) => {
     const reply = (attempt: string, mcpInstalls: unknown[]) =>
       Response.json({
         panel: 'extensions',
@@ -1107,6 +1108,15 @@ describe('Extensions readback', () => {
       .mockResolvedValueOnce(Response.json({ ok: true }))
       .mockResolvedValueOnce(reply('stale', old))
       .mockResolvedValueOnce(reply('partial', [{}]))
+      .mockResolvedValueOnce(
+        Response.json({
+          panel: 'extensions',
+          project: { id: 'stale-' + action },
+          status: 'error',
+          data: null,
+          error: { code: 'PANEL_REQUEST_FAILED', retryable: true },
+        }),
+      )
       .mockResolvedValueOnce(reply('fresh', fresh));
 
     const { Panel } = wrapper(transport);
@@ -1118,7 +1128,7 @@ describe('Extensions readback', () => {
     const refresh = () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!;
     await act(async () => submit().click());
 
-    for (const attempt of ['stale', 'partial']) {
+    for (const attempt of ['stale', 'partial', 'unavailable']) {
       expect(document.querySelector('[data-attempt="initial"]'), attempt).not.toBeNull();
       expect(submit().disabled).toBe(true);
       expect(document.body.textContent).not.toContain('baseChatAst.panel.action.saved');
@@ -1130,7 +1140,14 @@ describe('Extensions readback', () => {
     expect(document.querySelector('[data-attempt="fresh"]')).not.toBeNull();
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(submit().disabled).toBe(false);
-    expect(transport.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET', 'GET', 'GET']);
+    expect(transport.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual([
+      'GET',
+      'POST',
+      'GET',
+      'GET',
+      'GET',
+      'GET',
+    ]);
     expect(
       events.mock.calls.some(
         ([event]) => event.type === 'vibecore:ide-panel-action' && (event as CustomEvent).detail.ok,
