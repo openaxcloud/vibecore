@@ -46,8 +46,8 @@ export const FileHistoryPanel = memo(({ filePath, currentContent, onClose }: Fil
   const currentContentRef = useRef(currentContent);
   currentContentRef.current = currentContent;
 
-  const isActiveFile = activeFilePath === filePath;
-  const ready = status === 'ready' && isActiveFile;
+  // The previous list can still be ready during the first render after a file switch.
+  const loading = activeFilePath !== filePath || status === 'loading';
   const versionCount = versions.length;
 
   // Load history for this file when the panel opens / the file changes.
@@ -258,7 +258,7 @@ export const FileHistoryPanel = memo(({ filePath, currentContent, onClose }: Fil
       </div>
 
       {/* Body */}
-      {status === 'loading' && !ready ? (
+      {loading ? (
         <div
           className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-bolt-elements-textSecondary"
           data-testid="file-history-loading"
