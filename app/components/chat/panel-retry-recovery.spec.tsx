@@ -1053,8 +1053,8 @@ describe('collaborators lifecycle', () => {
   );
 });
 
-describe('Extensions panel availability', () => {
-  it.each([503, 200])('keeps failed data out of the marketplace until Retry succeeds (HTTP %i)', async (status) => {
+describe.each(['extensions', 'workflows', 'logs'])('%s panel availability', (panel) => {
+  it.each([503, 200])('keeps failed data out of the panel until Retry succeeds (HTTP %i)', async (status) => {
     let recovered = false;
 
     const { Panel } = wrapper(async () =>
@@ -1067,7 +1067,7 @@ describe('Extensions panel availability', () => {
     );
 
     root = createRoot(document.body.appendChild(document.createElement('div')));
-    await act(async () => renderInRouter(<Panel projectId="fixture" panel="extensions" />));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel={panel} />));
     await until(() => Boolean(document.querySelector('[role="alert"]')), 4500);
     expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
 
