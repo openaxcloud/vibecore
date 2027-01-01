@@ -33900,3 +33900,26 @@ body:has(.bolt-project-statusbar) .bolt-agent-applied-notice-dock .Toastify__toa
     }
   }
 }
+@media (max-height: 480px) {
+  .bolt-responsive-ide-mobile .bolt-project-chatbox .bolt-api-key-manager {
+    max-height: max(48px, calc(58dvh - 120px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .bolt-responsive-ide-mobile .bolt-project-chatbox .bolt-api-key-manager:not(:has(.bolt-api-key-editor)) {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, 35%);
+  }
+
+  .bolt-responsive-ide-mobile .bolt-api-key-manager .bolt-api-key-status-row {
+    gap: 0;
+  }
+
+  .bolt-responsive-ide-mobile .bolt-api-key-manager .bolt-api-key-status {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px;
+  }
+}
