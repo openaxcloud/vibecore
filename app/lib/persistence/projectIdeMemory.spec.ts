@@ -1109,6 +1109,88 @@ describe('project IDE memory ETag / If-Match', () => {
     },
   );
 
+  it('attests only unique, exact user revisions on a direct 412 and keeps the chat blocked', async () => {
+    const id = 'project-ack';
+    const chat = { id: 'thread', metadata: { aiConversationId: 'conversation' } };
+    const user = (id: string, revisionId = '1') => ({ id, role: 'user' as const, content: 'same', revisionId });
+    const reply = { id: 'a', role: 'assistant' as const, content: 'partial' };
+    const original = [user('one'), user('two'), reply, user('deleted')];
+    const local = original.slice(0, 3);
+    const remote = [user('one'), user('two', '2'), reply, user('deleted'), user('new')];
+
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const writing = init?.method === 'PUT';
+      const version = writing ? 3 : 2;
+      const state = { chat: { ...chat, messages: writing ? remote : original } };
+
+      return Response.json(
+        { ideState: { projectId: id, version, state } },
+        { status: writing ? 412 : 200, headers: { etag: '"' + version + '"' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await getProjectIdeMemory(id);
+
+    const recovery = vi.fn();
+    const stop = observeChatConflict(id, recovery);
+    const save = () => saveProjectIdeMemory(id, { chat: { ...chat, messages: local, clearMessages: true } });
+    await expect(save()).rejects.toMatchObject({ status: 412 });
+    await expect(save()).rejects.toMatchObject({ status: 412 });
+    expect(recovery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ messages: local }), new Set(['one']));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it.each([
+    ['other', 'conversation'],
+    ['me', 'other'],
+  ])('retains the initiating draft when switching to %s / %s during PUT', async (viewer, conversation) => {
+    const id = 'scope-change';
+    const chat = { id: 'thread', metadata: { aiConversationId: 'conversation' } };
+    const messages = [{ id: 'u', role: 'user' as const, content: 'original' }];
+
+    let release!: () => void;
+    let started!: () => void;
+
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    const sent = new Promise<void>((resolve) => (started = resolve));
+
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const writing = init?.method === 'PUT';
+
+      if (writing) {
+        started();
+        await waiting;
+      }
+
+      const version = writing ? 3 : 2;
+      const state = { chat: { ...chat, messages: [] } };
+
+      return Response.json(
+        { ideState: { projectId: id, version, state } },
+        { status: writing ? 412 : 200, headers: { etag: '"' + version + '"' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await getProjectIdeMemory(id);
+
+    const original = vi.fn();
+    const next = vi.fn();
+    const stop = observeChatConflict(id, original, 'me', 'conversation');
+    const saving = saveProjectIdeMemory(id, { chat: { ...chat, messages } });
+    await sent;
+    stop();
+
+    const unsubscribe = observeChatConflict(id, next, viewer, conversation);
+    release();
+    await expect(saving).rejects.toMatchObject({ status: 412 });
+    await expect(saveProjectIdeMemory(id, { chat: { messages } })).rejects.toMatchObject({ status: 412 });
+    expect(original).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ messages }));
+    expect(next).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+
   it('carries the chat REPLACE flag onto the re-PUT after a 412 conflict', async () => {
     /*
      * Bug 2 regression — when an authoritative chat replace (clearMessages:

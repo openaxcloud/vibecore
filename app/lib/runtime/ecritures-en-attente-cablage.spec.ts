@@ -66,7 +66,7 @@ describe('câblage des écritures en attente', () => {
       'const handleSendMessage = (event: React.UIEvent, messageInput?: string) => {',
     );
 
-    expect(position(baseChat, 'const draftScope = composerDraftScope(projectId, viewerId);')).toBeLessThan(enveloppe);
+    expect(position(baseChat, 'composerDraftScope(projectId, viewerId, draftConversationId)')).toBeLessThan(enveloppe);
 
     const suite = baseChat.slice(enveloppe);
     const corps = suite.slice(0, position(suite, '\n    };'));
@@ -75,12 +75,19 @@ describe('câblage des écritures en attente', () => {
     const refus = position(corps, 'return;');
     const envoiProjet = position(corps, 'sendMessage(event, agentMessage, rawMessage);');
     const envoiSimple = position(corps, 'sendMessage(event, messageInput);');
+    const conservation = position(corps, 'composerDraftWriter.flush();');
     const annulation = position(corps, 'composerDraftWriter.cancel();');
 
     expect(garde).toBeLessThan(refus);
     expect(refus).toBeLessThan(Math.min(envoiProjet, envoiSimple));
-    expect(Math.max(envoiProjet, envoiSimple)).toBeLessThan(annulation);
+    expect(Math.max(envoiProjet, envoiSimple)).toBeLessThan(conservation);
+    expect(conservation).toBeLessThan(annulation);
     expect(annulation).toBeLessThan(position(corps, 'clearComposerDraft(draftScope);'));
+
+    const dictee = corps.slice(position(corps, 'if (recognition) {'));
+    expect(position(dictee, 'if (!projectIdeMode && handleInputChange) {')).toBeLessThan(
+      position(dictee, 'handleInputChange(syntheticEvent);'),
+    );
   });
 
   it('l’avis est monté au-dessus du composeur de l’IDE', () => {

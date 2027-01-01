@@ -2,7 +2,7 @@
  * Chat composer draft persistence.
  *
  * The typed-but-unsent composer text survives a reload or accidental tab
- * close via sessionStorage, keyed per member and project (per-tab by design — a draft
+ * close via sessionStorage, keyed per member, project and conversation (per-tab by design — a draft
  * in one tab must not leak into another tab's composer).
  *
  * Storage access is SSR/private-mode safe (same pattern as
@@ -19,8 +19,17 @@ export const COMPOSER_DRAFT_DEBOUNCE_MS = 300;
  * Only the authenticated IDE loader can name a draft owner. Older project-only
  * keys have no ownership evidence, so leave them untouched during recovery.
  */
-export function composerDraftScope(projectId?: string, viewerId?: string): string | undefined {
-  return projectId && viewerId?.trim() ? JSON.stringify([projectId, viewerId]) : undefined;
+export function composerDraftScope(
+  projectId?: string,
+  viewerId?: string,
+  conversationId?: string | null,
+): string | undefined {
+  if (!projectId || !viewerId?.trim()) {
+    return undefined;
+  }
+
+  // Undefined addresses the legacy key only. A fresh thread has its own explicit null slot.
+  return JSON.stringify(conversationId === undefined ? [projectId, viewerId] : [projectId, viewerId, conversationId]);
 }
 
 export function composerDraftStorageKey(projectId: string): string {
@@ -115,6 +124,10 @@ export function createComposerDraftWriter(delayMs: number = COMPOSER_DRAFT_DEBOU
     schedule(projectId, value) {
       if (!projectId) {
         return;
+      }
+
+      if (pending && pending.projectId !== projectId) {
+        commit();
       }
 
       pending = { projectId, value };
