@@ -16,10 +16,10 @@ import {
   formatExactControlCount,
   formatExactRequestFailure,
   getMarketingExactProductControlsCopy,
+  marketingExactProductControlsEn,
   type ExactBuildOptionId,
   type ExactStaticModelId,
 } from '~/lib/i18n/catalogs/marketing-exact-product-controls';
-import { getModelApiCopy, modelApiEn } from '~/lib/i18n/catalogs/model-api';
 import { useFocusTrap } from '~/lib/use-focus-trap';
 
 export type BuildMode = 'design-first' | 'full-app' | 'continue-planning';
@@ -182,8 +182,8 @@ function normalizePublicModelOption(model: PublicModelOption, language?: string 
   const name = model.name.replace(
     /\(([0-9]+(?:[.,][0-9]+)? tok\/s), ([^)]+)\)$/u,
     (suffix, rate: string, qualifier: string) =>
-      qualifier === modelApiEn['modelApi.bestForCoding']
-        ? `(${rate}, ${getModelApiCopy(language)['modelApi.bestForCoding']})`
+      qualifier === marketingExactProductControlsEn.exactLandingControls.models.bestForCoding
+        ? `(${rate}, ${copy.models.bestForCoding})`
         : suffix,
   );
 

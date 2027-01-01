@@ -36,6 +36,7 @@ interface MarketingExactProductControlsCopy {
       modelCatalogUnavailable: string;
     };
     models: {
+      bestForCoding: string;
       descriptions: Readonly<Record<ExactStaticModelId, string>>;
     };
     modelSelector: {
@@ -141,6 +142,7 @@ export const marketingExactProductControlsEn = {
       modelCatalogUnavailable: 'The model catalog is temporarily unavailable.',
     },
     models: {
+      bestForCoding: 'Best for Coding',
       descriptions: {
         'gpt-5': 'Advanced reasoning model for full-stack application generation.',
         'gemini-2.5-pro': 'Large-context model for planning, code and multimodal application work.',
@@ -277,6 +279,7 @@ export const marketingExactProductControlsFr = {
       modelCatalogUnavailable: 'Le catalogue de modèles d’IA est temporairement indisponible.',
     },
     models: {
+      bestForCoding: 'Idéal pour le code',
       descriptions: {
         'gpt-5': 'Modèle de raisonnement avancé pour générer des applications complètes.',
         'gemini-2.5-pro': 'Modèle à large contexte pour la planification, le code et les applications multimodales.',
