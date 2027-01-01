@@ -12547,7 +12547,7 @@ function ProjectIdeApiServicePanel({
         const result = partage.corps as {
           panel?: string;
           project?: { id?: string };
-          data?: { selectedWorkspaceId?: string };
+          data?: { selectedWorkspaceId?: string; mcpInstalls?: { catalogEntry?: { slug?: string } }[] };
           error?: { code: string; message: string; retryable: boolean } | string;
           status?: 'ok' | 'empty' | 'error';
         };
@@ -12957,7 +12957,7 @@ function ProjectIdeApiServicePanel({
         void navigator.clipboard?.writeText(result.shareLink.url).catch(() => {
           // Clipboard may be blocked; the URL is still shown for manual copy.
         });
-      } else {
+      } else if (panel !== 'extensions') {
         setActionNotice(requestNumber === undefined ? formatProjectPanelActionNotice(t, intent) : undefined);
       }
 
@@ -12969,8 +12969,31 @@ function ProjectIdeApiServicePanel({
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
 
       if (!checkWrite) {
-        // A cached Extensions panel can accept a write before its opening GET settles.
-        void loadPanel(panel === 'extensions' ? { silent: true, afterWrite: true } : { silent: true });
+        if (panel === 'extensions') {
+          // Keep stale controls disabled until the replacement read has settled.
+          const refreshed = await loadPanel({ silent: true, afterWrite: true });
+
+          const readable = refreshed?.status === 'ok' || refreshed?.status === 'empty';
+          const installs = refreshed?.data?.mcpInstalls;
+
+          const confirmed =
+            formData.get('extensionAction') !== 'install' ||
+            (Array.isArray(installs) && installs.some((item) => item.catalogEntry?.slug === formData.get('extension')));
+
+          if (readable && confirmed) {
+            setActionNotice(formatProjectPanelActionNotice(t, intent));
+          } else {
+            // Leave the read error and Retry visible without exposing the old form.
+            if (readable) {
+              setError(t('chatRenderers.artifact.status.unconfirmed'));
+            }
+
+            setActionNotice(undefined);
+            setPayload(undefined);
+          }
+        } else {
+          void loadPanel({ silent: true });
+        }
       }
 
       return true;
@@ -22057,7 +22080,9 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
       <header className="bolt-project-extensions-hero">
         <div>
           <strong>{t('chat.copy.extensions_656bcfe2')}</strong>
-          {!hideInstallPrompt && <span>{t('chat.copy.installMcpServersToExtendThe_2040a281')}</span>}
+          {!busy && visibleCatalog.some((entry) => !installedSlugs.has(entry.slug)) && (
+            <span>{t('chat.copy.installMcpServersToExtendThe_2040a281')}</span>
+          )}
         </div>
         {!hideInstallPrompt && (
           <div
@@ -22065,7 +22090,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
             aria-label={t('chat.copy.installedExtensionSummary_16466bd6')}
           >
             <strong>{installs.length}</strong>
-            <span>{t('chat.copy.installed_85841abd')}</span>
+            <span>{t('baseChatAst.counts.installedExtensionLabel', { count: installs.length })}</span>
           </div>
         )}
       </header>
@@ -22100,7 +22125,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
       <section className="bolt-project-installed-extensions" aria-label={t('chat.copy.installedExtensions_749ba7d5')}>
         <div className="bolt-project-section-heading">
           <strong>{t('chat.copy.installed_7bb4405c')}</strong>
-          <span>{t('chat.copy.enableDisableOrRemoveExtensionsWithout_fd2603b1')}</span>
+          {installs.length > 0 && <span>{t('chat.copy.enableDisableOrRemoveExtensionsWithout_fd2603b1')}</span>}
         </div>
         {installs.length ? (
           <div className="bolt-project-extension-catalog installed">
@@ -22177,7 +22202,7 @@ function ProjectExtensionsPanel({ data, onSubmit, busy }: { data: any; onSubmit:
                     <em>
                       {isInstalled
                         ? t('chat.copy.installed_7bb4405c')
-                        : t('chat.copy.value0Installs_caea0dc2', { value0: entry.installCount ?? 0 })}
+                        : t('baseChatAst.counts.extensionInstalls', { count: entry.installCount ?? 0 })}
                     </em>
                     <form onSubmit={onSubmit} className={busy && !isInstalled ? 'invisible' : undefined}>
                       <input name="extension" value={entry.slug} type="hidden" />

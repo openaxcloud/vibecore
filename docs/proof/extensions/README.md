@@ -1,27 +1,25 @@
-# Extensions | Revue hors ligne FR et EN
+# Extensions | Vérification hors ligne FR et EN
 
-Candidat local `355fd3c90c5fde3a4f934f7538f262730751390f`, parent `5a71e3b75932c6a2473a1a491cdc072688da59ee`. Les lignes renvoient à `app/components/chat/BaseChat.tsx`. Constats sur cet état, sans attribution à la dernière modification.
+Base examinée `355fd3c90c5fde3a4f934f7538f262730751390f`. Les trois observations initiales et le scénario de reproduction avant correction sont conservés au commit `6a9f004f0`.
 
-## Défauts reproductibles
+## Vérifications après correction
 
-1. **Action réactivée avant confirmation**. Après réponse positive simulée à la soumission, retenir la relecture. Le test instrumenté trouve encore `data-attempt="old"`, `data-busy="false"` et le bouton témoin actif. La relecture silencieuse démarre sans attente (12973), ne prend pas l’état occupé (12496–12498) et le bloc final le libère (13005). Avec ces mêmes propriétés et une entrée sans installation, le rendu isolé propose à nouveau Installer / Install (22164–22187). Risque de deuxième soumission. Aucune seconde écriture tentée. Maintenir l’action indisponible jusqu’à confirmation ou proposer une nouvelle lecture en cas d’échec.
-2. **Invitation sans action possible**. Avec deux listes vides et busy faux, aucun formulaire. Le même écran dit « Installez-en une depuis la place de marché ci-dessous. » et « Le catalogue de la place de marché MCP est vide ou indisponible. » En anglais, « Install one from the marketplace below. » et « The MCP marketplace catalog is empty or unavailable. » (22039, 22060, 22142–22146, 22194–22201). Réserver l’invitation aux entrées disponibles. Ce cas de réponse vide est distinct d’une lecture en échec.
-3. **Nombre**. Avec installCount égal à 1, le pied de carte affiche « 1 installations » et « 1 installs ». Deux configurations donnent « 2 installé » en français (22067–22068 et 22180, catalogues chat.ts 1584, 2072, 3256). Prévoir « 1 installation », « 1 install » et « 2 extensions installées ».
+- **Confirmation de la configuration.** Dans le test du conteneur, retenir la réponse de relecture après la soumission simulée. Le bouton témoin reste désactivé avec les anciennes données, même après l’arrivée tardive de la lecture initiale. Retourner la configuration alpha attendue. Le conteneur quitte l’état occupé. Dans le rendu isolé avec alpha configurée, le bouton du catalogue reste désactivé et la carte propose les actions de gestion.
+- **Échec ou résultat différent.** Renvoyer une erreur HTTP 400 simulée, puis dans un cas distinct une réponse HTTP 200 contenant uniquement beta. L’ancien formulaire disparaît. Réessayer recharge la liste sans nouvelle écriture. Les quatre appels simulés sont GET, POST, GET, GET.
+- **Catalogues vides.** Deux listes vides donnent « Aucune extension installée pour le moment. » et « No extensions installed yet. » selon la langue, sans invitation à installer. L’invitation de l’en-tête dépend de la présence d’une entrée visible et disponible. Une ancienne entrée reste en lecture seule.
+- **Nombre.** Le moteur de traduction teste 0, 1 et 2 installations et les libellés du résumé au singulier et au pluriel. Le rendu inclut « 1 installation », « 1 install », « 2 extensions installées » et « 2 extensions installed ».
 
-## Contrôles et limites
+## Reproduction avec les dépendances locales
 
-- Une entrée disponible propose Installer / Install. Une configuration simulée désactivée reste marquée Installé / Installed au catalogue, réinstallation bloquée, et propose Activer / Enable dans la liste. Activé / Enabled propose Désactiver / Disable. Les deux permettent Supprimer / Remove.
-- Pendant busy, actions désactivées, formulaire d’installation marqué invisible, résumé à zéro et invitation initiale masqués. Ancienne entrée en lecture seule sans formulaire. Le rendu statique extrait le composant, utilise les catalogues et remplace les contrôles par des éléments simples. Aucun test visuel du défilement, du CSS ou du focus.
-- 20 tests existants réussis (17 domaines, 2 échecs simulés HTTP 503 et enveloppe erreur sous HTTP 200 avec reprise, 1 relecture). 43 autres cas exclus. Une variante supplémentaire confirme le défaut 1 sur le conteneur avec bouton témoin. Le succès des reproductions signifie que les observations sont présentes.
-- Aucune extension exécutée, installation, connexion ou requête réelle. Aucune validation globale du produit.
-
-## Reproduction depuis la racine avec les dépendances présentes
-
-Utiliser Node 24 et Vitest 3.2.6. Les sélecteurs limitent les tests aux cas en mémoire. Sur le candidat sans le dossier de preuve, affecter à P le chemin du dossier de preuve dans l’autre arbre Git.
+Exécuter depuis la racine avec Node 24 et Vitest 3.2.6. Conserver le filtre pour limiter la suite aux cas en mémoire.
 
 ```sh
-P=docs/proof/extensions
-node "$P/replay.cjs"
-node_modules/.bin/vitest run --config "$P/vitest.config.mjs" app/components/project-ide/extension-domain-label.spec.ts app/components/chat/panel-retry-recovery.spec.tsx -t 'extensionDomainLabel|Extensions panel availability|Extensions readback'
-DELAY_READBACK=1 node_modules/.bin/vitest run --config "$P/vitest.config.mjs" app/components/chat/panel-retry-recovery.spec.tsx -t 'Extensions readback'
+node docs/proof/extensions/replay.cjs
+node_modules/.bin/vitest run --config docs/proof/extensions/vitest.config.mjs app/components/project-ide/extension-domain-label.spec.ts app/components/chat/panel-retry-recovery.spec.tsx app/components/chat/qa-i18n-counts.spec.ts -t 'extensionDomainLabel|Extensions panel availability|Extensions readback|BUG-QA-I18N-COUNT-003'
+node_modules/.bin/eslint app/components/chat/{BaseChat.tsx,panel-retry-recovery.spec.tsx,qa-i18n-counts.spec.ts} app/lib/i18n/catalogs/{base-chat-ast,chat}.ts
+git diff --check 355fd3c90 HEAD
 ```
+
+Résultat local du rendu isolé et des tests ciblés satisfaisant. Vitest a exécuté 111 tests (89 de traduction et de contrôle des compteurs, 17 de domaines, 5 de disponibilité et de relecture), avec 43 cas hors sélection. Les messages d’erreur HTTP proviennent des réponses simulées attendues.
+
+Le rendu statique extrait le composant et remplace les contrôles visuels par des éléments simples. Aucun compte, serveur applicatif, téléchargement, installation ou exécution d’extension. Les tests ne couvrent ni le rendu visuel sur appareil ni la validation globale du produit.

@@ -1079,10 +1079,44 @@ describe('Extensions panel availability', () => {
 });
 
 describe('Extensions readback', () => {
+  it.each([400, 200])(
+    'hides stale controls after an unconfirmed readback (%i) and retries only the read',
+    async (status) => {
+      const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt } });
+
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(reply('before'))
+        .mockResolvedValueOnce(Response.json({ ok: true }))
+        .mockResolvedValueOnce(
+          status === 400
+            ? Response.json({ error: 'unavailable' }, { status })
+            : Response.json({ status: 'ok', data: { mcpInstalls: [{ catalogEntry: { slug: 'beta' } }] } }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            status: 'ok',
+            data: { attempt: 'recovered', mcpInstalls: [{ catalogEntry: { slug: 'alpha' } }] },
+          }),
+        );
+
+      const { Panel } = wrapper(transport);
+      root = createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () => renderInRouter(<Panel projectId="readback" panel="extensions" />));
+      await until(() => Boolean(document.querySelector('[data-attempt="before"]')));
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-test-install]')!.click());
+      expect(document.querySelector('[data-test-install]')).toBeNull();
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+      expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
+      expect(transport.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET', 'GET']);
+    },
+  );
+
   it('replaces a pending opening GET after install and ignores its late response', async () => {
     const reply = (attempt: string) => Response.json({ status: 'ok', data: { attempt } });
 
     let finishOpening!: (response: Response) => void;
+    let confirmRead!: (response: Response) => void;
 
     const opening = new Promise<Response>((resolve) => {
       finishOpening = resolve;
@@ -1091,7 +1125,11 @@ describe('Extensions readback', () => {
       .fn<typeof fetch>()
       .mockReturnValueOnce(opening)
       .mockResolvedValueOnce(Response.json({ ok: true }))
-      .mockResolvedValueOnce(reply('installed'));
+      .mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          confirmRead = resolve;
+        }),
+      );
 
     const { Panel } = wrapper(transport);
     document.body.innerHTML = '<div id="root"></div>';
@@ -1108,10 +1146,20 @@ describe('Extensions readback', () => {
     await act(async () => {
       finishOpening(reply('stale'));
     });
+    expect(document.querySelector('[data-attempt="old"] [data-test-install]:disabled')).not.toBeNull();
+    await act(async () => {
+      confirmRead(
+        Response.json({
+          status: 'ok',
+          data: { attempt: 'installed', mcpInstalls: [{ catalogEntry: { slug: 'alpha' } }] },
+        }),
+      );
+    });
     expect(transport).toHaveBeenCalledTimes(3);
     expect(transport.mock.calls[1][1]?.method).toBe('POST');
     expect(transport.mock.calls[2][1]?.cache).toBe('no-store');
     await until(() => Boolean(document.querySelector('[data-attempt="installed"]')));
+    expect(document.querySelector('[data-attempt="installed"][data-busy="false"]')).not.toBeNull();
     expect(readProjectPanelCache('demo:extensions')?.payload).toMatchObject({ data: { attempt: 'installed' } });
   });
 });

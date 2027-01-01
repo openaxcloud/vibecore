@@ -601,8 +601,7 @@ export const chatEn = {
   'chat.copy.noEnvironmentVariableMatchesThisSearch_71d294b1': 'No environment variable matches this search.',
   'chat.copy.noEnvironmentVariables_6b838fa1': 'No environment variables.',
   'chat.copy.noEventStreamsConfigured_63fc1f4d': 'No event streams configured',
-  'chat.copy.noExtensionsInstalledYetInstallOne_d6597fc4':
-    'No extensions installed yet. Install one from the marketplace below.',
+  'chat.copy.noExtensionsInstalledYetInstallOne_d6597fc4': 'No extensions installed yet.',
   'chat.copy.noFeaturesFound_295ba03b': 'No features found',
   'chat.copy.noFileManifestWasRecordedFor_67abbaf6': 'No file manifest was recorded for this checkpoint.',
   'chat.copy.noFilesLoaded_de0672aa': 'No files loaded.',
@@ -1553,7 +1552,7 @@ export const chatEn = {
   'chat.copy.theBucketRoot_d8754c09': 'the bucket root',
   'chat.copy.theCnameAInstructionsUnlockAfter_4c5056ef':
     'The CNAME/A instructions unlock after the first successful deployment.',
-  'chat.copy.theMcpMarketplaceCatalogIsEmpty_be25c277': 'The MCP marketplace catalog is empty or unavailable.',
+  'chat.copy.theMcpMarketplaceCatalogIsEmpty_be25c277': 'No extensions are currently available in the MCP marketplace.',
   'chat.copy.thisProject_bd0d431c': 'this project',
   'chat.copy.toggleValue0_f75a5e61': 'Toggle {value0}',
   'chat.copy.tools_4fa8cc86': 'Tools',
@@ -2221,8 +2220,7 @@ export const chatFr = {
     "Aucune variable d'environnement ne correspond à cette recherche.",
   'chat.copy.noEnvironmentVariables_6b838fa1': "Aucune variable d'environnement.",
   'chat.copy.noEventStreamsConfigured_63fc1f4d': "Aucun flux d'événements configuré",
-  'chat.copy.noExtensionsInstalledYetInstallOne_d6597fc4':
-    'Aucune extension installée pour le moment. Installez-en une depuis la place de marché ci-dessous.',
+  'chat.copy.noExtensionsInstalledYetInstallOne_d6597fc4': 'Aucune extension installée pour le moment.',
   'chat.copy.noFeaturesFound_295ba03b': 'Aucune fonctionnalité trouvée',
   'chat.copy.noFileManifestWasRecordedFor_67abbaf6':
     "Aucun manifeste de fichier n'a été enregistré pour ce point de contrôle.",
@@ -3225,7 +3223,7 @@ export const chatFr = {
   'chat.copy.theCnameAInstructionsUnlockAfter_4c5056ef':
     'Les instructions CNAME/A se déverrouillent après le premier déploiement réussi.',
   'chat.copy.theMcpMarketplaceCatalogIsEmpty_be25c277':
-    'Le catalogue de la place de marché MCP est vide ou indisponible.',
+    'Aucune extension disponible pour le moment sur la place de marché MCP.',
   'chat.copy.thisProject_bd0d431c': 'ce projet',
   'chat.copy.toggleValue0_f75a5e61': 'Basculer {value0}',
   'chat.copy.tools_4fa8cc86': 'Outils',
