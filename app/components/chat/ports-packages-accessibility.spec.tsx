@@ -146,6 +146,31 @@ describe.each(['fr', 'en'] as const)('Ports and Packages accessibility (%s)', (l
     }
   });
 
+  it.each([
+    ['audit', 'succeeded', 1, 'success'],
+    ['outdated', 'succeeded', 1, 'success'],
+    ['install-package', 'succeeded', 1, 'error'],
+    ['audit', 'failed', 1, 'error'],
+    ['audit', 'failed', 0, 'error'],
+    ['audit', undefined, 1, 'error'],
+    ['audit', undefined, 0, 'success'],
+  ] as const)('respects the %s outcome %s with exit %i', (intent, status, exitCode, expected) => {
+    const { ProjectPackagesPanel } = panels(language);
+    const run = { id: 'fixture', name: intent, intent, status, exitCode };
+
+    const { container } = render(
+      <ProjectPackagesPanel
+        data={{ packagesState: { runs: [run] } }}
+        busy={false}
+        onSubmit={(event) => event.preventDefault()}
+      />,
+    );
+
+    expect(container.querySelector('.bolt-project-package-sidebar article span')?.className).toBe(
+      `text-bolt-elements-icon-${expected}`,
+    );
+  });
+
   it('exposes the selected manager and updates it without submitting', () => {
     const { ProjectPackagesPanel } = panels(language);
 
