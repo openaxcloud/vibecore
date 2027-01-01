@@ -9233,7 +9233,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const clearPaneDropTarget = useCallback(() => setPaneDropTarget(null), []);
 
     const renderPaneContent = useCallback(
-      (panel: IdeWorkspacePanel, paneId: string, filePath?: string) => {
+      (panel: IdeWorkspacePanel, paneId: string, tabId: string, filePath?: string) => {
         const paneDocument = filePath ? editorDocuments[filePath] : currentDocument;
 
         if (panel === 'editor' && !filePath && showPreviewLanding) {
@@ -9421,7 +9421,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         }
 
         if (panel === 'terminal') {
-          return <ProjectInteractiveTerminalPanel projectId={projectId} paneId={paneId} />;
+          return (
+            <ProjectInteractiveTerminalPanel
+              projectId={projectId}
+              paneId={paneId}
+              onClose={() => closeWorkspacePanel('terminal', paneId, tabId)}
+            />
+          );
         }
 
         /*
@@ -9445,6 +9451,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         );
       },
       [
+        closeWorkspacePanel,
         currentDocument,
         liveWebPreview,
         language,
@@ -9657,7 +9664,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     unsavedChanges: unsavedFiles instanceof Set ? unsavedFiles.size : 0,
                   })}
                 >
-                  {renderPaneContent(activeTab.panel, leaf.id, activeTab.filePath)}
+                  {renderPaneContent(activeTab.panel, leaf.id, activeTab.id, activeTab.filePath)}
                 </PanelErrorBoundary>
               ) : (
                 <ProjectWelcomeState
@@ -11133,6 +11140,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                                 projectId={projectId}
                                 paneId={projectIdeMode ? activePaneId : undefined}
                                 onUserFileSelect={onUserProjectFileSelect}
+                                onCloseMobileTerminal={() => closeMobileOpenTab('terminal')}
                                 onMobilePanelChange={(panel) => {
                                   if (panel === 'editor') {
                                     setMobileIdePanel('editor');
@@ -13390,7 +13398,12 @@ function ProjectBottomTerminal({
               <PanelBoundary title={SHELL_TERMINAL_LABEL}>
                 <Suspense fallback={<TerminalTabsFallback />}>
                   <PanelGroup direction="vertical" className="h-full">
-                    <LazyTerminalTabs panelDefaultSize={100} paneId="project-bottom-terminal" handoffSlot="bottom" />
+                    <LazyTerminalTabs
+                      panelDefaultSize={100}
+                      paneId="project-bottom-terminal"
+                      handoffSlot="bottom"
+                      onClosePanel={onClose}
+                    />
                   </PanelGroup>
                 </Suspense>
               </PanelBoundary>
@@ -13640,7 +13653,15 @@ function ProjectProblemsPanel() {
   );
 }
 
-function ProjectInteractiveTerminalPanel({ projectId, paneId }: { projectId?: string; paneId?: string }) {
+function ProjectInteractiveTerminalPanel({
+  projectId,
+  paneId,
+  onClose,
+}: {
+  projectId?: string;
+  paneId?: string;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const [toolsOpen, setToolsOpen] = useState(false);
 
@@ -13652,7 +13673,7 @@ function ProjectInteractiveTerminalPanel({ projectId, paneId }: { projectId?: st
             <PanelBoundary title={SHELL_TERMINAL_LABEL}>
               <Suspense fallback={<TerminalTabsFallback />}>
                 <PanelGroup direction="vertical" className="h-full">
-                  <LazyTerminalTabs panelDefaultSize={100} paneId={paneId} />
+                  <LazyTerminalTabs panelDefaultSize={100} paneId={paneId} onClosePanel={onClose} />
                 </PanelGroup>
               </Suspense>
             </PanelBoundary>
@@ -13665,12 +13686,22 @@ function ProjectInteractiveTerminalPanel({ projectId, paneId }: { projectId?: st
           {t('chat.copy.runtimePanels_8560a91c')}
         </button>
       </div>
-      {toolsOpen ? <ProjectTerminalPanel projectId={projectId} paneId={paneId} /> : null}
+      {toolsOpen ? (
+        <ProjectTerminalPanel projectId={projectId} paneId={paneId} onClose={() => setToolsOpen(false)} />
+      ) : null}
     </section>
   );
 }
 
-function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneId?: string }) {
+function ProjectTerminalPanel({
+  projectId,
+  paneId,
+  onClose,
+}: {
+  projectId?: string;
+  paneId?: string;
+  onClose: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const language = resolvedBaseChatLanguage(i18n);
   const [activeTab, setActiveTab] = useState<'shell' | 'environment' | 'scripts' | 'connections'>('shell');
@@ -14236,7 +14267,7 @@ function ProjectTerminalPanel({ projectId, paneId }: { projectId?: string; paneI
                   <PanelBoundary title={SHELL_TERMINAL_LABEL}>
                     <Suspense fallback={<TerminalTabsFallback />}>
                       <PanelGroup direction="vertical" className="h-full">
-                        <LazyTerminalTabs panelDefaultSize={100} />
+                        <LazyTerminalTabs panelDefaultSize={100} onClosePanel={onClose} />
                       </PanelGroup>
                     </Suspense>
                   </PanelBoundary>

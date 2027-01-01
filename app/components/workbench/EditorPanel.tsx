@@ -43,6 +43,7 @@ interface EditorPanelProps {
   onFileSelect?: (value?: string) => void;
   onFileSave?: OnEditorSave;
   onFileReset?: () => void;
+  onCloseMobileTerminal?: () => void;
   mobilePanel?: 'files' | 'editor' | 'search' | 'locks' | 'terminal';
 }
 
@@ -60,6 +61,7 @@ export const EditorPanel = memo(
     onEditorChange,
     onFileSave,
     onFileReset,
+    onCloseMobileTerminal,
     mobilePanel,
     paneId,
   }: EditorPanelProps) => {
@@ -386,7 +388,12 @@ export const EditorPanel = memo(
               aria-label={t('idePanels.editor.interactiveTerminal')}
             >
               <PanelGroup direction="vertical">
-                <TerminalTabs panelDefaultSize={100} paneId={paneId} handoffSlot="editor" />
+                <TerminalTabs
+                  panelDefaultSize={100}
+                  paneId={paneId}
+                  handoffSlot="editor"
+                  onClosePanel={onCloseMobileTerminal}
+                />
               </PanelGroup>
             </div>
           </PanelBoundary>

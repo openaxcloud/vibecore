@@ -63,6 +63,7 @@ interface WorkspaceProps {
   updateChatMestaData?: (metadata: any) => void;
   setSelectedElement?: (element: ElementInfo | null) => void;
   mobilePanel?: MobileWorkbenchPanel;
+  onCloseMobileTerminal?: () => void;
   onMobilePanelChange?: (panel: MobileWorkbenchPanel) => void;
   onUserFileSelect?: (filePath: string) => void;
   projectId?: string;
@@ -378,6 +379,7 @@ export const Workbench = memo(
     updateChatMestaData: _updateChatMestaData,
     setSelectedElement,
     mobilePanel,
+    onCloseMobileTerminal,
     onMobilePanelChange,
     onUserFileSelect,
     projectId,
@@ -788,6 +790,7 @@ export const Workbench = memo(
                     animate={{ x: activeWorkbenchView === 'code' ? '0%' : '-100%' }}
                   >
                     <EditorPanel
+                      onCloseMobileTerminal={onCloseMobileTerminal}
                       paneId={paneId}
                       editorDocument={currentDocument}
                       isStreaming={isStreaming}
