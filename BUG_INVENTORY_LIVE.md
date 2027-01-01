@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-636 entrées.
+637 entrées.
 
 ## Sans section
 
@@ -914,6 +914,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 
 - [BUG-AGENT-START-LANDSCAPE-001](docs/bugs/BUG-AGENT-START-LANDSCAPE-001.md) — À 844 × 390 avec une marge de sécurité basse de 21 px, la navigation commence à 297 px et recouvre Envoyer (298–342 px). À 667 × 375, elle masque également le b — 📤 Dispatché : Reproduit sur main 99e768936 dans Chromium mobile, depuis le panneau Agent d’un projet vide. · 💻 Codé : Correction sur branche. En paysage court, les suggestions défilent à côté du champ. En portrait, le panneau ré · ✅ Testé live : ☐ À vérifier sur appareil avec clavier natif. Ouvrir un projet vide, saisir dix lignes, pivoter en paysage, ou
 - [BUG-PREVIEW-STALE-SERVING-001](docs/bugs/BUG-PREVIEW-STALE-SERVING-001.md) — 📤 Dispatché : 502 persistante puis perte de saisie sur 0301588ad au passage à ready. · 💻 Codé : Correctif local, conservation du cadre après focus et relance conditionnée à une erreur observable. · ✅ Testé live : ☐ Essais locaux uniquement.
+- [BUG-AGENT-NETWORK-NOTICE-001](docs/bugs/BUG-AGENT-NETWORK-NOTICE-001.md) — L’Agent annonce deux fois la perte réseau et les réglages ouverts repoussent la saisie en paysage. — 📤 Dispatché : ☑ Qualification locale FR et EN sur données fictives. · 💻 Codé : ☐ Correctif local uniquement. Aucun changement de persistance, de réessai ou de vérification des clés. · ✅ Testé live : ☐ Aucun accès à la production.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

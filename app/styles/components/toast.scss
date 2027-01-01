@@ -113,3 +113,23 @@ body .Toastify__toast-container.vc-ide-compact-toasts {
     opacity: 1;
   }
 }
+
+/* In short Agent views, keep the single connection notice above the input.
+   On the two-column welcome screen use the space beside the composer. */
+@media (max-height: 480px) {
+  body:has(.bolt-responsive-ide-mobile[data-mobile-panel='chat'])
+    .Toastify__toast-container.vc-ide-compact-toasts:has(> .bolt-agent-network-notice:only-child) {
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    max-height: 60px;
+  }
+
+  @media (min-width: 640px) {
+    body:has(.bolt-responsive-ide-mobile[data-mobile-panel='chat'] .bolt-mobile-agent-start-state)
+      .Toastify__toast-container.vc-ide-compact-toasts:has(> .bolt-agent-network-notice:only-child) {
+      left: 8px;
+      right: auto;
+      width: min(250px, 30vw);
+      max-height: calc(100dvh - 144px);
+    }
+  }
+}
