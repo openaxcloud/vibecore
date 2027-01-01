@@ -130,6 +130,35 @@ describe('mfa-setup route', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('stays on mandatory enrollment and follows the setup API password challenge', async () => {
+    const headers = { 'content-type': 'application/json' };
+
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"code":"MFA_REQUIRED"}', { status: 403, headers }))
+      .mockResolvedValueOnce(new Response('{"code":"REAUTH_REQUIRED"}', { status: 403, headers }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const request = new Request('http://localhost/mfa-setup?returnTo=%2Fprojects%2Fnew');
+    const response = toResponse(await loader(args(request)));
+
+    expect(await response.json()).toEqual({ status: 'reauth', language: 'en' });
+    expect(fetchSpy.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/auth/me', '/auth/mfa/setup']);
+    expect(fetchSpy.mock.calls[1][1].method).toBe('POST');
+  });
+
+  it.each([
+    [401, 302],
+    [403, 403],
+    [503, 503],
+  ])('propagates identity failure %i without starting enrollment', async (status, expected) => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    await expect(loader(args(new Request('http://localhost/mfa-setup')))).rejects.toMatchObject({ status: expected });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps enrollment mandatory across password confirmation', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 200 })));
 
