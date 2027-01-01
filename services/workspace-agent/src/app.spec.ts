@@ -824,6 +824,32 @@ describe('workspace-agent', () => {
     }
   });
 
+  it('reads original bytes on explicit request under the existing read permission and size cap', async () => {
+    const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId, maxFileBytes: 6 });
+    const headers = { authorization: `Bearer ${token}` };
+    const url = '/files/read?path=test.txt&encoding=base64';
+
+    try {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+
+      for (const hex of ['efbbbf616263', 'efbfbd', 'ff', '00', '']) {
+        const original = Buffer.from(hex, 'hex');
+        await writeFile(join(root, 'test.txt'), original);
+
+        const response = await app.inject({ method: 'GET', url, headers });
+        expect(response.statusCode).toBe(200);
+
+        expect(response.json()).toMatchObject({ content: original.toString('base64'), encoding: 'base64' });
+      }
+
+      await writeFile(join(root, 'test.txt'), Buffer.alloc(7));
+
+      expect((await app.inject({ method: 'GET', url, headers })).statusCode).toBe(413);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('requires a signed agent token', async () => {
     const app = buildWorkspaceAgentApp({ workspaceRoot: root, tokenSecret, workspaceId });
     const response = await app.inject({ method: 'GET', url: '/files/tree' });

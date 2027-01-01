@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { RuntimeError } from '@vibecore/runtime-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileTree } from './FileTree';
 import type { FileMap } from '~/lib/stores/files';
@@ -9,7 +10,7 @@ const fixture = vi.hoisted(() => ({
   language: 'en',
   logError: vi.fn(),
   files: {} as FileMap,
-  read: vi.fn<() => Promise<{ content: string }>>(),
+  read: vi.fn<() => Promise<{ content: string; encoding?: 'utf8' | 'base64' }>>(),
   createFile: vi.fn(async () => true),
   createFolder: vi.fn(async () => true),
   deleteFile: vi.fn(async () => true),
@@ -33,6 +34,11 @@ vi.mock('~/lib/stores/workbench', async () => {
   return {
     workbenchStore: {
       ...fixture,
+      captureRuntimeScope: () => {
+        const scope = fixture.scope;
+
+        return () => scope === fixture.scope;
+      },
       files: { get: () => fixture.files },
       workspaceLoading: atom(false),
       workspaceError: atom(undefined),
@@ -292,4 +298,125 @@ it('confirms a successful rename if its own deletion removed the source row in t
   await act(async () => removal.resolve(true));
   expect(fixture.renamed).toHaveBeenCalledExactlyOnceWith(source, target);
   expect(fixture.success).toHaveBeenCalledOnce();
+});
+
+describe('individual file download', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['en', 'Download file', 'You do not have permission to download this file.', 'Could not download the saved file.'],
+    [
+      'fr',
+      'Télécharger le fichier',
+      'Vous n’avez pas l’autorisation de télécharger ce fichier.',
+      'Impossible de télécharger le fichier enregistré.',
+    ],
+  ])(
+    'reports denied and failed reads in %s without downloading cached data',
+    async (language, label, denied, failed) => {
+      fixture.language = language;
+      fixture.files = { [source]: { ...file, content: 'cached' } };
+
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+      fixture.read.mockRejectedValueOnce(new RuntimeError('private details', { status: 403 }));
+      selectAction(label);
+      await waitFor(() => expect(fixture.error).toHaveBeenCalledWith(denied));
+      cleanup();
+      fixture.read.mockRejectedValueOnce(new Error('private details'));
+      selectAction(label);
+      await waitFor(() => expect(fixture.error).toHaveBeenCalledWith(failed));
+      expect(click).not.toHaveBeenCalled();
+      expect(fixture.success).not.toHaveBeenCalled();
+    },
+  );
+
+  it('discards a completed read after switching project', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+    fixture.read.mockResolvedValueOnce({ content: 'c2F2ZWQ=', encoding: 'base64' });
+    selectAction('Download file');
+    await act(async () => {
+      fixture.scope = 'B';
+    });
+    expect(fixture.read).toHaveBeenCalledWith('src/item.txt', { encoding: 'base64' });
+    expect(click).not.toHaveBeenCalled();
+    expect(fixture.error).not.toHaveBeenCalled();
+  });
+
+  it('discards an earlier download after returning to the original project', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+    fixture.read.mockResolvedValueOnce({ content: '77u/YWJj', encoding: 'base64' });
+
+    const view = selectAction('Download file');
+
+    for (const scope of ['B', 'A']) {
+      fixture.scope = scope;
+      fixture.files = { [source]: { ...file, content: scope } };
+      view.rerender(
+        <FileTree files={fixture.files} rootFolder="/home/project" hideRoot onPathRenamed={fixture.renamed} />,
+      );
+    }
+
+    await act(async () => Promise.resolve());
+    expect(fixture.read).toHaveBeenCalledOnce();
+    expect(click).not.toHaveBeenCalled();
+    expect(fixture.error).not.toHaveBeenCalled();
+  });
+
+  it('does not offer single-file download on folders', () => {
+    render(<FileTree files={fixture.files} rootFolder="/home/project" hideRoot />);
+    fireEvent.contextMenu(screen.getByText('src'));
+    expect(screen.getByRole('menuitem', { name: 'Duplicate' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Download file' })).toBeNull();
+  });
+
+  it.each([
+    ['UTF-8', Buffer.from('Été\r\n')],
+    ['empty', Buffer.alloc(0)],
+    ['BOM', Buffer.from('efbbbf616263', 'hex')],
+    ['U+FFFD', Buffer.from('efbfbd', 'hex')],
+    ['invalid UTF-8', Buffer.from([255])],
+    ['NUL', Buffer.from([0])],
+  ] as const)('downloads the saved %s bytes with the basename and no writes', async (_, bytes) => {
+    const content = bytes.toString('base64');
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:test');
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = createObjectURL;
+      },
+    );
+
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    fixture.read.mockResolvedValueOnce({ content, encoding: 'base64' });
+    selectAction('Download file');
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(fixture.read).toHaveBeenCalledWith('src/item.txt', { encoding: 'base64' });
+    expect(click.mock.contexts[0].download).toBe('item.txt');
+    expect(document.querySelector('a[download]')).toBeNull();
+
+    const reader = new FileReader();
+
+    const read = new Promise((resolve) => {
+      reader.onload = () => resolve(reader.result);
+    });
+    reader.readAsDataURL(createObjectURL.mock.calls[0][0]);
+    expect(await read).toBe('data:application/octet-stream;base64,' + content);
+    expect(fixture.createFile).not.toHaveBeenCalled();
+    expect(fixture.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { content: 'unclassified' },
+    { content: 'abc', encoding: 'utf8' },
+    { content: '!!!', encoding: 'base64' },
+    { content: '\uFFFD', encoding: 'utf8' },
+  ] as const)('fails closed for ambiguous or malformed reads %j', async (result) => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+    fixture.read.mockResolvedValueOnce(result);
+    selectAction('Download file');
+    await waitFor(() => expect(fixture.error).toHaveBeenCalledWith('Could not download the saved file.'));
+    expect(click).not.toHaveBeenCalled();
+  });
 });

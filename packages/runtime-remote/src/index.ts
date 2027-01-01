@@ -541,9 +541,12 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     );
   }
 
-  async readFile(path: string): Promise<{ content: string; encoding?: 'utf8' | 'base64' }> {
+  async readFile(
+    path: string,
+    options?: { encoding: 'base64' },
+  ): Promise<{ content: string; encoding?: 'utf8' | 'base64' }> {
     const result = await this.#request<{ content: string; encoding?: 'utf8' | 'base64' }>(
-      `/workspaces/${this.#requireWorkspaceId()}/files/read?path=${encodeURIComponent(path)}`,
+      `/workspaces/${this.#requireWorkspaceId()}/files/read?path=${encodeURIComponent(path)}${options?.encoding === 'base64' ? '&encoding=base64' : ''}`,
       {},
       { retryReads: true },
     );
