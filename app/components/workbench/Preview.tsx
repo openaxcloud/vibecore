@@ -769,6 +769,8 @@ export const Preview = memo(
      */
     const bootAttemptsRef = useRef(0);
     const pendingStart = useRef<symbol>();
+    const bootProject = useRef(projectId);
+    const reopenKickedSessionRef = useRef<string | null>(null);
     const cancelBootTimers = useRef<() => void>();
     const [manualStart, setManualStart] = useState(false);
     const [startOverdue, setStartOverdue] = useState(false);
@@ -1156,7 +1158,7 @@ export const Preview = memo(
       const battement = window.setInterval(() => setHorlogeDeDemarrage(Date.now()), BATTEMENT_DEMARRAGE_MS);
 
       return () => window.clearInterval(battement);
-    }, [etapeDeDemarrage, unEcranDeDemarrageEstVisible]);
+    }, [projectId, etapeDeDemarrage, unEcranDeDemarrageEstVisible]);
 
     const startPending =
       Boolean(pendingStart.current) ||
@@ -1379,8 +1381,20 @@ export const Preview = memo(
     }, [onOpenSourceFile, resolveSourceFileForElement, selectedPreviewElement, t]);
 
     useEffect(() => {
-      setPreviewRunFailed(false);
+      /*
+       * A → B → A starts a fresh attempt each time. Replaying effects for
+       * the same project must keep its in-flight guard.
+       */
+      if (bootProject.current === projectId) {
+        return;
+      }
+
+      bootProject.current = projectId;
+      pendingStart.current = undefined;
+      reopenKickedSessionRef.current = null;
       bootAttemptsRef.current = 0;
+      setPreviewRunFailed(false);
+      setIsStartingPreview(false);
       setManualStart(false);
       setStartOverdue(false);
       setPreviewStatus(undefined);
@@ -1754,7 +1768,7 @@ export const Preview = memo(
       }
 
       void startPreviewServer();
-    }, [bootEnabled, manualStart, startOverdue, startPreviewServer]);
+    }, [projectId, bootEnabled, manualStart, startOverdue, startPreviewServer]);
 
     /*
      * Reopen auto-run (Replit parity). Landing on a desktop project whose workspace
@@ -1768,7 +1782,6 @@ export const Preview = memo(
      * pod keeps failing it falls back to the manual recovery UI instead of looping.
      * Restart of an already-running preview stays manual by design.
      */
-    const reopenKickedSessionRef = useRef<string | null>(null);
     useEffect(() => {
       /*
        * BUG-AGENT-007 : `serving` (le port répond ET un processus vivant le
@@ -1910,7 +1923,7 @@ export const Preview = memo(
       cancelBootTimers.current = cancel;
 
       return cancel;
-    }, [watchBoot, manualStart, startPreviewServer]);
+    }, [projectId, watchBoot, manualStart, startPreviewServer]);
 
     const navigatePreviewHistory = (direction: 'back' | 'forward') => {
       try {

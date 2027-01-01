@@ -4,6 +4,7 @@ import { atom } from 'nanostores';
 import { toast } from 'react-toastify';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Preview } from './Preview';
+import { idePanelsEn, idePanelsFr } from '~/lib/i18n/catalogs/ide-panels';
 import { workbenchStore } from '~/lib/stores/workbench';
 
 vi.mock('~/lib/stores/workbench', () => ({
@@ -23,12 +24,23 @@ vi.mock('~/lib/stores/workbench', () => ({
     reinstallDependencies: vi.fn().mockResolvedValue('npm run dev'),
   },
 }));
+vi.mock('~/lib/persistence/projectIdeMemory', () => ({
+  getProjectIdeMemory: vi.fn().mockResolvedValue({ ui: {} }),
+  saveProjectIdeMemory: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('react-toastify', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
+
+const translations = vi.hoisted(() => ({ language: 'en', catalog: {} as Record<string, string> }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
-  useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
+  useTranslation: () => ({
+    i18n: { language: translations.language },
+    t: (key: string) => translations.catalog[key] ?? key,
+  }),
 }));
 beforeEach(() => {
+  translations.language = 'en';
+  translations.catalog = {};
   vi.useFakeTimers();
   vi.clearAllMocks();
   workbenchStore.previewStoppedByUser.set(false);
@@ -103,28 +115,62 @@ it('keeps repeated transient failures visible on retry without a start toast', a
   expect(toast.info).not.toHaveBeenCalled();
 });
 
-it('does not announce a pending start after switching projects A → B → A', async () => {
-  let finish!: (label: string) => void;
-  vi.mocked(workbenchStore.startPreviewServer).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+it.each(['resolve', 'reject'])(
+  'starts B immediately and ignores a late %s from A, even after returning to A',
+  async (outcome) => {
+    let finish!: () => void;
 
-  workbenchStore.workspaceStatus.set({ id: 'A', status: 'starting' } as never);
+    const start = vi.mocked(workbenchStore.startPreviewServer);
+    start
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () => (outcome === 'resolve' ? resolve('late A') : reject(new Error('late A')));
+          }),
+      )
+      .mockImplementationOnce(() => new Promise(() => undefined));
 
-  const preview = (id: string) => <Preview projectId={id} setSelectedElement={() => undefined} />;
-  const view = render(preview('A'));
-  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
-  view.rerender(preview('B'));
-  view.rerender(preview('A'));
-  expect(workbenchStore.startPreviewServer).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    finish('npm run dev');
-  });
-  expect(toast.info).not.toHaveBeenCalled();
-});
+    workbenchStore.workspaceStatus.set({ id: 'A', status: 'starting' } as never);
+
+    const preview = (id: string) => <Preview projectId={id} setSelectedElement={() => undefined} />;
+    const view = render(preview('A'));
+    expect(start).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(290000);
+    });
+    view.rerender(preview('B'));
+    expect(start).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11000);
+    });
+    expect(view.container.textContent).not.toContain('idePanels.preview.startPending');
+
+    if (outcome === 'resolve') {
+      view.rerender(preview('A'));
+      expect(start).toHaveBeenCalledTimes(3);
+    }
+
+    await act(async () => {
+      finish();
+    });
+
+    if (outcome === 'resolve') {
+      expect(view.container.textContent).toContain('idePanels.preview.startingCommand');
+    }
+
+    expect(view.container.textContent).not.toContain('late A');
+    expect(view.queryByTestId('preview-not-running-state')).toBeNull();
+    expect(toast.info).not.toHaveBeenCalled();
+
+    if (outcome === 'reject') {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(290000);
+      });
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(view.container.textContent).toContain('idePanels.preview.startPending');
+    }
+  },
+);
 
 it('does not announce an automatic start that resolves after unmount', async () => {
   const view = render(<Preview setSelectedElement={() => undefined} />);
@@ -333,3 +379,84 @@ it('halts the boot timer when the command fails after its start promise resolved
     false,
   );
 });
+
+for (const [language, catalog] of [
+  ['fr', idePanelsFr],
+  ['en', idePanelsEn],
+] as const) {
+  for (const autoStart of [true, false]) {
+    const screen = autoStart ? 'preview-loading-overlay' : 'preview-splash-sequence';
+
+    it(`BUG-IDE-006 ${language} ${screen} offers retry after a stall and waits for a pending retry to settle`, async () => {
+      translations.language = language;
+      translations.catalog = catalog;
+
+      const restart = vi.mocked(workbenchStore.restartPreviewServer).mockReset();
+
+      let fail!: () => void;
+      restart
+        .mockResolvedValueOnce('npm run dev')
+        .mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              fail = () => reject(new Error('Start denied'));
+            }),
+        )
+        .mockResolvedValueOnce('npm run dev');
+      workbenchStore.previewServerState.set({ status: 'error', error: 'Start denied' });
+
+      const view = render(<Preview autoStart={autoStart} setSelectedElement={() => undefined} />);
+      const run = () => view.getByRole('button', { name: catalog['idePanels.preview.runPreview'] });
+
+      const advance = async (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      await act(async () => {
+        fireEvent.click(run());
+        workbenchStore.previewServerState.set({ status: 'idle' });
+      });
+      await advance(2500);
+      await advance(90000);
+      expect(view.getByTestId(screen).textContent).not.toContain(catalog['idePanels.preview.stalledBody']);
+      await advance(105000);
+      expect(view.getByTestId(screen).textContent).toContain(catalog['idePanels.preview.stalledBody']);
+      expect(view.getByTestId(screen).querySelector('.animate-spin')).toBeNull();
+      fireEvent.click(view.getByRole('button', { name: catalog['idePanels.preview.stalledRestart'] }));
+      await advance(310000);
+      expect(view.getByTestId(screen).textContent).toContain(catalog['idePanels.preview.startPending']);
+      expect(view.getByTestId(screen).querySelector('.animate-spin')).toBeNull();
+      expect(view.queryByRole('button', { name: catalog['idePanels.preview.stalledRestart'] })).toBeNull();
+      expect(restart).toHaveBeenCalledTimes(2);
+      expect(workbenchStore.startPreviewServer).not.toHaveBeenCalled();
+      expect(workbenchStore.reinstallDependencies).not.toHaveBeenCalled();
+      fireEvent.click(view.getByRole('button', { name: catalog['idePanels.preview.viewLogs'] }));
+      expect(view.container.querySelector('.bolt-preview-logs-panel')).toBeTruthy();
+      fireEvent.click(view.container.querySelector('.bolt-preview-logs-close')!);
+      await act(async () => {
+        fail();
+      });
+      expect(view.getByTestId('preview-not-running-state').textContent).toContain(
+        catalog['idePanels.preview.restartFailed'],
+      );
+      await act(async () => {
+        fireEvent.click(run());
+      });
+      expect(restart).toHaveBeenCalledTimes(3);
+      expect(restart).toHaveBeenLastCalledWith({ intent: 'user' });
+      expect(view.queryByTestId('preview-not-running-state')).toBeNull();
+
+      const port = { port: 4173, baseUrl: 'http://127.0.0.1:4173', ready: false, serving: false };
+      act(() => workbenchStore.previews.set([port]));
+      await advance(21000);
+      expect(view.getByTestId('preview-not-running-state')).toBeTruthy();
+      act(() => workbenchStore.previews.set([{ ...port, ready: true, serving: true }]));
+      expect(view.getByTestId('preview-iframe').getAttribute('src')).toContain(port.baseUrl);
+      fireEvent.load(view.getByTestId('preview-iframe'));
+      expect(view.queryByTestId('preview-not-running-state')).toBeNull();
+      expect(view.queryByTestId('preview-loading-overlay')).toBeNull();
+      expect(view.queryByTestId('preview-splash-sequence')).toBeNull();
+      expect(restart).toHaveBeenCalledTimes(3);
+    });
+  }
+}

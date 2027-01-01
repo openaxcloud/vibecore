@@ -109,21 +109,10 @@ describe('BUG-IDE-006 — le module est vraiment câblé aux DEUX écrans de dé
     expect(PREVIEW_NU).toContain('demarrageBloque(msDepuisLeDernierProgres(');
   });
 
-  it('les DEUX écrans reçoivent l’état, et la relance avec (règle 7)', () => {
-    /*
-     * Un seul des deux suffirait à laisser le défaut d'origine sur l'autre
-     * chemin : l'utilisateur ne choisit pas quel écran il voit.
-     */
-    expect(
-      PREVIEW_NU.match(/bloque=\{demarrageEstBloque\}/g)?.length,
-      'un des deux écrans de démarrage ne reçoit pas l’état « bloqué »',
-    ).toBe(2);
-    expect(
-      PREVIEW_NU.match(/onRelancer=\{relancerLeDemarrage\}/g)?.length,
-      'un des deux écrans n’offre pas de sortie',
-    ).toBe(2);
-  });
-
+  /*
+   * Preview.start-notice.spec.tsx mounts both screens and exercises the
+   * retry buttons with pending, settled and recovered starts in FR and EN.
+   */
   it('le silence se compte depuis le CHANGEMENT D’ÉTAPE, pas depuis l’ouverture', () => {
     /*
      * C'est ce qui empêche d'annoncer « bloqué » sur une installation lente qui
@@ -131,7 +120,7 @@ describe('BUG-IDE-006 — le module est vraiment câblé aux DEUX écrans de dé
      * repartirait plus et tout démarrage de plus de trois minutes serait
      * accusé — un mensonge d'état de plus.
      */
-    expect(PREVIEW_NU).toMatch(/\}, \[etapeDeDemarrage, unEcranDeDemarrageEstVisible\]\);/);
+    expect(PREVIEW_NU).toMatch(/\}, \[projectId, etapeDeDemarrage, unEcranDeDemarrageEstVisible\]\);/);
   });
 
   it('le rouet DISPARAÎT quand plus rien n’avance', () => {
@@ -144,12 +133,12 @@ describe('BUG-IDE-006 — le module est vraiment câblé aux DEUX écrans de dé
     expect(PREVIEW_NU).toMatch(/bloque \?\s*\(?\s*<span className="bolt-preview-loading-spinner i-ph:warning-circle"/);
   });
 
-  it('les trois phrases existent dans les DEUX langues, et sont distinctes', () => {
+  it('les quatre phrases existent dans les DEUX langues, et sont distinctes', () => {
     /*
      * Une clé sans phrase rend une chaîne vide : l'utilisateur verrait un encart
      * VIDE là où on lui promet une explication — pire que le rouet muet.
      */
-    for (const cle of ['stalledTitle', 'stalledBody', 'stalledRestart'] as const) {
+    for (const cle of ['stalledTitle', 'stalledBody', 'stalledRestart', 'startPending'] as const) {
       expect(idePanelsEn[`idePanels.preview.${cle}`], `en/${cle}`).toBeTruthy();
       expect(idePanelsFr[`idePanels.preview.${cle}`], `fr/${cle}`).toBeTruthy();
       expect(idePanelsFr[`idePanels.preview.${cle}`], `fr/${cle} n’est pas traduit`).not.toBe(
