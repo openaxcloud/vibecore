@@ -1,0 +1,19 @@
+HOLD sur le banc normal
+Base #1232 6df4b33fd6401d8c69c2075796896edd19d70133
+Candidat c407a4f1e795f4e6f1861711a1c77d80d6aaa0ec
+Source 74b9b7a1f9cb1d5ab36bcec3482a6970dc50ebca
+Patch identique avant et après report (git patch-id --stable) d67cf1bfcd46eccbe9de48962d6e45908a9dae62
+Rapport inchangé docs/bugs/BUG-INTEGRATIONS-PROJECT-ONLY-001.md (objet Git f1447d4fc87704cc968b23b560f405385d70d75f)
+Les trois fichiers du correctif #1232 sont identiques à la base.
+La capture Jira et les mesures responsive se rapportent à la source et sont archivées dans 7fb4667cfb5aa6c44b773946a029b262ed818063. Aucune nouvelle mesure revendiquée.
+git diff --check et ESLint des cinq fichiers TS/TSX modifiés réussis.
+node scripts/typecheck.mjs retourne 1 avant compilation. qrcode-generator et jsqr absents de node_modules. Aucun changement de dépendances, aucun build validé pour le report.
+Vitest sur le candidat reporté
+ ✓ app/components/project-ide/panel-uniformization-lot8.spec.tsx (19 tests) 167ms
+ ✓ app/components/chat/integration-sync-honesty.spec.tsx (22 tests) 2860ms
+ ✓ app/lib/i18n/catalogs/base-chat-ast.spec.ts (7 tests) 3856ms
+ ✓ app/routes/api.projects.$projectId.ide-panel.integrations-sync.spec.ts (47 tests) 470ms
+ ✓ scripts/index-a-jour.spec.mjs (6 tests) 45ms
+ ✓ app/lib/stores/workbench.invalid-syntax-proposal.spec.ts (43 tests) 2195ms
+ Test Files  6 passed (6)
+      Tests  144 passed (144)
