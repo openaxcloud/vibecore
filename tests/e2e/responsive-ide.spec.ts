@@ -940,6 +940,109 @@ test.describe('responsive IDE shell', () => {
     }
   });
 
+  test(
+    'agent divider resizes the visible agent and survives reload with or without files',
+    { tag: '@runtime' },
+    async ({ page }, testInfo) => {
+      test.skip(isCompactIdeProject(testInfo), 'desktop-only assertion');
+      test.setTimeout(180_000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      const projectId = await createTestProject(page, 'Agent divider');
+      await page.goto(`/projects/${projectId}/ide?panel=preview`, { waitUntil: 'domcontentloaded' });
+
+      const handle = page.locator('.bolt-project-agent-resize-handle');
+      const library = page.locator('.bolt-project-right-panel-shell');
+      const agent = page.locator('.bolt-project-agent-shell');
+      const width = () => agent.evaluate((node) => Math.round(node.getBoundingClientRect().width));
+
+      // The provisional layout can be visible while project memory is loading.
+      async function expectStableDivider(expected?: number) {
+        let previous = -1;
+        let stable = 0;
+
+        await expect
+          .poll(
+            async () => {
+              const current = await width();
+
+              const aligned = await handle.evaluate((node) => {
+                const panels = Array.from(node.parentElement!.children).filter((child) =>
+                  child.hasAttribute('data-panel'),
+                );
+
+                const total = panels.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0);
+                const rect = panels[0].getBoundingClientRect();
+
+                return (
+                  node.getAttribute('aria-controls') === 'project-agent-panel' &&
+                  Math.abs(node.getBoundingClientRect().left - rect.right) < 1 &&
+                  Math.abs(Number(node.getAttribute('aria-valuenow')) - (100 * rect.width) / total) < 0.6
+                );
+              });
+
+              stable =
+                aligned && current === previous && (expected === undefined || current === expected) ? stable + 1 : 0;
+              previous = current;
+
+              return stable;
+            },
+            { intervals: [350], timeout: 20_000 },
+          )
+          .toBeGreaterThanOrEqual(3);
+      }
+
+      await expect(handle).toBeVisible({ timeout: 45_000 });
+      await expectStableDivider();
+      await expect(library).toBeVisible();
+
+      for (const filesOpen of [true, false]) {
+        if (!filesOpen) {
+          await page.getByTestId('ide-files-panel-toggle').click();
+          await expect(library).toHaveCount(0);
+        }
+
+        for (const input of ['keyboard', 'pointer']) {
+          const before = await width();
+
+          if (input === 'keyboard') {
+            await handle.press('ArrowRight');
+            await expect.poll(width).toBeGreaterThan(before + 5);
+          } else {
+            const box = await handle.boundingBox();
+
+            if (!box) {
+              throw new Error('Agent divider is hidden');
+            }
+
+            const x = box.x + box.width / 2;
+            const y = box.y + box.height / 2;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x - 60, y, { steps: 8 });
+            await page.mouse.up();
+            await expect.poll(width).toBeLessThan(before - 30);
+          }
+
+          const resized = await width();
+
+          await expectStableDivider(resized);
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await expect(handle).toBeVisible({ timeout: 45_000 });
+          await expect(library).toHaveCount(filesOpen ? 1 : 0);
+          await expectStableDivider(resized);
+        }
+      }
+
+      const desktopWidth = await width();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(handle).toHaveCount(0);
+      await expect(page.locator('.bolt-responsive-ide-mobile').first()).toBeVisible();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expectStableDivider(desktopWidth);
+    },
+  );
+
   test('desktop can collapse and restore the right preview panel', { tag: '@runtime' }, async ({ page }, testInfo) => {
     test.skip(isCompactIdeProject(testInfo), 'desktop-only assertion');
     test.setTimeout(120_000);
