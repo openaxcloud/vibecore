@@ -592,3 +592,49 @@ it.each(['provisional', 'opaque', 'focused', 'healthy', 'ready', 'visible', 'err
     }
   },
 );
+
+it.each(['gateway', 'healthy', 'opaque', 'focused', 'visible', 'later-navigation'] as const)(
+  'consumes ready before load only for the pending observable 502 (%s)',
+  (mode) => {
+    const port = { port: 5173, ready: false, serving: true, baseUrl: 'https://fixture.invalid' };
+    workbenchStore.previews.set([port]);
+
+    const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+    const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+    const navigate = vi.spyOn(frame, 'src', 'set');
+    const startTime = performance.now();
+    const ready = { ...port, ready: true };
+    act(() => workbenchStore.previews.set([ready]));
+    expect(navigate).not.toHaveBeenCalled();
+
+    if (mode === 'focused') {
+      frame.focus();
+      frame.blur();
+    } else if (mode === 'visible') {
+      report(frame, 'PREVIEW_CONTENT_VISIBLE');
+    }
+
+    const responseStatus = mode === 'healthy' ? 200 : mode === 'opaque' ? 0 : 502;
+    Object.defineProperty(performance, 'getEntriesByName', {
+      configurable: true,
+      value: () => [
+        {
+          initiatorType: 'iframe',
+          startTime: mode === 'later-navigation' ? performance.now() + 1 : startTime,
+          responseStatus,
+        },
+      ],
+    });
+
+    try {
+      fireEvent.load(frame);
+      expect(navigate).toHaveBeenCalledTimes(mode === 'gateway' ? 1 : 0);
+      fireEvent.load(frame);
+      act(() => workbenchStore.previews.set([port]));
+      act(() => workbenchStore.previews.set([ready]));
+      expect(navigate).toHaveBeenCalledTimes(mode === 'gateway' ? 1 : 0);
+    } finally {
+      Reflect.deleteProperty(performance, 'getEntriesByName');
+    }
+  },
+);

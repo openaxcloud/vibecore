@@ -1,5 +1,5 @@
 /*
- * Run with node preview-port-proof.mjs [same|cross|focus|opaque|stale|cold|stable|visible|down|project] [fr-FR|en-US] [390|1440].
+ * Run with node preview-port-proof.mjs [same|cross|focus|opaque|stale|early|cold|stable|visible|down|project] [fr-FR|en-US] [390|1440].
  * Only synthetic loopback origins. Each recovery scenario observes 22.5s after the probe.
  */
 import assert from 'node:assert/strict';
@@ -106,7 +106,11 @@ const memory = new Map();
 const scenario = process.argv[2];
 
 const interactive = scenario === 'same' || scenario === 'cross';
-const sameOrigin = scenario === 'same' || scenario === 'stale' || scenario === 'focus';
+const early = scenario === 'early';
+
+let pendingResponse;
+
+const sameOrigin = early || scenario === 'same' || scenario === 'stale' || scenario === 'focus';
 const frameUrl = () => (sameOrigin ? origin(proxy) + '/document' : origin(upstream) + '/');
 
 let recovered = false;
@@ -115,12 +119,20 @@ let offline = false;
 const responses = [];
 const probes = [];
 
-const serveDocument = (_, res) => {
+const serveDocument = (req, res) => {
   const ok = !offline && (interactive || recovered || scenario === 'stable' || scenario === 'visible');
 
   const beacon =
     scenario === 'visible' ? '<script>parent.postMessage({type:"PREVIEW_CONTENT_VISIBLE"},"*")</script>' : '';
   res.writeHead(ok ? 200 : 502, { 'content-type': 'text/html', 'cache-control': 'no-store' });
+
+  if (early && !ok && req.url === '/document') {
+    res.write('<h1>Unavailable</h1>');
+    pendingResponse = res;
+
+    return;
+  }
+
   res.end(
     ok ? '<h1>Recovered</h1><button onclick="this.textContent++">122</button><input>' + beacon : '<h1>Unavailable</h1>',
   );
@@ -219,7 +231,10 @@ async function checkRecovery() {
     }
   });
   page.setDefaultTimeout(15000);
-  await page.goto(origin(proxy));
+
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(origin(proxy), { waitUntil: early ? 'domcontentloaded' : 'load' });
 
   const body = page.frameLocator('[data-testid=preview-iframe]').locator('h1');
   await body.waitFor();
@@ -230,7 +245,7 @@ async function checkRecovery() {
 
   const initial = await logs.innerText();
 
-  if (scenario !== 'cold') {
+  if (!early && scenario !== 'cold') {
     assert.ok(initial.includes(locale === 'fr-FR' ? 'Contenu non vérifié' : 'Content unverified'));
   }
 
@@ -266,6 +281,13 @@ async function checkRecovery() {
   }
 
   await page.waitForTimeout(500);
+
+  if (early) {
+    assert.deepEqual(responses, [502]);
+    assert.equal(probes.at(-1), 200);
+    assert.ok(pendingResponse && !pendingResponse.writableEnded);
+    pendingResponse.end();
+  }
 
   if (interactive) {
     assert.equal(await frame.locator('input').inputValue(), 'draft123');
@@ -307,6 +329,7 @@ async function checkRecovery() {
   assert.deepEqual(responses, stable ? [200] : scenario === 'down' ? [502] : [502, 200]);
   assert.equal(await body.innerText(), scenario === 'down' ? 'Unavailable' : 'Recovered');
   assert.equal(probes.at(-1), scenario === 'down' ? 502 : 200);
+  assert.deepEqual(errors, []);
   assert.doesNotMatch(initial + final, /Page d’aperçu chargée|Preview page loaded/);
 }
 

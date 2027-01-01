@@ -817,6 +817,7 @@ export const Preview = memo(
     );
 
     const recoveredFrame = useRef<HTMLIFrameElement>();
+    const pendingReady = useRef<{ frame: HTMLIFrameElement; attempt?: symbol; at: number }>();
     const [activePreviewIndex, setActivePreviewIndex] = useState(0);
     const [isPortDropdownOpen, setIsPortDropdownOpen] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -977,6 +978,7 @@ export const Preview = memo(
       frame: HTMLIFrameElement;
       provisional: boolean;
       gatewayFailure: boolean;
+      readyBeforeLoad: boolean;
     }>();
 
     const loadedPreviewUrl = loadedPreview?.url;
@@ -1170,6 +1172,7 @@ export const Preview = memo(
       previewLoadIdentityRef.current = previewLoadIdentity;
       visibleFrame.current = undefined;
       recoveredFrame.current = undefined;
+      pendingReady.current = undefined;
       lastContentAt.current = undefined;
       previewDocumentErrorRef.current = undefined;
       setReportedPreviewError(undefined);
@@ -1674,6 +1677,8 @@ export const Preview = memo(
           return;
         }
 
+        pendingReady.current = undefined;
+
         if (reason === 'runtime:ready' || reason.startsWith('upstream-')) {
           // Automatic transport retries must not read the child window or discard its diagnostics.
           if (previewDocumentErrorRef.current || visibleFrame.current === iframe) {
@@ -1754,6 +1759,10 @@ export const Preview = memo(
       );
       wasPreviewReadyRef.current = next;
 
+      if (!next.ready) {
+        pendingReady.current = undefined;
+      }
+
       const frame = iframeRef.current;
 
       if (
@@ -1774,6 +1783,15 @@ export const Preview = memo(
         return;
       }
 
+      /*
+       * The probe can recover while the response body is still streaming.
+       * Keep the edge for this navigation only. A later load must prove the 502.
+       */
+      if (shouldReload && loadedPreview?.frame !== frame && previewLoadRetryRef.current === 0) {
+        pendingReady.current = { frame, attempt: latestStart.current, at: performance.now() };
+        return;
+      }
+
       const gatewayFailure =
         loadedPreview?.frame === frame && loadedPreview.provisional && loadedPreview.gatewayFailure;
 
@@ -1783,7 +1801,10 @@ export const Preview = memo(
 
       const frameRendered = previewFrameLoaded && loadedPreviewUrl === iframeUrl && !gatewayFailure;
 
-      if (shouldReloadPreviewOnReadyEdge({ readyEdgeReload: shouldReload, frameRendered })) {
+      const readyEdgeReload =
+        shouldReload || (gatewayFailure && loadedPreview.readyBeforeLoad && activePreview.ready === true);
+
+      if (shouldReloadPreviewOnReadyEdge({ readyEdgeReload, frameRendered })) {
         recoveredFrame.current = frame;
         window.clearTimeout(upstreamTimer.current);
         setPreviewFrameLoaded(false);
@@ -2996,12 +3017,25 @@ export const Preview = memo(
         );
         frameTiming.since = performance.now();
 
+        const edge = pendingReady.current;
+        pendingReady.current = undefined;
+
+        const gatewayFailure = matches.length === 1 && matches[0].responseStatus === 502;
+
+        const readyBeforeLoad =
+          gatewayFailure &&
+          activePreview?.ready === true &&
+          edge?.frame === frame &&
+          edge.attempt === latestStart.current &&
+          matches[0].startTime <= edge.at;
+
         setPreviewFrameLoaded(true);
         setLoadedPreview({
-          gatewayFailure: matches.length === 1 && matches[0].responseStatus === 502,
+          gatewayFailure,
+          readyBeforeLoad,
           url: targetUrl,
           frame,
-          provisional: activePreview?.ready === false && visibleFrame.current !== frame,
+          provisional: (activePreview?.ready === false || readyBeforeLoad) && visibleFrame.current !== frame,
           port: activePreview?.port,
           workspaceId: workspaceStatus?.id,
           attempt: latestStart.current,
