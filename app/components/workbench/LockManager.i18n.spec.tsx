@@ -327,3 +327,17 @@ it.each(['row', 'selection'])('refreshes inherited locks immediately after a fol
   expect(screen.queryByText('demo/a.ts')).toBeNull();
   expect(screen.getByText('keep.ts')).toBeTruthy();
 });
+
+it.each(['fr', 'en'] as const)('searches only the displayed paths in %s', (language) => {
+  mocks.filesGet.mockReturnValue({
+    '/home/project/src/ProjectNotes.ts': { type: 'file', isLocked: true },
+    '/home/project/src/menu.ts': { type: 'file', isLocked: true },
+    '/home/project/src/projectFree.ts': { type: 'file', isLocked: false },
+  });
+  render(withLocale(language, <LockManager />));
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'project' } });
+  expect(screen.getByText('src/ProjectNotes.ts')).toBeTruthy();
+  expect(screen.queryByText('src/menu.ts')).toBeNull();
+  expect(screen.queryByText('src/projectFree.ts')).toBeNull();
+});

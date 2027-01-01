@@ -134,7 +134,7 @@ export function LockManager() {
       }
 
       // Apply search filter
-      if (searchTerm && !item.path.toLowerCase().includes(searchTerm.toLowerCase())) {
+      if (searchTerm && !displayLockedPath(item.path).toLowerCase().includes(searchTerm.toLowerCase())) {
         return false;
       }
 
