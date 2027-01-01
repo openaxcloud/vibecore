@@ -11,6 +11,7 @@ import { LockManager } from './LockManager'; // <-- Import LockManager
 import { Search } from './Search'; // <-- Ensure Search is imported
 import { shouldEditorBeReadOnly } from './editor-read-only';
 import { DEFAULT_TERMINAL_SIZE, TerminalTabs } from './terminal/TerminalTabs';
+import { BinaryPreview } from '~/components/editor/BinaryPreview';
 import {
   type EditorDocument,
   type OnChangeCallback as OnEditorChange,
@@ -214,7 +215,7 @@ export const EditorPanel = memo(
             <div className="flex items-center flex-1 text-sm">
               <FileBreadcrumb pathSegments={activeFileSegments} files={files} onFileSelect={onFileSelect} />
               <div className="vc-editor-header-actions ml-auto -mr-1.5">
-                {!useMobilePanelLayout && (
+                {!useMobilePanelLayout && !editorDocument?.isBinary && (
                   <>
                     <div className="vc-editor-header-action-group" data-toolbar-group="navigation">
                       <PanelHeaderButton onClick={() => runEditorCommand('goToDefinition')}>
@@ -239,7 +240,7 @@ export const EditorPanel = memo(
                     </div>
                   </>
                 )}
-                {activeFileUnsaved && (
+                {activeFileUnsaved && !editorDocument?.isBinary && (
                   <>
                     {!useMobilePanelLayout && <span className="vc-editor-header-action-divider" aria-hidden="true" />}
                     <div className="vc-editor-header-action-group" data-toolbar-group="save">
@@ -258,7 +259,7 @@ export const EditorPanel = memo(
             </div>
           )}
         </PanelHeader>
-        {useMobilePanelLayout && (
+        {useMobilePanelLayout && !editorDocument?.isBinary && (
           <TouchSymbolToolbar
             onInsert={(text) => {
               window.dispatchEvent(new CustomEvent('bolt:insert-editor-text', { detail: { text } }));
@@ -306,7 +307,13 @@ export const EditorPanel = memo(
               </button>
             </div>
           ) : null}
-          {editorDocument && !editorDocument.isBinary ? (
+          {editorDocument?.isBinary ? (
+            <BinaryPreview
+              filePath={editorDocument.filePath}
+              value={editorDocument.value}
+              restoreFocus={useMobilePanelLayout}
+            />
+          ) : editorDocument ? (
             <EditorAdapter
               className="h-full w-full"
               value={editorDocument.value}
@@ -324,7 +331,7 @@ export const EditorPanel = memo(
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-bolt-elements-textSecondary">
-              {editorDocument?.isBinary ? t('common.binaryUnavailable') : t('idePanels.editor.noFile')}
+              {t('idePanels.editor.noFile')}
             </div>
           )}
 
