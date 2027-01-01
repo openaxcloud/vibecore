@@ -60,7 +60,12 @@ const { fetchAdminEnabledProvidersMock, firstOrganizationMock, llmManagerMock } 
 vi.mock('~/lib/enterprise-api.server', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/enterprise-api.server')>();
 
-  return { ...actual, firstOrganization: firstOrganizationMock, apiRequest: async () => null };
+  return {
+    ...actual,
+    firstOrganization: firstOrganizationMock,
+    requireAuthenticatedUser: async () => ({ id: 'local' }),
+    apiRequest: async () => null,
+  };
 });
 
 vi.mock('~/lib/modules/llm/manager', () => ({

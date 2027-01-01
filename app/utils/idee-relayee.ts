@@ -38,14 +38,29 @@ export function oublierLeRelais(rangement: Rangement): void {
   }
 }
 
+// An interrupted login or project loader must not trigger automatic creation on retry.
+export function markHomeReview() {
+  try {
+    if (sessionStorage.getItem(CLE_INTENTION) === '1') {
+      sessionStorage.setItem(CLE_INTENTION, 'review');
+    }
+  } catch {
+    // The browser may deny access to tab storage.
+  }
+}
+
 /**
  * L'idée à soumettre, ou `null`. Une idée périmée (sans date, date illisible, ou
  * plus vieille que la durée de validité) est oubliée : elle ne ressurgira plus.
  */
-export function lireIdeeRelayee(rangement: Rangement, maintenant = Date.now()): string | null {
+export function lireIdeeRelayee(
+  rangement: Rangement,
+  maintenant = Date.now(),
+  intent: '1' | 'review' = '1',
+): string | null {
   const idee = rangement.getItem(CLE_IDEE)?.trim();
 
-  if (rangement.getItem(CLE_INTENTION) !== '1' || !idee) {
+  if (rangement.getItem(CLE_INTENTION) !== intent || !idee) {
     return null;
   }
 
@@ -65,3 +80,66 @@ export function lireIdeeRelayee(rangement: Rangement, maintenant = Date.now()): 
 // A registration draft is for review. It never sets the homepage build intent.
 export const REGISTRATION_DRAFT_DESTINATION = '/projects/new?draft=registration';
 export const REGISTRATION_DRAFT_KEY = 'registrationReviewDraft';
+
+// Only a homepage handoff can start a review. Keep the original deadline through edits and reloads.
+const REVIEW = 'homepageIdeaReview';
+
+export function clearHomeReview() {
+  try {
+    sessionStorage.removeItem(REVIEW);
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+export function readHomeReview(owner: string, entry: string, now = Date.now()): string | null {
+  try {
+    const idea = lireIdeeRelayee(sessionStorage, now, 'review');
+
+    if (idea) {
+      const at = Number(sessionStorage.getItem(CLE_DATE));
+
+      oublierLeRelais(sessionStorage);
+      clearHomeReview();
+
+      try {
+        sessionStorage.setItem(REVIEW, JSON.stringify({ owner, entry, at, idea }));
+      } catch {
+        // Keep the in-memory review even if storage is full.
+      }
+
+      return idea;
+    }
+
+    const saved = JSON.parse(sessionStorage.getItem(REVIEW) ?? 'null');
+
+    if (
+      saved?.owner === owner &&
+      saved.entry === entry &&
+      typeof saved.idea === 'string' &&
+      Number.isFinite(saved.at) &&
+      now >= saved.at &&
+      now - saved.at <= DUREE_DE_VALIDITE_MS
+    ) {
+      return saved.idea;
+    }
+  } catch {
+    // Ignore inaccessible or corrupt storage.
+  }
+
+  clearHomeReview();
+
+  return null;
+}
+
+export function editHomeReview(owner: string, entry: string, idea: string) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(REVIEW) ?? 'null');
+
+    if (saved?.owner === owner && saved.entry === entry) {
+      sessionStorage.setItem(REVIEW, JSON.stringify({ owner, entry, at: saved.at, idea }));
+    }
+  } catch {
+    clearHomeReview();
+  }
+}
