@@ -5,8 +5,6 @@ import { build } from 'esbuild';
  * Native button disabling can move focus to <body>. Exercise the browser's
  * keyboard activation and focus order with an isolated, deferred store.
  */
-let script: string;
-
 declare global {
   interface Window {
     desktopPreviewTest: {
@@ -18,7 +16,7 @@ declare global {
   }
 }
 
-test.beforeAll(async () => {
+async function buildPreviewScript(): Promise<string> {
   const result = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -78,121 +76,130 @@ test.beforeAll(async () => {
     ],
   });
 
-  script = result.outputFiles[0].text;
-});
+  return result.outputFiles[0].text;
+}
 
-test.use({ offline: true, serviceWorkers: 'block' });
+test.describe('Desktop preview focus', () => {
+  let script: string;
 
-for (const lang of ['fr', 'en']) {
-  const fr = lang === 'fr';
-  const retryRun = fr ? 'Réessayer de lancer le projet' : 'Retry run';
-  const retryStop = fr ? 'Réessayer l’arrêt' : 'Retry stop';
-  const failedStop = fr ? 'Impossible d’arrêter l’aperçu' : 'Failed to stop preview';
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    script = await buildPreviewScript();
+  });
 
-  for (const gesture of ['Escape', 'PageDown', 'wheel']) {
-    test(`desktop preview leaves focus alone after ${gesture} (${lang})`, async ({ page }) => {
-      await page.setContent(`<html lang="${lang}"><body style="min-height:400vh"><main></main></body></html>`);
-      await page.addScriptTag({ content: script });
-      await page.evaluate(() => window.desktopPreviewTest.update('running'));
+  test.use({ offline: true, serviceWorkers: 'block' });
 
-      const button = page.getByTestId('button-run-stop');
-      await expect(button).toHaveAttribute('aria-pressed', 'true');
-      await page.keyboard.press('Tab');
-      await expect(button).toBeFocused();
-      await page.keyboard.press('Enter');
-      await expect(button).toBeDisabled();
+  for (const lang of ['fr', 'en']) {
+    const fr = lang === 'fr';
+    const retryRun = fr ? 'Réessayer de lancer le projet' : 'Retry run';
+    const retryStop = fr ? 'Réessayer l’arrêt' : 'Retry stop';
+    const failedStop = fr ? 'Impossible d’arrêter l’aperçu' : 'Failed to stop preview';
 
-      if (gesture === 'wheel') {
-        await page.mouse.wheel(0, 800);
-      } else {
-        await page.keyboard.press(gesture);
-      }
+    for (const gesture of ['Escape', 'PageDown', 'wheel']) {
+      test(`desktop preview leaves focus alone after ${gesture} (${lang})`, async ({ page }) => {
+        await page.setContent(`<html lang="${lang}"><body style="min-height:400vh"><main></main></body></html>`);
+        await page.addScriptTag({ content: script });
+        await page.evaluate(() => window.desktopPreviewTest.update('running'));
 
-      if (gesture !== 'Escape') {
-        await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
-      }
-
-      await page.evaluate(() => window.desktopPreviewTest.refuse());
-      await expect(button).toHaveAccessibleName(retryStop);
-      await expect(button).toHaveAccessibleDescription(failedStop);
-      await expect(button).toBeEnabled();
-      await page.evaluate(
-        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-      );
-      expect(await page.evaluate(() => window.desktopPreviewTest.calls)).toEqual(['utilisateur']);
-      expect(await button.evaluate((node) => node === document.activeElement)).toBe(false);
-    });
-  }
-
-  for (const key of ['Enter', 'Space']) {
-    test(`desktop preview keeps the retry on the right control (${lang}, ${key})`, async ({ page }) => {
-      await page.setContent(
-        `<html lang="${lang}"><body><main></main><button id="publish">Publish</button></body></html>`,
-      );
-      await page.addScriptTag({ content: script });
-
-      const button = page.getByTestId('button-run-stop');
-      const publish = page.locator('#publish');
-      const press = () => page.keyboard.press(key);
-
-      const refuse = async () => {
+        const button = page.getByTestId('button-run-stop');
+        await expect(button).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Tab');
+        await expect(button).toBeFocused();
+        await page.keyboard.press('Enter');
         await expect(button).toBeDisabled();
-        await expect(button).toHaveAttribute('aria-busy', 'true');
+
+        if (gesture === 'wheel') {
+          await page.mouse.wheel(0, 800);
+        } else {
+          await page.keyboard.press(gesture);
+        }
+
+        if (gesture !== 'Escape') {
+          await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+        }
+
         await page.evaluate(() => window.desktopPreviewTest.refuse());
         await expect(button).toHaveAccessibleName(retryStop);
-        await expect(button).toHaveText(retryStop);
         await expect(button).toHaveAccessibleDescription(failedStop);
-        await expect(page.getByRole('status')).toHaveText(failedStop);
-      };
-
-      await expect(button).toBeVisible();
-      await page.keyboard.press('Tab');
-      await expect(button).toBeFocused();
-      await press();
-      await expect(button).toHaveText(fr ? 'Réessayer' : 'Retry');
-      await expect(button).toHaveAccessibleName(retryRun);
-      await press();
-      await expect(button).toHaveAttribute('aria-pressed', 'true');
-      await press();
-      await refuse();
-      await expect(button).toBeFocused();
-      await expect(button).toBeEnabled();
-
-      // Retrying immediately must issue Stop, without another Tab or Run.
-      await press();
-      await expect(button).toBeDisabled();
-      await page.keyboard.press('Tab');
-      await expect(publish).toBeFocused();
-      await refuse();
-      await expect(publish).toBeFocused();
-
-      // A control chosen during Stop can itself disappear or lose focus.
-      await page.keyboard.press('Shift+Tab');
-      await expect(button).toBeFocused();
-      await press();
-      await expect(button).toBeDisabled();
-      await publish.focus();
-      await publish.blur();
-      await refuse();
-      await expect(button).not.toBeFocused();
-
-      await page.evaluate(() => {
-        window.desktopPreviewTest.update('idle');
-        window.desktopPreviewTest.show('B');
+        await expect(button).toBeEnabled();
+        await page.evaluate(
+          () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+        );
+        expect(await page.evaluate(() => window.desktopPreviewTest.calls)).toEqual(['utilisateur']);
+        expect(await button.evaluate((node) => node === document.activeElement)).toBe(false);
       });
-      await expect(button).toHaveAccessibleName(fr ? 'Exécuter' : 'Run');
-      await page.evaluate(() => window.desktopPreviewTest.update('stopping', true));
-      await expect(button).toBeDisabled();
-      await page.evaluate(() => window.desktopPreviewTest.update('error', true));
-      await expect(button).toHaveAccessibleName(retryStop);
-      await expect(button).not.toBeFocused();
-      expect(await page.evaluate(() => window.desktopPreviewTest.calls)).toEqual([
-        'user',
-        'user',
-        'utilisateur',
-        'utilisateur',
-        'utilisateur',
-      ]);
-    });
+    }
+
+    for (const key of ['Enter', 'Space']) {
+      test(`desktop preview keeps the retry on the right control (${lang}, ${key})`, async ({ page }) => {
+        await page.setContent(
+          `<html lang="${lang}"><body><main></main><button id="publish">Publish</button></body></html>`,
+        );
+        await page.addScriptTag({ content: script });
+
+        const button = page.getByTestId('button-run-stop');
+        const publish = page.locator('#publish');
+        const press = () => page.keyboard.press(key);
+
+        const refuse = async () => {
+          await expect(button).toBeDisabled();
+          await expect(button).toHaveAttribute('aria-busy', 'true');
+          await page.evaluate(() => window.desktopPreviewTest.refuse());
+          await expect(button).toHaveAccessibleName(retryStop);
+          await expect(button).toHaveText(retryStop);
+          await expect(button).toHaveAccessibleDescription(failedStop);
+          await expect(page.getByRole('status')).toHaveText(failedStop);
+        };
+
+        await expect(button).toBeVisible();
+        await page.keyboard.press('Tab');
+        await expect(button).toBeFocused();
+        await press();
+        await expect(button).toHaveText(fr ? 'Réessayer' : 'Retry');
+        await expect(button).toHaveAccessibleName(retryRun);
+        await press();
+        await expect(button).toHaveAttribute('aria-pressed', 'true');
+        await press();
+        await refuse();
+        await expect(button).toBeFocused();
+        await expect(button).toBeEnabled();
+
+        // Retrying immediately must issue Stop, without another Tab or Run.
+        await press();
+        await expect(button).toBeDisabled();
+        await page.keyboard.press('Tab');
+        await expect(publish).toBeFocused();
+        await refuse();
+        await expect(publish).toBeFocused();
+
+        // A control chosen during Stop can itself disappear or lose focus.
+        await page.keyboard.press('Shift+Tab');
+        await expect(button).toBeFocused();
+        await press();
+        await expect(button).toBeDisabled();
+        await publish.focus();
+        await publish.blur();
+        await refuse();
+        await expect(button).not.toBeFocused();
+
+        await page.evaluate(() => {
+          window.desktopPreviewTest.update('idle');
+          window.desktopPreviewTest.show('B');
+        });
+        await expect(button).toHaveAccessibleName(fr ? 'Exécuter' : 'Run');
+        await page.evaluate(() => window.desktopPreviewTest.update('stopping', true));
+        await expect(button).toBeDisabled();
+        await page.evaluate(() => window.desktopPreviewTest.update('error', true));
+        await expect(button).toHaveAccessibleName(retryStop);
+        await expect(button).not.toBeFocused();
+        expect(await page.evaluate(() => window.desktopPreviewTest.calls)).toEqual([
+          'user',
+          'user',
+          'utilisateur',
+          'utilisateur',
+          'utilisateur',
+        ]);
+      });
+    }
   }
-}
+});
