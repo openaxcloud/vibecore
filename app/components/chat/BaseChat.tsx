@@ -20817,7 +20817,12 @@ function ProjectPackagesPanel({ data, onSubmit, busy }: { data: any; onSubmit: a
             <h4>{t('chat.copy.installRuntimeChecks_5fcca529')}</h4>
             {runs.length ? (
               runs.map((run: any) => {
-                const failed = run.status === 'failed' || (run.exitCode != null && run.exitCode !== 0);
+                // The server validates diagnostic reports and preserves nonzero exit codes for findings.
+                const diagnosticSucceeded =
+                  (run.intent === 'audit' || run.intent === 'outdated') && run.status === 'succeeded';
+                const failed =
+                  run.status === 'failed' || (!diagnosticSucceeded && run.exitCode != null && run.exitCode !== 0);
+
                 const outputTail = typeof run.output === 'string' ? run.output.trim().slice(-1200) : '';
 
                 return (
