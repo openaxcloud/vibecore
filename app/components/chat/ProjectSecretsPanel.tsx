@@ -100,6 +100,7 @@ export function ProjectSecretsPanel({
   const { open: formulaireOuvert, editingKey: cleEnEdition, key: cle, value: valeur } = formulaire;
   const [valeurVisible, setValeurVisible] = useState(false);
   const champCleRef = useRef<HTMLInputElement>(null);
+  const champValeurId = useId();
   const champValeurRef = useRef<HTMLInputElement>(null);
 
   const [menuEntete, setMenuEntete] = useState(false);
@@ -448,9 +449,9 @@ export function ProjectSecretsPanel({
               onChange={(event) => formulaire.setField('key', event.target.value)}
             />
           </label>
-          <label className="bolt-secrets-field bolt-secrets-field--value">
+          <div className="bolt-secrets-field bolt-secrets-field--value">
             <span>
-              {copy['secretsPanel.form.value']}
+              <label htmlFor={champValeurId}>{copy['secretsPanel.form.value']}</label>
               <button
                 type="button"
                 className="bolt-secrets-eye"
@@ -462,6 +463,7 @@ export function ProjectSecretsPanel({
               </button>
             </span>
             <input
+              id={champValeurId}
               ref={champValeurRef}
               name="value"
               type={valeurVisible ? 'text' : 'password'}
@@ -471,7 +473,7 @@ export function ProjectSecretsPanel({
               data-testid="secrets-form-value"
               onChange={(event) => formulaire.setField('value', event.target.value)}
             />
-          </label>
+          </div>
           {cleInvalide ? <p className="bolt-secrets-form-error">{copy['secretsPanel.form.invalidKey']}</p> : null}
           <div className="bolt-secrets-form-actions">
             <button type="button" className="bolt-secrets-cancel" onClick={fermerLeFormulaire}>
