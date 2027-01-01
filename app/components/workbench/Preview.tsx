@@ -783,6 +783,9 @@ export const Preview = memo(
     const inputRef = useRef<HTMLInputElement>(null);
     const previewReloadTimer = useRef<number | undefined>();
     const previewLoadRetryRef = useRef(0);
+    const upstreamTimer = useRef<number | undefined>();
+    const visibleFrame = useRef<HTMLIFrameElement>();
+    const recoveredFrame = useRef<HTMLIFrameElement>();
     const [activePreviewIndex, setActivePreviewIndex] = useState(0);
     const [isPortDropdownOpen, setIsPortDropdownOpen] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -813,7 +816,11 @@ export const Preview = memo(
 
     const [displayPath, setDisplayPath] = useState('/');
     const [addressInput, setAddressInput] = useState('/');
-    const [iframeUrl, setIframeUrl] = useState<string | undefined>();
+
+    // Resolve the port and URL together so a port switch never mounts the previous URL.
+    const endpoint = JSON.stringify([projectId, workspaceStatus?.id, activePreview?.port, activePreview?.baseUrl]);
+    const [navigation, setNavigation] = useState<{ endpoint: string; url: string }>();
+    const iframeUrl = navigation?.endpoint === endpoint ? navigation.url : activePreview?.baseUrl;
     const [isSelectionMode, setIsSelectionMode] = useState(false);
     const [isInspectorMode, setIsInspectorMode] = useState(false);
     const [isDeviceModeOn, setIsDeviceModeOn] = useState(false);
@@ -936,6 +943,8 @@ export const Preview = memo(
       port?: number;
       workspaceId?: string;
       attempt?: symbol;
+      frame: HTMLIFrameElement;
+      provisional: boolean;
     }>();
 
     const loadedPreviewUrl = loadedPreview?.url;
@@ -1113,12 +1122,10 @@ export const Preview = memo(
       workspaceReady,
       previewStatus,
     });
+
+    const runtimeFrameKey = JSON.stringify([endpoint, iframeUrl]);
     useEffect(() => {
-      const previewLoadIdentity = hasStaticPreview
-        ? staticDocumentKey
-        : iframeUrl
-          ? `${projectId ?? 'local'}:${iframeUrl}`
-          : undefined;
+      const previewLoadIdentity = hasStaticPreview ? staticDocumentKey : iframeUrl ? runtimeFrameKey : undefined;
 
       if (previewLoadIdentityRef.current === previewLoadIdentity) {
         return;
@@ -1126,6 +1133,8 @@ export const Preview = memo(
 
       setUpstreamFailed(false);
       previewLoadIdentityRef.current = previewLoadIdentity;
+      visibleFrame.current = undefined;
+      recoveredFrame.current = undefined;
       lastContentAt.current = undefined;
       previewDocumentErrorRef.current = undefined;
       setReportedPreviewError(undefined);
@@ -1136,7 +1145,7 @@ export const Preview = memo(
       if (previewLoadIdentity) {
         setPreviewStatus(t('idePanels.preview.loadingWebview'));
       }
-    }, [hasStaticPreview, staticDocumentKey, iframeUrl, projectId, t]);
+    }, [hasStaticPreview, staticDocumentKey, iframeUrl, runtimeFrameKey, t]);
 
     /*
      * BUG-IDE-006 — DIRE quand le démarrage n'avance plus.
@@ -1529,7 +1538,7 @@ export const Preview = memo(
 
     useEffect(() => {
       if (!activePreview) {
-        setIframeUrl(undefined);
+        setNavigation(undefined);
         setDisplayPath('/');
         setAddressInput('/');
 
@@ -1541,7 +1550,7 @@ export const Preview = memo(
        * replace the port object without loading a new document.
        */
       const { baseUrl } = activePreview;
-      setIframeUrl(baseUrl);
+      setNavigation(undefined);
       setDisplayPath('/');
       setAddressInput(baseUrl);
       setPreviewNetworkEvents((events) =>
@@ -1626,23 +1635,26 @@ export const Preview = memo(
           return;
         }
 
-        /*
-         * BUG-A (live 23/08): a same-origin reload() of a frame parked on
-         * about:blank "succeeds" silently and leaves the Webview blank — the
-         * forced about:blank → target bounce is the only reload that always
-         * works. beginPreviewFrameReload keeps the same-origin fast path for a
-         * genuinely-loaded page and forces a real navigation everywhere else
-         * (cross-origin frame, blank frame, missing contentWindow).
-         */
-        previewDocumentErrorRef.current = undefined;
-        setReportedPreviewError(undefined);
+        if (reason === 'runtime:ready' || reason.startsWith('upstream-')) {
+          // Automatic transport retries must not read the child window or discard its diagnostics.
+          if (previewDocumentErrorRef.current || visibleFrame.current === iframe) {
+            return;
+          }
 
-        if (beginPreviewFrameReload(iframe) === 'force-navigation') {
-          window.setTimeout(() => {
-            if (!workbenchStore.previewStoppedByUser.get() && iframeRef.current === iframe) {
-              iframeRef.current.src = target;
-            }
-          }, 50);
+          iframe.src = target;
+        } else {
+          visibleFrame.current = undefined;
+          previewDocumentErrorRef.current = undefined;
+          setReportedPreviewError(undefined);
+
+          // A manual refresh may also have to rescue a frame parked on about:blank.
+          if (beginPreviewFrameReload(iframe) === 'force-navigation') {
+            window.setTimeout(() => {
+              if (!workbenchStore.previewStoppedByUser.get() && iframeRef.current === iframe) {
+                iframe.src = target;
+              }
+            }, 50);
+          }
         }
 
         setPreviewNetworkEvents((events) =>
@@ -1691,41 +1703,61 @@ export const Preview = memo(
     }, [reloadPreview, t]);
 
     /*
-     * Auto-reload when the dev server's port transitions not-ready → ready. The
-     * iframe is pointed at the preview URL as soon as a port is detected, so it
-     * frequently loads the upstream "dev server is starting / 502" page (or a
-     * transient error frame) before the server is actually serving. Without this
-     * the frame stays frozen on that error even after the server is healthy and
-     * the user must manually refresh. Watch activePreview.ready (mutated in place
-     * by the port watcher; activePreview?.ready in deps catches the flip) and
-     * reload once on the false → true edge.
+     * A cached serving=true may expose the frame before ready. Only a load
+     * observed during that uncertainty can consume the next recovery edge.
      */
     const wasPreviewReadyRef = useRef<PreviewReadyEdgeState>({ key: undefined, ready: undefined });
     useEffect(() => {
-      /*
-       * Track readiness per active preview identity (baseUrl). A single shared boolean
-       * leaks the false → true edge across unrelated ports: switching to a different,
-       * already-ready port whose previously-seen state was false would otherwise trigger
-       * a spurious full reload of the freshly-selected iframe.
-       */
       const { next, shouldReload } = evaluatePreviewReadyEdge(
         wasPreviewReadyRef.current,
-        activePreview?.baseUrl,
+        activePreview && iframeUrl ? runtimeFrameKey : undefined,
         activePreview?.ready,
       );
       wasPreviewReadyRef.current = next;
 
-      /*
-       * Suppress the reload once the iframe already shows the app for the current
-       * URL: a readiness re-probe blip (probePortReady flapping false→true while the
-       * dev server is up) must NOT reload a healthy frame — that is the flicker.
-       */
-      const frameRendered = previewFrameLoaded && loadedPreviewUrl === iframeUrl;
+      const frame = iframeRef.current;
+
+      if (
+        !frame ||
+        !iframeUrl ||
+        !activePreview ||
+        activePreview.serving === false ||
+        workbenchStore.previewStoppedByUser.get() ||
+        frame.getAttribute('src') !== iframeUrl ||
+        (iframeUrl !== activePreview.baseUrl && !iframeUrl.startsWith(`${activePreview.baseUrl}/`)) ||
+        visibleFrame.current === frame ||
+        previewDocumentErrorRef.current ||
+        previewServerState.status === 'error' ||
+        (loadedPreview && loadedPreview.attempt !== latestStart.current && latestStart.current !== undefined) ||
+        recoveredFrame.current === frame
+      ) {
+        return;
+      }
+
+      const provisional = loadedPreview?.frame === frame && loadedPreview.provisional;
+      const frameRendered = previewFrameLoaded && loadedPreviewUrl === iframeUrl && !provisional;
 
       if (shouldReloadPreviewOnReadyEdge({ readyEdgeReload: shouldReload, frameRendered })) {
+        recoveredFrame.current = frame;
+        window.clearTimeout(upstreamTimer.current);
+        setPreviewFrameLoaded(false);
+        setLoadedPreview(undefined);
+        setPreviewStatus(bootTranslation.current('idePanels.preview.loadingWebview'));
+
         reloadPreview('runtime:ready');
       }
-    }, [activePreview, activePreview?.ready, reloadPreview, previewFrameLoaded, loadedPreviewUrl, iframeUrl]);
+    }, [
+      activePreview,
+      activePreview?.ready,
+      activePreview?.serving,
+      runtimeFrameKey,
+      reloadPreview,
+      previewServerState.status,
+      previewFrameLoaded,
+      loadedPreview,
+      loadedPreviewUrl,
+      iframeUrl,
+    ]);
 
     // Background capture is optional. Only the explicit camera action should notify the user.
     useAutomaticThumbnail({
@@ -1988,7 +2020,7 @@ export const Preview = memo(
         return;
       }
 
-      setIframeUrl(resolution.iframeUrl);
+      setNavigation({ endpoint, url: resolution.iframeUrl });
       setAddressInput(resolution.addressInput);
 
       /*
@@ -2590,6 +2622,10 @@ export const Preview = memo(
             !frame.srcdoc &&
             workbenchStore.previewServerState.get().status !== 'error'
           ) {
+            visibleFrame.current = frame;
+            setLoadedPreview((load) =>
+              load?.frame === frame && load.provisional ? { ...load, provisional: false } : load,
+            );
             lastContentAt.current = new Date();
           }
 
@@ -2760,8 +2796,7 @@ export const Preview = memo(
       }
     }, [projectId, capturingThumbnail, t]);
 
-    const upstreamTimer = useRef<number | undefined>();
-    useEffect(() => () => window.clearTimeout(upstreamTimer.current), [projectId, iframeUrl, previewStoppedByUser]);
+    useEffect(() => () => window.clearTimeout(upstreamTimer.current), [runtimeFrameKey, previewStoppedByUser]);
 
     const failUpstream = useCallback(() => {
       if (workbenchStore.previewStoppedByUser.get()) {
@@ -2808,6 +2843,8 @@ export const Preview = memo(
     useEffect(() => {
       if (
         !loadedPreview?.attempt ||
+        loadedPreview.frame !== iframeRef.current ||
+        loadedPreview.provisional ||
         loadedPreview.attempt !== latestStart.current ||
         !activePreview ||
         !liveProbe ||
@@ -2835,7 +2872,9 @@ export const Preview = memo(
 
         const targetUrl = url ?? iframeRef.current?.src ?? visiblePreviewUrl;
 
-        if (!targetUrl || targetUrl === 'about:blank' || iframeRef.current?.src === 'about:blank') {
+        const frame = iframeRef.current;
+
+        if (!frame || !targetUrl || targetUrl === 'about:blank' || iframeRef.current?.src === 'about:blank') {
           return;
         }
 
@@ -2868,7 +2907,7 @@ export const Preview = memo(
           );
 
           if (decision.scheduleReload) {
-            setPreviewStatus(t('idePanels.preview.serverStartingRetry'));
+            setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.serverStartingRetry'));
 
             if (upstreamTimer.current !== undefined) {
               window.clearTimeout(upstreamTimer.current);
@@ -2876,7 +2915,10 @@ export const Preview = memo(
 
             upstreamTimer.current = window.setTimeout(() => {
               upstreamTimer.current = undefined;
-              reloadPreview('upstream-retry');
+
+              if (iframeRef.current === frame) {
+                reloadPreview('upstream-retry');
+              }
             }, 1500);
           } else {
             failUpstream();
@@ -2901,13 +2943,15 @@ export const Preview = memo(
         setPreviewFrameLoaded(true);
         setLoadedPreview({
           url: targetUrl,
+          frame,
+          provisional: activePreview?.ready === false && visibleFrame.current !== frame,
           port: activePreview?.port,
           workspaceId: workspaceStatus?.id,
           attempt: latestStart.current,
         });
         setIsStartingPreview(false);
 
-        // A document load proves transport, not successful compilation or mounting.
+        // Browsers also emit load for inaccessible frames and HTTP errors.
         setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.rendered'));
       },
       [
@@ -2943,7 +2987,8 @@ export const Preview = memo(
       previewLoadRetryRef.current = decision.nextAttempt;
 
       if (decision.scheduleReload) {
-        setPreviewStatus(t('idePanels.preview.serverUnreachableRetry'));
+        const frame = iframeRef.current;
+        setPreviewStatus(previewDocumentErrorRef.current ?? t('idePanels.preview.serverUnreachableRetry'));
 
         if (upstreamTimer.current !== undefined) {
           window.clearTimeout(upstreamTimer.current);
@@ -2951,7 +2996,10 @@ export const Preview = memo(
 
         upstreamTimer.current = window.setTimeout(() => {
           upstreamTimer.current = undefined;
-          reloadPreview('upstream-error-retry');
+
+          if (iframeRef.current === frame) {
+            reloadPreview('upstream-error-retry');
+          }
         }, 1500);
       } else {
         failUpstream();
@@ -3466,7 +3514,7 @@ export const Preview = memo(
                       />
 
                       <iframe
-                        key={`device-runtime-preview:${projectId ?? ''}`}
+                        key={`device-runtime-preview:${runtimeFrameKey}`}
                         ref={iframeRef}
                         title={t('idePanels.preview.iframeTitle')}
                         style={{
@@ -3487,7 +3535,7 @@ export const Preview = memo(
                   </div>
                 ) : (
                   <iframe
-                    key={`runtime-preview:${projectId ?? ''}`}
+                    key={`runtime-preview:${runtimeFrameKey}`}
                     ref={iframeRef}
                     title={t('idePanels.preview.iframeTitle')}
                     className="border-none w-full h-full bg-bolt-elements-background-depth-1"

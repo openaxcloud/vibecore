@@ -640,9 +640,13 @@ it('requires a load from the current workspace and preserves a document error on
   const view = render(<Preview setSelectedElement={() => undefined} />);
   act(() => workbenchStore.previews.set([livePort(5180)]));
 
-  const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
-  fireEvent.load(frame);
+  const oldFrame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  fireEvent.load(oldFrame);
   act(() => workbenchStore.workspaceStatus.set({ id: 'second', status: 'running' } as never));
+
+  const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+  expect(frame).not.toBe(oldFrame);
+  fireEvent.load(oldFrame);
   await act(async () => {
     reject(new Error('start rejected'));
   });

@@ -1,4 +1,7 @@
-// Run with node preview-port-proof.mjs. Only synthetic loopback origins.
+/*
+ * Run with node preview-port-proof.mjs [stale|cold|stable|visible|down|project] [fr-FR|en-US] [390|1440].
+ * Only synthetic loopback origins. Each recovery scenario observes 22.5s after the probe.
+ */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -15,11 +18,12 @@ import {PreviewRuntimeBadge} from './app/components/workbench/PreviewRuntimeBadg
 import {PreviewRecoveryProvider} from './app/components/workbench/PreviewRecovery';
 import i18next from 'i18next';
 import {initReactI18next} from 'react-i18next';
+import {idePanelsFr,idePanelsEn} from './app/lib/i18n/catalogs/ide-panels';
 import {chatFr,chatEn} from './app/lib/i18n/catalogs/chat';
 import {baseChatAstFr,baseChatAstEn} from './app/lib/i18n/catalogs/base-chat-ast';
 const language=navigator.language.startsWith('fr')?'fr':'en';
 i18next.use(initReactI18next).init({lng:language,initImmediate:false,keySeparator:false,interpolation:{prefix:'{',suffix:'}'},resources:{
-fr:{translation:{...chatFr,...baseChatAstFr}},en:{translation:{...chatEn,...baseChatAstEn}}}});
+fr:{translation:{...idePanelsFr,...chatFr,...baseChatAstFr}},en:{translation:{...idePanelsEn,...chatEn,...baseChatAstEn}}}});
 function Host({projectId}) {
   const previews=useStore(store.previews);
   const stopped=useStore(workbenchStore.previewStoppedByUser);
@@ -40,6 +44,7 @@ window.openProject = async projectId => {
   await store.refreshPorts();
 };
 
+window.refreshPorts=()=>store.refreshPorts();
 window.openProject('alpha');
 `;
 const stubs = {
@@ -98,8 +103,38 @@ const launch = (name, port) =>
 
 const apps = new Map();
 const memory = new Map();
-const ports = { alpha: [4166] };
+const scenario = process.argv[2];
+
+let recovered = false;
+
+const responses = [];
+const probes = [];
+
+const upstream = await listen((_, res) => {
+  const ok = recovered || scenario === 'stable' || scenario === 'visible';
+
+  const beacon =
+    scenario === 'visible' ? '<script>parent.postMessage({type:"PREVIEW_CONTENT_VISIBLE"},"*")</script>' : '';
+  res.writeHead(ok ? 200 : 502, { 'content-type': 'text/html', 'cache-control': 'no-store' });
+  res.end(ok ? '<h1>Recovered</h1>' + beacon : '<h1>Unavailable</h1>');
+});
+
+const ports = { alpha: [4166], beta: [4166] };
+
 const report = async (id, port) => {
+  if (scenario && port === 4166) {
+    const probe = await fetch(origin(upstream));
+    probes.push(probe.status);
+
+    return {
+      type: 'open',
+      port,
+      ready: probe.ok && (recovered || scenario === 'stable'),
+      serving: scenario !== 'cold' || probe.ok,
+      url: origin(upstream) + '/',
+    };
+  }
+
   const app = apps.get(id + port);
   const ready = !!app && (await fetch(origin(app))).ok;
 
@@ -156,13 +191,60 @@ const proxy = await listen(async (req, res) => {
 const sockets = new WebSocketServer({ server: proxy });
 const browser = await chromium.launch({ executablePath: '/usr/bin/chromium' });
 
-try {
+async function checkRecovery() {
+  const locale = process.argv[3] || 'fr-FR';
+  const width = Number(process.argv[4] || 390);
+  const page = await browser.newPage({ locale, viewport: { width, height: 850 }, isMobile: width === 390 });
+  await page.route('**/*', (route) =>
+    [origin(proxy), origin(upstream)].includes(new URL(route.request().url()).origin)
+      ? route.continue()
+      : route.abort(),
+  );
+  page.on('response', (r) => {
+    if (r.url() === origin(upstream) + '/' && r.request().isNavigationRequest()) {
+      responses.push(r.status());
+    }
+  });
+  page.setDefaultTimeout(5000);
+  await page.goto(origin(proxy));
+
+  const body = page.frameLocator('[data-testid=preview-iframe]').locator('h1');
+  await body.waitFor();
+  await page.getByTitle(locale === 'fr-FR' ? 'Journaux de la webview' : 'Webview logs').click();
+
+  const logs = page.getByRole('region', { name: locale === 'fr-FR' ? 'Journaux de l’aperçu' : 'Preview logs' });
+  console.log(scenario, locale, width, await body.innerText(), await logs.innerText(), responses, probes);
+
+  const initial = await logs.innerText();
+  recovered = scenario !== 'down';
+
+  if (scenario === 'project') {
+    await page.evaluate(() => window.openProject('beta'));
+  } else {
+    await page.evaluate(() => window.refreshPorts());
+  }
+
+  await page.waitForTimeout(22500);
+
+  const final = await logs.innerText();
+  console.log(scenario, locale, width, await body.innerText(), final, responses, probes);
+
+  const stable = scenario === 'stable' || scenario === 'visible';
+  assert.deepEqual(responses, stable ? [200] : scenario === 'down' ? [502] : [502, 200]);
+  assert.equal(await body.innerText(), scenario === 'down' ? 'Unavailable' : 'Recovered');
+  assert.equal(probes.at(-1), scenario === 'down' ? 502 : 200);
+  assert.doesNotMatch(initial + final, /Page d’aperçu chargée|Preview page loaded/);
+}
+
+async function checkPorts() {
   const app = await launch('alpha app', 4166);
   apps.set('alpha4166', app);
+
   const second = await launch('other app');
   const port = second.address().port;
   apps.set('alpha' + port, second);
   ports.alpha.push(port);
+
   for (const locale of ['fr-FR', 'en-US']) {
     for (const width of [390, 1440]) {
       const page = await browser.newPage({
@@ -196,14 +278,17 @@ try {
       };
       await page.goto(origin(proxy));
       await label.waitFor({ state: 'attached' });
+
       const initial = Number(await label.textContent());
       assert.ok(initial === 4166 || initial === port);
       await frame.getByText(initial === 4166 ? 'alpha app' : 'other app').waitFor();
       await checkBadge(initial);
+
       if (initial !== 4166) {
         await page.locator('.bolt-preview-port-button').click();
         await page.getByRole('dialog').getByText('4166', { exact: true }).click();
       }
+
       await frame.getByText('alpha app').waitFor();
       assert.equal(await label.textContent(), '4166');
 
@@ -213,6 +298,7 @@ try {
       await page.getByRole('dialog').getByText(String(port), { exact: true }).click();
       await frame.getByText('other app').waitFor();
       await checkBadge(port);
+
       for (const viewport of [
         { width: 850, height: 390 },
         { width, height: 850 },
@@ -234,6 +320,14 @@ try {
       await page.close();
       memory.clear();
     }
+  }
+}
+
+try {
+  if (scenario) {
+    await checkRecovery();
+  } else {
+    await checkPorts();
   }
 } finally {
   await browser.close();

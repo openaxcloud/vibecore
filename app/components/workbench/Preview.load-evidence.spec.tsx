@@ -108,8 +108,8 @@ it('closes the visible log region through its labelled close button', async () =
 });
 
 it('labels document load without claiming a functional application', () => {
-  expect(idePanelsEn['idePanels.preview.rendered']).toBe('Preview page loaded.');
-  expect(idePanelsFr['idePanels.preview.rendered']).toBe('Page d’aperçu chargée.');
+  expect(idePanelsEn['idePanels.preview.rendered']).toBe('Load event received. Content unverified.');
+  expect(idePanelsFr['idePanels.preview.rendered']).toBe('Signal de chargement reçu. Contenu non vérifié.');
 });
 it.each(['PREVIEW_ERROR', 'PREVIEW_UNHANDLED_REJECTION'])(
   'replaces the loaded status with %s from the current frame',
@@ -156,13 +156,13 @@ it('ignores errors from an unrelated window or previous origin', async () => {
   expect(workbenchStore.appendWorkspaceLog).not.toHaveBeenCalled();
 });
 it('clears a previous document error on navigation and rejects its old origin', async () => {
-  const { frame, status } = await mountPreview();
+  const { frame, status, view } = await mountPreview();
   report(frame);
   expect(status()).toContain('Unexpected token in App.tsx');
   await act(async () => {
     workbenchStore.previews.set([{ port: 5173, ready: true, serving: true, baseUrl: 'https://next-project.invalid' }]);
   });
-  fireEvent.load(frame);
+  fireEvent.load(view.getByTestId('preview-iframe'));
   report(frame, 'PREVIEW_ERROR', 'https://fixture.invalid');
   expect(status()).toContain('idePanels.preview.rendered');
   expect(status()).not.toContain('Unexpected token in App.tsx');
@@ -238,7 +238,7 @@ it('clears the visible alert on project navigation and user Stop', async () => {
     workbenchStore.previews.set([{ port: 5173, ready: true, serving: true, baseUrl: 'https://next.invalid' }]);
   });
   expect(view.queryByRole('alert')).toBeNull();
-  report(frame);
+  report(view.getByTestId('preview-iframe') as HTMLIFrameElement);
   expect(view.getByRole('alert')).toBeTruthy();
   await act(async () => {
     workbenchStore.previewStoppedByUser.set(true);
@@ -256,7 +256,7 @@ it('uses neutral log text for a reported error and resets it on navigation and S
     workbenchStore.previews.set([{ port: 5173, ready: true, serving: true, baseUrl: 'https://next.invalid' }]);
   });
   expect(logText().style.color).toBe('');
-  report(frame);
+  report(view.getByTestId('preview-iframe') as HTMLIFrameElement);
   expect(logText().style.color).toBe('var(--bolt-elements-textPrimary)');
   await act(async () => {
     workbenchStore.previewStoppedByUser.set(true);
@@ -534,3 +534,41 @@ it.each([
   expect(captureAndUploadThumbnail).toHaveBeenCalledWith('fixture', frame);
   expect(toast.error).toHaveBeenCalledExactlyOnceWith(catalog['idePanels.preview.thumbnailFailed']);
 });
+
+it.each(['provisional', 'ready', 'visible', 'error', 'other-port'] as const)(
+  'limits a recovery edge to the current provisional frame (%s)',
+  (mode) => {
+    const port = { port: 5173, ready: mode === 'ready', serving: true, baseUrl: 'https://fixture.invalid' };
+    workbenchStore.previews.set([port]);
+
+    const view = render(<Preview setSelectedElement={() => undefined} autoStart={false} />);
+    const frame = view.getByTestId('preview-iframe') as HTMLIFrameElement;
+    fireEvent.load(frame);
+
+    const navigate = vi.spyOn(frame, 'src', 'set');
+
+    if (mode === 'visible') {
+      report(frame, 'PREVIEW_CONTENT_VISIBLE');
+    } else if (mode === 'error') {
+      report(frame);
+    }
+
+    const current = { ...port, port: mode === 'other-port' ? 4173 : port.port, ready: true };
+    act(() => workbenchStore.previews.set([{ ...port, ready: false }]));
+    act(() => workbenchStore.previews.set([current]));
+
+    if (mode === 'other-port') {
+      expect(view.getByTestId('preview-iframe')).not.toBe(frame);
+    }
+
+    fireEvent.load(view.getByTestId('preview-iframe'));
+    act(() => workbenchStore.previews.set([{ ...current, ready: false }]));
+    act(() => workbenchStore.previews.set([current]));
+    act(() => vi.advanceTimersByTime(22500));
+    expect(navigate).toHaveBeenCalledTimes(mode === 'provisional' ? 1 : 0);
+
+    if (mode === 'error') {
+      expect(view.getByRole('alert').textContent).toContain('idePanels.preview.reportedErrorTitle');
+    }
+  },
+);
