@@ -594,6 +594,44 @@ describe('panel cache arriving between render and effect', () => {
     return { promise, resolve };
   }
 
+  it.each([
+    [404, false],
+    [200, false],
+    [200, true],
+  ] as const)('hides an unavailable overview (HTTP %i, manual retry %s)', async (status, manual) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+
+    const next = deferredResponse();
+
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'PANEL_UPSTREAM' } }, { status }))
+      .mockReturnValueOnce(next.promise);
+
+    const { Panel } = wrapper(transport);
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="overview" />));
+    expect(document.querySelector('[role="alert"] button')).not.toBeNull();
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+
+    if (manual) {
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+      expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    } else {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(projectPanelRefreshIntervalMs('overview'));
+      });
+
+      expect(document.querySelector('[role="alert"] button')).not.toBeNull();
+    }
+
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+    await act(async () => next.resolve(Response.json({ status: 'ok', data: { attempt: 'recovered' } })));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
+  });
+
   function mount(children: React.ReactNode) {
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById('root')!);
