@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { useAgentMenu } from './ComposerAgentMenus';
 import { cibleFeuilleMobile } from './feuille-mobile';
 import { formatChatBoxChildrenCopy, getChatBoxChildrenCopy } from '~/lib/i18n/catalogs/chat-box-children';
 import { classNames } from '~/utils/classNames';
@@ -47,7 +48,7 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
     },
   ];
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useAgentMenu('agent');
   const anchorRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -98,7 +99,7 @@ export function ChatBoxModeDropdown({ agentMode, setAgentMode, disabled }: ChatB
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [open, setOpen]);
 
   const selectMode = (mode: ComposerMode) => {
     setAgentMode(mode);
