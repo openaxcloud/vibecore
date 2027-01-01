@@ -31331,7 +31331,18 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         firstIdea.offset > 0 &&
         firstIdea.offset < message.content.length &&
         createHash('sha256').update(`${firstIdea.offset}:${message.content}`).digest('hex') === firstIdea.contentSha256
-          ? { firstIdeaProvenance: { messageId: message.id, offset: firstIdea.offset, contentSha256: firstIdea.contentSha256 } }
+          ? {
+              firstIdeaProvenance: {
+                messageId: message.id,
+                offset: firstIdea.offset,
+                contentSha256: firstIdea.contentSha256,
+                ...(typeof firstIdea.layout === 'string' &&
+                firstIdea.layout.length <= 8_000 &&
+                !/[^# \t\n]/.test(firstIdea.layout)
+                  ? { layout: firstIdea.layout }
+                  : {}),
+              },
+            }
           : {}),
         terminalReceipt: readTranscriptTerminal(message.content, message.terminalReceipt, message.id),
         toolCalls: toolCallsByMessageId.get(message.id) ?? [],

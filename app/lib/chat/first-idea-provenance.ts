@@ -5,6 +5,7 @@ export interface FirstIdeaProvenance {
   messageId: string;
   offset: number;
   contentSha256: string;
+  layout?: string;
 }
 
 export function firstIdeaDigest(content: string, offset: number) {

@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { action } from './projects.new';
+import { action, loader } from './projects.new';
 import { toResponse } from '~/lib/test/rr7-data';
 
 const ORIGINAL_ENV = {
@@ -73,6 +73,24 @@ describe('projects/new action', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([503, 200])('stops before consuming a homepage idea when identity is unavailable (%s)', async (status) => {
+    const api = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/orgs')) {
+        return jsonResponse({ organizations: [{ id: 'org_1' }] });
+      }
+
+      return status === 503 ? jsonResponse({ error: 'Unavailable' }, 503) : jsonResponse({ user: {} });
+    });
+
+    vi.stubGlobal('fetch', api);
+
+    const { context, params } = buildActionArgs({});
+    const request = new Request('https://app.e-code.ai/projects/new', { headers: { cookie: 'vc_session=test' } });
+
+    await expect(loader({ request, context, params })).rejects.toMatchObject({ status: 503 });
+    expect(api.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/orgs', '/auth/me']);
+  });
+
   it('queues the initial project prompt in IDE state and redirects with a short URL', async () => {
     let fromAiBody: Record<string, unknown> | undefined;
     let ideStateBody: QueuedPromptBody | undefined;
@@ -105,7 +123,7 @@ describe('projects/new action', () => {
     const response = toResponse(
       await action(
         buildActionArgs({
-          prompt: 'Build a production analytics dashboard',
+          prompt: 'Build  a production analytics dashboard',
           artifactType: 'web',
           provider: 'OpenAI',
           model: 'gpt-4o',
@@ -136,6 +154,7 @@ describe('projects/new action', () => {
     });
 
     const binding = ideStateBody!.state.chat.firstProjectIdea;
+    expect(binding).toHaveProperty('layout', '#  # # # #');
     expect(binding.messageId).toBe(pendingPrompt.id);
     expect(pendingPrompt.prompt.slice(binding.offset)).toBe('Build a production analytics dashboard');
     expect(binding.contentSha256).toMatch(/^[a-f0-9]{64}$/);

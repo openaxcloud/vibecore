@@ -11,6 +11,7 @@ import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Markdown } from './Markdown';
 import { MenuContextuel, useMenuContextuelDeMessage } from './MessageContextMenu';
+import { restoreFirstIdeaLayout } from '~/lib/chat/first-idea-layout';
 import { matchesFirstIdea, type FirstIdeaProvenance } from '~/lib/chat/first-idea-provenance';
 import {
   formatChatResidualsCopy,
@@ -92,6 +93,15 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
 
   const textContent = editableUserText(rawText, messageId, firstIdeaProvenance);
 
+  const original = matchesFirstIdea(firstIdeaProvenance, messageId, rawText)
+    ? restoreFirstIdeaLayout(textContent, firstIdeaProvenance.layout)
+    : undefined;
+  const renderedText = original ? (
+    <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{original}</div>
+  ) : (
+    <Markdown>{textContent}</Markdown>
+  );
+
   const editable = Boolean(canEdit && messageId && textContent);
   const menuContextuel = useMenuContextuelDeMessage(messageId ? `user:${messageId}` : undefined, editable);
 
@@ -127,7 +137,7 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
           )}
         </div>
         <div className="group bolt-user-message-bubble flex flex-col gap-3 bg-[color-mix(in_srgb,var(--vc-action-primary)_10%,transparent)] backdrop-blur-sm px-3 py-2 w-auto rounded-lg [margin-inline-end:auto]">
-          {textContent && <Markdown>{textContent}</Markdown>}
+          {textContent && renderedText}
           {images.map((item, index) => (
             <img
               key={index}
@@ -193,7 +203,7 @@ export function UserMessage({ content, parts, messageId, canEdit, firstIdeaProve
             ))}
           </div>
         ) : null}
-        <Markdown>{textContent}</Markdown>
+        {renderedText}
       </div>
       {/*
         « Modifier et renvoyer » occupait une rangée ENTIÈRE dans la bulle, et sur

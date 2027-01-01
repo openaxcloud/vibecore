@@ -40,12 +40,14 @@ import { IdeaGallery, useIdeaPicker } from '~/components/IdeaGallery';
 import { AppShell, TemplateGallery } from '~/components/dashboard/SaaSLayout';
 import { readPersistedModelId } from '~/components/marketing/ecode-exact/resolve-preferred-model';
 import { ToggleGroup, ToggleGroupItem } from '~/components/ui';
+import { firstIdeaLayout } from '~/lib/chat/first-idea-layout';
 import { firstIdeaDigest } from '~/lib/chat/first-idea-provenance';
 import { consignePremierProjet } from '~/lib/common/prompts/premier-projet';
 import {
   apiErrorMessage,
   apiRequest,
   firstOrganization,
+  requireAuthenticatedUser,
   formObject,
   isApiResponse,
   json,
@@ -78,7 +80,15 @@ import { effacerLeJetonDuRelais, lireLeJetonDuRelais } from '~/lib/relais-idee.s
 import { providersStore } from '~/lib/stores/settings';
 import type { ProviderInfo } from '~/types/model';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_LIST } from '~/utils/constants';
-import { lireIdeeRelayee, oublierLeRelais, REGISTRATION_DRAFT_KEY } from '~/utils/idee-relayee';
+import {
+  markHomeReview,
+  lireIdeeRelayee,
+  oublierLeRelais,
+  readHomeReview,
+  editHomeReview,
+  clearHomeReview,
+  REGISTRATION_DRAFT_KEY,
+} from '~/utils/idee-relayee';
 import { clearModelHandoff, readModelHandoff, resolveHandoffModelSelection } from '~/utils/model-handoff';
 import { projectIdePath } from '~/utils/project-url';
 import { categorizeProjectsNewError, type ProjectsNewErrorDescriptor } from '~/utils/projects-new-error';
@@ -351,6 +361,7 @@ async function queueProjectPrompt(
   projectId: string,
   pendingPrompt: PendingProjectPrompt,
   offset: number,
+  layout: string | undefined,
 ) {
   await apiRequest(request, `/projects/${projectId}/ide-state`, {
     method: 'PUT',
@@ -360,6 +371,7 @@ async function queueProjectPrompt(
           pendingPrompt,
           firstProjectIdea: {
             messageId: pendingPrompt.id,
+            layout,
             offset,
             contentSha256: firstIdeaDigest(pendingPrompt.prompt, offset),
           },
@@ -460,7 +472,11 @@ type IdeeRelayeeParLeServeur = { idea: string; mode?: string; model?: string; pr
 export async function loader({ request, context }: EnterpriseLoaderArgs) {
   await requireFirstOrganization(request);
 
-  const identity = await apiRequest<{ user: { id: string } }>(request, '/auth/me').catch(() => null);
+  const identity = await requireAuthenticatedUser(request);
+
+  if (!identity.id) {
+    throw new Response(null, { status: 503 });
+  }
 
   const language = resolveModelApiLanguage(resolveRequestLocale(request).language);
 
@@ -553,7 +569,7 @@ export async function loader({ request, context }: EnterpriseLoaderArgs) {
     }
   >(
     {
-      userId: identity?.user?.id ?? null,
+      userId: identity.id,
       modelList: visibleModelList,
       providers: visibleProviders,
       defaultProvider: localizeProviderInfo(
@@ -753,7 +769,13 @@ export async function action({ request, context }: EnterpriseActionArgs) {
     };
 
     try {
-      await queueProjectPrompt(request, result.project.id, pendingPrompt, generationPrompt.length - prompt.length);
+      await queueProjectPrompt(
+        request,
+        result.project.id,
+        pendingPrompt,
+        generationPrompt.length - prompt.length,
+        firstIdeaLayout(body.prompt, prompt),
+      );
     } catch (error) {
       console.error('Initial project prompt queueing failed:', error);
       promptQueueError = copy.errors.promptQueueFailed;
@@ -801,6 +823,7 @@ export async function clientAction({ request, serverAction }: ClientActionFuncti
     if (location && /^\/(?:@[^/?#]+\/[^/?#]+|projects\/[^/?#]+\/ide)(?:[?#]|$)/.test(location)) {
       if (!registration) {
         if (firstIdea.current === submittedDraft) {
+          clearHomeReview();
           firstIdea.current = null;
         }
 
@@ -873,6 +896,7 @@ function NewProjectForm({ entry }: { entry: string }) {
 
   function editPrompt(value: string) {
     if (owner) {
+      editHomeReview(owner, entry, value);
       firstIdea.current = value ? { userId: owner, entry, text: value } : null;
     }
 
@@ -896,6 +920,7 @@ function NewProjectForm({ entry }: { entry: string }) {
   const [, setModelsError] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
+
   const submit = useSubmit();
   const composerAutoSubmittedRef = useRef(false);
 
@@ -950,6 +975,14 @@ function NewProjectForm({ entry }: { entry: string }) {
     }
 
     if (!stashedPrompt) {
+      const idea = owner && readHomeReview(owner, entry);
+
+      if (owner && idea) {
+        composerAutoSubmittedRef.current = true;
+        firstIdea.current = { userId: owner, entry, text: idea };
+        setPrompt(idea);
+      }
+
       return;
     }
 
@@ -965,6 +998,8 @@ function NewProjectForm({ entry }: { entry: string }) {
      * seeding React state alone would be dropped. A stale/unknown id resolves to
      * null and we simply omit it, preserving the old default behaviour.
      */
+    clearHomeReview();
+
     const handoff = readModelHandoff();
     const candidateModelId = handoff.modelId || readPersistedModelId();
 
@@ -1012,6 +1047,8 @@ function NewProjectForm({ entry }: { entry: string }) {
 
     submit(submitBody, { method: 'post' });
   }, [
+    owner,
+    entry,
     initialModelsPayload.registrationDraft,
     initialModelsPayload.initialPrompt,
     initialModelsPayload.modelList,
@@ -1678,6 +1715,12 @@ export function ErrorBoundary() {
   const copy = getProjectCreationCopy(i18n.resolvedLanguage ?? i18n.language);
   const error = useRouteError();
   const descriptor = categorizeProjectsNewError(error);
+  useEffect(() => {
+    if (descriptor.kind === 'server' || descriptor.kind === 'network') {
+      markHomeReview();
+    }
+  }, [descriptor.kind]);
+
   const localizedDescriptor = copy.errors.descriptors[descriptor.kind];
 
   const shellDescription =
