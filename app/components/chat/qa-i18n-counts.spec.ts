@@ -95,18 +95,8 @@ describe('BUG-QA-I18N-COUNT-003 — rendu réel des compteurs, EN et FR', () => 
       '3 errors · 5 warnings in the current workspace',
       '3 erreurs · 5 avertissements dans l’espace de travail actuel',
     ],
-    [
-      'baseChatAst.counts.presenceOnline',
-      { shown: '1', count: 1 },
-      '1 online user with live cursor and selection sync.',
-      '1 utilisateur en ligne, curseur et sélection synchronisés.',
-    ],
-    [
-      'baseChatAst.counts.presenceOnline',
-      { shown: '4', count: 4 },
-      '4 online users with live cursor and selection sync.',
-      '4 utilisateurs en ligne, curseurs et sélections synchronisés.',
-    ],
+    ['baseChatAst.counts.presenceOnline', { shown: '1', count: 1 }, '1 online user.', '1 utilisateur en ligne.'],
+    ['baseChatAst.counts.presenceOnline', { shown: '4', count: 4 }, '4 online users.', '4 utilisateurs en ligne.'],
     [
       'baseChatAst.counts.lastDeployments',
       { count: 1 },

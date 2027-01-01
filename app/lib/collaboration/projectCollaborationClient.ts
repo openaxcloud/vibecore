@@ -26,6 +26,9 @@ export type CollaborationErrorCode = 'unavailable' | 'connectionFailed' | 'timeo
 
 export type CollaborationSnapshot = {
   status: CollaborationConnectionStatus;
+
+  /** True only after this socket received its project's initial presence list. */
+  ready: boolean;
   sessionId: string;
   presence: CollaborationPresence[];
   comments: CollaborationComment[];
@@ -114,6 +117,7 @@ function applyEvent(snapshot: CollaborationSnapshot, event: CollaborationEvent):
 
     return {
       ...snapshot,
+      ready: true,
       presence: Array.isArray(readyEvent.presence) ? readyEvent.presence : [],
       comments: [...commentsById.values()],
       lastEvent: event,
@@ -174,6 +178,7 @@ export class ProjectCollaborationClient {
   #socket?: CollaborationWebSocketLike;
   #stopped = true;
   #connecting = false;
+  #attempt = 0;
   #reconnectTimer?: ReturnType<typeof setTimeout>;
   #connectTimer?: ReturnType<typeof setTimeout>;
   #reconnectAttempts = 0;
@@ -198,6 +203,7 @@ export class ProjectCollaborationClient {
     this.#connectTimeoutMs = options.connectTimeoutMs ?? 15_000;
     this.#snapshot = {
       status: 'idle',
+      ready: false,
       sessionId: this.sessionId,
       presence: [],
       comments: [],
@@ -232,6 +238,8 @@ export class ProjectCollaborationClient {
 
   close() {
     this.#stopped = true;
+    this.#connecting = false;
+    this.#attempt++;
 
     if (this.#reconnectTimer) {
       clearTimeout(this.#reconnectTimer);
@@ -282,7 +290,7 @@ export class ProjectCollaborationClient {
   }
 
   #setSnapshot(patch: Partial<CollaborationSnapshot>) {
-    this.#snapshot = { ...this.#snapshot, ...patch };
+    this.#snapshot = { ...this.#snapshot, ready: false, ...patch };
     this.#snapshotListeners.forEach((listener) => listener(this.#snapshot));
   }
 
@@ -304,6 +312,7 @@ export class ProjectCollaborationClient {
       return;
     }
 
+    const attempt = ++this.#attempt;
     this.#connecting = true;
     this.#setSnapshot({ status, error: undefined, errorCode: undefined });
 
@@ -320,49 +329,23 @@ export class ProjectCollaborationClient {
         throw new CollaborationConnectionError('connectionFailed');
       }
 
-      /*
-       * close() may have run while the ticket fetch was in flight (navigation,
-       * collaboration toggled off, unmount). The #stopped check at the top is
-       * stale by now — re-check before opening a socket, or we resurrect a live
-       * connection that nothing will ever close (leaked socket + stale "connected"
-       * presence).
-       */
-      if (this.#stopped) {
-        this.#connecting = false;
+      // A ticket from a previous connect/close cycle cannot open a new socket.
+      if (this.#stopped || this.#attempt !== attempt) {
         return;
-      }
-
-      /*
-       * Release any previous socket before opening a new one. On an error-without-
-       * close reconnect the old socket (and its listeners) were never closed, so
-       * they lingered — leaking the connection and letting a stale socket's late
-       * 'close' schedule a duplicate reconnect. Closing + null-ing it, plus the
-       * `this.#socket !== socket` guards below, makes every handler ignore events
-       * from a superseded socket.
-       */
-      if (this.#socket) {
-        try {
-          this.#socket.close();
-        } catch {
-          // already closed/closing — nothing to do
-        }
       }
 
       const socket = new this.#WebSocket(websocketUrl);
       this.#socket = socket;
 
-      /*
-       * Bound the handshake: if neither 'open' nor 'error'/'close' ever fires
-       * (hung proxy/LB), #connecting would stay true forever and #send would never
-       * schedule a reconnect — wedging the client. Force a teardown + retry.
-       */
-      this.#clearConnectTimer();
-      this.#connectTimer = setTimeout(() => {
-        if (this.#socket !== socket || this.#stopped) {
+      const fail = (errorCode: CollaborationErrorCode) => {
+        if (this.#socket !== socket) {
           return;
         }
 
+        // Retire first: even a synchronous close or a late ready must be inert.
+        this.#socket = undefined;
         this.#connecting = false;
+        this.#clearConnectTimer();
 
         try {
           socket.close();
@@ -370,9 +353,13 @@ export class ProjectCollaborationClient {
           // already closing
         }
 
-        this.#setSnapshot({ status: 'error', error: undefined, errorCode: 'timeout' });
+        this.#setSnapshot({ status: 'error', error: undefined, errorCode });
         this.#scheduleReconnect();
-      }, this.#connectTimeoutMs);
+      };
+
+      // An open transport can hang before the initial collaboration snapshot.
+      this.#clearConnectTimer();
+      this.#connectTimer = setTimeout(() => fail('timeout'), this.#connectTimeoutMs);
 
       socket.addEventListener('open', () => {
         if (this.#socket !== socket) {
@@ -380,8 +367,6 @@ export class ProjectCollaborationClient {
         }
 
         this.#connecting = false;
-        this.#reconnectAttempts = 0;
-        this.#clearConnectTimer();
 
         /*
          * Cancel any reconnect timer that was scheduled before this socket came
@@ -409,42 +394,34 @@ export class ProjectCollaborationClient {
         }
       });
       socket.addEventListener('message', (event: { data: string }) => {
-        if (this.#socket !== socket) {
+        if (this.#socket !== socket || socket.readyState !== OPEN || this.#stopped) {
           return;
         }
 
         try {
-          this.#emit(JSON.parse(event.data) as CollaborationEvent);
+          const message = JSON.parse(event.data) as CollaborationEvent;
+
+          if (message.type === 'collaboration.ready') {
+            if (this.#snapshot.ready || message.projectId !== this.#projectId || !Array.isArray(message.presence)) {
+              return;
+            }
+
+            this.#clearConnectTimer();
+            this.#reconnectAttempts = 0;
+          }
+
+          this.#emit(message);
         } catch {
-          this.#setSnapshot({
-            status: 'error',
-            error: undefined,
-            errorCode: 'invalidEvent',
-          });
+          fail('invalidEvent');
         }
       });
-      socket.addEventListener('error', () => {
-        if (this.#socket !== socket) {
-          return;
-        }
-
-        this.#connecting = false;
-        this.#clearConnectTimer();
-        this.#setSnapshot({ status: 'error', error: undefined, errorCode: 'socketError' });
-
-        /*
-         * Some WS/proxy/LB layers emit 'error' WITHOUT a following 'close',
-         * which would otherwise wedge the client in 'error' with no retry.
-         */
-        if (!this.#stopped) {
-          this.#scheduleReconnect();
-        }
-      });
+      socket.addEventListener('error', () => fail('socketError'));
       socket.addEventListener('close', () => {
         if (this.#socket !== socket) {
           return;
         }
 
+        this.#socket = undefined;
         this.#connecting = false;
         this.#clearConnectTimer();
 
@@ -454,6 +431,10 @@ export class ProjectCollaborationClient {
         }
       });
     } catch (error) {
+      if (this.#attempt !== attempt || this.#stopped) {
+        return;
+      }
+
       this.#connecting = false;
       this.#clearConnectTimer();
       this.#setSnapshot({

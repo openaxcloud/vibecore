@@ -1189,6 +1189,22 @@ function presenceDisplayName(t: TFunction, user: any) {
   );
 }
 
+function collaborationDisplayState(realtime: { status?: string; ready?: boolean }, t: TFunction) {
+  const live = realtime.status === 'connected' && realtime.ready === true;
+
+  const realtimeLabel = live
+    ? t('baseChatAst.status.live')
+    : realtime.status === 'reconnecting'
+      ? t('baseChatAst.status.reconnecting')
+      : realtime.status === 'error' || realtime.status === 'closed'
+        ? t('baseChatAst.status.offline')
+        : realtime.status === 'connecting' || realtime.status === 'connected'
+          ? t('baseChatAst.status.connecting')
+          : t('baseChatAst.status.unknown');
+
+  return { live, realtimeLabel };
+}
+
 function presenceStateLabel(t: TFunction, value: unknown, fallback: 'online' | 'editing') {
   const state = String(value ?? fallback).toLowerCase();
 
@@ -8065,11 +8081,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     }, [projectId, currentWorkspaceId, language, rollbackDatabase, rollbackTarget, t]);
 
     const headerPresence = useMemo(
-      () => dedupeCollaborationPresence(headerCollaboration.snapshot?.presence ?? []),
-      [headerCollaboration.snapshot?.presence],
+      () =>
+        headerCollaboration.snapshot?.ready ? dedupeCollaborationPresence(headerCollaboration.snapshot.presence) : [],
+      [headerCollaboration.snapshot?.ready, headerCollaboration.snapshot?.presence],
     );
 
-    const headerPresenceTooltip = collaborationPresenceTooltip(t, language, headerPresence);
+    const headerPresenceTooltip = headerCollaboration.snapshot?.ready
+      ? collaborationPresenceTooltip(t, language, headerPresence)
+      : t('baseChatAst.collaboration.notSynced');
 
     const copyProjectConversation = useCallback(async () => {
       const currentMessages = messages ?? [];
@@ -12683,9 +12702,6 @@ function ProjectIdeApiServicePanel({
         ...current,
         data: {
           ...(current.data ?? {}),
-          presence: dedupeCollaborationPresence(
-            collaborationRealtime.snapshot?.presence ?? current.data?.presence ?? [],
-          ),
           comments: collaborationRealtime.snapshot?.comments ?? current.data?.comments ?? [],
         },
       };
@@ -13011,11 +13027,51 @@ function ProjectIdeApiServicePanel({
     panel === 'collaborators'
       ? {
           ...payload?.data,
-          realtime: { status: snapshot?.status, error: snapshot?.error, lastEvent: snapshot?.lastEvent },
+
+          // A live roster (including []) outranks every GET. Keep HTTP history intact for outages.
+          presence: snapshot?.ready ? snapshot.presence : (payload?.data?.presence ?? snapshot?.presence),
+          realtime: {
+            status: snapshot?.status,
+            ready: snapshot?.ready,
+            error: snapshot?.error,
+            lastEvent: snapshot?.lastEvent,
+          },
         }
       : (payload?.data ?? {});
 
   const project = payload?.project ?? {};
+
+  const feedback = (
+    <>
+      {error ? (
+        <div
+          className="mb-4 flex items-start gap-3 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
+          role="alert"
+        >
+          <span className="flex-1">{error}</span>
+          <PanelButton
+            type="button"
+            variant="danger"
+            size="sm"
+            onClick={() => void loadPanel({ retry: true })}
+            disabled={busy}
+          >
+            {t('chat.copy.retry_9f5cd8a2')}
+          </PanelButton>
+        </div>
+      ) : null}
+      {!error && actionNotice ? (
+        <div
+          className="mb-4 flex items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm text-bolt-elements-textSecondary"
+          role="status"
+          aria-live="polite"
+        >
+          <span className={busy ? 'i-ph:spinner-gap animate-spin' : 'i-ph:check-circle'} aria-hidden />
+          <span>{actionNotice}</span>
+        </div>
+      ) : null}
+    </>
+  );
 
   return (
     <div
@@ -13037,6 +13093,10 @@ function ProjectIdeApiServicePanel({
        * titre est déjà dans l'en-tête mobile gelé.
        */}
       <IdePanelHeader icon={icon} title={title} />
+      {/* Keep collaboration feedback in its own row so the form can scroll independently. */}
+      {panel === 'collaborators' && (error || actionNotice) && (
+        <div className="bolt-project-collaboration-feedback">{feedback}</div>
+      )}
       {/*
        * pb-20: the service panel and the bottom terminal are flex siblings. When a
        * tall panel (e.g. Settings) is open in a short viewport, its scroller is
@@ -13046,33 +13106,7 @@ function ProjectIdeApiServicePanel({
        * Save is always cleanly clickable.
        */}
       <div className="min-h-0 flex-1 overflow-auto p-4 pb-20">
-        {error ? (
-          <div
-            className="mb-4 flex items-start gap-3 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
-            role="alert"
-          >
-            <span className="flex-1">{error}</span>
-            <PanelButton
-              type="button"
-              variant="danger"
-              size="sm"
-              onClick={() => void loadPanel({ retry: true })}
-              disabled={busy}
-            >
-              {t('chat.copy.retry_9f5cd8a2')}
-            </PanelButton>
-          </div>
-        ) : null}
-        {!error && actionNotice ? (
-          <div
-            className="mb-4 flex items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm text-bolt-elements-textSecondary"
-            role="status"
-            aria-live="polite"
-          >
-            <span className={busy ? 'i-ph:spinner-gap animate-spin' : 'i-ph:check-circle'} aria-hidden />
-            <span>{actionNotice}</span>
-          </div>
-        ) : null}
+        {panel !== 'collaborators' && feedback}
         {createdShareLink ? (
           <div
             className="mb-4 grid gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-2 text-sm"
@@ -16241,22 +16275,19 @@ function ProjectIdePanelContent({
     const collaborators = data.collaborators ?? [];
     const presence = dedupeCollaborationPresence(data.presence ?? []);
     const comments = data.comments ?? [];
-    const activity = data.activity ?? [];
+
+    // ProjectActivity.id identifies a record. Preserve API order and keep unkeyed entries separate.
+    type FeedEvent = { id?: string; action: string; actorUserId?: string; createdAt?: string };
+
+    const events: FeedEvent[] = data.activity ?? [];
+    const byId = new Map(events.map((event, index) => [event.id || index, event]));
+    const activity = Array.from(byId.values()).slice(-8);
     const shareLinks = data.shareLinks ?? [];
     const terminalPermissions = data.terminalPermissions ?? {};
     const aiConversation = data.aiConversation ?? { shared: false, mode: 'comment' };
     const realtime = data.realtime ?? { status: 'idle' };
 
-    const realtimeLabel =
-      realtime.status === 'connected'
-        ? t('baseChatAst.status.live')
-        : realtime.status === 'reconnecting'
-          ? t('baseChatAst.status.reconnecting')
-          : realtime.status === 'error' || realtime.status === 'closed'
-            ? t('baseChatAst.status.offline')
-            : realtime.status === 'connecting'
-              ? t('baseChatAst.status.connecting')
-              : t('baseChatAst.status.unknown');
+    const { live, realtimeLabel } = collaborationDisplayState(realtime, t);
 
     return (
       <div className="bolt-project-collaboration-tool">
@@ -16265,13 +16296,17 @@ function ProjectIdePanelContent({
             <div>
               <h3>{t('chat.copy.presence_89a8a335')}</h3>
               <p>
-                {t('baseChatAst.counts.presenceOnline', {
-                  shown: formatBaseChatAstNumber(language, presence.length),
-                  count: presence.length,
-                })}
+                {live
+                  ? t('baseChatAst.counts.presenceOnline', {
+                      shown: formatBaseChatAstNumber(language, presence.length),
+                      count: presence.length,
+                    })
+                  : t('baseChatAst.collaboration.notSynced')}
               </p>
             </div>
-            <span className="bolt-project-collaboration-live">{realtimeLabel}</span>
+            <span className="bolt-project-collaboration-live" data-live={live}>
+              {realtimeLabel}
+            </span>
           </div>
           {realtime.error ? (
             <div className="bolt-project-empty-panel">{t('baseChatAst.collaboration.realtimeError')}</div>
@@ -16299,16 +16334,23 @@ function ProjectIdePanelContent({
                         repli: t('baseChatAst.collaboration.participant', { index: index + 1 }),
                       })}
                     </strong>
-                    <small>
-                      {presenceStateLabel(t, user.mode, 'editing')}{' '}
-                      {user.filePath ? t('chat.copy.inValue0_79271ca2', { value0: user.filePath }) : ''}
-                    </small>
+                    {live ? (
+                      <small>
+                        {presenceStateLabel(t, user.mode, 'editing')}{' '}
+                        {user.filePath ? t('chat.copy.inValue0_79271ca2', { value0: user.filePath }) : ''}
+                      </small>
+                    ) : (
+                      <small>{user.filePath}</small>
+                    )}
                   </div>
-                  <em>{presenceStateLabel(t, user.status, 'online')}</em>
+                  {live && <em>{presenceStateLabel(t, user.status, 'online')}</em>}
                 </div>
               ))
             ) : (
-              <PanelEmptyState icon="i-ph:users" title={t('chat.copy.noActivePresenceYet_5bb4c6e2')} />
+              <PanelEmptyState
+                icon="i-ph:users"
+                title={live ? t('chat.copy.noActivePresenceYet_5bb4c6e2') : t('baseChatAst.collaboration.noSnapshot')}
+              />
             )}
           </div>
         </section>
@@ -16517,17 +16559,20 @@ function ProjectIdePanelContent({
             </div>
           </div>
           <PanelRows
-            rows={activity.slice(-8).map((event: any) => [
-              formatProjectActivityAction(t, event.action),
-              event.actorUserId
-                ? t('baseChatAst.collaboration.by', {
-                    user: libellePersonne({
-                      userId: event.actorUserId,
-                      repli: t('baseChatAst.collaboration.participantUnknown'),
-                    }),
-                  })
-                : t('baseChatAst.collaboration.system'),
-            ])}
+            rowKeys={activity.map((event) => event.id)}
+            rows={activity.map((event) => {
+              const actor = event.actorUserId
+                ? t('baseChatAst.collaboration.by', { user: t('baseChatAst.collaboration.participantUnknown') })
+                : t('baseChatAst.collaboration.system');
+              const time =
+                event.createdAt &&
+                formatBaseChatAstDateTime(language, event.createdAt, {
+                  dateStyle: 'short',
+                  timeStyle: 'medium',
+                });
+
+              return [formatProjectActivityAction(t, event.action), time ? `${actor} · ${time}` : actor];
+            })}
             empty={t('baseChatAst.collaboration.noActivity')}
           />
         </section>
@@ -17164,6 +17209,14 @@ function ProjectActivityPanel({
 }
 
 function formatProjectActivityAction(t: TFunction, action: string) {
+  if (action === 'project.collaborator.add') {
+    return t('projectActivity.action.collaboratorAdded');
+  }
+
+  if (action === 'project.collaborator.remove') {
+    return t('projectActivity.action.collaboratorRemoved');
+  }
+
   const labels: Record<string, string> = {
     activity: t('baseChatAst.common.activity'),
     collaborator: t('baseChatAst.common.collaborators'),
@@ -25978,7 +26031,17 @@ function ProjectDeploymentAction({
   );
 }
 
-function PanelRows({ rows, events, empty }: { rows: any[]; events?: any[]; empty?: string }) {
+function PanelRows({
+  rows,
+  rowKeys,
+  events,
+  empty,
+}: {
+  rows: any[];
+  rowKeys?: (string | undefined)[];
+  events?: any[];
+  empty?: string;
+}) {
   const { t, i18n } = useTranslation();
   const language = resolvedBaseChatLanguage(i18n);
 
@@ -26006,7 +26069,7 @@ function PanelRows({ rows, events, empty }: { rows: any[]; events?: any[]; empty
     <div className="bolt-panel-rows overflow-hidden rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2">
       {normalized.map(([title, detail], index) => (
         <div
-          key={`${title}-${index}`}
+          key={rowKeys?.[index] || `${title}-${index}`}
           className="bolt-panel-row border-b border-bolt-elements-borderColor px-4 py-3 last:border-b-0"
         >
           <div className="bolt-panel-row-title text-sm font-medium text-bolt-elements-textPrimary">{title}</div>
