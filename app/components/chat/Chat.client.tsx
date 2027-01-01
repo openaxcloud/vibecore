@@ -4,6 +4,7 @@ import { useChat } from '@ai-sdk/react';
 import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
 import { useStore } from '@nanostores/react';
 import { useSearchParams } from 'react-router';
+import { flushSync } from 'react-dom';
 import { generateId, type Message } from 'ai';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
@@ -2801,8 +2802,44 @@ export const ChatImpl = memo(
       return () => window.removeEventListener('vibecore:edit-message', onEdit);
     }, [isLoading, fakeLoading, input, draftFromHistory]);
 
+    /*
+     * Select the actual thread before saving a history checkpoint. The IDE rejects
+     * writes to another conversation while the previous conversation is active.
+     */
+    const selectHistoryThread = (conversationId: string, thread: Message[]) => {
+      if (
+        !projectId ||
+        !viewerId ||
+        !conversationId ||
+        !thread.length ||
+        isLoading ||
+        fakeLoading ||
+        persistInFlightRef.current ||
+        creationDeConversationRef.current ||
+        metadataAiConversationId !== chatMetadata.get()?.aiConversationId
+      ) {
+        return false;
+      }
+
+      annulerRattrapage();
+      terminalRecovery.cancel();
+      generationDuFilRef.current += 1;
+      backendAiConversationIdRef.current = conversationId;
+      workbenchStore.markHydratedMessages(thread.map((message) => message.id));
+      latestMessagesRef.current = thread;
+
+      flushSync(() => {
+        chatMetadata.set({ ...chatMetadata.get(), aiConversationId: conversationId });
+        setPendingEdit(undefined);
+        setMessages(thread);
+      });
+
+      return true;
+    };
+
     const chatView = (
       <BaseChat
+        selectHistoryThread={selectHistoryThread}
         creatingConversation={submittedPrompt.current?.draftScope === composerDraftScope(projectId, viewerId, null)}
         draftConversationId={metadataAiConversationId ?? null}
         draftHostRef={setDraftHost}

@@ -2367,6 +2367,7 @@ interface BaseChatProps {
   viewerId?: string;
   draftConversationId?: string | null;
   creatingConversation?: boolean;
+  selectHistoryThread?: (conversationId: string, thread: Message[]) => boolean;
   projectUrl?: string;
   initialIdePanels?: Record<string, any>;
 }
@@ -2433,6 +2434,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       viewerId,
       draftConversationId,
       creatingConversation,
+      selectHistoryThread,
       projectUrl,
       initialIdePanels,
     },
@@ -2749,6 +2751,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       if (restoredScope.current !== draftScope) {
         const first = restoredScope.current === undefined;
+
         const assigningId =
           creatingConversation &&
           draftConversationId &&
@@ -7913,34 +7916,53 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         setConversationHistoryOpen(false);
 
         if (projectId && checkpoint.conversationId !== `project:${projectId}`) {
-          const currentMemory = await getProjectIdeMemory(projectId, currentWorkspaceId).catch(() => undefined);
-          await saveProjectIdeMemory(
-            projectId,
-            {
-              chat: {
-                id: `project:${projectId}`,
-                description: checkpoint.conversationTitle,
-                metadata: checkpoint.backendConversationId
-                  ? {
-                      ...(currentMemory?.chat?.metadata ?? {}),
-                      aiConversationId: checkpoint.backendConversationId,
-                    }
-                  : currentMemory?.chat?.metadata,
-                messages: checkpoint.messages,
-                archivedMessages: [],
+          const currentMemory = getProjectIdeMemorySync(projectId, currentWorkspaceId);
+          const destination = checkpoint.backendConversationId;
 
-                /*
-                 * Replace (not union-merge) the transcript. Without clearMessages
-                 * the older/shorter checkpoint list gets unioned with the live
-                 * messages keyed by id, so every newer message resurfaces and the
-                 * restore does nothing. archivedMessages: [] is likewise ignored
-                 * unless cleared.
-                 */
-                clearMessages: true,
+          if (
+            destination &&
+            destination !== draftConversationId &&
+            !selectHistoryThread?.(destination, checkpoint.messages)
+          ) {
+            toast.error(t('baseChatAst.editor.saveFailed'));
+            return;
+          }
+
+          try {
+            await saveProjectIdeMemory(
+              projectId,
+              {
+                chat: {
+                  id: `project:${projectId}`,
+                  description: checkpoint.conversationTitle,
+                  metadata: checkpoint.backendConversationId
+                    ? {
+                        ...(currentMemory?.chat?.metadata ?? {}),
+                        aiConversationId: checkpoint.backendConversationId,
+                      }
+                    : currentMemory?.chat?.metadata,
+                  messages: checkpoint.messages,
+                  archivedMessages: [],
+
+                  /*
+                   * Replace (not union-merge) the transcript. Without clearMessages
+                   * the older/shorter checkpoint list gets unioned with the live
+                   * messages keyed by id, so every newer message resurfaces and the
+                   * restore does nothing. archivedMessages: [] is likewise ignored
+                   * unless cleared.
+                   */
+                  clearMessages: true,
+                },
               },
-            },
-            currentWorkspaceId,
-          ).catch((error) => console.error('Failed to load archived project conversation', error));
+              currentWorkspaceId,
+            );
+          } catch (error) {
+            console.error('Failed to load archived project conversation', error);
+            toast.error(t('baseChatAst.editor.saveFailed'));
+
+            return;
+          }
+
           window.location.hash = checkpoint.messageId ? `chat-message-${checkpoint.messageId}` : '';
           window.location.reload();
 
@@ -7985,7 +8007,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         window.requestAnimationFrame(tryFocus);
       },
-      [projectId, currentWorkspaceId],
+      [projectId, currentWorkspaceId, draftConversationId, selectHistoryThread, t],
     );
 
     const openCheckpointChanges = useCallback(
