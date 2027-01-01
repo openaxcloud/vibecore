@@ -1385,3 +1385,61 @@ it('manual Stop preserves a closed proposal for review while the next file is in
   expect(await store.applyAutomaticAgentPatchProposal(closed.id, true)).toBe('ignored');
   expect(runtimeAdapterMock.writeFile).not.toHaveBeenCalled();
 });
+
+it.each(['same batch', 'next batch', 'absent'])('React staged import — %s', async (arrival) => {
+  const store = new WorkbenchStore();
+  stores.push(store);
+  store.configureProject('react-fixture');
+  store.setAgentPatchReviewRequired(true);
+  await store.loadRuntimeFiles();
+  vi.spyOn(store, 'startPreviewServer').mockResolvedValue(undefined);
+  vi.spyOn(store, 'restartPreviewServer').mockResolvedValue('started');
+
+  const app = "import Card from './Card';\nexport default function App() { return <Card />; }";
+  const card = 'export default function Card() { return <p>Bonjour</p>; }';
+  const first = chatBatch(store, 'first');
+  first.feed(generated('src/App.tsx', app));
+  await store.attendreLaFinDesTaches();
+  expect(first.rows()).toMatchObject([{ status: 'pending' }]);
+  expect(shouldAutoApplyPatch({ ...first.rows()[0], autoApplyEnabled: true })).toBe(false);
+  expect(runtimeFiles.size).toBe(0);
+
+  if (arrival === 'same batch') {
+    first.feed(generated('src/Card.tsx', card));
+  }
+
+  first.feed('</boltArtifact>');
+  await store.attendreLaFinDesTaches();
+  expect(runtimeFiles.size).toBe(0);
+
+  if (arrival !== 'same batch') {
+    expect(first.rows()).toMatchObject([
+      { status: 'failed', missingImport: { filePath: 'src/App.tsx', importSpecifier: './Card' } },
+    ]);
+    await store.acceptAllAgentPatchProposals();
+    await store.loadRuntimeFiles();
+    expect(first.rows()[0].status).toBe('failed');
+    expect(runtimeFiles.size).toBe(0);
+
+    if (arrival === 'absent') {
+      return;
+    }
+
+    const second = chatBatch(store, 'second');
+    second.feed(generated('src/Card.tsx', card) + '</boltArtifact>');
+    await store.attendreLaFinDesTaches();
+    await store.acceptAllAgentPatchProposals();
+    expect([...runtimeFiles.keys()]).toEqual(['src/Card.tsx']);
+    expect(first.rows()[0].status).toBe('pending');
+  }
+
+  expect(shouldAutoApplyPatch({ ...first.rows()[0], autoApplyEnabled: true })).toBe(true);
+  await store.acceptAllAgentPatchProposals();
+  // A new project can also receive Vite metadata. Compare the two React files in write order.
+  const reactFiles = [...runtimeFiles.entries()].filter(([path]) => path.endsWith('.tsx'));
+  expect(reactFiles).toEqual([
+    ['src/Card.tsx', card + '\n'],
+    ['src/App.tsx', app + '\n'],
+  ]);
+  expect(first.rows()[0]).toMatchObject({ status: 'accepted', error: undefined, missingImport: undefined });
+});
