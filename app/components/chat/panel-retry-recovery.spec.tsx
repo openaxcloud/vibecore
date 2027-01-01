@@ -50,13 +50,8 @@ const wrapperSource = readFileSync(resolve(app, 'components/chat/BaseChat.tsx'),
 const wrapperTree = ts.createSourceFile('BaseChat.tsx', wrapperSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
 let fetchCallback = '';
-let realtimeExpression = '';
 
 function findFetch(node: ts.Node) {
-  if (ts.isVariableDeclaration(node) && node.name.getText(wrapperTree) === 'realtimeLabel' && node.initializer) {
-    realtimeExpression = node.initializer.getText(wrapperTree);
-  }
-
   if (
     ts.isVariableDeclaration(node) &&
     node.name.getText(wrapperTree) === 'fetchPanel' &&
@@ -130,7 +125,10 @@ type Extracted = {
   slowLoadMs: number;
 };
 
-function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracted {
+function wrapper(
+  fetcher: typeof fetch,
+  snapshot?: { status: string; ready?: boolean; presence?: unknown[] },
+): Extracted {
   const bindings = {
     React,
     DatabaseHeading,
@@ -167,12 +165,13 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
     }: {
       panel: string;
       onSubmit: (body: FormData) => Promise<boolean>;
-      data: { attempt?: string; realtime?: { status: string } };
+      data: { attempt?: string; realtime?: { status: string }; presence?: unknown[] };
       busy: boolean;
     }) => (
       <div
         data-panel-content
         data-realtime={data.realtime?.status}
+        data-presence={JSON.stringify(data.presence)}
         data-attempt={data.attempt}
         data-busy={String(busy)}
       >
@@ -998,6 +997,12 @@ describe('collaborators lifecycle', () => {
     expect(label((key: BaseChatAstKey) => baseChatAstEn[key], value, 'online')).toBe(en);
   });
 
+  const displaySource = declarations('components/chat/BaseChat.tsx', ['collaborationDisplayState']);
+
+  const display = new Function(
+    ts.transpileModule(displaySource, {}).outputText + '\nreturn collaborationDisplayState;',
+  )();
+
   it.each([
     [undefined, 'unknown'],
     ['idle', 'unknown'],
@@ -1007,8 +1012,16 @@ describe('collaborators lifecycle', () => {
     ['error', 'offline'],
     ['connected', 'live'],
   ])('labels presence %s only from the reported client state', (status, expected) => {
-    const label = new Function('realtime', 't', `return ${realtimeExpression}`);
-    expect(label({ status }, translate)).toBe(`baseChatAst.status.${expected}`);
+    const state = display({ status, ready: status === 'connected' }, translate);
+    expect(state.realtimeLabel).toBe(`baseChatAst.status.${expected}`);
+    expect(state.live).toBe(expected === 'live');
+  });
+
+  it.each([false, undefined])('does not announce live on open without ready (%s)', (ready) => {
+    expect(display({ status: 'connected', ready }, translate)).toEqual({
+      live: false,
+      realtimeLabel: 'baseChatAst.status.connecting',
+    });
   });
 
   const failure = { status: 'error', data: null, error: { code: 'PANEL_NOT_FOUND', retryable: false } };
@@ -1030,6 +1043,24 @@ describe('collaborators lifecycle', () => {
     await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     expect(document.querySelector('[data-attempt="loaded"]')).not.toBeNull();
     expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('keeps an empty ready roster authoritative across a divergent GET and a poll', async () => {
+    vi.useFakeTimers();
+
+    const alice = { sessionId: 'a', displayName: 'Alice', status: 'online' };
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ status: 'ok', data: { presence: [alice] } }));
+    const { Panel } = wrapper(fetcher, { status: 'connected', ready: true, presence: [] });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="collaborators" />));
+
+    const roster = () => document.querySelector('[data-panel-content]')?.getAttribute('data-presence');
+    expect(roster()).toBe('[]');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(projectPanelRefreshIntervalMs('collaborators'));
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(roster()).toBe('[]');
   });
 
   it.each(['error', 'connecting', 'connected'])(

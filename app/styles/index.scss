@@ -17293,13 +17293,31 @@ body :where(.lucide, svg[data-lucide]) {
   overflow-wrap: anywhere;
 }
 
+.bolt-project-collaboration-feedback {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px 16px;
+
+  > * {
+    margin-bottom: 0;
+  }
+}
+
 .bolt-project-collaboration-live {
-  border: 1px solid color-mix(in srgb, var(--vc-ide-accent-success), transparent 65%);
+  border: 1px solid var(--vc-ide-border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--vc-ide-accent-success), transparent 90%);
-  color: var(--vc-ide-accent-success-on-tint);
+  background: var(--vc-ide-bg-app);
+  color: var(--vc-ide-text-secondary);
   font-size: 11px;
   padding: 3px 8px;
+}
+
+.bolt-project-collaboration-live[data-live='true'] {
+  border: 1px solid color-mix(in srgb, var(--vc-ide-accent-success), transparent 65%);
+  background: color-mix(in srgb, var(--vc-ide-accent-success), transparent 90%);
+  color: var(--vc-ide-accent-success-on-tint);
 }
 
 .bolt-project-collaboration-users,
