@@ -13091,6 +13091,7 @@ function ProjectIdeApiServicePanel({
               type="button"
               variant="outline"
               size="sm"
+              className="min-h-11 justify-self-start px-3"
               disabled={busy}
               onClick={() => {
                 setExtensionFailure(undefined);
