@@ -70,3 +70,23 @@ node_modules/.bin/vitest run app/lib/runtime/ecritures-en-attente-cablage.spec.t
 ```
 
 Résultat local de la contre-vérification — 118 tests réussis dans 12 suites, ESLint sans erreur sur les 11 fichiers TypeScript modifiés, contrôle web `tsc --project tsconfig.web.json --noEmit` et `git diff --check` réussis.
+
+## Création de conversation suspendue avant append
+
+Sur `af2c8de486485b6725577b9b13c205b75031e329`, le test a reproduit deux fois le défaut. Avec un historique local, sans identifiant serveur, envoyer le texte synthétique `old` et `a.png`, suspendre la création, appeler le rappel de confirmation d’effacement du même projet, puis libérer la création. La capture d’append contenait encore `old` et `a.png` en français et en anglais.
+
+La contre-épreuve reprend les fonctions de Chat.client depuis le fichier modifié, y compris la création partagée, l’enveloppe d’envoi, l’arrêt et la remise à zéro. Le montage Chromium hors ligne utilise le composeur ChatBox, un PNG synthétique et des doubles locaux pour les appels réseau, le stockage et append. Le test appelle directement les rappels d’arrêt et d’effacement. Il ne teste pas les dialogues de confirmation de l’IDE ni la persistance distante.
+
+Chaque ligne a été vérifiée en français tactile émulé et en anglais au clavier. Chaque scénario déclenche une seule création simulée.
+
+| Pendant l’attente | Appels à append | Sauvegardes du fil vide |
+| --- | ---: | ---: |
+| Effacement puis saisie d’un nouveau brouillon | 0 | 1 |
+| Arrêt puis saisie d’un nouveau brouillon | 0 | 0 |
+| Envoi autorisé sans interruption | 1, avec a.png | 0 |
+| Effacement et nouvel envoi avec b.png avant libération | 1, avec b.png uniquement | 0 |
+| Deux effacements successifs | 0 | 1 |
+
+Les nouveaux brouillons restent saisis. Lors du nouvel envoi, la lecture tardive de la mémoire destinée à l’archive ne déclenche aucun effacement du nouveau fil.
+
+Les 12 suites précédentes et les suites `active-conversation.spec.ts`, `creation-partagee.spec.ts` et `rattrapage-cablage.spec.ts` totalisent 136 tests réussis. TypeScript web et ESLint sur les fichiers modifiés passent. Les deux commandes de `i18n:check` ont été exécutées directement. `node scripts/i18n/validate-catalogs.mjs` relève 19 293 clés concordantes et `node scripts/i18n/scan-source.mjs --check` valide la référence inchangée. Le lecteur d’images utilise le message localisé fourni par l’appelant pour le rejet de données invalides.

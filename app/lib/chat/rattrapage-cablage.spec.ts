@@ -74,7 +74,12 @@ describe('câblage du rattrapage à la reprise', () => {
     expect(fin).toBeGreaterThan(debut);
 
     const wrapper = source.slice(debut, fin);
-    expect(wrapper).toMatch(/=> \{\s*await ensureProjectAiConversation\(\)/);
+    expect(wrapper).toContain('return dispatchAfterCreation(');
+    expect(wrapper).toContain('generation: generationDuFilRef.current');
+    expect(wrapper).toContain('return await ensureProjectAiConversation();');
+    expect(wrapper.indexOf('return await ensureProjectAiConversation();')).toBeLessThan(
+      wrapper.indexOf('return append(...args);'),
+    );
     expect(wrapper).toContain('return append(...args);');
     expect(source.match(/\bappend\(\s*\{[^{}]*?\brole:\s*'user'/g) ?? []).toEqual([]);
     expect(source.match(/\benvoyer\(\s*\{[^{}]*?\brole:\s*'user'/g)).toHaveLength(4);

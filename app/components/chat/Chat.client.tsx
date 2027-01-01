@@ -77,6 +77,7 @@ import { supabaseConnection } from '~/lib/stores/supabase';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
 import type { LlmErrorAlertType } from '~/types/actions';
 import { partagerLaCreation } from './creation-partagee';
+import { dispatchAfterCreation } from './active-conversation';
 import { fautIlAdopterLaTranscriptionRestauree } from './late-stored-transcript';
 import { projectAiMessagesToChatMessages, type ProjectAiMessagesResponse } from './projectAiTranscript';
 import { PendingComposerShell } from './PendingComposerShell';
@@ -336,8 +337,6 @@ export const ChatImpl = memo(
     const [fakeLoading, setFakeLoading] = useState(false);
     const preparation = useRef<AbortController | null>(null);
 
-    useLayoutEffect(() => () => preparation.current?.abort(), [discardImages]);
-
     const abandonImageDraft = useCallback(() => {
       preparation.current?.abort();
       setFakeLoading(false);
@@ -587,10 +586,23 @@ export const ChatImpl = memo(
      */
     const generationDuFilRef = useRef(0);
     const creationDeConversationRef = useRef<Promise<string> | null>(null);
+    const creationScope = useRef(0);
     const filVideParLUtilisateurRef = useRef(false);
 
     const backendAiConversationIdRef = useRef<string | undefined>(
       projectIdeMode ? chatMetadata.get()?.aiConversationId : undefined,
+    );
+
+    useLayoutEffect(
+      () => () => {
+        preparation.current?.abort();
+        preparation.current = null;
+        backendAiConversationIdRef.current = undefined;
+        generationDuFilRef.current += 1;
+        creationScope.current += 1;
+        creationDeConversationRef.current = null;
+      },
+      [discardImages],
     );
 
     /*
@@ -655,6 +667,8 @@ export const ChatImpl = memo(
        * (voir `creation-partagee.ts`).
        */
       return partagerLaCreation(creationDeConversationRef, async () => {
+        const scope = creationScope.current;
+
         const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ai/conversations`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -674,6 +688,11 @@ export const ChatImpl = memo(
 
         if (!conversationId) {
           throw Object.assign(new Error(), { code: 'CHAT_CONVERSATION_ID_MISSING' });
+        }
+
+        // A different scope can detach this request while the POST is pending.
+        if (creationScope.current !== scope || chatMetadata.get()?.aiConversationId) {
+          return conversationId;
         }
 
         const nextMetadata = { ...(chatMetadata.get() ?? {}), aiConversationId: conversationId };
@@ -715,7 +734,11 @@ export const ChatImpl = memo(
         try {
           const conversationId = await ensureProjectAiConversation();
 
-          if (!conversationId || generation !== generationDuFilRef.current) {
+          if (
+            !conversationId ||
+            generation !== generationDuFilRef.current ||
+            conversationId !== (chatMetadata.get()?.aiConversationId ?? backendAiConversationIdRef.current)
+          ) {
             return;
           }
 
@@ -1439,14 +1462,34 @@ export const ChatImpl = memo(
      * qu'une fois ; si elle échoue, on envoie quand même — comme avant.
      */
     const envoyer = useCallback(
-      async (...args: Parameters<typeof append>) => {
-        await ensureProjectAiConversation().catch((erreur) => {
-          logger.warn('conversation non créée avant l’envoi', (erreur as Error)?.message);
-        });
+      (...args: Parameters<typeof append>) => {
+        // Automatic project prompts have no composer preparation of their own.
+        if (!preparation.current || preparation.current.signal.aborted) {
+          preparation.current = new AbortController();
+        }
 
-        return append(...args);
+        return dispatchAfterCreation(
+          () => ({
+            generation: generationDuFilRef.current,
+            operation: preparation.current,
+            id: projectIdeMode
+              ? (chatMetadata.get()?.aiConversationId ?? backendAiConversationIdRef.current)
+              : undefined,
+          }),
+          async () => {
+            try {
+              return await ensureProjectAiConversation();
+            } catch (erreur) {
+              logger.warn('conversation non créée avant l’envoi', (erreur as Error)?.message);
+              return undefined;
+            }
+          },
+          () => {
+            return append(...args);
+          },
+        );
       },
-      [append, ensureProjectAiConversation],
+      [append, ensureProjectAiConversation, projectIdeMode],
     );
 
     useEffect(() => {
@@ -1580,13 +1623,15 @@ export const ChatImpl = memo(
     useEffect(() => {
       let current = true;
 
+      const generation = generationDuFilRef.current;
+
       processSampledMessages({
         messages,
         initialMessages,
         isLoading,
         parseMessages,
         persistMessageHistory,
-        isCurrent: () => current,
+        isCurrent: () => current && generation === generationDuFilRef.current,
       });
 
       return () => {
@@ -1983,6 +2028,8 @@ export const ChatImpl = memo(
     useEffect(() => {
       let cancelled = false;
 
+      const generation = generationDuFilRef.current;
+
       if (!projectIdeMode || !projectId) {
         return () => {
           cancelled = true;
@@ -1991,7 +2038,7 @@ export const ChatImpl = memo(
 
       getProjectIdeMemory(projectId)
         .then(async (memory) => {
-          if (cancelled) {
+          if (cancelled || generation !== generationDuFilRef.current) {
             return;
           }
 
@@ -2087,7 +2134,11 @@ export const ChatImpl = memo(
           const verifiedIdea = matchesFirstIdea(firstIdea, pendingPrompt.id, prompt) ? firstIdea : undefined;
 
           // Preserve the manual fallback, but never restart a bounded run as Auto on reload.
-          if (!(await canAutomaticallyReplayPrompt(projectId)) || cancelled) {
+          if (
+            !(await canAutomaticallyReplayPrompt(projectId)) ||
+            cancelled ||
+            generation !== generationDuFilRef.current
+          ) {
             return;
           }
 
@@ -2828,13 +2879,22 @@ export const ChatImpl = memo(
         onRewindToMessage={handleRewindToMessage}
         resetChat={() => {
           abandonImageDraft();
+          generationDuFilRef.current += 1;
+          submittedPrompt.current = undefined;
+
+          const resetGeneration = generationDuFilRef.current;
+
+          const stillEmpty = () =>
+            resetGeneration === generationDuFilRef.current &&
+            !submittedPrompt.current &&
+            !latestMessagesRef.current.length;
 
           if (projectIdeMode && projectId) {
             getProjectIdeMemory(projectId)
               .then((memory) => {
                 const currentMessages = messages.filter((message) => !message.annotations?.includes('no-store'));
 
-                if (!currentMessages.length) {
+                if (!currentMessages.length || resetGeneration !== generationDuFilRef.current) {
                   return;
                 }
 
@@ -2850,8 +2910,7 @@ export const ChatImpl = memo(
                   chat: {
                     id: `project:${projectId}`,
                     description: description ?? copy['chatClient.project.agent'],
-                    messages: [],
-                    clearMessages: true,
+                    ...(stillEmpty() ? { messages: [], clearMessages: true } : {}),
                     conversations: [
                       ...(memory.chat?.conversations ?? []),
                       {
@@ -2879,7 +2938,6 @@ export const ChatImpl = memo(
           filVideParLUtilisateurRef.current = true;
           annulerRattrapage();
           terminalRecovery.cancel();
-          generationDuFilRef.current += 1;
           setMessages([]);
           latestMessagesRef.current = [];
           backendAiConversationIdRef.current = undefined;
@@ -2920,7 +2978,7 @@ export const ChatImpl = memo(
               .catch((error) => {
                 logStore.logError('Failed to open a fresh project AI conversation', error);
               })
-              .then(() => persistMessageHistory([]))
+              .then(() => (stillEmpty() ? persistMessageHistory([]) : undefined))
               .catch((error) => {
                 logger.error('Failed to reset chat history', error);
                 toast.error(copy['chatClient.history.resetFailed']);

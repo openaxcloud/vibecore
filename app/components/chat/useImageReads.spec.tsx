@@ -142,6 +142,26 @@ describe.each(['fr', 'en'])('image draft (%s)', (language) => {
     }
   });
 
+  it('reports malformed data through the localized read failure', async () => {
+    const { result } = setup(language);
+    const failure = language === 'fr' ? 'Lecture impossible' : 'Read failed';
+
+    const reader = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader) {
+      this.onload?.(new ProgressEvent('load') as ProgressEvent<FileReader>);
+    });
+
+    try {
+      await act(async () => {
+        expect(await result.current.add(image('broken.png'), failure)).toBe(false);
+      });
+      expect(toast.error).toHaveBeenCalledWith(failure);
+      expect(result.current.files).toEqual([]);
+      expect(result.current.busy).toBe(false);
+    } finally {
+      reader.mockRestore();
+    }
+  });
+
   it('a failed read releases its slot without changing ready entries', async () => {
     const { result } = setup(language);
 

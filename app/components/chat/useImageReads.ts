@@ -110,7 +110,7 @@ export function useImageReads(scope: string, language: string) {
           const data = reader.result;
 
           if (typeof data !== 'string' || !data.startsWith('data:image/') || !data.includes(';base64,')) {
-            reject(new Error('Invalid image data'));
+            reject(new Error(failure));
             return;
           }
 
