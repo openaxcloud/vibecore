@@ -12392,6 +12392,7 @@ function ProjectIdeApiServicePanel({
   // One-time share link returned by the share-link action; the raw token is never re-listed afterwards.
   const [createdShareLink, setCreatedShareLink] = useState<string | undefined>();
   const loadingPanelRef = useRef(false);
+  const failedPanelRead = useRef<string>();
 
   const [lastLoadedAt, setLastLoadedAt] = useState<string | undefined>(() =>
     initialPayload ? new Date().toISOString() : seededCache?.lastLoadedAt,
@@ -12487,6 +12488,7 @@ function ProjectIdeApiServicePanel({
       }
 
       loadingPanelRef.current = true;
+      failedPanelRead.current = undefined;
 
       if (!options?.silent) {
         setBusy(true);
@@ -12607,6 +12609,10 @@ function ProjectIdeApiServicePanel({
 
         return result;
       } catch (requestError) {
+        if (!navigator.onLine && !options?.afterWrite) {
+          failedPanelRead.current = panelCacheKey;
+        }
+
         console.error('IDE panel request failed', { panel, requestError });
         setError(t('baseChatAst.panel.loadFailed'));
 
@@ -12644,6 +12650,19 @@ function ProjectIdeApiServicePanel({
 
     void loadPanel({ silent: seeded });
   }, [initialPayload, loadPanel, panel, projectId]);
+
+  useEffect(() => {
+    // Recover only this panel's failed offline GET. Never replay a command or replace a pending read.
+    const resumeRead = () => {
+      if (panelCacheKey && failedPanelRead.current === panelCacheKey) {
+        void loadPanel({ silent: hasCommittedPayloadRef.current });
+      }
+    };
+
+    window.addEventListener('online', resumeRead);
+
+    return () => window.removeEventListener('online', resumeRead);
+  }, [loadPanel, panelCacheKey]);
 
   /*
    * Only surface a manual Retry once the initial load has been stuck past
