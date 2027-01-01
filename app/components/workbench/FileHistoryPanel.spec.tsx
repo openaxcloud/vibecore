@@ -4,6 +4,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EditorHistoryOverlay } from './EditorHistoryOverlay';
 import { FileHistoryPanel } from './FileHistoryPanel';
 import { fileHistoryStore } from '~/lib/stores/fileHistory';
 
@@ -34,6 +35,22 @@ describe('FileHistoryPanel', () => {
   afterEach(() => {
     cleanup();
     fileHistoryStore.configure(undefined);
+  });
+
+  it('returns keyboard focus to the history button after Escape', async () => {
+    await seed('p-focus', ['a', 'b']);
+    render(<EditorHistoryOverlay filePath={FILE} content="b" />);
+
+    const trigger = screen.getByTestId('file-history-open');
+    expect(document.activeElement).not.toBe(trigger);
+    trigger.focus();
+    fireEvent.click(trigger);
+    await screen.findByText('Version 2 / 2');
+
+    const panel = screen.getByTestId('file-history-panel');
+    expect(document.activeElement).toBe(panel);
+    fireEvent.keyDown(panel, { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByTestId('file-history-open'));
   });
 
   it('renders the newest version with the navigation controls', async () => {

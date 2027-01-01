@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileHistoryPanel } from './FileHistoryPanel';
 import { getWorkspaceMiscCopy } from '~/lib/i18n/catalogs/workspace-misc';
@@ -20,6 +20,17 @@ export const EditorHistoryOverlay = memo(({ filePath, content }: EditorHistoryOv
   const copy = getWorkspaceMiscCopy(i18n.resolvedLanguage ?? i18n.language);
   const [open, setOpen] = useState(false);
 
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+
+  // Only an explicit close should move focus back to the remounted trigger.
+  useEffect(() => {
+    if (!open && returnFocus.current) {
+      returnFocus.current = false;
+      triggerRef.current?.focus();
+    }
+  }, [open]);
+
   // Close when the open file changes so history always matches what's on screen.
   useEffect(() => {
     setOpen(false);
@@ -29,6 +40,7 @@ export const EditorHistoryOverlay = memo(({ filePath, content }: EditorHistoryOv
     <>
       {!open && (
         <button
+          ref={triggerRef}
           type="button"
           onClick={() => setOpen(true)}
           data-testid="file-history-open"
@@ -45,7 +57,16 @@ export const EditorHistoryOverlay = memo(({ filePath, content }: EditorHistoryOv
         </button>
       )}
 
-      {open && <FileHistoryPanel filePath={filePath} currentContent={content} onClose={() => setOpen(false)} />}
+      {open && (
+        <FileHistoryPanel
+          filePath={filePath}
+          currentContent={content}
+          onClose={() => {
+            returnFocus.current = true;
+            setOpen(false);
+          }}
+        />
+      )}
     </>
   );
 });
