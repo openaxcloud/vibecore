@@ -1,6 +1,6 @@
 import type { AppLoadContext, LoaderFunctionArgs } from 'react-router';
 import { previewTenantCookie } from '~/lib/.server/preview-tenant';
-import { apiErrorMessage, apiRequest, json } from '~/lib/enterprise-api.server';
+import { apiRequest, json } from '~/lib/enterprise-api.server';
 import { getEnterpriseApiErrorCopy } from '~/lib/i18n/catalogs/enterprise-api-errors';
 import { localeResponseHeaders, resolveRequestLocale } from '~/lib/i18n/request-locale';
 import { isSuccessfulPanelPayload } from '~/lib/ide/panel-payload-cache';
@@ -65,7 +65,6 @@ export type ProjectLoaderData = {
   workspaces: ProjectWorkspaceSummary[];
   currentWorkspaceId?: string;
   primaryWorkspaceId?: string;
-  projectApiError?: string;
 };
 
 /*
@@ -89,11 +88,7 @@ export function isRedirectResponse(error: unknown): error is Response {
  * so the route renders a clean re-auth/forbidden/not-found page instead of a
  * fully-mounted IDE shell that echoes the raw project id as its name.
  *
- * Only transient 5xx / network / timeout failures should degrade into the soft
- * error shell, where the IDE chrome stays up with a recoverable banner. So:
- * re-throw any thrown `Response` whose status is < 500 (covers 3xx redirects and
- * all 4xx), and let everything else (5xx Responses, plain network errors) fall
- * through to the soft shell.
+ * Transient failures get a standalone retry page without any IDE data.
  */
 export function shouldRethrowResolveError(error: unknown): error is Response {
   return error instanceof Response && error.status < 500;
@@ -297,37 +292,19 @@ export async function loadProjectIdeData(
       { headers },
     );
   } catch (error) {
-    /*
-     * Re-throw definitive client-facing failures so React Router handles them:
-     * 3xx login/MFA redirects (it only navigates when a loader *throws* such a
-     * Response) and 4xx answers — 401 expired session, 403 no permission, 404
-     * project not found. Folding a 403/404 into the soft shell below would render
-     * broken IDE chrome that confirms and displays the raw project id instead of
-     * a clean forbidden/not-found page. Only transient 5xx / network failures
-     * fall through to the recoverable soft shell.
-     */
-    if (shouldRethrowResolveError(error)) {
-      throw error;
-    }
-
-    const message = await apiErrorMessage(error, copy.requestFailed);
-
-    return json<ProjectLoaderData>(
-      {
-        projectId,
-        project: { id: projectId, name: projectId },
-        workspace: null,
-        organization: null,
-        git: {},
-        collaborators: [],
-        notifications: [],
-        initialIdePanels: {},
-        workspaces: [],
-        projectApiError: message,
-      },
-      { headers: localeResponseHeaders(request, locale) },
-    );
+    return projectVerificationFailure(request, error);
   }
+}
+
+export function projectVerificationFailure(request: Request, error: unknown) {
+  if (shouldRethrowResolveError(error)) {
+    throw error;
+  }
+
+  const headers = localeResponseHeaders(request, resolveRequestLocale(request));
+  headers.set('Cache-Control', 'no-store');
+
+  return json({ verificationUnavailable: true } as const, { status: 503, headers });
 }
 
 function resolveWorkspaceSelection(workspaces: ProjectWorkspaceSummary[], requestedWorkspaceId: string | undefined) {

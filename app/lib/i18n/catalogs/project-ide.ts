@@ -3,6 +3,8 @@ import { resolveMarketingLanguage } from './marketing';
 export const projectIdeEn = {
   'projectIde.meta.title': '{project} — E-Code IDE',
   'projectIde.meta.fallbackTitle': 'E-Code IDE',
+  'projectIde.verification.title': 'We can’t verify your access to this project right now.',
+  'projectIde.verification.retry': 'Try again',
   'projectIde.meta.description': 'E-Code IDE connected to a persistent project workspace.',
   'projectIde.boundaryTitle': 'E-Code IDE',
   'projectIde.status.building': 'Building…',
@@ -138,6 +140,8 @@ export type ProjectIdeCopy = Readonly<Record<ProjectIdeKey, string>>;
 export const projectIdeFr: ProjectIdeCopy = {
   'projectIde.meta.title': '{project} — IDE E-Code',
   'projectIde.meta.fallbackTitle': 'IDE E-Code',
+  'projectIde.verification.title': 'Impossible de vérifier votre accès au projet pour le moment.',
+  'projectIde.verification.retry': 'Réessayer',
   'projectIde.meta.description': 'IDE E-Code connecté à un espace de travail de projet persistant.',
   'projectIde.boundaryTitle': 'IDE E-Code',
   'projectIde.status.building': 'Préparation…',

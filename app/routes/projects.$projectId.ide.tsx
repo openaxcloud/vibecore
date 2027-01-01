@@ -51,6 +51,7 @@ import { MobileOverlayFocusProvider } from '~/components/chat/MobileOverlayFocus
 import { PendingComposerShell } from '~/components/chat/PendingComposerShell';
 import { ProjectBreadcrumbSeparator } from '~/components/project-ide/ProjectBreadcrumbSeparator';
 import { ProjectExportButton } from '~/components/project-ide/ProjectExportButton';
+import { ProjectVerificationUnavailable } from '~/components/project-ide/ProjectVerificationUnavailable';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { InputDialog } from '~/components/ui/InputDialog';
 import { ZoneErrorBoundary } from '~/components/ui/PanelBoundary';
@@ -117,7 +118,7 @@ export const meta: MetaFunction<typeof loader> = ({ data, matches }) => {
   const copy = getProjectIdeCopy(rootData?.language);
 
   // Prefer the human project name over the raw id for the browser tab title.
-  const projectName = data?.project?.name?.trim() || data?.projectId;
+  const projectName = data && 'project' in data ? data.project.name?.trim() || data.projectId : undefined;
 
   return [
     {
@@ -145,6 +146,12 @@ export default function ProjectIdeRoute() {
   const [searchParams] = useSearchParams();
   const copy = getProjectIdeCopy(i18n.resolvedLanguage ?? i18n.language);
 
+  const data = useLoaderData<typeof loader>();
+
+  if ('verificationUnavailable' in data) {
+    return <ProjectVerificationUnavailable language={i18n.resolvedLanguage ?? i18n.language} />;
+  }
+
   const {
     projectId,
     viewerId,
@@ -155,11 +162,10 @@ export default function ProjectIdeRoute() {
     collaborators,
     notifications,
     initialIdePanels,
-    projectApiError,
     workspaces,
     currentWorkspaceId,
     primaryWorkspaceId,
-  } = useLoaderData<typeof loader>();
+  } = data;
 
   const projectUrl = projectIdePath({ id: project.id, slug: project.slug, organizationSlug: organization?.slug });
 
@@ -189,7 +195,7 @@ export default function ProjectIdeRoute() {
       primaryWorkspaceId={primaryWorkspaceId}
       workspaces={workspaces}
     >
-      <ProjectWorkspaceProvider projectId={projectId} workspaceId={currentWorkspaceId} initialError={projectApiError}>
+      <ProjectWorkspaceProvider projectId={projectId} workspaceId={currentWorkspaceId}>
         <div className="bolt-project-ide-shell h-dvh w-screen overflow-hidden">
           <IdeProjectTopBar
             projectId={projectId}
@@ -199,7 +205,6 @@ export default function ProjectIdeRoute() {
             git={git}
             collaborators={collaborators}
             notifications={notifications}
-            projectApiError={projectApiError}
             projectUrl={projectUrl}
           />
           <MobileOverlayFocusProvider
@@ -275,7 +280,6 @@ function IdeProjectTopBar({
   git,
   collaborators,
   notifications,
-  projectApiError,
   projectUrl,
 }: {
   projectId: string;
@@ -285,7 +289,6 @@ function IdeProjectTopBar({
   git: ProjectLoaderData['git'];
   collaborators: ProjectLoaderData['collaborators'];
   notifications: ProjectLoaderData['notifications'];
-  projectApiError?: string;
   projectUrl: string;
 }) {
   const { i18n } = useTranslation();
@@ -351,11 +354,11 @@ function IdeProjectTopBar({
         projectUrl,
         backendEvents: notifications,
         runtimeState: state,
-        runtimeError: projectApiError ?? error,
+        runtimeError: error,
         previewPorts: previews.map((preview) => preview.port),
         language,
       }),
-    [error, language, notifications, previews, projectApiError, projectUrl, state],
+    [error, language, notifications, previews, projectUrl, state],
   );
   const actionableNotificationCount = notificationItems.filter(
     (item) => item.kind === 'warning' || item.kind === 'error',
