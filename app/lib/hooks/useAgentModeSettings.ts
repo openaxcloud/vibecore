@@ -14,7 +14,7 @@
  * NO model name ever lives here: the setting is the MODE; the server routing
  * card decides what the mode means.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type AgentMode = 'lite' | 'power' | 'max';
 
@@ -93,19 +93,20 @@ function writeAgentModeSettingsLocally(next: AgentModeSettings): void {
   }
 }
 
-async function pushAgentModeSettingsToServer(next: AgentModeSettings): Promise<void> {
-  if (!canReachServer()) {
-    return;
-  }
+const UNCONFIRMED_MODE = 'vibecore:agent-mode-unconfirmed';
 
+async function pushAgentModeSettingsToServer(next: AgentModeSettings): Promise<'saved' | 'local' | 'failed'> {
   try {
-    await globalThis.fetch(USER_PREFERENCES_ENDPOINT, {
+    const response = await globalThis.fetch(USER_PREFERENCES_ENDPOINT, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ preferences: { [AGENT_MODE_PREFERENCE_KEY]: next } }),
     });
+
+    // Guest sessions use local preferences only.
+    return response.ok ? 'saved' : response.status === 401 ? 'local' : 'failed';
   } catch {
-    // Offline / no backend account — keep the localStorage value.
+    return 'failed';
   }
 }
 
@@ -141,14 +142,64 @@ export function __resetAgentModeSettingsServerCache(): void {
   serverValuePromise = undefined;
 }
 
-/**
- * Imperative write: local cache + broadcast + best-effort server PATCH so the
- * setting survives reload and follows the user to another device.
- */
-export function setAgentModeSettings(next: AgentModeSettings): void {
+export function setAgentModeSettings(next: AgentModeSettings) {
   const coerced = coerceAgentModeSettings(next);
   writeAgentModeSettingsLocally(coerced);
-  void pushAgentModeSettingsToServer(coerced);
+
+  return pushAgentModeSettingsToServer(coerced);
+}
+
+// Keep the warning through a tab reload without automatically replaying a write.
+export function useAgentModeSave() {
+  const latest = useRef(0);
+
+  const [pending, setPending] = useState<AgentModeSettings | undefined>(() => {
+    try {
+      const current = readAgentModeSettingsFromStorage();
+
+      return sessionStorage.getItem(UNCONFIRMED_MODE) === JSON.stringify(current) ? current : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+
+  const [saving, setSaving] = useState(false);
+
+  const persist = useCallback(async (next: AgentModeSettings, retry = false) => {
+    const request = ++latest.current;
+    setSaving(true);
+
+    // A retry must not broadcast another selection or overwrite the local choice.
+    const result = await (retry ? pushAgentModeSettingsToServer(next) : setAgentModeSettings(next));
+
+    if (request !== latest.current) {
+      return;
+    }
+
+    setSaving(false);
+
+    const unconfirmed = result === 'failed' || (retry && result === 'local');
+    setPending(unconfirmed ? next : undefined);
+
+    try {
+      if (unconfirmed) {
+        sessionStorage.setItem(UNCONFIRMED_MODE, JSON.stringify(next));
+      } else {
+        sessionStorage.removeItem(UNCONFIRMED_MODE);
+      }
+    } catch {
+      // The in-memory notice remains usable with storage disabled.
+    }
+  }, []);
+
+  const save = useCallback(
+    (next: AgentModeSettings) => {
+      void persist(coerceAgentModeSettings(next));
+    },
+    [persist],
+  );
+
+  return { save, saving, retry: pending ? () => void persist(pending, true) : undefined };
 }
 
 /**

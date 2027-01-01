@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -347,6 +347,113 @@ describe('<ChatBox /> toolbar', () => {
 
     const menu = screen.getByRole('menu', { name: 'Agent mode' });
     expect(within(menu).queryByRole('menuitemradio', { name: /Plan/ })).toBeNull();
+  });
+});
+
+describe('agent preference recovery', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('keeps one notice and the selection through a 503, reload and failed retry, then clears on confirmation', async () => {
+    const patch = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 503, ok: false })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ status: 200, ok: true });
+    vi.stubGlobal('fetch', patch);
+
+    const onAgentPowerChange = vi.fn();
+    const first = renderChatBox({ onAgentPowerChange });
+    fireEvent.click(screen.getByTestId('agent-mode-advanced'));
+    fireEvent.click(screen.getByTestId('feuille-mode-lite'));
+
+    const warning = /Your agent settings may not have been saved/i;
+    await screen.findByText(warning);
+    expect(screen.getByTestId('feuille-mode-lite').getAttribute('aria-checked')).toBe('true');
+    first.unmount();
+    renderChatBox({ onAgentPowerChange });
+    expect(screen.getAllByText(warning)).toHaveLength(1);
+    expect(patch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('agent-mode-advanced'));
+    expect(screen.getAllByText(warning)).toHaveLength(1);
+    expect(screen.getByTestId('feuille-mode-lite').getAttribute('aria-checked')).toBe('true');
+
+    const retry = () => screen.getByRole('button', { name: 'Retry' });
+    await act(async () => {
+      fireEvent.click(retry());
+    });
+    expect(screen.getAllByText(warning)).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(retry());
+    });
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(patch).toHaveBeenCalledTimes(3);
+    expect(patch.mock.calls[1]).toEqual(patch.mock.calls[0]);
+    expect(patch.mock.calls[2]).toEqual(patch.mock.calls[0]);
+    expect(onAgentPowerChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not clear a newer failure on a late success or an unconfirmed retry', async () => {
+    const old = Promise.withResolvers<Response>();
+    const retry = Promise.withResolvers<Response>();
+
+    const patch = vi
+      .fn()
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockReturnValueOnce(retry.promise);
+    vi.stubGlobal('fetch', patch);
+    renderChatBox();
+    fireEvent.click(screen.getByTestId('agent-mode-advanced'));
+    fireEvent.click(screen.getByTestId('feuille-mode-lite'));
+    fireEvent.click(screen.getByTestId('feuille-mode-power'));
+    await screen.findByRole('button', { name: 'Retry' });
+    await act(async () => {
+      old.resolve(new Response());
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    const busy = screen.getByRole('button', { name: 'Saving…' });
+    expect(busy.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(busy);
+    expect(patch).toHaveBeenCalledTimes(3);
+    expect(patch.mock.calls[2]).toEqual(patch.mock.calls[1]);
+    await act(async () => {
+      retry.resolve(new Response(null, { status: 401 }));
+    });
+    expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+  });
+
+  it('leaves guest-only local selection unchanged', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+    renderChatBox();
+    fireEvent.click(screen.getByTestId('agent-mode-advanced'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('feuille-mode-lite'));
+    });
+    expect(screen.getByTestId('feuille-mode-lite').getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('ignores a late failure after a newer choice succeeds', async () => {
+    const old = Promise.withResolvers<Response>();
+    const patch = vi.fn().mockReturnValueOnce(old.promise).mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', patch);
+    renderChatBox();
+    fireEvent.click(screen.getByTestId('agent-mode-advanced'));
+    fireEvent.click(screen.getByTestId('feuille-mode-lite'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('feuille-mode-power'));
+    });
+    await act(async () => {
+      old.resolve(new Response(null, { status: 503 }));
+    });
+    expect(screen.queryByText(/Your agent settings may not have been saved/i)).toBeNull();
+    expect(screen.getByTestId('feuille-mode-power').getAttribute('aria-checked')).toBe('true');
   });
 });
 

@@ -49,6 +49,8 @@ export interface AgentPowerControlsProps {
    * the gate authoritatively regardless; this only drives the locked UI.
    */
   availability?: AgentModeAvailability;
+  saveNotice?: React.ReactNode;
+  noticeTarget?: HTMLElement | null;
 
   /** Invoked when the user clicks the upgrade CTA shown while premium is locked. */
   onUpgrade?: () => void;
@@ -105,6 +107,8 @@ export function AgentPowerControls({
   projectId,
   disabled,
   availability,
+  saveNotice,
+  noticeTarget,
   onUpgrade,
   className,
   variant = 'full',
@@ -604,6 +608,7 @@ export function AgentPowerControls({
         className,
       )}
     >
+      {!advancedOpen && saveNotice && noticeTarget ? createPortal(saveNotice, noticeTarget) : null}
       {compact ? compactTrigger : segmentedControl}
       {compact ? null : advancedTrigger}
       {compact ? null : costChip}
@@ -627,6 +632,7 @@ export function AgentPowerControls({
             >
               {compact ? (
                 <>
+                  {saveNotice}
                   <FeuilleDesModes
                     copy={copy}
                     modes={BUILD_TIER_IDS.filter((mode) => modeAvailable(mode))}
