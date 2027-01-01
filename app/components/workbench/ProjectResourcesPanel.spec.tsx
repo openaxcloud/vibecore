@@ -10,6 +10,7 @@ vi.mock('react-i18next', () => ({
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -35,10 +36,29 @@ function setup() {
 
   trigger();
 
-  return { ...view, trigger, refresh, reply };
+  return { ...view, trigger, refresh, reply, replies };
 }
 
 describe('ProjectResourcesPanel', () => {
+  it('lets a slow reading finish before polling again and stops when closed', async () => {
+    vi.useFakeTimers();
+
+    const { reply, replies, trigger } = setup();
+
+    act(() => vi.advanceTimersByTime(6_000));
+    await reply(0, 48);
+    expect(screen.getByTestId('project-resources-summary').textContent).toBe('48 %');
+    expect(replies).toHaveLength(1);
+
+    act(() => vi.advanceTimersByTime(4_000));
+    expect(replies).toHaveLength(2);
+    trigger();
+    await reply(1, 99);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(replies).toHaveLength(2);
+    expect(screen.getByTestId('project-resources-summary').textContent).toBe('48 %');
+  });
+
   it('disables refresh without a workspace', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

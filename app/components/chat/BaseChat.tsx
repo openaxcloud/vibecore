@@ -23119,6 +23119,13 @@ function ProjectIntegrationsPanel({
 
           {activeTab === 'browse' && (
             <section className="bolt-project-integrations-grid" data-testid="grid-integrations">
+              {!filtered.length && (
+                <p role="status" className="col-span-full text-sm text-bolt-elements-textSecondary">
+                  {catalog.length
+                    ? t('baseChatAst.integrations.noMatches')
+                    : t('baseChatAst.integrations.emptyCatalog')}
+                </p>
+              )}
               {filtered.map((item) => (
                 <article key={item.id} data-testid={`integration-card-${item.id}`}>
                   <div>
