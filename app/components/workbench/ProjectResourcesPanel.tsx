@@ -93,6 +93,7 @@ export function ProjectResourcesPanel({
   }, [open]);
 
   const readId = useRef(0);
+  const reading = useRef(false);
 
   // Clear both the dialog and the collapsed summary before painting another workspace.
   useLayoutEffect(() => {
@@ -115,6 +116,7 @@ export function ProjectResourcesPanel({
       }
 
       const request = ++readId.current;
+      reading.current = true;
       setState('loading');
 
       try {
@@ -148,6 +150,10 @@ export function ProjectResourcesPanel({
 
         setSnapshot(null);
         setState('unavailable');
+      } finally {
+        if (request === readId.current) {
+          reading.current = false;
+        }
       }
     },
     [projectId, workspaceId],
@@ -166,7 +172,12 @@ export function ProjectResourcesPanel({
     const controller = new AbortController();
     void load(controller.signal);
 
-    const timer = window.setInterval(() => void load(controller.signal), REFRESH_MS);
+    // A slow response must survive the next tick. Manual refresh can still supersede it.
+    const timer = window.setInterval(() => {
+      if (!reading.current) {
+        void load(controller.signal);
+      }
+    }, REFRESH_MS);
 
     return () => {
       controller.abort();

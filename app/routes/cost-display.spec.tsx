@@ -50,6 +50,20 @@ describe.each(['fr', 'en'] as const)('cost display %s', (language) => {
     return screen.getByRole('main').textContent;
   }
 
+  it('does not present partial measurements as an empty period or an organization total', () => {
+    const content = show(UsagePage, { breakdown: { ...breakdown, partial: true, totalCents: null, categories: [] } });
+    expect(content).toMatch(/Données partielles|Partial data/);
+    expect(content).toContain(language === 'fr' ? 'Aucune donnée de quota' : 'No quota data');
+    expect(content).not.toMatch(/Aucune utilisation enregistrée|No usage recorded yet/);
+    expect(content).not.toMatch(/€|Aucune dépense mesurée|No metered spend yet/);
+  });
+
+  it.each([0, 1931])('withholds a partial total even when the response includes %i cents', (totalCents) => {
+    const content = show(UsagePage, { breakdown: { ...breakdown, partial: true, totalCents, categories: [] } });
+    expect(content).toContain(language === 'fr' ? 'Total indisponible' : 'Total unavailable');
+    expect(content).not.toMatch(/€|Aucune dépense mesurée|No metered spend yet/);
+  });
+
   it('keeps missing spend separate from zero', () => {
     expect(show(BillingPage, {})).toMatch(/Dépenses à l’usage indisponibles|Usage-based spend unavailable/);
     expect(screen.queryByRole('progressbar')).toBeNull();
