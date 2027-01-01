@@ -4,8 +4,28 @@ import {
   formatProjectIdeDateTime,
   getProjectIdeCopy,
 } from '~/lib/i18n/catalogs/project-ide';
+import { getWorkbenchSurfaceCopy } from '~/lib/i18n/catalogs/workbench-surface';
 import type { ProjectLoaderData } from '~/lib/project-ide-loader.server';
+import type { CompactPreviewRunState } from '~/lib/runtime/preview-run-state';
 import { withProjectSearch } from '~/utils/project-url';
+
+export function ideRunButtonCopy(state: CompactPreviewRunState, language?: string) {
+  const copy = getProjectIdeCopy(language);
+
+  if (state === 'stopping' || state === 'error') {
+    const surface = getWorkbenchSurfaceCopy(language);
+
+    return state === 'stopping'
+      ? { text: surface['workbenchSurface.run.stopping'], label: surface['workbenchSurface.run.stoppingAria'] }
+      : { text: surface['workbenchSurface.run.retry'], label: undefined };
+  }
+
+  if (state === 'idle') {
+    return { text: copy['projectIde.run'], label: undefined };
+  }
+
+  return { text: copy['projectIde.stop'], label: copy['projectIde.stopPreview'] };
+}
 
 export type IdeNotificationKind = 'success' | 'warning' | 'error' | 'info';
 
