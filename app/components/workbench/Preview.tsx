@@ -36,7 +36,12 @@ import styles from './Preview.module.scss';
 import { LocalPreviewFrame, PreviousPreviewFailure, useReportPreviewPort } from './PreviewRecovery';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { decisionDeRepointage } from './cadre-apercu-repointage';
-import { evaluatePreviewReadyEdge, resolvePreviewAddress, type PreviewReadyEdgeState } from './preview-address';
+import {
+  currentPreviewAddress,
+  evaluatePreviewReadyEdge,
+  resolvePreviewAddress,
+  type PreviewReadyEdgeState,
+} from './preview-address';
 import {
   beginPreviewFrameReload,
   decidePreviewLoadOutcome,
@@ -847,7 +852,9 @@ export const Preview = memo(
     useReportPreviewPort(projectId, activePreview?.port);
 
     const [displayPath, setDisplayPath] = useState('/');
-    const [addressInput, setAddressInput] = useState('/');
+    const [currentAddress, setAddressInput] = useState('/');
+    const [addressDraft, setAddressDraft] = useState<string>();
+    const addressInput = addressDraft ?? currentAddress;
 
     // Resolve the port and URL together so a port switch never mounts the previous URL.
     const endpoint = JSON.stringify([projectId, workspaceStatus?.id, activePreview?.port, activePreview?.baseUrl]);
@@ -1345,9 +1352,10 @@ export const Preview = memo(
         return;
       }
 
-      await navigator.clipboard?.writeText(visiblePreviewUrl);
+      const current = activePreview && currentPreviewAddress(iframeRef.current, activePreview.baseUrl);
+      await navigator.clipboard?.writeText(current?.href ?? visiblePreviewUrl);
       toast.success(t('idePanels.preview.urlCopied'));
-    }, [t, visiblePreviewUrl]);
+    }, [t, visiblePreviewUrl, activePreview]);
 
     const handleInspectorElementSelect = useCallback(
       (element: ElementInfo) => {
@@ -1574,23 +1582,21 @@ export const Preview = memo(
       };
     }, [iframeUrl]);
 
+    const activeBase = activePreview?.baseUrl;
+
+    useEffect(() => {
+      setNavigation(undefined);
+      setDisplayPath('/');
+      setAddressInput(activeBase ?? '/');
+      setAddressDraft(undefined);
+    }, [endpoint, activeBase]);
+
     useEffect(() => {
       if (!activePreview) {
-        setNavigation(undefined);
-        setDisplayPath('/');
-        setAddressInput('/');
-
         return;
       }
 
-      /*
-       * The URL/port effect resets load evidence on navigation. Polls may
-       * replace the port object without loading a new document.
-       */
       const { baseUrl } = activePreview;
-      setNavigation(undefined);
-      setDisplayPath('/');
-      setAddressInput(baseUrl);
       setPreviewNetworkEvents((events) =>
         [
           {
@@ -1603,16 +1609,6 @@ export const Preview = memo(
         ].slice(0, 80),
       );
     }, [activePreview]);
-
-    useEffect(() => {
-      if (!activePreview) {
-        setAddressInput(displayPath || '/');
-
-        return;
-      }
-
-      setAddressInput(`${activePreview.baseUrl}${displayPath.startsWith('/') ? displayPath : `/${displayPath}`}`);
-    }, [activePreview, displayPath]);
 
     const findMinPortIndex = useCallback(
       (minIndex: number, preview: { port: number }, index: number, array: { port: number }[]) => {
@@ -2044,6 +2040,69 @@ export const Preview = memo(
       return cancel;
     }, [projectId, watchBoot, manualAttempt, startPreviewServer]);
 
+    // Observe the mounted document without changing the requested URL or load evidence.
+    const previewBase = iframeUrl ? activePreview?.baseUrl : undefined;
+
+    useEffect(() => {
+      const frame = iframeRef.current;
+
+      if (!frame || !previewBase || hasStaticPreview) {
+        return undefined;
+      }
+
+      let listeners: AbortController | undefined;
+
+      const syncAddress = () => {
+        const current = currentPreviewAddress(frame, previewBase);
+
+        if (!current) {
+          return false;
+        }
+
+        setDisplayPath(current.path);
+        setAddressInput(current.href);
+
+        return true;
+      };
+
+      const observeDocument = () => {
+        listeners?.abort();
+
+        if (!syncAddress()) {
+          return;
+        }
+
+        listeners = new AbortController();
+
+        const options = { signal: listeners.signal };
+        const view = frame.contentDocument?.defaultView;
+        view?.addEventListener('popstate', syncAddress, options);
+        view?.addEventListener('hashchange', syncAddress, options);
+
+        /*
+         * pushState and replaceState fire neither event. Observe the browser's
+         * entry change when available, otherwise sample the readable document.
+         * Never replace the app's history methods.
+         */
+        const navigation = (view as (Window & { navigation?: EventTarget }) | null | undefined)?.navigation;
+
+        if (navigation?.addEventListener) {
+          navigation.addEventListener('currententrychange', syncAddress, options);
+        } else {
+          const timer = window.setInterval(syncAddress, 350);
+          listeners.signal.addEventListener('abort', () => window.clearInterval(timer));
+        }
+      };
+
+      frame.addEventListener('load', observeDocument);
+      observeDocument();
+
+      return () => {
+        listeners?.abort();
+        frame.removeEventListener('load', observeDocument);
+      };
+    }, [previewBase, runtimeFrameKey, hasStaticPreview, isDeviceModeOn, showDeviceFrameInPreview]);
+
     const navigatePreviewHistory = (direction: 'back' | 'forward') => {
       try {
         iframeRef.current?.contentWindow?.history[direction]();
@@ -2078,16 +2137,27 @@ export const Preview = memo(
       const resolution = resolvePreviewAddress(addressInput, activePreview.baseUrl);
 
       if (!resolution.iframeUrl) {
-        /*
-         * Malformed absolute URL: re-sync the address bar to the current path so the
-         * input never strands the user on un-parseable text.
-         */
-        setAddressInput(`${activePreview.baseUrl}${displayPath.startsWith('/') ? displayPath : `/${displayPath}`}`);
+        setAddressDraft(undefined);
         inputRef.current?.blur();
 
         return;
       }
 
+      const frame = iframeRef.current;
+      const current = currentPreviewAddress(frame, activePreview.baseUrl);
+
+      // Enter can explicitly request the original address after an internal navigation.
+      if (
+        frame &&
+        current &&
+        !resolution.crossOrigin &&
+        resolution.iframeUrl === iframeUrl &&
+        current.href !== iframeUrl
+      ) {
+        frame.src = resolution.iframeUrl;
+      }
+
+      setAddressDraft(undefined);
       setNavigation({ endpoint, url: resolution.iframeUrl });
       setAddressInput(resolution.addressInput);
 
@@ -2576,7 +2646,8 @@ export const Preview = memo(
          * noopener,noreferrer: the preview runs untrusted user/AI-generated code —
          * deny it window.opener access to this origin and strip the Referer.
          */
-        window.open(activePreview?.baseUrl, '_blank', 'noopener,noreferrer');
+        const current = currentPreviewAddress(iframeRef.current, activePreview.baseUrl);
+        window.open(current?.href ?? activePreview.baseUrl, '_blank', 'noopener,noreferrer');
       }
     };
 
@@ -3199,14 +3270,18 @@ export const Preview = memo(
               type="text"
               value={addressInput}
               onChange={(event) => {
-                setAddressInput(event.target.value);
+                setAddressDraft(event.target.value);
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
                   resolveAddressInput();
                 }
               }}
-              onBlur={() => setAdresseEnEdition(false)}
+              onFocus={() => setAdresseEnEdition(true)}
+              onBlur={() => {
+                setAddressDraft(undefined);
+                setAdresseEnEdition(false);
+              }}
               disabled={!activePreview}
             />
             <button

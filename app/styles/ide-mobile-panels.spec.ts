@@ -952,7 +952,8 @@ describe('23. capture iPhone 07/09 08:19 : Webview — URL en grande police, jou
 
     expect(preview).toMatch(/className="bolt-preview-url-text"/);
     expect(preview).toMatch(/data-edition=\{adresseEnEdition \? 'true' : 'false'\}/);
-    expect(preview).toMatch(/onBlur=\{\(\) => setAdresseEnEdition\(false\)\}/);
+    expect(preview).toContain('onFocus={() => setAdresseEnEdition(true)}');
+    expect(preview).toMatch(/onBlur=\{\(\) => \{\s*setAddressDraft\(undefined\);\s*setAdresseEnEdition\(false\);/);
     expect(bloc('.bolt-preview-url-text')).toMatch(/display:\s*none/);
     expect(
       bloc(
