@@ -124,6 +124,61 @@ async function finish(task: ReturnType<typeof deferred>, matches: Match[]) {
 }
 
 describe('Search request lifetime', () => {
+  it('refreshes after a partial replace failure and keeps both draft fields', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const other = '/workspace/src/Other.tsx';
+    workbenchMocks.files[other] = { type: 'file', content: 'Hello', isBinary: false };
+
+    try {
+      const first = deferred();
+      const remaining = result('Other').map((match) => ({ ...match, line: 'Hello' }));
+      runtimeMocks.searchFiles.mockReturnValueOnce(first.promise).mockResolvedValueOnce(remaining);
+      workbenchMocks.writeFileContent.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('write failed'));
+      renderSearch();
+      await typeQuery('Hello');
+      await finish(first, [{ ...result('App')[0], line: 'Hello', endColumn: 5 }, ...remaining]);
+
+      const [query, replacement] = screen.getAllByRole('textbox') as HTMLInputElement[];
+      fireEvent.change(replacement, { target: { value: 'Bonjour' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Tout remplacer' }));
+      fireEvent.click(screen.getByRole('dialog').querySelector('button')!);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350);
+      });
+      expect(workbenchMocks.writeFileContent).toHaveBeenCalledTimes(2);
+      expect(toastMocks.error).toHaveBeenCalledTimes(1);
+      expect(toastMocks.success).not.toHaveBeenCalled();
+      expect(runtimeMocks.searchFiles).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText('App.tsx')).toBeNull();
+      expect(screen.getByText('Other.tsx')).toBeTruthy();
+      expect(query.value).toBe('Hello');
+      expect(replacement.value).toBe('Bonjour');
+    } finally {
+      delete workbenchMocks.files[other];
+    }
+  });
+
+  it('does not reopen a cleared query when a pending replacement settles', async () => {
+    vi.useFakeTimers();
+
+    const first = deferred();
+    const write = deferred();
+    runtimeMocks.searchFiles.mockReturnValueOnce(first.promise);
+    workbenchMocks.writeFileContent.mockReturnValueOnce(write.promise);
+    renderSearch();
+    await typeQuery('Hello');
+    await finish(first, [{ ...result('App')[0], line: 'Hello', endColumn: 5 }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Tout remplacer' }));
+    fireEvent.click(screen.getByRole('dialog').querySelector('button')!);
+    expect(workbenchMocks.writeFileContent).toHaveBeenCalledTimes(1);
+    await typeQuery('');
+    await finish(write, []);
+    expect(runtimeMocks.searchFiles).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('App.tsx')).toBeNull();
+  });
+
   it('keeps the newest results when an older request finishes last', async () => {
     vi.useFakeTimers();
 
