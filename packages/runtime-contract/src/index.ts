@@ -282,7 +282,7 @@ export interface RuntimeAdapter {
     options?: 'utf8' | 'base64' | { streaming?: boolean },
     receipt?: FileWriteReceipt,
   ): Promise<void>;
-  createFile(path: string, content?: string): Promise<void>;
+  createFile(path: string, content?: string, encoding?: 'utf8' | 'base64'): Promise<void>;
   createDirectory(path: string): Promise<void>;
   deleteFile(path: string): Promise<void>;
   renameFile(path: string, newPath: string): Promise<void>;

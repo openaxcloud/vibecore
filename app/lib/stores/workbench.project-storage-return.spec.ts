@@ -1650,7 +1650,7 @@ describe('project storage hydration after returning to the IDE', () => {
       }
 
       if (operation === 'create-binary') {
-        vi.spyOn(runtimeAdapterMock, 'writeFile').mockImplementationOnce(complete);
+        vi.spyOn(runtimeAdapterMock, 'createFile').mockImplementationOnce(complete);
       }
 
       if (operation === 'create-folder') {

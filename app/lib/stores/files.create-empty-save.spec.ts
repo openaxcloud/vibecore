@@ -50,12 +50,12 @@ describe('FilesStore.createFile — binary imports', () => {
     const content = Buffer.from(bytes).toString('base64');
 
     try {
-      vi.mocked(runtime.writeFile).mockRejectedValueOnce(new Error('offline'));
+      vi.mocked(runtime.createFile).mockRejectedValueOnce(new Error('offline'));
       await expect(store.createFile(path, bytes)).rejects.toThrow('offline');
       expect(store.files.get()[path]).toBeUndefined();
 
       await expect(store.createFile(path, bytes)).resolves.toBe(true);
-      expect(runtime.writeFile).toHaveBeenLastCalledWith('été.png', content, 'base64');
+      expect(runtime.createFile).toHaveBeenLastCalledWith('été.png', content, 'base64');
       expect(store.files.get()[path]).toMatchObject({ isBinary: true, content });
     } finally {
       store.dispose();

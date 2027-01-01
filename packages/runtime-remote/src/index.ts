@@ -656,14 +656,15 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     this.#lastWrittenContent.clear();
   }
 
-  async createFile(path: string, content = ''): Promise<void> {
+  async createFile(path: string, content = '', encoding?: 'utf8' | 'base64'): Promise<void> {
     const workspaceId = await this.#identifiantPourMuter();
 
     await this.#request(
       `/workspaces/${workspaceId}/files`,
-      { method: 'POST', body: JSON.stringify({ path, content }) },
+      { method: 'POST', body: JSON.stringify({ path, content, encoding }) },
       { retryIdempotentWrite: true },
     );
+    this.#lastWrittenContent.delete(path);
   }
 
   async createDirectory(path: string): Promise<void> {

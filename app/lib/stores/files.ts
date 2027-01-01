@@ -1603,7 +1603,7 @@ export class FilesStore {
 
       if (isBinary) {
         const base64Content = Buffer.from(content).toString('base64');
-        await runtime.writeFile(relativePath, base64Content, 'base64');
+        await runtime.createFile(relativePath, base64Content, 'base64');
 
         // The original backend operation succeeded; its old scope must not mutate this cache.
         if (
