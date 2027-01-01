@@ -23,6 +23,7 @@ import {
   billingEn,
   billingFr,
   formatReportedAmount,
+  reportedCurrency,
   formatBillingDate,
   formatBillingNumber,
   formatMeasuredQuantity,
@@ -30,7 +31,7 @@ import {
 } from '~/lib/i18n/catalogs/billing';
 import { resolveRequestLocale } from '~/lib/i18n/request-locale';
 
-type MemberLimit = { userId: string; limitCents: number };
+type MemberLimit = { userId: string; limitCents: number; currency?: string | null };
 type OrgMember = { userId: string; role?: string; email?: string; name?: string };
 type MemberLimitsData = { limits: MemberLimit[]; members: OrgMember[] } | null;
 type UsageEvent = { id: string; type: string; quantity: number; createdAt?: string };
@@ -183,7 +184,7 @@ export default function UsagePage() {
   const retrying = revalidator.state !== 'idle';
   const savingLimit = navigation.state !== 'idle' && navigation.formData?.get('intent') === 'member-limit';
   const money = (cents: number, currency?: string | null) => formatReportedAmount(cents, currency, data.language);
-  const limitFor = (userId: string) => memberLimits?.limits.find((limit) => limit.userId === userId)?.limitCents;
+  const limitFor = (userId: string) => memberLimits?.limits.find((limit) => limit.userId === userId);
   const actionSuccess = actionData?.successKey ? t(actionData.successKey) : undefined;
   const actionError = actionData?.errorKey ? t(actionData.errorKey) : undefined;
   const actionErrorRef = useRef<HTMLDivElement>(null);
@@ -545,7 +546,9 @@ export default function UsagePage() {
           ) : null}
           <ul className="flex flex-col gap-2">
             {memberLimits.members.map((member, memberIndex) => {
-              const current = limitFor(member.userId);
+              const limit = limitFor(member.userId);
+              const current = limit?.limitCents;
+              const currency = reportedCurrency(limit?.currency) ?? t('billing.currency.unspecified');
               const displayMember = memberLabel(member, memberIndex);
 
               return (
@@ -559,14 +562,14 @@ export default function UsagePage() {
                     ) : null}
                     <span className="ml-2 text-xs text-bolt-elements-textSecondary">
                       {current != null
-                        ? t('usage.members.currentLimit', { amount: money(current) })
+                        ? t('usage.members.currentLimit', { amount: money(current, limit?.currency) })
                         : t('usage.members.noLimit')}
                     </span>
                   </span>
                   <Form method="post" className="flex flex-wrap items-center gap-1.5">
                     <input type="hidden" name="intent" value="member-limit" />
                     <input type="hidden" name="userId" value={member.userId} />
-                    <span className="text-sm text-bolt-elements-textSecondary">€</span>
+                    <span className="text-sm text-bolt-elements-textSecondary">{currency}</span>
                     <input
                       type="number"
                       name="limitDollars"
@@ -574,7 +577,7 @@ export default function UsagePage() {
                       step="any"
                       defaultValue={current != null ? (current / 100).toString() : ''}
                       placeholder={t('usage.members.placeholder')}
-                      aria-label={t('usage.members.limitAria', { member: displayMember })}
+                      aria-label={t('usage.members.limitAria', { member: displayMember, currency })}
                       className="min-h-[44px] w-32 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-[16px] text-bolt-elements-textPrimary sm:text-sm"
                     />
                     <Button type="submit" variant="outline" disabled={savingLimit} className="min-h-[44px]">

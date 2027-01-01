@@ -37458,6 +37458,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
     // Round once per resource for the period, as specified by compute-pricing.
     const computeCents = estimateCents(computeUnitsCents(computeUnits.value));
+
     const objectCents = estimateCents(
       objectStorageCents({
         gibMonths: objGiBMonths.value,
@@ -37466,6 +37467,7 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
         classBOps: classBOps.value,
       }),
     );
+
     const dbCents = estimateCents(databaseStorageCents(dbGiBMonths.value));
     const locale = transactionalLocaleForRequest(request);
 

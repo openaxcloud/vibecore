@@ -50,6 +50,64 @@ describe.each(['fr', 'en'] as const)('cost display %s', (language) => {
     return screen.getByRole('main').textContent;
   }
 
+  const unknown = language === 'fr' ? 'devise indéterminée, sans conversion' : 'currency unknown, no conversion';
+
+  it.each([
+    ['usd', 'USD'],
+    ['EUR', 'EUR'],
+    [null, unknown],
+    ['ZZZ', unknown],
+  ])('labels prefilled organization limits for currency %s without changing their values', (currency, label) => {
+    const content = show(BillingPage, {
+      credits: { ...credits, currency, budgetCapCents: 50000, serviceShutdownCents: 12345 },
+    });
+    const names =
+      language === 'fr'
+        ? ['Limite de dépenses', 'Limite d’arrêt des services']
+        : ['Spend limit', 'Service shutdown limit'];
+
+    expect(content).not.toMatch(/€|euros|\{currency\}/i);
+    expect(content).toContain((language === 'fr' ? 'Arrêt strict' : 'Hard stop') + ' (' + label + ')');
+    expect(screen.getByText(String(label), { selector: 'span' })).toBeTruthy();
+
+    for (const [index, name] of names.entries()) {
+      const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: name + ' (' + label + ')' });
+
+      expect(input.name).toBe(index === 0 ? 'budgetCapDollars' : 'serviceShutdownDollars');
+      expect(input.value).toBe(index === 0 ? '500' : '123.45');
+      expect(input.min).toBe('0');
+      expect(input.step).toBe('any');
+      expect(input.title).not.toMatch(/€|euros/i);
+      expect(input.form?.querySelector<HTMLInputElement>('[name="intent"]')?.value).toBe('set-limits');
+    }
+  });
+
+  it.each([
+    [undefined, unknown],
+    ['usd', 'USD'],
+    ['eur', 'EUR'],
+  ])('uses only the member limit currency (%s), independently of the resource estimate', (currency, label) => {
+    show(UsagePage, {
+      breakdown: { ...breakdown, currency: 'USD' },
+      memberLimits: {
+        limits: [{ userId: 'u1', limitCents: 1234, currency }],
+        members: [{ userId: 'u1', name: 'Camille' }],
+      },
+    });
+
+    const name = language === 'fr' ? 'Limite de dépenses de Camille' : 'Spend limit for Camille';
+    const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: name + ' (' + label + ')' });
+
+    expect(input.form?.textContent).toContain(label);
+    expect(input.form?.textContent).not.toMatch(/€|euros|\{currency\}/i);
+    expect(input.name).toBe('limitDollars');
+    expect(input.value).toBe('12.34');
+    expect(input.min).toBe('0');
+    expect(input.step).toBe('any');
+    expect(input.form?.querySelector<HTMLInputElement>('[name="intent"]')?.value).toBe('member-limit');
+    expect(input.form?.querySelector<HTMLInputElement>('[name="userId"]')?.value).toBe('u1');
+  });
+
   it('does not present partial measurements as an empty period or an organization total', () => {
     const content = show(UsagePage, { breakdown: { ...breakdown, partial: true, totalCents: null, categories: [] } });
     expect(content).toMatch(/Données partielles|Partial data/);

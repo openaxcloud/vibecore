@@ -9,6 +9,7 @@ export const billingEn = {
   'downgrade.meta.title': 'Downgrade - E-Code',
   'billing.common.unavailable': 'Unavailable',
   'billing.currency.unknown': '{value} (currency unknown)',
+  'billing.currency.unspecified': 'currency unknown, no conversion',
   'billing.history.partial': 'Partial history. The total for this period is unavailable.',
   'billing.history.noPeriod': 'Billing period unavailable. Events cannot be assigned to a period.',
   'billing.label.databaseStorage': 'Database storage (GiB-months)',
@@ -148,7 +149,7 @@ export const billingEn = {
   'billing.spend.title': 'Spend limit (pay-as-you-go)',
   'billing.spend.period': 'Billing period: {period}',
   'billing.spend.description':
-    'Cap usage-based spend beyond your included credits. Leave blank for no cap; set €0.01 to restrict to credits only. Organization limits are set in €500 increments.',
+    'Cap usage-based spend beyond your included credits. Leave blank for no cap. Enter 0.01 to use credits only. Organization limits increase in steps of 500.',
   'billing.spend.disabled':
     'Usage-based billing is not enabled for this organization yet. Limits you set here will apply once it is enabled.',
   'billing.spend.uncapped': 'No usage limit is set — usage-based spend is uncapped.',
@@ -159,12 +160,12 @@ export const billingEn = {
   'billing.spend.reached': 'Usage limit reached — usage-based services are paused until you raise it.',
   'billing.spend.alertThresholds': 'We will email you at {thresholds}% of your limit.',
   'billing.spend.noCapPlaceholder': 'No cap',
-  'billing.spend.limitAria': 'Spend limit in euros',
-  'billing.spend.limitTitle': 'Set in €500 increments, or €0.01 to cap spend at your current credits.',
-  'billing.spend.incrementHint': '€500 increments (or €0.01 to cap at credits)',
-  'billing.spend.hardStop': 'Hard stop €',
+  'billing.spend.limitAria': 'Spend limit ({currency})',
+  'billing.spend.limitTitle': 'Use increments of 500 or enter 0.01 to use credits only.',
+  'billing.spend.incrementHint': 'Steps of 500 (or 0.01 for credits only)',
+  'billing.spend.hardStop': 'Hard stop ({currency})',
   'billing.spend.noHardStopPlaceholder': 'No hard stop',
-  'billing.spend.shutdownAria': 'Service shutdown limit in euros',
+  'billing.spend.shutdownAria': 'Service shutdown limit ({currency})',
   'billing.spend.shutdownTitle':
     'Service Shutdown Limit — suspends usage-based services when reached (no grace period).',
   'billing.spend.save': 'Save limit',
@@ -210,10 +211,10 @@ export const billingEn = {
   'billing.feedback.aiBlocked': 'External AI integrations are now blocked.',
   'billing.feedback.aiAllowed': 'External AI integrations are allowed.',
   'billing.feedback.aiFailed': 'Could not update the AI policy. Please try again.',
-  'billing.feedback.invalidSpendLimit': 'Enter a valid spend limit in euros, or leave it blank for no cap.',
+  'billing.feedback.invalidSpendLimit': 'Enter a valid spend limit, or leave it blank for no cap.',
   'billing.feedback.zeroSpendLimit':
-    'A €0 cap blocks all usage-based spend. Leave it blank for no cap, or enter €0.01 to restrict usage to credits.',
-  'billing.feedback.invalidShutdownLimit': 'Enter a valid service-shutdown limit in euros, or leave it blank.',
+    'A zero cap blocks all usage-based spend. Leave it blank for no cap, or enter 0.01 to restrict usage to credits.',
+  'billing.feedback.invalidShutdownLimit': 'Enter a valid service-shutdown limit, or leave it blank.',
   'billing.feedback.limitUpdated': 'Spend limit updated.',
   'billing.feedback.limitFailed': 'Could not update the spend limit. Please try again.',
   'billing.feedback.choosePack': 'Choose a credit pack to purchase.',
@@ -271,12 +272,12 @@ export const billingEn = {
   'usage.members.currentLimit': 'limit {amount}',
   'usage.members.noLimit': 'no member limit',
   'usage.members.placeholder': 'No limit',
-  'usage.members.limitAria': 'Spend limit for {member} in euros',
+  'usage.members.limitAria': 'Spend limit for {member} ({currency})',
   'usage.members.memberNumber': 'Member {count}',
   'usage.members.emptyTitle': 'No members available for individual limits',
   'usage.members.emptyDescription': 'Member-specific spend controls will appear after members join this organization.',
   'usage.feedback.chooseMember': 'Choose a member.',
-  'usage.feedback.invalidLimit': 'Enter a valid limit in euros, or leave it blank to clear it.',
+  'usage.feedback.invalidLimit': 'Enter a valid limit, or leave it blank to clear it.',
   'usage.feedback.limitCleared': 'Member limit cleared.',
   'usage.feedback.limitSaved': 'Member limit saved.',
   'usage.feedback.limitFailed': 'Could not update the member limit. Please try again.',
@@ -357,6 +358,7 @@ export const billingFr = {
   'downgrade.meta.title': 'Changer de formule - E-Code',
   'billing.common.unavailable': 'Indisponible',
   'billing.currency.unknown': '{value} (devise indéterminée)',
+  'billing.currency.unspecified': 'devise indéterminée, sans conversion',
   'billing.history.partial': 'Historique partiel. Le total de cette période est indisponible.',
   'billing.history.noPeriod':
     'Période de facturation indisponible. Impossible de rattacher les événements à une période.',
@@ -499,7 +501,7 @@ export const billingFr = {
   'billing.spend.title': 'Limite de dépenses (paiement à l’usage)',
   'billing.spend.period': 'Période de facturation : {period}',
   'billing.spend.description':
-    'Plafonnez les dépenses au-delà de vos crédits inclus. Laissez vide pour ne pas appliquer de plafond ; saisissez 0,01 € pour limiter l’utilisation aux crédits. Les limites de l’organisation sont définies par paliers de 500 €.',
+    'Plafonnez les dépenses au-delà de vos crédits inclus. Laissez vide pour ne pas appliquer de plafond. Saisissez 0,01 pour limiter l’utilisation aux crédits. Les limites de l’organisation sont définies par paliers de 500.',
   'billing.spend.disabled':
     'La facturation à l’usage n’est pas encore activée pour cette organisation. Les limites définies ici s’appliqueront dès son activation.',
   'billing.spend.uncapped': 'Aucune limite n’est définie : les dépenses à l’usage ne sont pas plafonnées.',
@@ -511,13 +513,13 @@ export const billingFr = {
     'La limite d’utilisation est atteinte : les services à l’usage sont suspendus jusqu’à son relèvement.',
   'billing.spend.alertThresholds': 'Nous vous enverrons un e-mail à {thresholds} % de votre limite.',
   'billing.spend.noCapPlaceholder': 'Aucun plafond',
-  'billing.spend.limitAria': 'Limite de dépenses en euros',
+  'billing.spend.limitAria': 'Limite de dépenses ({currency})',
   'billing.spend.limitTitle':
-    'Définissez la limite par paliers de 500 €, ou à 0,01 € pour plafonner les dépenses aux crédits actuels.',
-  'billing.spend.incrementHint': 'Paliers de 500 € (ou 0,01 € pour se limiter aux crédits)',
-  'billing.spend.hardStop': 'Arrêt strict (€)',
+    'Définissez la limite par paliers de 500, ou à 0,01 pour plafonner les dépenses aux crédits actuels.',
+  'billing.spend.incrementHint': 'Paliers de 500 (ou 0,01 pour se limiter aux crédits)',
+  'billing.spend.hardStop': 'Arrêt strict ({currency})',
   'billing.spend.noHardStopPlaceholder': 'Aucun arrêt strict',
-  'billing.spend.shutdownAria': 'Limite d’arrêt des services en euros',
+  'billing.spend.shutdownAria': 'Limite d’arrêt des services ({currency})',
   'billing.spend.shutdownTitle':
     'Limite d’arrêt des services : suspend les services à l’usage dès qu’elle est atteinte, sans délai.',
   'billing.spend.save': 'Enregistrer la limite',
@@ -565,11 +567,11 @@ export const billingFr = {
   'billing.feedback.aiAllowed': 'Les intégrations IA externes sont autorisées.',
   'billing.feedback.aiFailed': 'Impossible de mettre à jour la politique IA. Réessayez.',
   'billing.feedback.invalidSpendLimit':
-    'Saisissez une limite de dépenses valide en euros, ou laissez le champ vide pour ne pas appliquer de plafond.',
+    'Saisissez une limite de dépenses valide, ou laissez le champ vide pour ne pas appliquer de plafond.',
   'billing.feedback.zeroSpendLimit':
-    'Un plafond de 0 € bloque toutes les dépenses à l’usage. Laissez le champ vide pour ne pas appliquer de plafond, ou saisissez 0,01 € pour limiter l’utilisation aux crédits.',
+    'Un plafond de zéro bloque toutes les dépenses à l’usage. Laissez le champ vide pour ne pas appliquer de plafond, ou saisissez 0,01 pour limiter l’utilisation aux crédits.',
   'billing.feedback.invalidShutdownLimit':
-    'Saisissez une limite d’arrêt des services valide en euros, ou laissez le champ vide.',
+    'Saisissez une limite d’arrêt des services valide, ou laissez le champ vide.',
   'billing.feedback.limitUpdated': 'La limite de dépenses a été mise à jour.',
   'billing.feedback.limitFailed': 'Impossible de mettre à jour la limite de dépenses. Réessayez.',
   'billing.feedback.choosePack': 'Choisissez un pack de crédits à acheter.',
@@ -630,13 +632,13 @@ export const billingFr = {
   'usage.members.currentLimit': 'limite : {amount}',
   'usage.members.noLimit': 'aucune limite individuelle',
   'usage.members.placeholder': 'Aucune limite',
-  'usage.members.limitAria': 'Limite de dépenses de {member} en euros',
+  'usage.members.limitAria': 'Limite de dépenses de {member} ({currency})',
   'usage.members.memberNumber': 'Membre {count}',
   'usage.members.emptyTitle': 'Aucun membre disponible pour les limites individuelles',
   'usage.members.emptyDescription':
     'Les contrôles de dépenses individuels apparaîtront après l’arrivée de membres dans cette organisation.',
   'usage.feedback.chooseMember': 'Choisissez un membre.',
-  'usage.feedback.invalidLimit': 'Saisissez une limite valide en euros, ou laissez le champ vide pour la supprimer.',
+  'usage.feedback.invalidLimit': 'Saisissez une limite valide, ou laissez le champ vide pour la supprimer.',
   'usage.feedback.limitCleared': 'La limite du membre a été supprimée.',
   'usage.feedback.limitSaved': 'La limite du membre a été enregistrée.',
   'usage.feedback.limitFailed': 'Impossible de mettre à jour la limite du membre. Réessayez.',
@@ -869,6 +871,12 @@ export function formatBillingCurrency(
   }).format(cents / 100);
 }
 
+export function reportedCurrency(currency: string | null | undefined) {
+  const code = typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+
+  return code === 'USD' || code === 'EUR' ? code : null;
+}
+
 // Read-only amounts are stored in hundredths. Never fall back to a checkout currency.
 export function formatReportedAmount(
   cents: number | null | undefined,
@@ -879,9 +887,9 @@ export function formatReportedAmount(
     return billingMessage(language, 'billing.common.unavailable');
   }
 
-  const code = typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+  const code = reportedCurrency(currency);
 
-  if (code === 'USD' || code === 'EUR') {
+  if (code) {
     return new Intl.NumberFormat(localeFor(language), {
       style: 'currency',
       currency: code,

@@ -29,6 +29,7 @@ import {
   formatBillingNumber,
   formatMeasuredQuantity,
   formatReportedAmount,
+  reportedCurrency,
   type BillingMessageKey,
 } from '~/lib/i18n/catalogs/billing';
 import type { SupportedLanguage } from '~/lib/i18n/language';
@@ -423,6 +424,7 @@ export default function BillingPage() {
 
   const actionSuccess = actionData?.successKey ? t(actionData.successKey) : undefined;
   const money = (cents: number) => formatEuro(cents, language);
+  const limitCurrency = reportedCurrency(credits.currency) ?? t('billing.currency.unspecified');
   const creditAmount = (cents: number) => formatReportedAmount(cents, credits.currency, language);
   const monthlyPrice = formatReportedAmount(billing.plan.monthlyCents, billing.plan.currency, language);
   const date = (value: string) => formatBillingDate(value, language);
@@ -732,7 +734,7 @@ export default function BillingPage() {
                 </div>
                 <Form method="post" className="flex flex-wrap items-center gap-2">
                   <input type="hidden" name="intent" value="set-limits" />
-                  <span className="text-sm text-bolt-elements-textSecondary">€</span>
+                  <span className="text-sm text-bolt-elements-textSecondary">{limitCurrency}</span>
                   <input
                     type="number"
                     name="budgetCapDollars"
@@ -740,7 +742,7 @@ export default function BillingPage() {
                     step="any"
                     defaultValue={credits.budgetCapCents != null ? (credits.budgetCapCents / 100).toString() : ''}
                     placeholder={t('billing.spend.noCapPlaceholder')}
-                    aria-label={t('billing.spend.limitAria')}
+                    aria-label={t('billing.spend.limitAria', { currency: limitCurrency })}
                     title={t('billing.spend.limitTitle')}
                     className="h-[44px] w-40 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-[16px] text-bolt-elements-textPrimary sm:text-sm"
                   />
@@ -748,7 +750,7 @@ export default function BillingPage() {
                     {t('billing.spend.incrementHint')}
                   </span>
                   <span className="w-full text-sm text-bolt-elements-textSecondary sm:ml-2 sm:w-auto">
-                    {t('billing.spend.hardStop')}
+                    {t('billing.spend.hardStop', { currency: limitCurrency })}
                   </span>
                   <input
                     type="number"
@@ -759,7 +761,7 @@ export default function BillingPage() {
                       credits.serviceShutdownCents != null ? (credits.serviceShutdownCents / 100).toString() : ''
                     }
                     placeholder={t('billing.spend.noHardStopPlaceholder')}
-                    aria-label={t('billing.spend.shutdownAria')}
+                    aria-label={t('billing.spend.shutdownAria', { currency: limitCurrency })}
                     title={t('billing.spend.shutdownTitle')}
                     className="h-[44px] w-40 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 text-[16px] text-bolt-elements-textPrimary sm:text-sm"
                   />
