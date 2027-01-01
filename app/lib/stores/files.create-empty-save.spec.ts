@@ -41,6 +41,28 @@ function makeRemoteRuntime() {
   };
 }
 
+describe('FilesStore.createFile — binary imports', () => {
+  it('publishes the encoded bytes only after the runtime accepts the upload', async () => {
+    const { runtime } = makeRemoteRuntime();
+    const store = new FilesStore(runtime);
+    const path = '/home/project/été.png';
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0xff]);
+    const content = Buffer.from(bytes).toString('base64');
+
+    try {
+      vi.mocked(runtime.writeFile).mockRejectedValueOnce(new Error('offline'));
+      await expect(store.createFile(path, bytes)).rejects.toThrow('offline');
+      expect(store.files.get()[path]).toBeUndefined();
+
+      await expect(store.createFile(path, bytes)).resolves.toBe(true);
+      expect(runtime.writeFile).toHaveBeenLastCalledWith('été.png', content, 'base64');
+      expect(store.files.get()[path]).toMatchObject({ isBinary: true, content });
+    } finally {
+      store.dispose();
+    }
+  });
+});
+
 describe('FilesStore.createFile — empty file first-save (remote-kubernetes)', () => {
   beforeEach(() => {
     setUserLanguagePreference('en');

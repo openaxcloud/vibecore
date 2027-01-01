@@ -610,6 +610,7 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
     }
 
     const streaming = typeof options === 'object' && options.streaming === true;
+    const encoding = typeof options === 'string' ? options : undefined;
 
     /*
      * Sauter un fragment de flux qui produirait, octet pour octet, ce que l'on a déjà
@@ -631,14 +632,19 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
       `/workspaces/${workspaceId}/files/write`,
       {
         method: 'PUT',
-        body: JSON.stringify({ path, content }),
+        body: JSON.stringify({ path, content, encoding }),
         ...(streaming ? { headers: { 'x-vc-write-origin': 'stream' } } : {}),
       },
       { retryIdempotentWrite: true, receipt },
     );
 
     // Après succès seulement : un échec doit laisser le chemin réécrivable.
-    this.#lastWrittenContent.set(path, content);
+    if (encoding === 'base64') {
+      // The encoded payload is not the text on disk. Never suppress a later literal text write.
+      this.#lastWrittenContent.delete(path);
+    } else {
+      this.#lastWrittenContent.set(path, content);
+    }
   }
 
   /**
