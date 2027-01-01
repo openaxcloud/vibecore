@@ -1,16 +1,12 @@
 import { Suspense, type ReactNode } from 'react';
-import { SectionSkeleton, StatsSkeleton, FeaturesSkeleton } from './LandingSkeleton';
+import { SectionSkeleton, StatsSkeleton } from './LandingSkeleton';
 import { SectionLoadBoundary } from './SectionLoadBoundary';
 import { instrumentedLazy, useDeferredRender } from '~/components/marketing/ecode-exact/EcodeExactUi';
 
-const LandingStats = instrumentedLazy(() => import('./sections/LandingStats'), 'LandingStats');
+const LandingTools = instrumentedLazy(() => import('./sections/LandingTools'), 'LandingTools');
 const LandingVideo = instrumentedLazy(() => import('./sections/LandingVideo'), 'LandingVideo');
-const LandingFeatures = instrumentedLazy(() => import('./sections/LandingFeatures'), 'LandingFeatures');
-const LandingProjects = instrumentedLazy(() => import('./sections/LandingProjects'), 'LandingProjects');
 const LandingTemplates = instrumentedLazy(() => import('./sections/LandingTemplates'), 'LandingTemplates');
-const LandingTestimonials = instrumentedLazy(() => import('./sections/LandingTestimonials'), 'LandingTestimonials');
 const LandingLanguages = instrumentedLazy(() => import('./sections/LandingLanguages'), 'LandingLanguages');
-const LandingWorkflow = instrumentedLazy(() => import('./sections/LandingWorkflow'), 'LandingWorkflow');
 const LandingCta = instrumentedLazy(() => import('./sections/LandingCTA'), 'LandingCTA');
 
 interface DeferredSectionsProps {
@@ -47,25 +43,21 @@ function DeferredSection({ innerRef, shouldRender, name, fallback, children }: D
 }
 
 export function DeferredSections({ templates, templatesLoading }: DeferredSectionsProps) {
-  const statsSection = useDeferredRender({ rootMargin: '200px' });
+  const toolsSection = useDeferredRender({ rootMargin: '200px' });
   const videoSection = useDeferredRender({ rootMargin: '200px' });
-  const featuresSection = useDeferredRender({ rootMargin: '200px' });
-  const projectsSection = useDeferredRender({ rootMargin: '200px' });
   const templatesSection = useDeferredRender({ rootMargin: '200px' });
-  const testimonialsSection = useDeferredRender({ rootMargin: '200px' });
   const languagesSection = useDeferredRender({ rootMargin: '200px' });
-  const workflowSection = useDeferredRender({ rootMargin: '200px' });
   const ctaSection = useDeferredRender({ rootMargin: '200px' });
 
   return (
     <>
       <DeferredSection
-        innerRef={statsSection.ref}
-        shouldRender={statsSection.shouldRender}
-        name="LandingStats"
+        innerRef={toolsSection.ref}
+        shouldRender={toolsSection.shouldRender}
+        name="LandingTools"
         fallback={<StatsSkeleton />}
       >
-        <LandingStats />
+        <LandingTools />
       </DeferredSection>
 
       <DeferredSection
@@ -78,15 +70,6 @@ export function DeferredSections({ templates, templatesLoading }: DeferredSectio
       </DeferredSection>
 
       <DeferredSection
-        innerRef={projectsSection.ref}
-        shouldRender={projectsSection.shouldRender}
-        name="LandingProjects"
-        fallback={<SectionSkeleton />}
-      >
-        <LandingProjects />
-      </DeferredSection>
-
-      <DeferredSection
         innerRef={templatesSection.ref}
         shouldRender={templatesSection.shouldRender}
         name="LandingTemplates"
@@ -96,39 +79,12 @@ export function DeferredSections({ templates, templatesLoading }: DeferredSectio
       </DeferredSection>
 
       <DeferredSection
-        innerRef={featuresSection.ref}
-        shouldRender={featuresSection.shouldRender}
-        name="LandingFeatures"
-        fallback={<FeaturesSkeleton />}
-      >
-        <LandingFeatures />
-      </DeferredSection>
-
-      <DeferredSection
         innerRef={languagesSection.ref}
         shouldRender={languagesSection.shouldRender}
         name="LandingLanguages"
         fallback={<SectionSkeleton />}
       >
         <LandingLanguages />
-      </DeferredSection>
-
-      <DeferredSection
-        innerRef={workflowSection.ref}
-        shouldRender={workflowSection.shouldRender}
-        name="LandingWorkflow"
-        fallback={<SectionSkeleton />}
-      >
-        <LandingWorkflow />
-      </DeferredSection>
-
-      <DeferredSection
-        innerRef={testimonialsSection.ref}
-        shouldRender={testimonialsSection.shouldRender}
-        name="LandingTestimonials"
-        fallback={<SectionSkeleton />}
-      >
-        <LandingTestimonials />
       </DeferredSection>
 
       <DeferredSection

@@ -57,15 +57,11 @@ describe('<LandingVideo />', () => {
     const track = video.querySelector('track');
 
     expect(screen.getByRole('heading', { name: 'Découvrez E-Code Platform en action' })).toBeTruthy();
-    expect(
-      screen.getByText(
-        'Découvrez une démonstration réelle : créez et déployez une application complète, côté client comme côté serveur, en moins de 2 minutes grâce à des agents IA',
-      ),
-    ).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Démonstration en direct de la plateforme' })).toBeTruthy();
-    expect(screen.getByText('Génération de code par IA')).toBeTruthy();
-    expect(screen.getByText('Aperçu en temps réel')).toBeTruthy();
-    expect(screen.getByText('Déploiement instantané')).toBeTruthy();
+    expect(screen.getByText('Découvrez une illustration des étapes de développement.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Étapes du développement' })).toBeTruthy();
+    expect(screen.getByText('Planification')).toBeTruthy();
+    expect(screen.getByText('Code')).toBeTruthy();
+    expect(screen.getByText('Revue')).toBeTruthy();
     expect(video.getAttribute('poster')).toBe('/ecode-static/assets/product/ide.png');
     expect(video.getAttribute('aria-describedby')).toBe('landing-video-description landing-video-demo-description');
     expect(source?.getAttribute('src')).toBe('/assets/platform-demo.mp4');

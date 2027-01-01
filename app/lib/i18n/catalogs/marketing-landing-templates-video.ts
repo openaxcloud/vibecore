@@ -2,7 +2,7 @@ import { resolveMarketingLanguage } from './marketing';
 
 export const marketingLandingTemplatesEn = {
   'marketingLandingTemplates.title': 'Start with templates',
-  'marketingLandingTemplates.subtitle': 'Production-ready templates to accelerate your development',
+  'marketingLandingTemplates.subtitle': 'Choose a starting point for your project.',
   'marketingLandingTemplates.loading': 'Loading templates…',
   'marketingLandingTemplates.viewAll': 'View all templates',
   'marketingLandingTemplates.open': 'Open template',
@@ -35,7 +35,7 @@ export type MarketingLandingTemplatesCopy = Readonly<Record<MarketingLandingTemp
 
 export const marketingLandingTemplatesFr: MarketingLandingTemplatesCopy = {
   'marketingLandingTemplates.title': 'Commencez avec un modèle',
-  'marketingLandingTemplates.subtitle': 'Des modèles prêts pour la production afin d’accélérer votre développement',
+  'marketingLandingTemplates.subtitle': 'Choisissez un point de départ pour votre projet.',
   'marketingLandingTemplates.loading': 'Chargement des modèles…',
   'marketingLandingTemplates.viewAll': 'Voir tous les modèles',
   'marketingLandingTemplates.open': 'Ouvrir le modèle',
@@ -66,8 +66,7 @@ export const marketingLandingTemplatesFr: MarketingLandingTemplatesCopy = {
 
 export const marketingLandingVideoEn = {
   'marketingLandingVideo.title': 'See E-Code Platform in action',
-  'marketingLandingVideo.subtitle':
-    'Watch a real demo: build and deploy a complete frontend and backend application in under 2 minutes using AI agents',
+  'marketingLandingVideo.subtitle': 'Watch an illustration of a development workflow.',
   'marketingLandingVideo.mediaLabel': 'E-Code Platform product demonstration',
   'marketingLandingVideo.mediaFallback': 'Your browser does not support HTML video.',
   'marketingLandingVideo.trackLabel': 'English',
@@ -81,12 +80,11 @@ export const marketingLandingVideoEn = {
   'marketingLandingVideo.fullscreen': 'Enter fullscreen',
   'marketingLandingVideo.playbackError': 'The demo video could not be played. Please try again.',
   'marketingLandingVideo.fullscreenError': 'Fullscreen mode is unavailable in this browser.',
-  'marketingLandingVideo.demoTitle': 'Live platform demo',
-  'marketingLandingVideo.demoDescription':
-    'Watch the E-Code Platform AI agent build a complete frontend and backend application',
-  'marketingLandingVideo.badge.codeGeneration': 'AI code generation',
-  'marketingLandingVideo.badge.preview': 'Real-time preview',
-  'marketingLandingVideo.badge.deployment': 'Instant deployment',
+  'marketingLandingVideo.demoTitle': 'Development workflow',
+  'marketingLandingVideo.demoDescription': 'The animation shows planning, coding, review and deployment.',
+  'marketingLandingVideo.badge.planning': 'Planning',
+  'marketingLandingVideo.badge.code': 'Code',
+  'marketingLandingVideo.badge.review': 'Review',
 } as const;
 
 export type MarketingLandingVideoKey = keyof typeof marketingLandingVideoEn;
@@ -94,8 +92,7 @@ export type MarketingLandingVideoCopy = Readonly<Record<MarketingLandingVideoKey
 
 export const marketingLandingVideoFr: MarketingLandingVideoCopy = {
   'marketingLandingVideo.title': 'Découvrez E-Code Platform en action',
-  'marketingLandingVideo.subtitle':
-    'Découvrez une démonstration réelle : créez et déployez une application complète, côté client comme côté serveur, en moins de 2 minutes grâce à des agents IA',
+  'marketingLandingVideo.subtitle': 'Découvrez une illustration des étapes de développement.',
   'marketingLandingVideo.mediaLabel': 'Démonstration produit d’E-Code Platform',
   'marketingLandingVideo.mediaFallback': 'Votre navigateur ne prend pas en charge la vidéo HTML.',
   'marketingLandingVideo.trackLabel': 'Français',
@@ -109,12 +106,12 @@ export const marketingLandingVideoFr: MarketingLandingVideoCopy = {
   'marketingLandingVideo.fullscreen': 'Passer en plein écran',
   'marketingLandingVideo.playbackError': 'Impossible de lire la vidéo de démonstration. Veuillez réessayer.',
   'marketingLandingVideo.fullscreenError': 'Le mode plein écran n’est pas disponible dans ce navigateur.',
-  'marketingLandingVideo.demoTitle': 'Démonstration en direct de la plateforme',
+  'marketingLandingVideo.demoTitle': 'Étapes du développement',
   'marketingLandingVideo.demoDescription':
-    'Découvrez comment l’agent IA d’E-Code Platform crée une application complète, côté client comme côté serveur',
-  'marketingLandingVideo.badge.codeGeneration': 'Génération de code par IA',
-  'marketingLandingVideo.badge.preview': 'Aperçu en temps réel',
-  'marketingLandingVideo.badge.deployment': 'Déploiement instantané',
+    'L’animation présente la planification, le code, la revue et le déploiement.',
+  'marketingLandingVideo.badge.planning': 'Planification',
+  'marketingLandingVideo.badge.code': 'Code',
+  'marketingLandingVideo.badge.review': 'Revue',
 };
 
 type MarketingLandingInterpolationValue = string | number | bigint;

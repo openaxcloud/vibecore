@@ -102,8 +102,8 @@ describe('exact landing and forum marketing catalogs', () => {
     const english = marketingExactLandingForumEn;
     const french = marketingExactLandingForumFr;
 
-    expect(formatLandingDemoLabel(english.exactLanding.hero.watchDemo, 2, 'en')).toBe('Watch demo (2 min)');
-    expect(formatLandingDemoLabel(french.exactLanding.hero.watchDemo, 2, 'fr')).toBe('Voir la démo (2 min)');
+    expect(formatLandingDemoLabel('Watch demo ({duration})', 2, 'en')).toBe('Watch demo (2 min)');
+    expect(formatLandingDemoLabel('Voir la démo ({duration})', 2, 'fr')).toBe('Voir la démo (2 min)');
     expect(formatForumCount(1, french.exactForum.categories.topics, 'fr')).toBe('1 sujet');
     expect(formatForumCount(3_400, french.exactForum.categories.topics, 'fr')).toMatch(/^3,4\s?k sujets$/u);
     expect(formatForumCount(1_200, english.exactForum.categories.posts, 'en')).toBe('1.2K posts');
@@ -117,7 +117,8 @@ describe('exact landing and forum marketing catalogs', () => {
     expect(markup).toContain('Créez et déployez');
     expect(markup).toContain('des applications de production');
     expect(markup).toContain('Créer maintenant');
-    expect(markup).toContain('Voir la démo (2 min)');
+    expect(markup).toContain('Voir la démo');
+    expect(markup).not.toContain('Voir la démo (');
     expect(markup).toContain('Tableau de bord analytique');
     expect(markup).toContain('Aucune carte bancaire requise');
     expect(markup).not.toContain('Build and deploy');

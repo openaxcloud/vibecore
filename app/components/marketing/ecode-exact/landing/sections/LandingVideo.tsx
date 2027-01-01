@@ -266,19 +266,19 @@ export default function LandingVideo() {
                 variant="secondary"
                 className="max-w-full whitespace-normal break-words text-center [overflow-wrap:anywhere]"
               >
-                {copy['marketingLandingVideo.badge.codeGeneration']}
+                {copy['marketingLandingVideo.badge.planning']}
               </Badge>
               <Badge
                 variant="secondary"
                 className="max-w-full whitespace-normal break-words text-center [overflow-wrap:anywhere]"
               >
-                {copy['marketingLandingVideo.badge.preview']}
+                {copy['marketingLandingVideo.badge.code']}
               </Badge>
               <Badge
                 variant="secondary"
                 className="max-w-full whitespace-normal break-words text-center [overflow-wrap:anywhere]"
               >
-                {copy['marketingLandingVideo.badge.deployment']}
+                {copy['marketingLandingVideo.badge.review']}
               </Badge>
             </div>
           </div>
