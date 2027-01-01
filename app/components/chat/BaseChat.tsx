@@ -12360,6 +12360,8 @@ function ProjectIdeApiServicePanel({
 
   const [error, setError] = useState<string>();
   const [actionNotice, setActionNotice] = useState<string>();
+  const [extensionFailure, setExtensionFailure] = useState<string>();
+  const extensionPending = useRef(false);
 
   // A cold settings panel must not offer Tab an export button that the first load will unmount.
   const [busy, setBusy] = useState(panel === 'settings' && Boolean(projectId) && !payload);
@@ -12725,6 +12727,14 @@ function ProjectIdeApiServicePanel({
       return false;
     }
 
+    if (panel === 'extensions') {
+      if (busy || extensionPending.current || error) {
+        return false;
+      }
+
+      setExtensionFailure(undefined);
+    }
+
     setBusy(true);
     setError(undefined);
     setActionNotice(t('baseChatAst.panel.submitting'));
@@ -12777,12 +12787,26 @@ function ProjectIdeApiServicePanel({
 
     let savingForPublication = false;
 
+    function reportExtensionFailure(message: string) {
+      setExtensionFailure(message);
+      setActionNotice(undefined);
+      window.dispatchEvent(
+        new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: false, error: message } }),
+      );
+
+      return false;
+    }
+
     try {
+      if (panel === 'extensions') {
+        extensionPending.current = true;
+      }
+
       const sendRequest = () => {
         savingForPublication = false;
 
-        // An invitation must not be replayed by fetchPanel's automatic 429 retry.
-        const send = isCollaboratorInvite ? fetch : fetchPanel;
+        // Never replay an invitation or an extension mutation on HTTP 429.
+        const send = isCollaboratorInvite || panel === 'extensions' ? fetch : fetchPanel;
 
         return send(`/api/projects/${projectId}/ide-panel/${panel}`, {
           method: 'POST',
@@ -12814,6 +12838,12 @@ function ProjectIdeApiServicePanel({
         reason?: string;
         shareLink?: { url?: string };
       };
+
+      if (panel === 'extensions' && (!response.ok || result?.ok !== true)) {
+        const failure = panelActionFailureMessage(result, t('baseChatAst.panel.extensionUnknown'));
+
+        return reportExtensionFailure(failure.message);
+      }
 
       // Require a receipt even if the HTTP status arrived before a truncated body.
       const needsReceipt = isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments'].includes(panel);
@@ -12957,14 +12987,20 @@ function ProjectIdeApiServicePanel({
 
       window.dispatchEvent(new CustomEvent('vibecore:ide-panel-action', { detail: { panel, intent, ok: true } }));
 
-      if (!checkWrite) {
-        // A cached Extensions panel can accept a write before its opening GET settles.
-        void loadPanel(panel === 'extensions' ? { silent: true, afterWrite: true } : { silent: true });
+      if (panel === 'extensions') {
+        // Keep the controls disabled until the fresh GET replaces the pre-write cards.
+        await loadPanel({ silent: true, afterWrite: true });
+      } else if (!checkWrite) {
+        void loadPanel({ silent: true });
       }
 
       return true;
     } catch (requestError) {
       console.error('IDE panel action request failed', { panel, intent, requestError });
+
+      if (panel === 'extensions') {
+        return reportExtensionFailure(t('baseChatAst.panel.extensionUnknown'));
+      }
 
       const message = savingForPublication
         ? requestError instanceof PublicationSaveError && requestError.code === 'PUBLICATION_SAVE_LEGACY_TARGET'
@@ -12990,6 +13026,10 @@ function ProjectIdeApiServicePanel({
 
       return false;
     } finally {
+      if (panel === 'extensions') {
+        extensionPending.current = false;
+      }
+
       snapshotRefresh?.release();
       setBusy(false);
     }
@@ -13040,6 +13080,27 @@ function ProjectIdeApiServicePanel({
        * Save is always cleanly clickable.
        */}
       <div className="min-h-0 flex-1 overflow-auto p-4 pb-20">
+        {panel === 'extensions' && extensionFailure && !error ? (
+          <div
+            className="mb-4 grid gap-2 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
+            role="alert"
+          >
+            <strong>{extensionFailure}</strong>
+            <span>{t('baseChatAst.panel.extensionRetry')}</span>
+            <PanelButton
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setExtensionFailure(undefined);
+                void loadPanel({ retry: true });
+              }}
+            >
+              {t('baseChatAst.panel.extensionRefresh')}
+            </PanelButton>
+          </div>
+        ) : null}
         {error ? (
           <div
             className="mb-4 flex items-start gap-3 rounded-md border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-sm text-[var(--status-error-text)]"
@@ -13173,7 +13234,7 @@ function ProjectIdeApiServicePanel({
               project={project}
               projectId={projectId}
               onSubmit={submit}
-              busy={busy}
+              busy={busy || (panel === 'extensions' && Boolean(error))}
               reload={loadPanel}
               lastLoadedAt={lastLoadedAt}
             />
