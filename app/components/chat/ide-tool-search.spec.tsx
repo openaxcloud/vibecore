@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
 import { matchingIdeFiles, mobileToolResults } from './ide-tool-search';
 import { resolveProjectEditorToolOpen } from './project-editor-tool-catalog';
+import { chatEn, chatFr } from '~/lib/i18n/catalogs/chat';
 import { mobileIdeTabsEn, mobileIdeTabsFr } from '~/lib/i18n/catalogs/mobile-ide-tabs';
 import { IDE_ADDRESSABLE_PANELS, IDE_PANEL_ALIASES, ideMobileTarget } from '~/lib/ide/panel-registry';
 import { ECODE_MOBILE_TOOLS, MOBILE_TOOL_TO_MANAGEMENT_PANEL } from '~/lib/mobile-ide-tabs';
@@ -72,6 +73,12 @@ it.each([mobileIdeTabsFr, mobileIdeTabsEn])('routes every mobile panel and a fil
   const view = render(results(''));
   expect(view.getAllByRole('button')).toHaveLength(33);
 
+  // Speech input must be able to target the complete visible text of each card.
+  for (const { id, title, description } of tools) {
+    const name = [title, description].filter(Boolean).join(' ');
+    expect(view.getByRole('button', { name })).toBe(view.getByTestId('tool-item-' + id));
+  }
+
   for (const id of IDE_ADDRESSABLE_PANELS) {
     vi.clearAllMocks();
 
@@ -109,4 +116,26 @@ it.each([mobileIdeTabsFr, mobileIdeTabsEn])('routes every mobile panel and a fil
 it('searches every path before limiting results', () => {
   expect(matchingIdeFiles(paths, 'ITEM150', 20)).toEqual([paths[149]]);
   expect(matchingIdeFiles(paths, 'ITEM', 20)).toHaveLength(20);
+});
+
+it.each([
+  [chatFr, 'Rechercher', 'Rechercher des outils et des fichiers'],
+  [chatEn, 'Search', 'Search for tools and files'],
+] as const)('keeps a short mobile hint and the full search name in case %#', (labels, hint, name) => {
+  const index = source.indexOf('data-testid="tools-search-input"');
+  const input = source.slice(source.lastIndexOf('<input', index), source.indexOf('/>', index) + 2);
+
+  const code = ts.transpileModule('return ' + input, {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  const setMobileToolsQuery = vi.fn();
+  const t = (key: keyof typeof labels) => labels[key];
+  const field = new Function('React', 't', 'mobileToolsQuery', 'setMobileToolsQuery', code);
+  const view = render(field(React, t, '', setMobileToolsQuery));
+  const search = view.getByRole('searchbox', { name });
+
+  expect(search.getAttribute('placeholder')).toBe(hint);
+  fireEvent.change(search, { target: { value: 'database' } });
+  expect(setMobileToolsQuery).toHaveBeenCalledWith('database');
 });

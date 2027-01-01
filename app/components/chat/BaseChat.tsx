@@ -11579,7 +11579,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     enterKeyHint="search"
                     value={mobileToolsQuery}
                     onChange={(event) => setMobileToolsQuery(event.target.value)}
-                    placeholder={t('chat.copy.searchForToolsAndFiles_6730018d')}
+                    placeholder={t('chat.copy.search_bce06414')}
                     autoComplete="off"
                     data-testid="tools-search-input"
                   />
@@ -11588,7 +11588,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   type="button"
                   className="bolt-mobile-more-close"
                   data-testid="tools-sheet-close"
-                  onClick={closeMobileToolsSheet}
+                  onClick={() => {
+                    closeMobileToolsSheet();
+                    restoreOpener();
+                  }}
                 >
                   {t('chat.copy.close_bbfa773e')}
                 </button>
@@ -11613,7 +11616,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                             type="button"
                             className="bolt-mobile-more-item"
                             data-tone={'tone' in item ? item.tone : undefined}
-                            aria-label={item.title}
                             aria-current={activeMobileOpenTabId === item.id ? 'page' : undefined}
                             data-testid={`tool-item-${item.id}`}
                             onClick={() => activateMobileTool(item.id)}

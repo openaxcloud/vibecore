@@ -12364,22 +12364,22 @@ body :where(.lucide, svg[data-lucide]) {
   color: var(--vc-ide-text-secondary) !important;
 }
 
-.bolt-project-tool-item strong,
-.bolt-project-tool-item small {
+.bolt-project-tool-item strong {
   display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.bolt-project-tool-item strong {
   color: var(--vc-ide-text-primary);
   font-size: 13px;
   font-weight: 500;
 }
 
 .bolt-project-tool-item small {
+  display: block;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--vc-ide-text-muted);
   font-size: 11px;
 }
