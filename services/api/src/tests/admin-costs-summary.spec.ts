@@ -1,5 +1,5 @@
 import { hashPassword } from '@vibecore/auth';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApiApp } from '../app.js';
 import type { EmailProvider } from '../email.js';
@@ -11,7 +11,14 @@ class QuietEmailProvider implements EmailProvider {
 
 const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 async function setup() {
+  // The ledger writes and summary reads must share the same UTC day and month.
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-01-01T00:00:00Z') });
+
   const store = new TestApiStore();
   const app = await buildApiApp({ store, emailProvider: new QuietEmailProvider() });
 
@@ -64,7 +71,7 @@ describe('F26 admin cost summary — 30d per-provider + budget alerts', () => {
     expect(body.providers).toEqual(['anthropic', 'openai']);
     expect(body.windowTotalCents).toBe(800);
     expect(body.monthToDateCents).toBe(800);
-    // last bucket = today
+    expect(body.days[29]).toBe('2027-01-01');
     expect(body.series.anthropic[29]).toBe(500);
     expect(body.series.openai[29]).toBe(300);
     expect(body.monthlyBudgetCents).toBeNull();
