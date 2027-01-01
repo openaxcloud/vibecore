@@ -1,5 +1,5 @@
 import { acceptCompletion, autocompletion, closeBrackets, insertBracket } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, insertNewlineAndIndent } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
@@ -1654,7 +1654,6 @@ export function DesktopCodeEditor({
 const LOCAL_DRAFT_UPSTREAM_PROTECTION_MS = 120_000;
 
 interface LocalDocumentDraft {
-  filePath?: string;
   value: string;
   updatedAt: number;
 }
@@ -2150,6 +2149,12 @@ function codeMirrorExtensions(
   ];
 }
 
+interface MobileDocumentHistory {
+  doc: EditorState['doc'];
+  selection: EditorSelection;
+  history: unknown;
+}
+
 export function MobileCodeEditor(props: EditorAdapterProps) {
   const focusState = useDesktopEditorFocus();
   const restoreFocusRef = useRef<ReturnType<typeof claimDesktopEditorFocus>>(null);
@@ -2172,7 +2177,6 @@ export function MobileCodeEditor(props: EditorAdapterProps) {
   const editableCompartmentRef = useRef(new Compartment());
   const readOnlyCompartmentRef = useRef(new Compartment());
   const localDocumentChangedRef = useRef(false);
-  const localDocumentFilePathRef = useRef(props.filePath);
   const localDocumentDraftRef = useRef<LocalDocumentDraft | null>(null);
   const lastAppliedValueRef = useRef(props.value);
   const lastFilePathRef = useRef(props.filePath);
@@ -2183,6 +2187,36 @@ export function MobileCodeEditor(props: EditorAdapterProps) {
     propsRef.current = props;
   });
 
+  // Keep only document data per path. Permissions and callbacks always come from the current render.
+  const histories = useRef(new Map<string, MobileDocumentHistory>());
+
+  const createDocumentState = useCallback((saved?: MobileDocumentHistory) => {
+    const extensions = codeMirrorExtensions(
+      {
+        ...propsRef.current,
+        onChange: (change) => {
+          localDocumentChangedRef.current = true;
+          localDocumentDraftRef.current = {
+            value: change.value,
+            updatedAt: Date.now(),
+          };
+          propsRef.current.onChange?.(change);
+        },
+        onSave: () => propsRef.current.onSave?.(),
+      },
+      { editable: editableCompartmentRef.current, readOnly: readOnlyCompartmentRef.current },
+      () => propsRef.current.filePath,
+    );
+
+    if (saved && saved.doc.toString() === propsRef.current.value) {
+      extensions.push(historyField.init(() => saved.history));
+
+      return EditorState.create({ doc: saved.doc, selection: saved.selection, extensions });
+    }
+
+    return EditorState.create({ doc: propsRef.current.value, extensions });
+  }, []);
+
   useEffect(() => {
     if (!containerRef.current || viewRef.current) {
       return;
@@ -2190,27 +2224,7 @@ export function MobileCodeEditor(props: EditorAdapterProps) {
 
     const view = new EditorView({
       parent: containerRef.current,
-      state: EditorState.create({
-        doc: propsRef.current.value,
-        extensions: codeMirrorExtensions(
-          {
-            ...propsRef.current,
-            onChange: (change) => {
-              localDocumentChangedRef.current = true;
-              localDocumentFilePathRef.current = propsRef.current.filePath;
-              localDocumentDraftRef.current = {
-                filePath: propsRef.current.filePath,
-                value: change.value,
-                updatedAt: Date.now(),
-              };
-              propsRef.current.onChange?.(change);
-            },
-            onSave: () => propsRef.current.onSave?.(),
-          },
-          { editable: editableCompartmentRef.current, readOnly: readOnlyCompartmentRef.current },
-          () => propsRef.current.filePath,
-        ),
-      }),
+      state: createDocumentState(),
     });
 
     viewRef.current = view;
@@ -2273,68 +2287,65 @@ export function MobileCodeEditor(props: EditorAdapterProps) {
       return;
     }
 
+    const previousPath = lastFilePathRef.current;
+    const filePathChanged = previousPath !== props.filePath;
+
+    if (!filePathChanged && lastAppliedValueRef.current === props.value) {
+      return;
+    }
+
     const current = view.state.doc.toString();
-    const filePathChanged = lastFilePathRef.current !== props.filePath;
-    const upstreamChanged = lastAppliedValueRef.current !== props.value;
     const localDraft = localDocumentDraftRef.current;
 
-    const draftSwitchesAwayFromEditedFile =
-      filePathChanged &&
-      Boolean(localDraft?.filePath) &&
-      Boolean(props.filePath) &&
-      localDraft?.filePath !== props.filePath;
-    const draftBelongsToCurrentFile =
-      Boolean(localDraft) &&
-      !draftSwitchesAwayFromEditedFile &&
-      (localDraft?.filePath === props.filePath || !localDraft?.filePath || !props.filePath);
     const shouldProtectRecentLocalDraft =
-      Boolean(localDraft) &&
-      draftBelongsToCurrentFile &&
-      current === localDraft?.value &&
-      current !== props.value &&
+      localDraft &&
+      current === localDraft.value &&
       Date.now() - localDraft.updatedAt <= LOCAL_DRAFT_UPSTREAM_PROTECTION_MS;
-    const hasUnappliedLocalChange =
-      localDocumentChangedRef.current && current !== lastAppliedValueRef.current && current !== props.value;
-    const switchedAwayFromLocallyEditedFile =
-      filePathChanged &&
-      Boolean(props.filePath) &&
-      Boolean(localDocumentFilePathRef.current) &&
-      props.filePath !== localDocumentFilePathRef.current;
 
-    if (!filePathChanged && !upstreamChanged) {
-      return;
+    const hasUnappliedLocalChange = localDocumentChangedRef.current && current !== lastAppliedValueRef.current;
+
+    // A temporarily unresolved path must not detach a draft from its last known owner.
+    if (!previousPath || !props.filePath || !filePathChanged) {
+      if (current === props.value) {
+        localDocumentChangedRef.current = false;
+        lastAppliedValueRef.current = props.value;
+        lastFilePathRef.current = props.filePath ?? previousPath;
+
+        return;
+      }
+
+      if (shouldProtectRecentLocalDraft || hasUnappliedLocalChange) {
+        lastFilePathRef.current = props.filePath ?? previousPath;
+
+        return;
+      }
     }
 
-    if (shouldProtectRecentLocalDraft) {
-      lastFilePathRef.current = props.filePath;
+    if (filePathChanged) {
+      // Loading another document must never become an undoable edit, even for identical buffers.
+      if (previousPath) {
+        histories.current.set(previousPath, {
+          doc: view.state.doc,
+          selection: view.state.selection,
+          history: view.state.field(historyField),
+        });
+      }
 
-      return;
-    }
+      const saved = props.filePath ? histories.current.get(props.filePath) : undefined;
+      view.setState(createDocumentState(saved));
 
-    if (current === props.value) {
-      localDocumentChangedRef.current = false;
-      localDocumentFilePathRef.current = props.filePath;
-      lastAppliedValueRef.current = props.value;
-      lastFilePathRef.current = props.filePath;
-
-      return;
-    }
-
-    if (hasUnappliedLocalChange && !switchedAwayFromLocallyEditedFile) {
-      lastFilePathRef.current = props.filePath;
-
-      return;
-    }
-
-    if (filePathChanged || !localDocumentChangedRef.current || current === lastAppliedValueRef.current) {
+      if (props.filePath) {
+        histories.current.delete(props.filePath);
+      }
+    } else {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: props.value } });
-      localDocumentChangedRef.current = false;
-      localDocumentFilePathRef.current = props.filePath;
-      localDocumentDraftRef.current = null;
-      lastAppliedValueRef.current = props.value;
-      lastFilePathRef.current = props.filePath;
     }
-  }, [props.value, props.filePath]);
+
+    localDocumentChangedRef.current = false;
+    localDocumentDraftRef.current = null;
+    lastAppliedValueRef.current = props.value;
+    lastFilePathRef.current = props.filePath;
+  }, [props.value, props.filePath, createDocumentState]);
 
   useEffect(() => {
     const view = viewRef.current;

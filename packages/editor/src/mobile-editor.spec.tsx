@@ -32,6 +32,68 @@ function editorContent(container: HTMLElement) {
 }
 
 describe('MobileCodeEditor document sync', () => {
+  it.each(['BETA0', 'xALPHA0'])('isolates undo and redo across file switches with beta containing %s', (beta) => {
+    const onChange = vi.fn();
+    const onSave = vi.fn();
+
+    const editor = (filePath: string, value: string, readOnly = false) => (
+      <MobileCodeEditor {...{ filePath, value, readOnly, onChange }} onSave={() => onSave(filePath)} />
+    );
+
+    const { container, rerender } = render(editor('alpha.txt', 'ALPHA0'));
+    const content = editorContent(container);
+    const press = (key: string, ctrlKey = false) => fireEvent.keyDown(content, { key, ctrlKey });
+    content.focus();
+    press('x');
+    rerender(editor('alpha.txt', 'xALPHA0'));
+    onChange.mockClear();
+    rerender(editor('beta.txt', beta));
+    press('z', true);
+    expect(content.textContent).toBe(beta);
+    expect(onChange).not.toHaveBeenCalled();
+    press('y');
+    expect(content.textContent).toBe('y' + beta);
+    press('z', true);
+    expect(content.textContent).toBe(beta);
+
+    rerender(editor('alpha.txt', 'xALPHA0', true));
+    press('z', true);
+    expect(content.textContent).toBe('xALPHA0');
+    rerender(editor('alpha.txt', 'xALPHA0'));
+    press('z', true);
+    expect(content.textContent).toBe('ALPHA0');
+    rerender(editor('beta.txt', beta));
+    press('y', true);
+    expect(content.textContent).toBe('y' + beta);
+    press('s', true);
+    expect(onSave).toHaveBeenCalledWith('beta.txt');
+    rerender(editor('alpha.txt', 'ALPHA0'));
+    press('y', true);
+    expect(content.textContent).toBe('xALPHA0');
+
+    // A replacement received while beta was inactive invalidates its old offsets.
+    rerender(editor('beta.txt', 'replacement'));
+    press('z', true);
+    expect(content.textContent).toBe('replacement');
+  });
+
+  it('keeps redo with its owner across a temporarily unresolved path', () => {
+    const { container, rerender } = render(<MobileCodeEditor filePath="alpha.txt" value="A" />);
+    const content = editorContent(container);
+    content.focus();
+    fireEvent.keyDown(content, { key: 'x' });
+    fireEvent.keyDown(content, { key: 'z', ctrlKey: true });
+    expect(content.textContent).toBe('A');
+
+    rerender(<MobileCodeEditor value="A" />);
+    rerender(<MobileCodeEditor filePath="beta.txt" value="A" />);
+    fireEvent.keyDown(content, { key: 'y', ctrlKey: true });
+    expect(content.textContent).toBe('A');
+    rerender(<MobileCodeEditor filePath="alpha.txt" value="A" />);
+    fireEvent.keyDown(content, { key: 'y', ctrlKey: true });
+    expect(content.textContent).toBe('xA');
+  });
+
   it('preserves local edits when the file path resolves after typing starts', () => {
     const onChange = vi.fn();
 
