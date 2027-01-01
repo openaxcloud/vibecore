@@ -4401,6 +4401,36 @@ body :where([data-radix-tooltip-arrow], .tooltip-arrow) {
   }
 }
 
+.vc-user-area-shell .vc-billing-overview h3 {
+  font-size: 1.5rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* Keep full currency values together without shrinking the shared StatGrid. */
+.vc-billing-credits > .grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+}
+
+.vc-user-area-shell .vc-billing-credits h3 {
+  font-size: 1.5rem !important;
+  line-height: 1.25 !important;
+}
+
+@media (max-width: 479px) {
+  .vc-user-area-shell .vc-billing-summary {
+    grid-template-columns: minmax(0, 1fr);
+
+    > div {
+      border-right-width: 0;
+
+      &:not(:last-child) {
+        border-bottom: 1px solid var(--bolt-elements-borderColor);
+      }
+    }
+  }
+}
+
 /*
  * Product surfaces use balanced neutral greys and the E-Code orange only for
  * primary actions/focus. These compatibility overrides are deliberately scoped
