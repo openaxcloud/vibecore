@@ -1115,3 +1115,32 @@ describe('Extensions readback', () => {
     expect(readProjectPanelCache('demo:extensions')?.payload).toMatchObject({ data: { attempt: 'installed' } });
   });
 });
+
+describe('Skills panel availability', () => {
+  it.each([404, 200])('hides the catalogue through a failed read (HTTP %i) and pending retry', async (status) => {
+    let recover!: (response: Response) => void;
+
+    const retry = new Promise<Response>((resolve) => {
+      recover = resolve;
+    });
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'PANEL_REQUEST_FAILED' } }, { status }))
+      .mockReturnValueOnce(retry);
+
+    const { Panel } = wrapper(transport);
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => renderInRouter(<Panel projectId="fixture" panel="skills" />));
+    await until(() => Boolean(document.querySelector('[role="alert"]')));
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(document.querySelector('[data-panel-content], [data-empty]')).toBeNull();
+
+    await act(async () => recover(Response.json({ status: 'ok', data: { attempt: 'recovered', catalog: [] } })));
+    expect(document.querySelector('[data-attempt="recovered"]')).not.toBeNull();
+    expect(document.querySelector('[role="alert"], [aria-busy="true"]')).toBeNull();
+  });
+});

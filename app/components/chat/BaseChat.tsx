@@ -12469,7 +12469,7 @@ function ProjectIdeApiServicePanel({
        */
       if (options?.retry) {
         // Discard failed reads before showing the retry loader.
-        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions') {
+        if (panel === 'database' || panel === 'collaborators' || panel === 'extensions' || panel === 'skills') {
           setPayload((current: any) => (current?.status === 'error' ? undefined : current));
         }
 
@@ -12581,7 +12581,7 @@ function ProjectIdeApiServicePanel({
         if (result.status === 'error' && typeof result.error === 'object' && result.error) {
           console.warn('IDE panel returned an error envelope', { panel, serverError: result.error });
           setError(`[${result.error.code}] ${t('baseChatAst.panel.loadFailed')}`);
-        } else if ((panel === 'database' || panel === 'extensions') && options?.silent) {
+        } else if ((panel === 'database' || panel === 'extensions' || panel === 'skills') && options?.silent) {
           setError(undefined);
         }
 
@@ -13110,8 +13110,10 @@ function ProjectIdeApiServicePanel({
             </div>
           </div>
         ) : null}
-        {/* Keep failed reads out of forms and the project extensions marketplace. */}
-        {((panel === 'database' || panel === 'collaborators' || (panel === 'extensions' && projectId)) &&
+        {/* Keep failed reads out of forms and project catalogues. */}
+        {((panel === 'database' ||
+          panel === 'collaborators' ||
+          ((panel === 'extensions' || panel === 'skills') && projectId)) &&
           (!payload || payload.status === 'error')) ||
         (busy && !payload) ? (
           <div className="flex flex-col gap-3">
