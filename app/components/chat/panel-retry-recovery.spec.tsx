@@ -640,7 +640,12 @@ describe('panel cache arriving between render and effect', () => {
 
   describe('confirmed project checkpoints', () => {
     const reply = (attempt: string, projectId = 'fixture', panel = 'snapshots') =>
-      Response.json({ panel, project: { id: projectId }, status: 'ok', data: { attempt, snapshots: [{ id: attempt }] } });
+      Response.json({
+        panel,
+        project: { id: projectId },
+        status: 'ok',
+        data: { attempt, snapshots: [{ id: attempt }] },
+      });
 
     function checkpoint(projectId = 'fixture', snapshotId = 'new') {
       window.dispatchEvent(
@@ -685,6 +690,7 @@ describe('panel cache arriving between render and effect', () => {
             ? new Response(null, { status })
             : Response.json({ status: 'error', error: { code: 'PANEL_FORBIDDEN' } }),
         );
+
       const { Session, History, Panel } = wrapper(transport);
       await mount(
         <Session>
@@ -705,12 +711,14 @@ describe('panel cache arriving between render and effect', () => {
       const a = deferredResponse();
       const post = deferredResponse();
       const b = deferredResponse();
+
       const transport = vi
         .fn<typeof fetch>()
         .mockResolvedValueOnce(reply('previous'))
         .mockReturnValueOnce(a.promise)
         .mockReturnValueOnce(post.promise)
         .mockReturnValueOnce(b.promise);
+
       const { Session, History, Panel } = wrapper(transport);
       await mount(
         <Session>
@@ -720,6 +728,7 @@ describe('panel cache arriving between render and effect', () => {
       );
       await act(async () => checkpoint());
       await act(async () => document.querySelector<HTMLButtonElement>('[data-test-create]')!.click());
+
       const methods = () => transport.mock.calls.map(([, init]) => init?.method ?? 'GET');
       expect(methods()).toEqual(['GET', 'GET', 'POST']);
       expect((transport.mock.calls[2][1]?.body as FormData).get('intent')).toBe('create');
@@ -737,12 +746,14 @@ describe('panel cache arriving between render and effect', () => {
 
     it('queues only one follow-up behind an older GET and survives an error envelope', async () => {
       const first = deferredResponse();
+
       const transport = vi
         .fn<typeof fetch>()
         .mockResolvedValueOnce(reply('stable'))
         .mockReturnValueOnce(first.promise)
         .mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'TEMP' } }))
         .mockResolvedValueOnce(reply('new'));
+
       const { Panel, Session } = wrapper(transport);
       await mount(
         <Session>
@@ -768,11 +779,15 @@ describe('panel cache arriving between render and effect', () => {
       const a = deferredResponse();
       const b = deferredResponse();
       const c = deferredResponse();
-      const transport = vi.fn<typeof fetch>()
+
+      const transport = vi
+        .fn<typeof fetch>()
         .mockReturnValueOnce(a.promise)
         .mockReturnValueOnce(b.promise)
         .mockReturnValueOnce(c.promise);
+
       const { Panel, Session, History } = wrapper(transport);
+
       const tree = (visible: boolean) => (
         <Session>
           <History />
@@ -806,23 +821,28 @@ describe('panel cache arriving between render and effect', () => {
 
     it('retries a history-initiated GET and recovers on a checkpoint after exhausted retries', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const transport = vi.fn<typeof fetch>()
+
+      const transport = vi
+        .fn<typeof fetch>()
         .mockRejectedValueOnce(new Error('offline'))
         .mockResolvedValueOnce(new Response(null, { status: 503 }))
         .mockRejectedValueOnce(new Error('still offline'))
         .mockResolvedValueOnce(reply('confirmed'));
+
       const { Session, History, Panel } = wrapper(transport);
       await mount(
         <Session>
           <History />
         </Session>,
       );
-      await act(async () => renderInRouter(
-        <Session>
-          <History />
-          <Panel projectId="fixture" panel="snapshots" />
-        </Session>,
-      ));
+      await act(async () =>
+        renderInRouter(
+          <Session>
+            <History />
+            <Panel projectId="fixture" panel="snapshots" />
+          </Session>,
+        ),
+      );
       expect(transport).toHaveBeenCalledTimes(1);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2500);
@@ -831,6 +851,7 @@ describe('panel cache arriving between render and effect', () => {
       expect(document.querySelector('[role="alert"]')).not.toBeNull();
       await act(async () => checkpoint('fixture', 'confirmed'));
       expect(transport).toHaveBeenCalledTimes(4);
+
       for (const [url, init] of transport.mock.calls) {
         expect(url).toBe('/api/projects/fixture/ide-panel/snapshots');
         expect(init?.method ?? 'GET').toBe('GET');
@@ -842,14 +863,18 @@ describe('panel cache arriving between render and effect', () => {
 
     it('isolates projects and viewers even if the next response fails or belongs elsewhere', async () => {
       const late = deferredResponse();
-      const transport = vi.fn<typeof fetch>()
+
+      const transport = vi
+        .fn<typeof fetch>()
         .mockResolvedValueOnce(reply('private'))
         .mockReturnValueOnce(late.promise)
         .mockResolvedValueOnce(reply('foreign'))
         .mockResolvedValueOnce(reply('wrong-panel', 'other', 'overview'))
         .mockResolvedValueOnce(reply('correct', 'other'))
         .mockResolvedValueOnce(new Response(null, { status: 403 }));
+
       const { Session, History, Panel } = wrapper(transport);
+
       const tree = (projectId: string, viewerId: string) => (
         <Session projectId={projectId} viewerId={viewerId}>
           <History />
