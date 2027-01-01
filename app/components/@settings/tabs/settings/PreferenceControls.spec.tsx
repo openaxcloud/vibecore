@@ -9,8 +9,10 @@ import { detectUserLanguage, setUserLanguagePreference, USER_LANGUAGE_STORAGE_KE
 import { createI18nInstance } from '~/lib/i18n/runtime';
 import { kTheme, setThemePreference, themeStore } from '~/lib/stores/theme';
 
-// Limit the fixture to the two SettingsTab controls. Replace page navigation
-// with an explicit remount that reads the browser preference again.
+/*
+ * Limit the fixture to the two SettingsTab controls. Replace page navigation
+ * with an explicit remount that reads the browser preference again.
+ */
 function Controls() {
   const { t } = useTranslation();
 
@@ -44,6 +46,7 @@ describe('Settings preference controls', () => {
     ['fr', 'en', 'Anglais', 'Current language: English'],
   ] as const)('switches %s to %s with a simulated server', (from, to, label, current) => {
     const server = { language: from as string };
+
     const request = vi.fn(async (_url: string, init: RequestInit) => {
       server.language = JSON.parse(String(init.body)).language;
       return new Response(null, { status: 204 });
