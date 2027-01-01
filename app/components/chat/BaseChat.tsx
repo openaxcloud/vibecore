@@ -20820,19 +20820,41 @@ function ProjectPackagesPanel({ data, onSubmit, busy }: { data: any; onSubmit: a
                 // The server validates diagnostic reports and preserves nonzero exit codes for findings.
                 const diagnosticSucceeded =
                   (run.intent === 'audit' || run.intent === 'outdated') && run.status === 'succeeded';
+
+                const inProgress = ['running', 'pending', 'queued'].includes(run.status);
+                const hasCode = Number.isInteger(run.exitCode);
+
                 const failed =
-                  run.status === 'failed' || (!diagnosticSucceeded && run.exitCode != null && run.exitCode !== 0);
+                  run.status === 'failed' || (!inProgress && hasCode && run.exitCode !== 0 && !diagnosticSucceeded);
+
+                // Older completed runs can have a recorded exit code without a status.
+                const succeeded = hasCode && !failed && (run.status === 'succeeded' || run.status == null);
+
+                const status = failed
+                  ? t('chat.copy.failed_5f5f8758')
+                  : succeeded
+                    ? t('chat.copy.succeeded_88c2e0b3')
+                    : inProgress
+                      ? t('chat.copy.working_3b4dfc97')
+                      : t('chat.copy.unknown_50d8b4a9');
 
                 const outputTail = typeof run.output === 'string' ? run.output.trim().slice(-1200) : '';
 
                 return (
                   <article key={run.id}>
                     <strong>{run.name}</strong>
-                    <span className={failed ? 'text-bolt-elements-icon-error' : 'text-bolt-elements-icon-success'}>
-                      {t('baseChatAst.phrases.runOutcome', {
-                        status: failed ? t('chat.copy.failed_5f5f8758') : t('chat.copy.succeeded_88c2e0b3'),
-                        code: run.exitCode ?? 0,
-                      })}
+                    <span
+                      className={
+                        failed
+                          ? 'text-bolt-elements-icon-error'
+                          : succeeded
+                            ? 'text-bolt-elements-icon-success'
+                            : 'text-bolt-elements-textSecondary'
+                      }
+                    >
+                      {hasCode && (failed || succeeded)
+                        ? t('baseChatAst.phrases.runOutcome', { status, code: run.exitCode })
+                        : status}
                     </span>
                     <small>{run.script}</small>
                     {outputTail ? (
