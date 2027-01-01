@@ -8,6 +8,8 @@ export const workbenchRuntimeEn = {
   'workbenchRuntime.command.pnpmInstall': 'pnpm install',
   'workbenchRuntime.command.yarnInstall': 'yarn install',
   'workbenchRuntime.preview.starting': 'Preview is starting',
+  'workbenchRuntime.preview.stopUnconfirmed': 'Preview exit is unconfirmed. Retry Stop before starting again.',
+  'workbenchRuntime.preview.stopScopeMismatch': 'Return to the original workspace to confirm that the preview stopped.',
   'workbenchRuntime.preview.stoppedByUser': 'Preview stopped. Select Run to start it again.',
   'workbenchRuntime.preview.unknownWebCommand':
     'Set a web command in the project Procfile, for example {example}. Use an available preview port other than 8080.',
@@ -164,6 +166,9 @@ export const workbenchRuntimeFr: WorkbenchRuntimeCopy = {
   'workbenchRuntime.command.pnpmInstall': 'pnpm install',
   'workbenchRuntime.command.yarnInstall': 'yarn install',
   'workbenchRuntime.preview.starting': 'Démarrage de l’aperçu',
+  'workbenchRuntime.preview.stopUnconfirmed': 'Arrêt de l’aperçu non confirmé. Réessayez l’arrêt avant de relancer.',
+  'workbenchRuntime.preview.stopScopeMismatch':
+    'Revenez à l’espace de travail d’origine pour confirmer l’arrêt de l’aperçu.',
   'workbenchRuntime.preview.stoppedByUser': 'Aperçu arrêté. Sélectionnez Exécuter pour le redémarrer.',
   'workbenchRuntime.preview.unknownWebCommand':
     'Dans le fichier Procfile du projet, indiquez comment démarrer le site. Exemple : {example}. Choisissez un port libre autre que 8080.',

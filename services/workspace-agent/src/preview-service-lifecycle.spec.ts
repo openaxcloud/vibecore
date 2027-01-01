@@ -32,7 +32,11 @@ afterEach(async () => {
   }
 });
 
-async function fixture(lifecycle: boolean | string = true, naturalExit = false, ignoreTerm = false) {
+async function fixture(
+  lifecycle: boolean | string = true,
+  naturalExit = false,
+  ignoreTerm: boolean | 'exit-one' = false,
+) {
   const root = await mkdtemp(join(tmpdir(), 'preview-lifecycle-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
 
@@ -88,7 +92,7 @@ async function fixture(lifecycle: boolean | string = true, naturalExit = false, 
         command: process.execPath,
         args: [
           '-e',
-          `${ignoreTerm ? "process.on('SIGTERM',()=>{});" : ''}const s=require('http').createServer((q,r)=>r.end('pid:'+process.pid));s.listen(0,'127.0.0.1',()=>{console.log('PORT:'+s.address().port);${naturalExit ? 'setTimeout(()=>s.close(),180);' : ''}});`,
+          `${ignoreTerm === 'exit-one' ? "process.on('SIGTERM',()=>process.exit(1));" : ignoreTerm ? "process.on('SIGTERM',()=>{});" : ''}const s=require('http').createServer((q,r)=>r.end('pid:'+process.pid));s.listen(0,'127.0.0.1',()=>{console.log('PORT:'+s.address().port);${naturalExit ? 'setTimeout(()=>s.close(),180);' : ''}});`,
         ],
         ...(lifecycle ? { lifecycle: typeof lifecycle === 'string' ? lifecycle : 'preview-service' } : {}),
       },
@@ -196,6 +200,9 @@ describe.sequential('real preview-service lifecycle', () => {
       });
       expect(response.statusCode).toBe(401);
     };
+
+    // Start the lease clock after child startup, before the sequence of rejected requests.
+    await f.ports();
     await observeFor(700, invalidPorts);
     expect(await f.http()).toBe(`pid:${f.pid}`);
     await observeFor(900, invalidPorts);
@@ -318,3 +325,33 @@ it('keeps a real HTTP preview alive after two unconfirmed signals until an expli
   expect(receipt).toMatchObject({ id: f.id, terminated: true, status: 'stopped', signal: 'SIGKILL' });
   expect(await f.http()).toBeNull();
 }, 10_000);
+
+it('retains a live preview after an error and confirms its actual nonzero exit only on close', async () => {
+  const f = await fixture(true, false, 'exit-one');
+  const previewInstance = f.record.previewInstance;
+
+  const stop = () =>
+    f.app.inject({
+      method: 'POST',
+      url: `/processes/${f.id}/kill`,
+      headers: f.headers,
+      payload: { previewInstance },
+    });
+
+  f.record.process.emit('error', new Error('synthetic child error before close'));
+  expect((await f.status()).status).toBe('running');
+  expect(await f.http()).toBe(`pid:${f.pid}`);
+
+  const receipt = (await stop()).json();
+  expect(receipt).toMatchObject({
+    id: f.id,
+    previewInstance,
+    terminated: true,
+    killed: false,
+    status: 'failed',
+    exitCode: 1,
+    signal: null,
+  });
+  expect(await f.http()).toBeNull();
+  expect((await stop()).json()).toEqual(receipt);
+});

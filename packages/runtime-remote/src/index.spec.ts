@@ -1762,3 +1762,36 @@ describe('preview stop receipts', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
+
+it('distinguishes a failed command that exited from an unconfirmed stop', async () => {
+  const target = { workspaceId: 'ws-A', id: 'dev', previewInstance: 'launch-A' };
+  const receipt = { ...target, status: 'failed', exitCode: 1, signal: null, terminated: true };
+  const fetchImpl = vi.fn();
+
+  const adapter = new RemoteKubernetesRuntimeAdapter({ baseUrl: 'http://localhost', workspaceId: 'ws-A', fetchImpl });
+
+  for (const invalid of [
+    { terminated: false },
+    { exitCode: null },
+    { previewInstance: 'other' },
+    { id: 'replacement' },
+    { status: 'running' },
+    { exitCode: '1' },
+    { exitCode: 0 },
+    { signal: 'SIGKILL' },
+    { exitCode: null, signal: true },
+    { status: 'timeout', exitCode: null },
+  ]) {
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...receipt, ...invalid }));
+    expect(await adapter.stopPreviewProcess(target)).toBe(false);
+  }
+
+  for (const terminal of [
+    receipt,
+    { ...receipt, exitCode: null, signal: 'SIGKILL', status: 'timeout' },
+    { ...receipt, exitCode: 0, status: 'exited' },
+  ]) {
+    fetchImpl.mockResolvedValueOnce(Response.json(terminal));
+    expect(await adapter.stopPreviewProcess(target)).toBe(true);
+  }
+});

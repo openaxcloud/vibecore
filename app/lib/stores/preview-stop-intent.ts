@@ -36,10 +36,10 @@ export class PreviewStopJournal {
               (!Array.isArray(item.targets) ||
                 !item.targets.every((target) => typeof target.id === 'string' && target.id)))
           ) {
-            throw new Error('INVALID_PREVIEW_STOP');
+            this.#pending.set(project, { mode: 'unknown', requiresTarget: true });
+          } else {
+            this.#pending.set(project, item);
           }
-
-          this.#pending.set(project, item);
         } catch {
           this.#pending.set(project, { mode: 'unknown', requiresTarget: true });
         }

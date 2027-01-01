@@ -192,6 +192,7 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
   #webcontainer?: Promise<WebContainerLike>;
   #bootWebContainer?: () => Promise<WebContainerLike>;
   #session?: WorkspaceSession;
+  #pendingPreviewStops = new WeakSet<WebContainerProcessLike>();
   #ports = new Map<number, WorkspacePort>();
   #processes = new Map<string, WorkspaceProcess & { process?: WebContainerProcessLike }>();
   #snapshots = new Map<string, Snapshot>();
@@ -589,14 +590,25 @@ export class WebContainerRuntimeAdapter implements RuntimeAdapter {
 
     if (
       !tracked?.process ||
+      !target.workspaceId ||
+      !target.startedAt ||
       tracked.startedAt !== target.startedAt ||
-      tracked.workspaceId !== target.workspaceId ||
-      this.#session?.id !== target.workspaceId
+      tracked.workspaceId !== target.workspaceId
     ) {
       return false;
     }
 
     const child = tracked.process;
+
+    /*
+     * Navigation can leave B attached while A's boot is deferred. Only the
+     * exact child previously selected in A may be signalled again from B.
+     */
+    if (this.#session?.id !== target.workspaceId && !this.#pendingPreviewStops.has(child)) {
+      return false;
+    }
+
+    this.#pendingPreviewStops.add(child);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
 

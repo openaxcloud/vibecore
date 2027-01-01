@@ -442,3 +442,46 @@ it('waits for the exact preview process exit after kill and fails closed on time
     await stream.return?.();
   }
 });
+
+it('confirms A after navigation without attaching A or signalling B, and rejects a lost registry', async () => {
+  const webcontainer = createWebContainer();
+
+  let finish!: (code: number) => void;
+
+  const child = {
+    ...processWithOutput('listening'),
+    exit: new Promise<number>((resolve) => {
+      finish = resolve;
+    }),
+  };
+  vi.mocked(webcontainer.spawn).mockResolvedValueOnce(child);
+
+  const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+  await adapter.startWorkspace({ id: 'A' });
+
+  const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+  await stream.next();
+
+  const [target] = await adapter.listProcesses();
+  vi.useFakeTimers();
+
+  try {
+    const pending = adapter.stopPreviewProcess(target);
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await pending).toBe(false);
+    await adapter.startWorkspace({ id: 'B' });
+    finish(1);
+    await child.exit;
+    expect(await adapter.stopPreviewProcess({ ...target, workspaceId: 'B' })).toBe(false);
+    expect(await adapter.stopPreviewProcess({ ...target, startedAt: 'replacement' })).toBe(false);
+    expect(await new WebContainerRuntimeAdapter({ webcontainer }).stopPreviewProcess(target)).toBe(false);
+    expect(await adapter.stopPreviewProcess(target)).toBe(true);
+    expect((await adapter.getWorkspaceStatus()).id).toBe('B');
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(webcontainer.spawn).toHaveBeenCalledTimes(1);
+  } finally {
+    finish(1);
+    vi.useRealTimers();
+    await stream.return?.();
+  }
+});

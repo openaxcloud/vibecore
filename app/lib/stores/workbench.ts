@@ -696,7 +696,10 @@ export class WorkbenchStore {
 
     if (runtime !== this.#runtime) {
       if (this.hasPendingPreviewStop()) {
-        this.previewServerState.set({ status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' });
+        this.previewServerState.set({
+          status: 'error',
+          error: workbenchText('workbenchRuntime.preview.stopUnconfirmed'),
+        });
         this.previewStoppedByUser.set(true);
       }
 
@@ -766,7 +769,9 @@ export class WorkbenchStore {
 
       const pending = this.hasPendingPreviewStop();
       this.previewServerState.set(
-        pending ? { status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' } : { status: 'idle' },
+        pending
+          ? { status: 'error', error: workbenchText('workbenchRuntime.preview.stopUnconfirmed') }
+          : { status: 'idle' },
       );
 
       let stopped = pending || this.#stoppedPreviewProjects.has(projectId);
@@ -793,7 +798,10 @@ export class WorkbenchStore {
     if (!projectId && changed && this.hasPendingPreviewStop()) {
       this.#previewRunEpoch++;
       this.#previewStopPromise = undefined;
-      this.previewServerState.set({ status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' });
+      this.previewServerState.set({
+        status: 'error',
+        error: workbenchText('workbenchRuntime.preview.stopUnconfirmed'),
+      });
     }
 
     const changedFileProject = Boolean(projectId && this.#filesProjectId && projectId !== this.#filesProjectId);
@@ -1461,7 +1469,9 @@ export class WorkbenchStore {
     }
 
     this.previewServerState.set(
-      this.hasPendingPreviewStop() ? { status: 'error', error: 'PREVIEW_STOP_UNCONFIRMED' } : { status: 'idle' },
+      this.hasPendingPreviewStop()
+        ? { status: 'error', error: workbenchText('workbenchRuntime.preview.stopUnconfirmed') }
+        : { status: 'idle' },
     );
 
     if (session) {
@@ -1619,7 +1629,7 @@ export class WorkbenchStore {
   async startPreviewServer(options: PreviewStartOptions = {}) {
     // Never queue a Run behind an uncertain Stop. Confirmation requires a fresh gesture.
     if (this.hasPendingPreviewStop()) {
-      return workbenchText('workbenchRuntime.preview.stoppedByUser');
+      return workbenchText('workbenchRuntime.preview.stopUnconfirmed');
     }
 
     if (options.intent === 'user') {
@@ -2149,7 +2159,7 @@ export class WorkbenchStore {
     }
 
     if (pending && (pending.workspaceId !== this.#previewWorkspace || pending.mode !== this.#runtime.mode)) {
-      throw new Error('PREVIEW_STOP_SCOPE_MISMATCH');
+      throw new Error(workbenchText('workbenchRuntime.preview.stopScopeMismatch'));
     }
 
     const intent: PendingPreviewStop | undefined = user
@@ -2220,6 +2230,10 @@ export class WorkbenchStore {
     }
 
     const candidates = processes.filter((process) => {
+      if (intent && runtime.mode === 'webcontainer' && process.workspaceId !== (intent.workspaceId ?? project)) {
+        return false;
+      }
+
       const command = [process.command, ...(process.args ?? [])].join(' ').toLowerCase();
 
       return (
@@ -2234,7 +2248,7 @@ export class WorkbenchStore {
 
     if (intent && !intent.targets) {
       if (!candidates.length && intent.requiresTarget) {
-        throw new Error('PREVIEW_STOP_UNCONFIRMED');
+        throw new Error(workbenchText('workbenchRuntime.preview.stopUnconfirmed'));
       }
 
       intent.targets = candidates.map(({ id, startedAt, previewInstance, workspaceId }) => ({
@@ -2272,14 +2286,14 @@ export class WorkbenchStore {
       try {
         if (intent && runtime.stopPreviewProcess) {
           if (!(await runtime.stopPreviewProcess(process))) {
-            throw new Error('PREVIEW_STOP_UNCONFIRMED');
+            throw new Error(workbenchText('workbenchRuntime.preview.stopUnconfirmed'));
           }
         } else {
           if (
             intent &&
             !candidates.some((candidate) => candidate.id === process.id && candidate.startedAt === process.startedAt)
           ) {
-            throw new Error('PREVIEW_STOP_SCOPE_MISMATCH');
+            throw new Error(workbenchText('workbenchRuntime.preview.stopScopeMismatch'));
           }
 
           await runtime.killProcess(process.id);
@@ -2290,7 +2304,7 @@ export class WorkbenchStore {
               (candidate) => candidate.id === process.id && candidate.status === 'running',
             )
           ) {
-            throw new Error('PREVIEW_STOP_UNCONFIRMED');
+            throw new Error(workbenchText('workbenchRuntime.preview.stopUnconfirmed'));
           }
         }
 

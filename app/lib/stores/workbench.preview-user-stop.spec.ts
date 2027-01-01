@@ -1,8 +1,11 @@
 /** @vitest-environment jsdom */
 import { spawn } from 'node:child_process';
 import { get } from 'node:http';
+import { WebContainerRuntimeAdapter } from '@vibecore/runtime-webcontainer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
+import { getWorkbenchRuntimeCopy } from '~/lib/i18n/catalogs/workbench-runtime';
+import { getI18nInstance } from '~/lib/i18n/runtime';
 
 const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() => {
   const runtimeFiles = new Map<string, string>();
@@ -521,6 +524,8 @@ describe('durable user preview Stop', () => {
 
   it('preserves two refusals across A → B → A and reload until the original process exits', async () => {
     const first = await readyStore();
+    const i18n = getI18nInstance();
+    const copy = getWorkbenchRuntimeCopy(i18n.resolvedLanguage ?? i18n.language);
 
     const bind = (store: WorkbenchStore, project: string, workspace: string) => {
       store.configureRuntime(runtimeAdapterMock as never, project, workspace);
@@ -542,7 +547,9 @@ describe('durable user preview Stop', () => {
     bind(first, 'B', 'B1');
     expect(stopFlag(first)).toBe(false);
     bind(first, 'A', 'A2');
-    await expect(first.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PREVIEW_STOP_SCOPE_MISMATCH');
+    await expect(first.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow(
+      copy['workbenchRuntime.preview.stopScopeMismatch'],
+    );
     await userRun(first);
     bind(first, 'A', 'A1');
     expect(first.previewServerState.get().status).toBe('error');
@@ -560,10 +567,14 @@ describe('durable user preview Stop', () => {
     expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
     expect(runtimeAdapterMock.startWorkspace).not.toHaveBeenCalled();
     live[0].startedAt = 'replacement';
-    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PREVIEW_STOP_SCOPE_MISMATCH');
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow(
+      copy['workbenchRuntime.preview.stopScopeMismatch'],
+    );
     expect(runtimeAdapterMock.killProcess).toHaveBeenCalledTimes(2);
     live[0].startedAt = 'launch-A';
-    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PREVIEW_STOP_UNCONFIRMED');
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow(
+      copy['workbenchRuntime.preview.stopUnconfirmed'],
+    );
     expect(stopFlag(store)).toBe(true);
     await userRun(store);
     expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
@@ -607,6 +618,69 @@ describe('durable user preview Stop', () => {
     expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
     expect(await store.stopPreviewServer({ raison: 'utilisateur' })).toBe(1);
     expect(stopPreviewProcess.mock.calls.map(([target]) => target.id)).toEqual(['one', 'two', 'two']);
+  });
+
+  it('reconciles A through the WebContainer adapter while B remains attached and A boot is deferred', async () => {
+    const store = await readyStore();
+    const exit = deferred<number>();
+    const kill = vi.fn();
+
+    const spawnChild = vi.fn(async () => ({
+      exit: exit.promise,
+      kill,
+      output: new ReadableStream<string>({
+        start(controller) {
+          controller.enqueue('listening');
+          controller.close();
+        },
+      }),
+    }));
+    const adapter = new WebContainerRuntimeAdapter({
+      webcontainer: { on: () => () => undefined, spawn: spawnChild } as never,
+    });
+
+    const bind = (project: string) => {
+      store.configureRuntime(adapter, project);
+      store.configureProject(project);
+    };
+
+    await adapter.startWorkspace({ id: 'A' });
+    bind('A');
+
+    const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+    await stream.next();
+    vi.useFakeTimers();
+
+    try {
+      const refused = expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(5001);
+      await refused;
+      bind('B');
+      await adapter.startWorkspace({ id: 'B' });
+      exit.resolve(1);
+      await stream.next();
+      bind('A');
+
+      const boot = vi.fn(async () => {
+        await adapter.startWorkspace({ id: 'A' });
+      });
+      store.deferWorkspaceStart(boot);
+      expect(store.hasPendingPreviewStop()).toBe(true);
+      await userRun(store);
+      expect(boot).not.toHaveBeenCalled();
+      expect(await store.stopPreviewServer({ raison: 'utilisateur' })).toBe(1);
+      expect(store.hasPendingPreviewStop()).toBe(false);
+      expect(stopFlag(store)).toBe(true);
+      await store.startPreviewServer();
+      expect(boot).not.toHaveBeenCalled();
+      expect((await adapter.getWorkspaceStatus()).id).toBe('B');
+      expect(kill).toHaveBeenCalledTimes(1);
+      expect(spawnChild).toHaveBeenCalledTimes(1);
+    } finally {
+      exit.resolve(1);
+      vi.useRealTimers();
+      await stream.return?.();
+    }
   });
 
   it('only resumes a deferred workspace once after explicit confirmation, never on automatic refresh', async () => {

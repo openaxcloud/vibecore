@@ -3184,8 +3184,14 @@ async function runCommandStream(
      * pending. Report it to the client and resolve cleanly instead.
      */
     child.on('error', (error) => {
-      options.rememberTerminal(record, 1, null);
-      clearDeadline();
+      /*
+       * An error (including a failed signal) does not prove a preview exited.
+       * Keep the handle and lease until close supplies the real result.
+       */
+      if (!record.previewInstance) {
+        options.rememberTerminal(record, 1, null);
+        clearDeadline();
+      }
 
       if (options.isOpen()) {
         try {
@@ -3204,9 +3210,11 @@ async function runCommandStream(
         }
       }
 
-      options.processes.delete(id);
-      options.onComplete(child);
-      resolvePromise();
+      if (!record.previewInstance) {
+        options.processes.delete(id);
+        options.onComplete(child);
+        resolvePromise();
+      }
     });
   });
 }

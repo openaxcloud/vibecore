@@ -1193,13 +1193,31 @@ export class RemoteKubernetesRuntimeAdapter implements RuntimeAdapter {
       { ensureWorkspace: false },
     );
 
-    return (
-      receipt?.id === id &&
-      receipt.previewInstance === previewInstance &&
-      receipt.terminated === true &&
-      ((receipt.status === 'stopped' && Boolean(receipt.signal)) ||
-        (receipt.status === 'exited' && receipt.exitCode === 0))
-    );
+    if (receipt?.id !== id || receipt.previewInstance !== previewInstance || receipt.terminated !== true) {
+      return false;
+    }
+
+    /*
+     * A terminal outcome records either an exit code or a closing signal.
+     * The command may have failed even though its process is gone.
+     */
+    const bySignal =
+      receipt.exitCode == null && typeof receipt.signal === 'string' && /^SIG[A-Z0-9]+$/.test(receipt.signal);
+
+    const byCode = receipt.signal == null && Number.isInteger(receipt.exitCode);
+
+    switch (receipt.status) {
+      case 'stopped':
+        return bySignal;
+      case 'exited':
+        return byCode && receipt.exitCode === 0;
+      case 'failed':
+        return bySignal || (byCode && receipt.exitCode !== 0);
+      case 'timeout':
+        return bySignal || byCode;
+      default:
+        return false;
+    }
   }
 
   async listPorts(): Promise<WorkspacePort[]> {
