@@ -84,7 +84,7 @@ it('does not infer a running preview from stale ports after confirmed user Stop'
   ).toBe('stopping');
   expect(
     resolveCompactPreviewRunState({ previewServerStatus: 'error', runtimeRunning: true, previewStoppedByUser: true }),
-  ).toBe('error');
+  ).toBe('retry-stop');
 });
 
 it.each(['running', 'starting'] as const)(
@@ -100,3 +100,20 @@ it.each(['running', 'starting'] as const)(
     ).toBe('idle');
   },
 );
+
+it.each([
+  ['fr', 'Réessayer l’arrêt'],
+  ['en', 'Retry stop'],
+])('routes both mobile controls to Stop after a refusal (%s)', (language, label) => {
+  for (const runtimeRunning of [true, false]) {
+    const state = resolveCompactPreviewRunState({
+      previewServerStatus: 'error',
+      previewStoppedByUser: true,
+      runtimeRunning,
+    });
+    expect(isCompactPreviewRunActive(state)).toBe(true);
+    expect(compactPreviewRunAriaLabel(state, language)).toBe(label);
+    expect(compactPreviewRunText(state, language)).toBe(label);
+    expect(compactPreviewRunIcon(state)).toBe('i-ph:square-fill');
+  }
+});

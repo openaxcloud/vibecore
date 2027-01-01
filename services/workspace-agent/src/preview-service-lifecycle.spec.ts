@@ -32,7 +32,11 @@ afterEach(async () => {
   }
 });
 
-async function fixture(lifecycle: boolean | string = true, naturalExit = false, ignoreTerm = false) {
+async function fixture(
+  lifecycle: boolean | string = true,
+  naturalExit = false,
+  ignoreTerm: boolean | 'exit-one' = false,
+) {
   const root = await mkdtemp(join(tmpdir(), 'preview-lifecycle-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
 
@@ -88,7 +92,7 @@ async function fixture(lifecycle: boolean | string = true, naturalExit = false, 
         command: process.execPath,
         args: [
           '-e',
-          `${ignoreTerm ? "process.on('SIGTERM',()=>{});" : ''}const s=require('http').createServer((q,r)=>r.end('pid:'+process.pid));s.listen(0,'127.0.0.1',()=>{console.log('PORT:'+s.address().port);${naturalExit ? 'setTimeout(()=>s.close(),180);' : ''}});`,
+          `${ignoreTerm === 'exit-one' ? "process.on('SIGTERM',()=>process.exit(1));" : ignoreTerm ? "process.on('SIGTERM',()=>{});" : ''}const s=require('http').createServer((q,r)=>r.end('pid:'+process.pid));s.listen(0,'127.0.0.1',()=>{console.log('PORT:'+s.address().port);${naturalExit ? 'setTimeout(()=>s.close(),180);' : ''}});`,
         ],
         ...(lifecycle ? { lifecycle: typeof lifecycle === 'string' ? lifecycle : 'preview-service' } : {}),
       },
@@ -129,7 +133,7 @@ async function fixture(lifecycle: boolean | string = true, naturalExit = false, 
     return response;
   };
 
-  return { app, ws, frames, id, pid: record.process.pid, http, status, ports, headers };
+  return { app, ws, frames, id, record, pid: record.process.pid, http, status, ports, headers };
 }
 
 async function observeFor(milliseconds: number, observe: () => Promise<unknown>) {
@@ -152,8 +156,11 @@ describe.sequential('real preview-service lifecycle', () => {
     await observeFor(1500, f.ports);
     expect(await f.http()).toBe(`pid:${f.pid}`);
     expect((await f.status()).status).toBe('running');
-    await expect.poll(f.http, { timeout: 3000, interval: 100 }).toBeNull();
-    expect((await f.status()).status).toBe('timeout');
+
+    // The HTTP listener can close before the child's close event records its terminal status.
+    await expect
+      .poll(async () => ({ http: await f.http(), status: (await f.status()).status }), { timeout: 3000, interval: 100 })
+      .toEqual({ http: null, status: 'timeout' });
   }, 10_000);
   it('expires with an open WebSocket when only health probes continue', async () => {
     const f = await fixture();
@@ -193,6 +200,9 @@ describe.sequential('real preview-service lifecycle', () => {
       });
       expect(response.statusCode).toBe(401);
     };
+
+    // Start the lease clock after child startup, before the sequence of rejected requests.
+    await f.ports();
     await observeFor(700, invalidPorts);
     expect(await f.http()).toBe(`pid:${f.pid}`);
     await observeFor(900, invalidPorts);
@@ -250,4 +260,98 @@ describe.sequential('real preview-service lifecycle', () => {
     await f.app.close();
     expect(await f.http()).toBeNull();
   }, 5000);
+});
+
+it('requires the exact preview-service launch before signalling and returns a replayable close receipt', async () => {
+  const f = await fixture();
+  const list = await f.app.inject({ method: 'GET', url: '/processes', headers: f.headers });
+  const [target] = list.json().processes;
+  expect(target.id).toBe(f.id);
+  expect(target.previewInstance).toBeTypeOf('string');
+
+  const stop = (previewInstance: string) =>
+    f.app.inject({
+      method: 'POST',
+      url: `/processes/${f.id}/kill`,
+      headers: f.headers,
+      payload: { previewInstance },
+    });
+  expect((await stop('another-launch')).statusCode).toBe(409);
+  expect(await f.http()).toBe(`pid:${f.pid}`);
+
+  const receipt = (await stop(target.previewInstance)).json();
+  expect(receipt).toMatchObject({
+    id: f.id,
+    previewInstance: target.previewInstance,
+    status: 'stopped',
+    terminated: true,
+    signal: 'SIGTERM',
+  });
+  expect(await f.http()).toBeNull();
+  expect((await f.status()).status).toBe('stopped');
+  expect((await stop(target.previewInstance)).json()).toEqual(receipt);
+  expect((await stop('another-launch')).statusCode).toBe(409);
+
+  const next = await fixture();
+  expect(next.pid).not.toBe(f.pid);
+  expect(await next.http()).toBe(`pid:${next.pid}`);
+});
+
+it('keeps a real HTTP preview alive after two unconfirmed signals until an explicit confirmed retry', async () => {
+  const f = await fixture(true, false, true);
+
+  const stop = () =>
+    f.app.inject({
+      method: 'POST',
+      url: `/processes/${f.id}/kill`,
+      headers: f.headers,
+      payload: { previewInstance: f.record.previewInstance },
+    });
+
+  // Shorten only this fixture's confirmation window so it expires before the agent's escalation.
+  f.record.stopConfirmationMs = 150;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect((await stop()).json()).toEqual({ id: f.id, killed: false, code: 'PROCESS_STOP_TIMEOUT' });
+    expect(await f.http()).toBe(`pid:${f.pid}`);
+    expect((await f.status()).status).toBe('running');
+  }
+
+  f.record.stopConfirmationMs = undefined;
+
+  const closed = once(f.record.process, 'close');
+  const receipt = (await stop()).json();
+  expect(await closed).toEqual([null, 'SIGKILL']);
+  expect(receipt).toMatchObject({ id: f.id, terminated: true, status: 'stopped', signal: 'SIGKILL' });
+  expect(await f.http()).toBeNull();
+}, 10_000);
+
+it('retains a live preview after an error and confirms its actual nonzero exit only on close', async () => {
+  const f = await fixture(true, false, 'exit-one');
+  const previewInstance = f.record.previewInstance;
+
+  const stop = () =>
+    f.app.inject({
+      method: 'POST',
+      url: `/processes/${f.id}/kill`,
+      headers: f.headers,
+      payload: { previewInstance },
+    });
+
+  f.record.process.emit('error', new Error('synthetic child error before close'));
+  expect((await f.status()).status).toBe('running');
+  expect(await f.http()).toBe(`pid:${f.pid}`);
+
+  const receipt = (await stop()).json();
+  expect(receipt).toMatchObject({
+    id: f.id,
+    previewInstance,
+    terminated: true,
+    killed: false,
+    status: 'failed',
+    exitCode: 1,
+    signal: null,
+  });
+  expect(await f.http()).toBeNull();
+  expect((await stop()).json()).toEqual(receipt);
 });

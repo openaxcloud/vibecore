@@ -416,3 +416,154 @@ describe('WebContainerRuntimeAdapter', () => {
     expect((await adapter.readFile('src/App.tsx')).content).toContain('App');
   });
 });
+
+it('waits for the exact preview process exit after kill and fails closed on timeout', async () => {
+  const webcontainer = createWebContainer();
+
+  let finish!: (code: number) => void;
+
+  const child = {
+    ...processWithOutput('listening'),
+    exit: new Promise<number>((resolve) => {
+      finish = resolve;
+    }),
+  };
+  vi.mocked(webcontainer.spawn).mockResolvedValueOnce(child);
+
+  const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+  await adapter.startWorkspace({ id: 'A1' });
+
+  const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+  await stream.next();
+
+  const [target] = await adapter.listProcesses();
+  expect(await adapter.stopPreviewProcess({ ...target, workspaceId: 'A2' })).toBe(false);
+  expect(child.kill).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+
+  try {
+    const pending = adapter.stopPreviewProcess(target);
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await pending).toBe(false);
+    expect((await adapter.listProcesses())[0].status).toBe('running');
+
+    const retry = adapter.stopPreviewProcess(target);
+    finish(0);
+    expect(await retry).toBe(true);
+    expect(child.kill).toHaveBeenCalledTimes(2);
+  } finally {
+    finish(0);
+    vi.useRealTimers();
+    await stream.return?.();
+  }
+});
+
+it('confirms A after navigation without attaching A or signalling B, and rejects a lost registry', async () => {
+  const webcontainer = createWebContainer();
+
+  let finish!: (code: number) => void;
+
+  const child = {
+    ...processWithOutput('listening'),
+    exit: new Promise<number>((resolve) => {
+      finish = resolve;
+    }),
+  };
+  vi.mocked(webcontainer.spawn).mockResolvedValueOnce(child);
+
+  const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+  await adapter.startWorkspace({ id: 'A' });
+
+  const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+  await stream.next();
+
+  const [target] = await adapter.listProcesses();
+  vi.useFakeTimers();
+
+  try {
+    const pending = adapter.stopPreviewProcess(target);
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await pending).toBe(false);
+    await adapter.startWorkspace({ id: 'B' });
+    finish(1);
+    await child.exit;
+    expect(await adapter.stopPreviewProcess({ ...target, workspaceId: 'B' })).toBe(false);
+    expect(await adapter.stopPreviewProcess({ ...target, startedAt: 'replacement' })).toBe(false);
+    expect(await new WebContainerRuntimeAdapter({ webcontainer }).stopPreviewProcess(target)).toBe(false);
+    expect(await adapter.stopPreviewProcess(target)).toBe(true);
+    expect((await adapter.getWorkspaceStatus()).id).toBe('B');
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(webcontainer.spawn).toHaveBeenCalledTimes(1);
+  } finally {
+    finish(1);
+    vi.useRealTimers();
+    await stream.return?.();
+  }
+});
+
+it('rejects a replacement with the same workspace, id and timestamp before and after binding', async () => {
+  const webcontainer = createWebContainer();
+  const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+  await adapter.startWorkspace({ id: 'A' });
+
+  const makeChild = () => {
+    let finish!: (code: number) => void;
+
+    const exit = new Promise<number>((resolve) => {
+      finish = resolve;
+    });
+
+    return { ...processWithOutput('ready'), exit, finish };
+  };
+
+  const first = makeChild();
+  const replacement = makeChild();
+  vi.mocked(webcontainer.spawn).mockResolvedValueOnce(first).mockResolvedValueOnce(replacement);
+  vi.useFakeTimers();
+
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.25);
+  const launch = () => adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+  const old = launch();
+  const next = launch();
+
+  try {
+    await old.next();
+
+    const initial = await adapter.listProcesses({ forPreviewStop: true });
+    expect(adapter.bindPreviewStopTargets('B', initial)).toBeUndefined();
+
+    const [bound] = adapter.bindPreviewStopTargets('A', initial)!;
+    await next.next();
+
+    const current = await adapter.listProcesses({ forPreviewStop: true });
+    expect(current).toEqual(initial);
+    expect(adapter.bindPreviewStopTargets('A', initial)).toBeUndefined();
+
+    const [other] = adapter.bindPreviewStopTargets('A', current)!;
+    expect(other.previewInstance).not.toBe(bound.previewInstance);
+    first.finish(0);
+    await old.next();
+    expect((await adapter.listProcesses())[0].status).toBe('running');
+    expect(await adapter.stopPreviewProcess(bound)).toBe(false);
+    expect(replacement.kill).not.toHaveBeenCalled();
+    await adapter.startWorkspace({ id: 'B' });
+
+    const stopping = adapter.stopPreviewProcess(other);
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await stopping).toBe(false);
+    expect(replacement.kill).toHaveBeenCalledTimes(1);
+    replacement.finish(1);
+    await next.next();
+    expect(await adapter.stopPreviewProcess(other)).toBe(true);
+    expect(await adapter.stopPreviewProcess(other)).toBe(true);
+    expect(replacement.kill).toHaveBeenCalledTimes(1);
+    expect((await adapter.getWorkspaceStatus()).id).toBe('B');
+  } finally {
+    random.mockRestore();
+    vi.useRealTimers();
+    first.finish(0);
+    replacement.finish(0);
+    await old.return?.();
+    await next.return?.();
+  }
+});

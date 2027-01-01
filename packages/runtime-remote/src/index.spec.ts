@@ -1748,3 +1748,76 @@ it('retains the remote conflict code when a guarded save is stale', async () => 
     expected: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
 });
+
+describe('preview stop receipts', () => {
+  const target = { workspaceId: 'ws-A', id: 'dev', previewInstance: 'launch-A' };
+
+  it('checks scope and a terminal result instead of trusting a signal acknowledgement', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([{ id: 'dev', previewInstance: 'launch-A' }]))
+      .mockResolvedValueOnce(Response.json({ ...target, killed: true }))
+      .mockResolvedValueOnce(
+        Response.json({ ...target, previewInstance: 'other', terminated: true, status: 'stopped', signal: 'SIGTERM' }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ...target, id: 'other', terminated: true, status: 'stopped', signal: 'SIGTERM' }),
+      )
+      .mockResolvedValueOnce(Response.json({ ...target, terminated: true, status: 'stopped', signal: 'SIGTERM' }));
+
+    const adapter = new RemoteKubernetesRuntimeAdapter({ baseUrl: 'http://localhost', workspaceId: 'ws-A', fetchImpl });
+    expect(await adapter.listProcesses({ forPreviewStop: true })).toEqual([target]);
+    expect(await adapter.stopPreviewProcess({ ...target, workspaceId: 'ws-B' })).toBe(false);
+    expect(await adapter.stopPreviewProcess({ ...target, previewInstance: undefined })).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    for (const result of [false, false, false, true]) {
+      expect(await adapter.stopPreviewProcess(target)).toBe(result);
+    }
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ previewInstance: 'launch-A' });
+  });
+
+  it('never provisions a workspace to observe or stop a missing agent', async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json({ code: 'WORKSPACE_AGENT_REQUEST_FAILED', message: 'agent unavailable' }, { status: 502 }),
+    );
+
+    const adapter = new RemoteKubernetesRuntimeAdapter({ baseUrl: 'http://localhost', workspaceId: 'ws-A', fetchImpl });
+    await expect(adapter.listProcesses({ forPreviewStop: true })).rejects.toThrow();
+    await expect(adapter.stopPreviewProcess(target)).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('distinguishes a failed command that exited from an unconfirmed stop', async () => {
+  const target = { workspaceId: 'ws-A', id: 'dev', previewInstance: 'launch-A' };
+  const receipt = { ...target, status: 'failed', exitCode: 1, signal: null, terminated: true };
+  const fetchImpl = vi.fn();
+
+  const adapter = new RemoteKubernetesRuntimeAdapter({ baseUrl: 'http://localhost', workspaceId: 'ws-A', fetchImpl });
+
+  for (const invalid of [
+    { terminated: false },
+    { exitCode: null },
+    { previewInstance: 'other' },
+    { id: 'replacement' },
+    { status: 'running' },
+    { exitCode: '1' },
+    { exitCode: 0 },
+    { signal: 'SIGKILL' },
+    { exitCode: null, signal: true },
+    { status: 'timeout', exitCode: null },
+  ]) {
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...receipt, ...invalid }));
+    expect(await adapter.stopPreviewProcess(target)).toBe(false);
+  }
+
+  for (const terminal of [
+    receipt,
+    { ...receipt, exitCode: null, signal: 'SIGKILL', status: 'timeout' },
+    { ...receipt, exitCode: 0, status: 'exited' },
+  ]) {
+    fetchImpl.mockResolvedValueOnce(Response.json(terminal));
+    expect(await adapter.stopPreviewProcess(target)).toBe(true);
+  }
+});

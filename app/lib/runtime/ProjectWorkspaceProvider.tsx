@@ -183,7 +183,10 @@ export function ProjectWorkspaceProvider({
        * On reload keep the durable editor available, but do not open a
        * billable runtime until Run or Restart explicitly resumes this scope.
        */
-      if (runtime.mode === 'remote-kubernetes' && workbenchStore.stoppedWorkspace?.get()?.projectId === projectId) {
+      if (
+        workbenchStore.hasPendingPreviewStop?.() ||
+        (runtime.mode === 'remote-kubernetes' && workbenchStore.stoppedWorkspace?.get()?.projectId === projectId)
+      ) {
         cancelDeferredStart = workbenchStore.deferWorkspaceStart(bootWorkspace);
         workbenchStore.workspaceLoading.set(false);
 
@@ -354,13 +357,23 @@ export function ProjectWorkspaceProvider({
                 }),
               beforeMutation: async () => {
                 assertCurrent();
+
+                if (workbenchStore.hasPendingPreviewStop?.()) {
+                  throw new ReseedPreflightError('PREVIEW_STOP_UNCONFIRMED');
+                }
+
                 await workbenchStore.stopPreviewServer({ raison: 'reseed', isCurrent }).catch((error) => {
                   assertCurrent();
                   console.error('Previous preview cleanup failed:', error);
                   workbenchStore.appendWorkspaceLog(
                     clientStoresServicesText('clientRuntime.workspace.previewCleanupSkipped'),
                   );
+                  throw new ReseedPreflightError('PREVIEW_STOP_UNCONFIRMED', error);
                 });
+
+                if (workbenchStore.hasPendingPreviewStop?.()) {
+                  throw new ReseedPreflightError('PREVIEW_STOP_UNCONFIRMED');
+                }
               },
               applyArchive: (archive) =>
                 withRuntimeRetry(() => applyProjectStorageArchive(runtime, archive, assertCurrent), {

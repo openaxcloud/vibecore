@@ -1,8 +1,11 @@
 /** @vitest-environment jsdom */
 import { spawn } from 'node:child_process';
 import { get } from 'node:http';
+import { WebContainerRuntimeAdapter } from '@vibecore/runtime-webcontainer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchStore } from './workbench';
+import { getWorkbenchRuntimeCopy } from '~/lib/i18n/catalogs/workbench-runtime';
+import { getI18nInstance } from '~/lib/i18n/runtime';
 
 const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() => {
   const runtimeFiles = new Map<string, string>();
@@ -13,7 +16,7 @@ const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() =
       name: filePath.split('/').pop() ?? filePath,
       path: filePath,
       content,
-      encoding: 'utf8' as const,
+      encoding: 'utf8' as 'utf8' | 'binary',
     }));
 
   return {
@@ -22,7 +25,7 @@ const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() =
     runtimeAdapterMock: {
       workdir: '/home/project',
       mode: 'test',
-      listFiles: vi.fn(async () => fileNodes()),
+      listFiles: vi.fn(async (_path?: string) => fileNodes()),
       readFile: vi.fn(async (filePath: string) => ({
         content: runtimeFiles.get(filePath) ?? '',
         encoding: 'utf8' as const,
@@ -36,7 +39,9 @@ const { runtimeAdapterMock, runtimeFiles, previewObservation } = vi.hoisted(() =
       createDirectory: vi.fn(async () => undefined),
       listProcesses: vi.fn(async () => []),
       killProcess: vi.fn(async () => undefined),
-      streamCommand: vi.fn(async function* () {
+      streamCommand: vi.fn(async function* (): AsyncGenerator<
+        { type: 'exit'; exitCode: number } | { type: 'stderr'; data: string }
+      > {
         yield { type: 'exit' as const, exitCode: 0 };
       }),
       runCommand: vi.fn(async () => ({ exitCode: 0, output: '' })),
@@ -86,7 +91,7 @@ vi.mock('./files', async () => {
        * Ici, rien à adopter : la doublure n'a pas de runtime.
        */
       adoptRemoteContent = vi.fn(async () => 'inchange' as const);
-      files = map({});
+      files = map<Record<string, { type: 'file'; content: string; isBinary: boolean }>>({});
       filesCount = 0;
 
       setRuntime = vi.fn();
@@ -138,8 +143,8 @@ vi.mock('./editor', async () => {
   return {
     EditorStore: class {
       currentDocument = atom(undefined);
-      selectedFile = atom(undefined);
-      documents = map({});
+      selectedFile = atom<string | undefined>(undefined);
+      documents = map<Record<string, { filePath: string; value: string; isBinary: boolean }>>({});
 
       setDocuments = vi.fn();
 
@@ -492,7 +497,7 @@ describe('durable user preview Stop', () => {
     expect(runtimeAdapterMock.startWorkspace).not.toHaveBeenCalled();
     expect(stopFlag(store)).toBe(true);
   });
-  it('user Run waits for pending Stop to discover and kill the old process before relaunching', async () => {
+  it('Run during Stop never queues a launch, a new gesture after termination can start', async () => {
     const store = await readyStore();
     const pendingProcesses = deferred<Awaited<ReturnType<typeof runtimeAdapterMock.listProcesses>>>();
     runtimeAdapterMock.listProcesses.mockImplementationOnce(() => pendingProcesses.promise);
@@ -506,6 +511,9 @@ describe('durable user preview Stop', () => {
     pendingProcesses.resolve([{ id: 'old-dev', command: 'npm run dev', status: 'running' }] as never);
     expect(await stopping).toBe(1);
     await starting;
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    expect(stopFlag(store)).toBe(true);
+    await userRun(store);
     await vi.waitFor(() => expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1));
     expect(runtimeAdapterMock.killProcess).toHaveBeenCalledWith('old-dev');
     expect(runtimeAdapterMock.killProcess.mock.invocationCallOrder[0]).toBeLessThan(
@@ -513,6 +521,304 @@ describe('durable user preview Stop', () => {
     );
     expect(stopFlag(store)).toBe(false);
   });
+
+  it('preserves two refusals across A → B → A and reload until the original process exits', async () => {
+    const first = await readyStore();
+    const i18n = getI18nInstance();
+    const copy = getWorkbenchRuntimeCopy(i18n.resolvedLanguage ?? i18n.language);
+
+    const bind = (store: WorkbenchStore, project: string, workspace: string) => {
+      store.configureRuntime(runtimeAdapterMock as never, project, workspace);
+      store.configureProject(project);
+    };
+    bind(first, 'A', 'A1');
+
+    const live = [{ id: 'dev', command: 'npm run dev', startedAt: 'launch-A', status: 'running' }];
+    runtimeAdapterMock.listProcesses.mockImplementation(async () => live as never);
+    runtimeAdapterMock.killProcess
+      .mockRejectedValueOnce(Error('PROCESS_STOP_TIMEOUT'))
+      .mockRejectedValueOnce(Error('PROCESS_STOP_TIMEOUT'));
+
+    for (let i = 0; i < 2; i++) {
+      await expect(first.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow('PROCESS_STOP_TIMEOUT');
+      expect(first.previewServerState.get().status).toBe('error');
+    }
+    first.configureProject(undefined);
+    bind(first, 'B', 'B1');
+    expect(stopFlag(first)).toBe(false);
+    bind(first, 'A', 'A2');
+    await expect(first.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow(
+      copy['workbenchRuntime.preview.stopScopeMismatch'],
+    );
+    await userRun(first);
+    bind(first, 'A', 'A1');
+    expect(first.previewServerState.get().status).toBe('error');
+
+    const store = await readyStore();
+    bind(store, 'A', 'A1');
+    expect(store.previewServerState.get().status).toBe('error');
+    await store.stopPreviewServer({ raison: 'demontage' });
+    await store.stopPreviewServer({ raison: 'reseed' });
+    await store.startPreviewServer();
+    await userRun(store);
+    await store.restartPreviewServer({ intent: 'user' });
+    await store.reinstallDependencies({ intent: 'user' });
+    expect(runtimeAdapterMock.killProcess).toHaveBeenCalledTimes(2);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    expect(runtimeAdapterMock.startWorkspace).not.toHaveBeenCalled();
+    live[0].startedAt = 'replacement';
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow(
+      copy['workbenchRuntime.preview.stopScopeMismatch'],
+    );
+    expect(runtimeAdapterMock.killProcess).toHaveBeenCalledTimes(2);
+    live[0].startedAt = 'launch-A';
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow(
+      copy['workbenchRuntime.preview.stopUnconfirmed'],
+    );
+    expect(stopFlag(store)).toBe(true);
+    await userRun(store);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    runtimeAdapterMock.killProcess.mockImplementationOnce(async () => {
+      live.pop();
+    });
+    expect(await store.stopPreviewServer({ raison: 'utilisateur' })).toBe(1);
+    expect(store.previewServerState.get().status).toBe('idle');
+    await store.startPreviewServer();
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    await userRun(store);
+    await vi.waitFor(() => expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1));
+  });
+
+  it('ignores a late confirmation on A → B → A and rechecks only unconfirmed targets', async () => {
+    const store = await readyStore();
+    const late = deferred<boolean>();
+
+    const stopPreviewProcess = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(true);
+
+    const adapter = { ...runtimeAdapterMock, stopPreviewProcess };
+    store.configureRuntime(adapter as never, 'A', 'A1');
+    store.configureProject('A');
+    runtimeAdapterMock.listProcesses.mockResolvedValue(
+      ['one', 'two'].map((id) => ({ id, status: 'running', command: 'vite' })) as never,
+    );
+
+    const stopping = store.stopPreviewServer({ raison: 'utilisateur' });
+    await vi.waitFor(() => expect(stopPreviewProcess).toHaveBeenCalledTimes(2));
+    store.configureProject('B');
+    store.configureRuntime(adapter as never, 'A', 'A1');
+    store.configureProject('A');
+    late.resolve(true);
+    await stopping;
+    expect(store.previewServerState.get().status).toBe('error');
+    await userRun(store);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+    expect(await store.stopPreviewServer({ raison: 'utilisateur' })).toBe(1);
+    expect(stopPreviewProcess.mock.calls.map(([target]) => target.id)).toEqual(['one', 'two', 'two']);
+  });
+
+  it('reconciles A through the WebContainer adapter while B remains attached and A boot is deferred', async () => {
+    const store = await readyStore();
+    const exit = deferred<number>();
+    const kill = vi.fn();
+
+    const spawnChild = vi.fn(async () => ({
+      exit: exit.promise,
+      kill,
+      output: new ReadableStream<string>({
+        start(controller) {
+          controller.enqueue('listening');
+          controller.close();
+        },
+      }),
+    }));
+    const adapter = new WebContainerRuntimeAdapter({
+      webcontainer: { on: () => () => undefined, spawn: spawnChild } as never,
+    });
+
+    const bind = (project: string) => {
+      store.configureRuntime(adapter, project);
+      store.configureProject(project);
+    };
+
+    await adapter.startWorkspace({ id: 'A' });
+    bind('A');
+
+    const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+    await stream.next();
+    vi.useFakeTimers();
+
+    try {
+      const refused = expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(5001);
+      await refused;
+      bind('B');
+      await adapter.startWorkspace({ id: 'B' });
+      exit.resolve(1);
+      await stream.next();
+      bind('A');
+
+      const boot = vi.fn(async () => {
+        await adapter.startWorkspace({ id: 'A' });
+      });
+      store.deferWorkspaceStart(boot);
+      expect(store.hasPendingPreviewStop()).toBe(true);
+      await userRun(store);
+      expect(boot).not.toHaveBeenCalled();
+      expect(await store.stopPreviewServer({ raison: 'utilisateur' })).toBe(1);
+      expect(store.hasPendingPreviewStop()).toBe(false);
+      expect(stopFlag(store)).toBe(true);
+      await store.startPreviewServer();
+      expect(boot).not.toHaveBeenCalled();
+      expect((await adapter.getWorkspaceStatus()).id).toBe('B');
+      expect(kill).toHaveBeenCalledTimes(1);
+      expect(spawnChild).toHaveBeenCalledTimes(1);
+    } finally {
+      exit.resolve(1);
+      vi.useRealTimers();
+      await stream.return?.();
+    }
+  });
+
+  it.each(['before', 'during'])(
+    'restores both WebContainer targets after navigating %s the second Stop',
+    async (when) => {
+      const children = Array.from({ length: 3 }, () => ({
+        exit: deferred<number>(),
+        kill: vi.fn(),
+        signalled: deferred<void>(),
+      }));
+
+      let index = 0;
+
+      const spawnChild = vi.fn(async () => {
+        const child = children[index++];
+        return {
+          exit: child.exit.promise,
+          kill: () => {
+            child.kill();
+            child.signalled.resolve();
+          },
+          output: new ReadableStream<string>({
+            start(controller) {
+              controller.enqueue('listening');
+              controller.close();
+            },
+          }),
+        };
+      });
+
+      const webcontainer = { on: () => () => undefined, spawn: spawnChild } as never;
+      const adapter = new WebContainerRuntimeAdapter({ webcontainer });
+
+      const bind = (store: WorkbenchStore, project: string, runtime = adapter) => {
+        store.configureRuntime(runtime, project);
+        store.configureProject(project);
+      };
+      const launch = async () => {
+        const stream = adapter.streamCommand({ command: 'vite', lifecycle: 'preview-service' })[Symbol.asyncIterator]();
+        await stream.next();
+
+        return stream;
+      };
+
+      const first = await readyStore();
+      await adapter.startWorkspace({ id: 'A' });
+      bind(first, 'A');
+
+      const a1 = await launch();
+      const a2 = await launch();
+      const [one, two, other] = children;
+      const stop = first.stopPreviewServer({ raison: 'utilisateur' });
+      await one.signalled.promise;
+
+      if (when === 'during') {
+        one.exit.resolve(0);
+        await two.signalled.promise;
+      }
+
+      bind(first, 'B');
+      await adapter.startWorkspace({ id: 'B' });
+
+      const b = await launch();
+      one.exit.resolve(0);
+      two.exit.resolve(1);
+      await Promise.all([a1.next(), a2.next(), stop]);
+      expect(two.kill).toHaveBeenCalledTimes(when === 'during' ? 1 : 0);
+
+      // A new adapter has no authority to confirm a lost receipt.
+      const lost = await readyStore();
+      bind(lost, 'A', new WebContainerRuntimeAdapter({ webcontainer }));
+      await expect(lost.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow();
+      await userRun(lost);
+      expect(lost.hasPendingPreviewStop()).toBe(true);
+
+      const restored = await readyStore();
+      bind(restored, 'A');
+
+      const boot = vi.fn(async () => undefined);
+      restored.deferWorkspaceStart(boot);
+      await userRun(restored);
+      expect(boot).not.toHaveBeenCalled();
+      expect(await restored.stopPreviewServer({ raison: 'utilisateur' })).toBe(when === 'during' ? 1 : 2);
+      expect(restored.hasPendingPreviewStop()).toBe(false);
+      expect(stopFlag(restored)).toBe(true);
+      await restored.startPreviewServer();
+      expect(boot).not.toHaveBeenCalled();
+      expect((await adapter.getWorkspaceStatus()).id).toBe('B');
+      expect(spawnChild).toHaveBeenCalledTimes(3);
+      expect(one.kill).toHaveBeenCalledTimes(1);
+      expect(two.kill).toHaveBeenCalledTimes(when === 'during' ? 1 : 0);
+      expect(other.kill).not.toHaveBeenCalled();
+      other.exit.resolve(0);
+      await b.next();
+    },
+  );
+
+  it('only resumes a deferred workspace once after explicit confirmation, never on automatic refresh', async () => {
+    const store = await readyStore();
+    store.configureProject('deferred');
+    runtimeAdapterMock.listProcesses.mockRejectedValueOnce(Error('PROCESS_STOP_TIMEOUT'));
+    await expect(store.stopPreviewServer({ raison: 'utilisateur' })).rejects.toThrow();
+
+    const boot = deferred<void>();
+    const resume = vi.fn(() => boot.promise);
+    store.deferWorkspaceStart(resume);
+    await userRun(store);
+    expect(resume).not.toHaveBeenCalled();
+    await store.stopPreviewServer({ raison: 'utilisateur' });
+    await store.startPreviewServer();
+    expect(resume).not.toHaveBeenCalled();
+
+    const first = userRun(store);
+    const second = userRun(store);
+    boot.resolve();
+    await Promise.all([first, second]);
+    expect(resume).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(runtimeAdapterMock.streamCommand).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not accept a late exit after unbinding and reattaching the same project', async () => {
+    const store = await readyStore();
+    store.configureProject('same');
+
+    const late = deferred<never[]>();
+    runtimeAdapterMock.listProcesses.mockImplementationOnce(() => late.promise);
+
+    const stop = store.stopPreviewServer({ raison: 'utilisateur' });
+    store.configureProject(undefined);
+    store.configureProject('same');
+    late.resolve([]);
+    await stop;
+    expect(store.hasPendingPreviewStop()).toBe(true);
+    expect(store.previewServerState.get().status).toBe('error');
+    await userRun(store);
+    expect(runtimeAdapterMock.streamCommand).not.toHaveBeenCalled();
+  });
+
   it('orchestrates user Stop and explicit Run against a real local HTTP child process', async () => {
     // Only process execution and HTTP are real; project files, probes and the remote adapter remain fixtures.
     const store = await readyStore();
