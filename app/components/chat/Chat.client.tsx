@@ -28,7 +28,7 @@ import {
   type EtapePersistance,
 } from '~/lib/persistence/journal-persistance';
 import { projectAiTranscriptMessages } from './project-ai-transcript-messages';
-import { ChatConflictRecovery } from './ChatConflictRecovery';
+import { ChatConflictRecovery, type PromptAck } from './ChatConflictRecovery';
 import { BaseChat } from './BaseChat';
 import { publicMessage } from './public-message';
 import { corpsDuMessage } from './corps-du-message';
@@ -590,6 +590,7 @@ export const ChatImpl = memo(
 
     const pendingGenerationRef = useRef<PendingChatGeneration | null>(null);
 
+    const [promptAck, setPromptAck] = useState<PromptAck>();
     const submittedPrompt = useRef<NonNullable<LlmErrorAlertType['failedPrompt']> & { firstInProject: boolean }>();
     useEffect(
       () => () => {
@@ -758,6 +759,26 @@ export const ChatImpl = memo(
             ) {
               const acknowledged = { ...submitted, saved: true };
               submittedPrompt.current = acknowledged;
+
+              // The route returns stored rows in request order, with server-generated IDs.
+              if (
+                generation === generationDuFilRef.current &&
+                stored.conversationId === conversationId &&
+                stored.id.trim() &&
+                receipt.messages.filter((row: unknown) => isRecord(row) && row.id === stored.id).length === 1 &&
+                receipt.messages.length === transcript.length &&
+                receipt.syncResults.length === transcript.length &&
+                transcript.filter((item) => item.clientId === submitted.messageId).length === 1
+              ) {
+                setPromptAck({
+                  projectId,
+                  viewerId,
+                  conversationId,
+                  messageId: submitted.messageId,
+                  content: transcript[index].content,
+                });
+              }
+
               setLlmErrorAlert((alert) =>
                 alert?.failedPrompt === submitted ? { ...alert, failedPrompt: acknowledged } : alert,
               );
@@ -2527,6 +2548,7 @@ export const ChatImpl = memo(
       }
 
       const messageId = generateId();
+      setPromptAck(undefined);
       submittedPrompt.current = projectId
         ? {
             projectId,
@@ -2893,6 +2915,7 @@ export const ChatImpl = memo(
           annulerRattrapage();
           terminalRecovery.cancel();
           generationDuFilRef.current += 1;
+          setPromptAck(undefined);
           setMessages([]);
           latestMessagesRef.current = [];
           backendAiConversationIdRef.current = undefined;
@@ -2984,6 +3007,7 @@ export const ChatImpl = memo(
         {projectIdeMode && projectId && (
           <ChatConflictRecovery
             host={draftHost}
+            ack={promptAck}
             key={JSON.stringify([projectId, viewerId])}
             projectId={projectId}
             viewerId={viewerId}

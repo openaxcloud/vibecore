@@ -2,6 +2,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatConflictRecovery } from './ChatConflictRecovery';
+import { chatDraftKey } from '~/lib/persistence/chat-conflict-draft';
 import { firstIdeaDigest } from '~/lib/chat/first-idea-provenance';
 import { observeChatConflict } from '~/lib/persistence/projectIdeMemory';
 
@@ -64,4 +65,102 @@ it.each([
 
   const box = await screen.findByRole('textbox', { hidden: true });
   expect((box as HTMLTextAreaElement).value).toBe(content);
+});
+
+const props = { host: null, projectId: 'p', viewerId: 'me', input: 'same' };
+const ack = { projectId: 'p', viewerId: 'me', conversationId: 'c', messageId: 'u1', content: 'same' };
+const key = chatDraftKey('p', 'me')!;
+const full = 'same\n\nsame\n\nsame\n\npartial';
+const remaining = 'same\n\nsame\n\npartial';
+
+function conflict(confirmed = new Set(['u1'])) {
+  HTMLDialogElement.prototype.showModal = vi.fn();
+  vi.mocked(observeChatConflict).mockImplementationOnce((_id, receive) => {
+    receive(
+      {
+        id: 'chat',
+        metadata: { aiConversationId: 'c' },
+        messages: [
+          { id: 'u1', role: 'user', content: 'same' },
+          { id: 'u2', role: 'user', content: 'same' },
+          { id: 'a', role: 'assistant', content: 'partial' },
+        ],
+      },
+      confirmed,
+    );
+
+    return vi.fn();
+  });
+}
+
+function visibleText() {
+  return (screen.getByRole('textbox', { hidden: true }) as HTMLTextAreaElement).value;
+}
+
+it.each(['before', 'after'])('keeps input, second prompt, reply and legacy draft with ACK %s conflict', (order) => {
+  sessionStorage.setItem(key, 'legacy');
+  conflict();
+
+  const view = render(<ChatConflictRecovery {...props} ack={order === 'before' ? ack : undefined} />);
+
+  if (order === 'after') {
+    expect(visibleText()).toBe('legacy\n\n' + full);
+    view.rerender(<ChatConflictRecovery {...props} input="later" ack={ack} />);
+  }
+
+  expect(visibleText()).toBe('legacy\n\n' + remaining);
+  expect(screen.getByText('Rouvrir la dernière version')).toBeTruthy();
+  expect(sessionStorage.getItem(key)).toBe('legacy\n\n' + remaining);
+  view.unmount();
+  render(<ChatConflictRecovery {...props} ack={ack} />);
+  expect(visibleText()).toBe('legacy\n\n' + remaining);
+});
+
+it.each([
+  { projectId: 'other' },
+  { viewerId: 'other' },
+  { conversationId: 'other' },
+  { messageId: 'u2' },
+  { content: 'same ' },
+])('retains unproven text for a different ACK %o', (change) => {
+  conflict();
+  render(<ChatConflictRecovery {...props} ack={{ ...ack, ...change }} />);
+  expect(visibleText()).toBe(full);
+});
+
+it('does not use a transcript ACK alone or rewrite a reloaded string', () => {
+  conflict(new Set());
+
+  const view = render(<ChatConflictRecovery {...props} ack={ack} />);
+  expect(visibleText()).toBe(full);
+  view.unmount();
+  render(<ChatConflictRecovery {...props} ack={ack} />);
+  expect(visibleText()).toBe(full);
+});
+
+it('keeps recovery in the dialog when saving is unavailable', () => {
+  conflict();
+
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('quota');
+  });
+
+  try {
+    render(<ChatConflictRecovery {...props} ack={ack} />);
+    expect(visibleText()).toBe(remaining);
+    expect(screen.getByText(/Copiez le texte/)).toBeTruthy();
+    expect(sessionStorage.getItem(key)).toBeNull();
+  } finally {
+    write.mockRestore();
+  }
+});
+
+it('never overwrites a changed storage slot on a late ACK', () => {
+  conflict();
+
+  const view = render(<ChatConflictRecovery {...props} />);
+  sessionStorage.setItem(key, 'newer draft');
+  view.rerender(<ChatConflictRecovery {...props} ack={ack} />);
+  expect(sessionStorage.getItem(key)).toBe('newer draft');
+  expect(visibleText()).toBe(remaining);
 });
