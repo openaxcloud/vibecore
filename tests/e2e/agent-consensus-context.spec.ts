@@ -2,12 +2,12 @@ import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { compile } from 'sass-embedded';
 
-let script;
-let styles;
+let script: string;
+let styles: string;
 test.use({ offline: true, serviceWorkers: 'block' });
 
 test.beforeAll(async () => {
-  styles = compile('app/styles/index.scss', { logger: { warn() {} } }).css.replace(/@import[^\n]+/g, '');
+  styles = compile('app/styles/index.scss', { logger: { warn: () => undefined } }).css.replace(/@import[^\n]+/g, '');
 
   const result = await build({
     stdin: {
