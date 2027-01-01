@@ -176,15 +176,103 @@ describe('Remote binary import', () => {
       expect(deniedCreate.status).toBe(401);
       await expect(readFile(join(agentRoot, 'denied.bin'))).rejects.toMatchObject({ code: 'ENOENT' });
 
+      const beforeCollision = structuredClone(await store.getProjectIdeState(projectId));
       await writeFile(join(agentRoot, 'existing.bin'), 'original');
       await expect(files.createFile('/home/project/existing.bin', new Uint8Array([42]))).rejects.toMatchObject({
         status: 409,
       });
       expect(await readFile(join(agentRoot, 'existing.bin'), 'utf8')).toBe('original');
+      expect(await store.getProjectIdeState(projectId)).toEqual(beforeCollision);
       expect(forbiddenCalls).toBe(0);
     } finally {
       files.dispose();
       vi.unstubAllGlobals();
     }
+  });
+
+  // Legacy mode intentionally loads an API that predates these checks.
+  describe.skipIf(process.env.BINARY_LEGACY === '1')('binary creation guards', () => {
+    const saved = { path: 'saved.bin', content: 'AQI=', encoding: 'base64', ecrit: true };
+
+    let remote: RemoteKubernetesRuntimeAdapter;
+
+    const entries = async () => {
+      const state = (await store.getProjectIdeState(projectId))?.state as { files: { entries: (typeof saved)[] } };
+      return state.files.entries;
+    };
+    const create = (path: string, bytes = Buffer.from([255])) =>
+      remote.createFile(path, bytes.toString('base64'), 'base64');
+
+    beforeEach(async () => {
+      await store.upsertProjectIdeState({ projectId, state: { files: { entries: [saved] } } });
+      remote = new RemoteKubernetesRuntimeAdapter({
+        workspaceId,
+        baseUrl: baseUrl + '/api/runtime',
+        authToken: 'binary-import-session-fixture',
+      });
+    });
+
+    afterEach(() => {
+      expect(forbiddenCalls).toBe(0);
+    });
+
+    it('preserves a manifest entry even when absent on disk', async () => {
+      const before = structuredClone(await store.getProjectIdeState(projectId));
+      await expect(create(saved.path)).rejects.toMatchObject({ status: 409 });
+      await expect(readFile(join(agentRoot, saved.path))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await store.getProjectIdeState(projectId)).toEqual(before);
+    });
+
+    it('preserves the existing file and directory hierarchy', async () => {
+      const nested = { ...saved, path: 'assets/icon.bin' };
+      await store.upsertProjectIdeState({ projectId, state: { files: { entries: [nested] } } });
+
+      const before = structuredClone(await store.getProjectIdeState(projectId));
+
+      for (const path of ['assets', 'assets//icon.bin', 'assets/icon.bin/child']) {
+        await expect(create(path)).rejects.toMatchObject({ status: 409 });
+      }
+
+      await expect(readFile(join(agentRoot, 'assets'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await store.getProjectIdeState(projectId)).toEqual(before);
+    });
+
+    it('respects an active checkpoint like PUT', async () => {
+      const checkpoint = await store.createProjectCheckpoint({ projectId });
+      await store.updateProjectCheckpoint(checkpoint.id, {
+        logicalBarrierId: 'fixture',
+        barrierExpiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const before = structuredClone(await store.getProjectIdeState(projectId));
+      await expect(remote.writeFile('new.bin', '/w==', 'base64')).rejects.toMatchObject({ status: 423 });
+      await expect(create('new.bin')).rejects.toMatchObject({ status: 423 });
+      await expect(readFile(join(agentRoot, 'new.bin'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await store.getProjectIdeState(projectId)).toEqual(before);
+    });
+
+    it('keeps the single winner on disk and in the manifest', async () => {
+      const payloads = [Buffer.from([0, 255]), Buffer.from([1, 128])];
+      const results = await Promise.allSettled(payloads.map((bytes) => create('race.bin', bytes)));
+      const winner = results.findIndex((result) => result.status === 'fulfilled');
+      expect(winner).toBeGreaterThanOrEqual(0);
+      expect(results[1 - winner]).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+
+      const bytes = payloads[winner]!;
+      expect(await readFile(join(agentRoot, 'race.bin'))).toEqual(bytes);
+      expect(await entries()).toEqual([saved, { ...saved, path: 'race.bin', content: bytes.toString('base64') }]);
+    });
+
+    it('applies the decoded size limit before creating a file', async () => {
+      const limit = 2 * 1024 * 1024;
+      await expect(create('large.bin', Buffer.alloc(limit + 1))).rejects.toMatchObject({ status: 413 });
+      await expect(readFile(join(agentRoot, 'large.bin'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await entries()).toEqual([saved]);
+
+      const bytes = Buffer.alloc(limit, 0xab);
+      await create('cap.bin', bytes);
+      expect((await readFile(join(agentRoot, 'cap.bin'))).equals(bytes)).toBe(true);
+      expect((await entries())[1]!.content === bytes.toString('base64')).toBe(true);
+    });
   });
 });

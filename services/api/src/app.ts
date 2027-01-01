@@ -5539,11 +5539,20 @@ function cheminDansLeSousArbre(candidat: string, racine: string) {
   return normalise === racine || normalise.startsWith(`${racine}/`);
 }
 
+function binaryCreateConflict(entries: EntreeDeManifeste[], path: string) {
+  const target = path.replace(/\/+/g, '/').replace(/\/$/, '');
+  return entries.some((entry) => {
+    const existing = entry.path.replace(/\/+/g, '/').replace(/\/$/, '');
+    return existing === target || existing.startsWith(target + '/') || target.startsWith(existing + '/');
+  });
+}
+
 async function persistProjectFileEntry(
   store: ApiStore,
   projectId: string,
   file: { path: string; content: string; encoding?: FileEncoding },
   updatedByUserId?: string,
+  createOnly = false,
 ) {
   const chemin = normalizeProjectPath(file.path);
 
@@ -5556,6 +5565,11 @@ async function persistProjectFileEntry(
     projectId,
     updatedByUserId,
     (entrees) => {
+      // Recheck on every optimistic retry. Never replace a concurrent manifest entry.
+      if (createOnly && binaryCreateConflict(entrees, chemin)) {
+        throw new Error(appPublicEnglish('INTERNAL_SERVER_ERROR'));
+      }
+
       const entree: EntreeDeManifeste = {
         path: chemin,
         content: file.content,
@@ -19927,9 +19941,13 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
 
   // A manifest is authoritative: never bootstrap it from a single runtime file.
   const requireFileManifest = async (projectId: string) => {
-    if (!entreesDuManifeste((await store.getProjectIdeState(projectId))?.state)) {
+    const entries = entreesDuManifeste((await store.getProjectIdeState(projectId))?.state);
+
+    if (!entries) {
       throw new Error(appPublicEnglish('INTERNAL_SERVER_ERROR'));
     }
+
+    return entries;
   };
   const filePersistenceFailure = (request: FastifyRequest, reply: FastifyReply, runtimeApplied: boolean) => {
     // Store exceptions may contain SQL, credentials or file contents. Log only the outcome.
@@ -20062,37 +20080,55 @@ export async function buildApiApp(options: ApiAppOptions = {}): Promise<FastifyI
     // Directories have no manifest entry; streaming persists at artifact close.
     const durable = authorized.projectId && !body.directory && !estEcritureDeFlux(request);
 
-    if (durable) {
-      try {
-        await requireFileManifest(authorized.projectId!);
-      } catch {
-        return filePersistenceFailure(request, reply, false);
+    const { projectId } = authorized;
+    const exclusive = Boolean(projectId && !body.directory && body.encoding === 'base64');
+
+    const create = async () => {
+      if (projectId && (await rejectIfCheckpointBarrier(reply, projectId))) {
+        return reply;
       }
-    }
 
-    await agentMutateEnsuring(request, authorized, '/files/create', { method: 'POST', body: JSON.stringify(body) });
+      const path = exclusive ? normalizeProjectPath(body.path) : undefined;
 
-    if (durable) {
-      try {
-        await persistProjectFileEntry(
-          store,
-          authorized.projectId!,
-          { path: body.path, content: body.content ?? '', encoding: body.encoding },
-          request.currentUser?.id,
-        );
-      } catch {
-        /*
-         * Creation is exclusive: a repeated POST must still fail on EEXIST.
-         * Explicit recovery uses PUT with the intended content, never an overwrite hidden in POST.
-         */
-        return filePersistenceFailure(request, reply, true);
+      if (durable || exclusive) {
+        try {
+          const entries = await requireFileManifest(authorized.projectId!);
+
+          if (exclusive && binaryCreateConflict(entries, path!)) {
+            return reply.code(409).send({ code: 'REMOTE_FILE_CHANGED' });
+          }
+        } catch {
+          return filePersistenceFailure(request, reply, false);
+        }
       }
-    }
 
-    return reply
-      .header('x-vc-file-persistence', durable ? 'manifest' : 'runtime-only')
-      .code(204)
-      .send();
+      await agentMutateEnsuring(request, authorized, '/files/create', { method: 'POST', body: JSON.stringify(body) });
+
+      if (durable) {
+        try {
+          await persistProjectFileEntry(
+            store,
+            authorized.projectId!,
+            { path: body.path, content: body.content ?? '', encoding: body.encoding },
+            request.currentUser?.id,
+            exclusive,
+          );
+        } catch {
+          /*
+           * Creation is exclusive: a repeated POST must still fail on EEXIST.
+           * Explicit recovery uses PUT with the intended content, never an overwrite hidden in POST.
+           */
+          return filePersistenceFailure(request, reply, true);
+        }
+      }
+
+      return reply
+        .header('x-vc-file-persistence', durable ? 'manifest' : 'runtime-only')
+        .code(204)
+        .send();
+    };
+
+    return exclusive && projectId ? withProjectLock(projectId, create) : create();
   });
   app.post('/api/runtime/workspaces/:workspaceId/directories', async (request, reply) => {
     const { workspaceId } = parse(workspaceParams, request.params);
