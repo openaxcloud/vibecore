@@ -224,6 +224,7 @@ import {
   retenirHauteurDeRepos,
 } from './visual-viewport-bottom';
 import { ShareConversationButton } from './ShareConversationButton';
+import { BinaryPreview } from '~/components/editor/BinaryPreview';
 import { PhraseAvecCode } from '~/components/ui/PhraseAvecCode';
 import { ImportButtons } from '~/components/chat/chatExportAndImport/ImportButtons';
 import { DatabaseHeading } from '~/components/database/DatabaseHeading';
@@ -9260,6 +9261,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 }
               }}
             />
+          );
+        }
+
+        if (panel === 'editor' && paneDocument?.isBinary) {
+          return (
+            <div
+              className="bolt-project-editor-tool relative min-h-0 flex-1 overflow-hidden"
+              data-testid="responsive-code-editor"
+            >
+              <BinaryPreview filePath={paneDocument.filePath} value={paneDocument.value} />
+            </div>
           );
         }
 
