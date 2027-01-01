@@ -10088,7 +10088,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                             onActiveChange={setBottomTerminalView}
                             onClose={(event) => {
                               setTerminalBottomOpen(false);
-                              restoreTerminalHostFocus(event.detail, () => terminalToggleRef.current);
+
+                              // The toggle is already mounted. Focus it before startup can replace this tree.
+                              if (event.detail === 0) {
+                                terminalToggleRef.current?.focus({ preventScroll: true });
+                              }
                             }}
                           />
                         </div>
@@ -12066,6 +12070,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               <button
                 type="button"
                 ref={terminalToggleRef}
+                data-shell-toggle={projectId}
                 aria-label={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 title={t('chat.copy.toggleValue0_f75a5e61', { value0: SHELL_TERMINAL_LABEL })}
                 className="bolt-project-statusbar-icon-button"
