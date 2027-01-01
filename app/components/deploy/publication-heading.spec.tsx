@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PublicationReplit } from './PublicationReplit';
+import { publicationSelection } from './publication-selection';
 
 afterEach(cleanup);
 
@@ -71,6 +72,40 @@ for (const [language, ready, publishing, failed, historical, unknown] of [
       );
       expect(heading()).toBe(unknown);
     }
+  });
+
+  it(`never borrows a preview receipt for the same production address in ${language}`, () => {
+    const url = 'http://receipt.invalid/';
+    const latest = { ...receipt, id: 'latest', url };
+    const preview = { ...receipt, id: 'old', url, environment: 'preview' };
+    const deployments = [latest, preview];
+
+    const panel = (query: string, verified = true) => (
+      <PublicationReplit
+        {...props}
+        deployments={deployments}
+        currentDeployment={publicationSelection(new URLSearchParams(query), deployments, verified)}
+      />
+    );
+
+    const view = render(panel(''));
+    const badge = () => screen.getByTestId('publication-pastille').textContent;
+
+    for (const state of [panel(''), panel('publication=latest&publication=old'), panel('publication=old', false)]) {
+      view.rerender(state);
+      expect(screen.queryByTestId('publication-encours')).toBeNull();
+      expect(badge()).toBe(unknown);
+      expect(screen.queryByTestId('publication-etapes')).toBeNull();
+      expect(view.container.querySelector('a[href="http://receipt.invalid/"]')).toBeNull();
+    }
+
+    view.rerender(panel('publication=latest'));
+    expect(heading()).toBe(unknown);
+    expect(badge()).toBe(unknown);
+    expect(screen.queryByTestId('publication-etapes')).toBeNull();
+
+    view.rerender(panel('publication=old'));
+    expect(heading()).toBe(historical);
   });
 
   it(`requires an identified target even after reload in ${language}`, () => {

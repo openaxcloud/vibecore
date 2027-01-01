@@ -17,3 +17,23 @@ For browser checks, mount the two panels with an isolated memory router and synt
 5. Present a new valid READY receipt for the latest version. Confirm that the ready heading returns. A receipt alone does not verify availability of its destination.
 
 Reload with an HTTP preview receipt and verify the preview badge. Remove the environment or switch the URL to HTTP in production. Verify that neither the heading nor the badge claims readiness, the current card has no success steps or publication time, and historical addresses retain their existing access labels.
+
+## Receipt selection contract
+
+Pass the result of `publicationSelection(params, deployments, verified)` directly to
+`PublicationReplit.currentDeployment` using the same rows. BaseChat does this before
+rendering ProjectDeploymentsPanel. Never coalesce the result to the first row.
+
+- `undefined` permits the implicit default only for a verified payload with zero or
+  one row and no publication parameter. An empty history cannot establish success.
+- `null` means there is no confirmed selection. This includes unverified data,
+  multiple rows without a choice, repeated parameters and ambiguous IDs. The panel
+  must show an unconfirmed badge with no current receipt, success steps or current link.
+- An explicit row identifies a unique selection. Only the latest valid READY receipt
+  can establish current success. An older selected version remains historical.
+
+For a regression check, use a production row and an older preview row with the
+same HTTP address. Selecting production must remain unconfirmed. Selecting preview
+must identify a historical version. Omitting the prop with multiple rows bypasses
+this contract and can let an older preview URL mask an invalid production URL.
+Run `publication-heading.spec.tsx` and `publication-selection.spec.ts` together.
