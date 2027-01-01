@@ -81,6 +81,7 @@ describe('persisted terminal receipts', () => {
       expect(previous.every((m: { firstIdeaProvenance?: unknown }) => m.firstIdeaProvenance === undefined)).toBe(true);
       const firstProjectIdea = {
         messageId: 'created',
+        layout: '#  #\n\n#',
         offset: prefix.length,
         contentSha256: createHash('sha256').update(`${prefix.length}:${content}`).digest('hex'),
       };

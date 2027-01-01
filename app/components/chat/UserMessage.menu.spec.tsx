@@ -59,6 +59,24 @@ afterEach(() => {
 });
 
 describe('menu du vrai message utilisateur', () => {
+  it.each([false, true])('renders only verified first-idea spacing, array=%s', (array) => {
+    const prefix = 'Brief\n';
+    const content = prefix + 'Mes recettes\n\n avec du thé';
+
+    const binding = {
+      messageId: 'a',
+      offset: prefix.length,
+      contentSha256: firstIdeaDigest(content, prefix.length),
+      layout: '#  #\n\n\n  # # #',
+    };
+
+    const view = render(<Message array={array} content={content} firstIdeaProvenance={binding} />);
+    const bubble = () => view.container.querySelector('.bolt-user-message-bubble')?.textContent;
+    expect(bubble()).toBe('Mes  recettes\n\n\n  avec du thé');
+    view.rerender(<Message array={array} id="other" content={content} firstIdeaProvenance={binding} />);
+    expect(bubble()).toContain(content);
+  });
+
   it('garde le menu d’un très long message dans la zone mobile visible', () => {
     render(<Message mobile content={'Long message '.repeat(3000)} />);
 
