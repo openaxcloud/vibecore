@@ -5,18 +5,25 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ChatAlert from './ChatAlert';
+import { workbenchRuntimeEn, workbenchRuntimeFr } from '~/lib/i18n/catalogs/workbench-runtime';
 import { createI18nInstance } from '~/lib/i18n/runtime';
 
 afterEach(cleanup);
 
 describe('<ChatAlert /> i18n', () => {
-  it.each([false, true])('keeps an unconfirmed project save distinct from a terminal error (busy=%s)', (busy) => {
+  it.each([
+    ['fr', false],
+    ['fr', true],
+    ['en', false],
+    ['en', true],
+  ] as const)('keeps all save guidance in one notice in %s (busy=%s)', (language, busy) => {
     const clearAlert = vi.fn();
-    const title = 'Project save unconfirmed';
-    const description = 'Keep this project open and check the saved files before resuming.';
+    const copy = language === 'fr' ? workbenchRuntimeFr : workbenchRuntimeEn;
+    const title = copy['workbenchRuntime.storage.unconfirmedTitle'];
+    const description = copy['workbenchRuntime.storage.unconfirmedDetail'];
 
     render(
-      <I18nextProvider i18n={createI18nInstance('en')}>
+      <I18nextProvider i18n={createI18nInstance(language)}>
         <ChatAlert
           busy={busy}
           alert={{ type: 'error', source: 'storage', title, description, content: '' }}
@@ -26,10 +33,15 @@ describe('<ChatAlert /> i18n', () => {
       </I18nextProvider>,
     );
 
-    expect(screen.getByRole('alert').getAttribute('aria-label')).toBe(title);
+    const notice = screen.getByRole('alert', { name: title });
+
+    expect(notice.classList.contains('bolt-project-save-notice')).toBe(true);
+    expect(notice.querySelector('p')?.textContent).toContain(title);
+    expect(notice.querySelector('p')?.textContent).toContain(description);
+    expect(notice.querySelector('details')).toBeNull();
     expect(screen.getByText(description).closest('details')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Ask the agent' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: language === 'fr' ? 'Fermer' : 'Dismiss' }));
     expect(clearAlert).toHaveBeenCalledOnce();
   });
 
