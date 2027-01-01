@@ -69,7 +69,7 @@ test('each project restores only its own unsent draft beside a standalone draft'
       .poll(() =>
         page.evaluate(
           (scope) => sessionStorage.getItem('ecode:composer-draft:' + JSON.stringify(scope)),
-          [project.id, user.id],
+          [project.id, user.id, null],
         ),
       )
       .toBe(draft);

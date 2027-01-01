@@ -269,10 +269,59 @@ describe('isolated actual history hook navigation race', () => {
 
       resume();
       await pending;
-      expect(mocks.saveProjectIdeMemory).toHaveBeenCalledWith('A', {
-        chat: expect.objectContaining({ id: 'branch-A', metadata: memory.chat.metadata, messages }),
-      });
+      expect(mocks.saveProjectIdeMemory).toHaveBeenCalledWith(
+        'A',
+        { chat: expect.objectContaining({ id: 'branch-A', metadata: memory.chat.metadata, messages }) },
+        undefined,
+        { viewerId: undefined, conversationId: 'conversation-A' },
+      );
       expect(chatId.get()).toBe('project:B');
     },
   );
 });
+
+it.each([{ viewerId: 'someone' }, { projectId: 'B' }])(
+  'hides the previous history throughout reload after %o',
+  async (change) => {
+    mocks.loaderData = { projectId: 'A', viewerId: 'owner' };
+    mocks.saveProjectIdeMemory.mockResolvedValue(undefined);
+
+    const messages = [{ id: 'old', role: 'user' as const, content: 'original only' }];
+    mocks.getProjectIdeMemory.mockResolvedValueOnce({ chat: { id: 'project:A', messages } });
+    mocks.getProjectIdeMemorySync.mockReturnValue({ chat: { id: 'project:A', messages } });
+    mocks.completerFilSiVide.mockResolvedValue(undefined);
+
+    const view = renderHook(() => useChatHistory());
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(view.result.current.initialMessages).toEqual(messages);
+
+    const queued = view.result.current.storeMessageHistory;
+    mocks.loaderData = { ...mocks.loaderData, ...change };
+
+    let complete!: (value: unknown) => void;
+    mocks.getProjectIdeMemory.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    view.rerender();
+    expect.soft(view.result.current.ready).toBe(false);
+    expect.soft(view.result.current.initialMessages).toEqual([]);
+
+    if ('viewerId' in change) {
+      mocks.setMessages.mockClear();
+      mocks.setSnapshot.mockClear();
+      mocks.saveProjectIdeMemory.mockClear();
+      await expect(queued(messages)).rejects.toThrow();
+      expect.soft(mocks.setMessages).not.toHaveBeenCalled();
+      expect.soft(mocks.setSnapshot).not.toHaveBeenCalled();
+      expect.soft(mocks.saveProjectIdeMemory).not.toHaveBeenCalled();
+    }
+
+    const next = [{ id: 'new', role: 'user', content: 'new only' }];
+    await act(async () => complete({ chat: { id: 'next', messages: next } }));
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(view.result.current.initialMessages).toEqual(next);
+    view.unmount();
+  },
+);

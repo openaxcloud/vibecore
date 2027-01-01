@@ -200,3 +200,30 @@ it('isolates private drafts in a shared project and leaves unowned legacy drafts
   expect(readComposerDraft(owner)).toBe('unsent');
   expect(readComposerDraft(PROJECT_ID)).toBe('legacy');
 });
+
+it('restores A after B without consuming the unassigned or legacy draft', () => {
+  const a = composerDraftScope(PROJECT_ID, 'one', 'A');
+  const b = composerDraftScope(PROJECT_ID, 'one', 'B');
+  const fresh = composerDraftScope(PROJECT_ID, 'one', null);
+  const legacy = composerDraftScope(PROJECT_ID, 'one');
+
+  writeComposerDraft(legacy, 'old');
+  expect(readComposerDraft(fresh)).toBeNull();
+  writeComposerDraft(fresh, 'new');
+  writeComposerDraft(a, 'QA-A');
+  expect(readComposerDraft(b)).toBeNull();
+  writeComposerDraft(b, 'QA-B');
+  expect(readComposerDraft(a)).toBe('QA-A');
+  expect(readComposerDraft(composerDraftScope(PROJECT_ID, 'two', 'A'))).toBeNull();
+  expect(readComposerDraft(fresh)).toBe('new');
+  expect(readComposerDraft(legacy)).toBe('old');
+});
+
+it('flushes an unfinished draft before switching conversations inside the debounce window', () => {
+  const writer = createComposerDraftWriter();
+  writer.schedule('A', 'QA-A');
+  writer.schedule('B', 'QA-B');
+  writer.flush();
+  expect(readComposerDraft('A')).toBe('QA-A');
+  expect(readComposerDraft('B')).toBe('QA-B');
+});
