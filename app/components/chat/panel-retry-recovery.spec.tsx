@@ -196,6 +196,17 @@ function wrapper(fetcher: typeof fetch, snapshot?: { status: string }): Extracte
         data-attempt={data.attempt}
         data-busy={String(busy)}
       >
+        {panel === 'snapshots' && (
+          <button
+            data-test-create
+            disabled={busy}
+            onClick={() => {
+              const body = new FormData();
+              body.set('intent', 'create');
+              void onSubmit(body);
+            }}
+          />
+        )}
         {panel === 'extensions' && (
           <button
             data-test-install
@@ -663,6 +674,65 @@ describe('panel cache arriving between render and effect', () => {
       expect(document.querySelectorAll('[data-attempt="old"][data-busy="false"]')).toHaveLength(2);
       await act(async () => refresh.resolve(reply('new')));
       expect(document.querySelectorAll('[data-attempt="new"]')).toHaveLength(2);
+    });
+
+    it.each([403, 200] as const)('clears both views after a same-session denial (HTTP %i)', async (status) => {
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(reply('previous'))
+        .mockResolvedValueOnce(
+          status === 403
+            ? new Response(null, { status })
+            : Response.json({ status: 'error', error: { code: 'PANEL_FORBIDDEN' } }),
+        );
+      const { Session, History, Panel } = wrapper(transport);
+      await mount(
+        <Session>
+          <History />
+          <Panel projectId="fixture" panel="snapshots" />
+        </Session>,
+      );
+      expect(document.querySelector('[data-history="previous"]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt="previous"]')).not.toBeNull();
+      await act(async () => checkpoint());
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[data-history=""]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt]')).toBeNull();
+      expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    });
+
+    it('replaces a silent GET only after manual creation is confirmed', async () => {
+      const a = deferredResponse();
+      const post = deferredResponse();
+      const b = deferredResponse();
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(reply('previous'))
+        .mockReturnValueOnce(a.promise)
+        .mockReturnValueOnce(post.promise)
+        .mockReturnValueOnce(b.promise);
+      const { Session, History, Panel } = wrapper(transport);
+      await mount(
+        <Session>
+          <History />
+          <Panel projectId="fixture" panel="snapshots" />
+        </Session>,
+      );
+      await act(async () => checkpoint());
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-test-create]')!.click());
+      const methods = () => transport.mock.calls.map(([, init]) => init?.method ?? 'GET');
+      expect(methods()).toEqual(['GET', 'GET', 'POST']);
+      expect((transport.mock.calls[2][1]?.body as FormData).get('intent')).toBe('create');
+      expect(transport.mock.calls[1][1]?.signal?.aborted).toBe(false);
+      await act(async () => post.resolve(Response.json({ ok: true })));
+      expect(transport.mock.calls[1][1]?.signal?.aborted).toBe(true);
+      expect(methods()).toEqual(['GET', 'GET', 'POST', 'GET']);
+      expect(transport.mock.calls[3][0]).toBe('/api/projects/fixture/ide-panel/snapshots');
+      await act(async () => b.resolve(reply('created')));
+      await act(async () => a.resolve(reply('obsolete')));
+      expect(document.querySelector('[data-history="created"]')).not.toBeNull();
+      expect(document.querySelector('[data-attempt="created"]')).not.toBeNull();
+      expect(methods()).toEqual(['GET', 'GET', 'POST', 'GET']);
     });
 
     it('queues only one follow-up behind an older GET and survives an error envelope', async () => {
