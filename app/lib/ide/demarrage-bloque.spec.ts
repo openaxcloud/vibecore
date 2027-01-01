@@ -120,7 +120,7 @@ describe('BUG-IDE-006 — le module est vraiment câblé aux DEUX écrans de dé
      * repartirait plus et tout démarrage de plus de trois minutes serait
      * accusé — un mensonge d'état de plus.
      */
-    expect(PREVIEW_NU).toMatch(/\}, \[projectId, etapeDeDemarrage, unEcranDeDemarrageEstVisible\]\);/);
+    expect(PREVIEW_NU).toMatch(/\}, \[projectId, manualAttempt, etapeDeDemarrage, unEcranDeDemarrageEstVisible\]\);/);
   });
 
   it('le rouet DISPARAÎT quand plus rien n’avance', () => {

@@ -387,6 +387,70 @@ for (const [language, catalog] of [
   for (const autoStart of [true, false]) {
     const screen = autoStart ? 'preview-loading-overlay' : 'preview-splash-sequence';
 
+    it.each(['settled', 'pending'] as const)(
+      `BUG-IDE-006 ${language} ${screen} grants a fresh deadline to a second %s attempt`,
+      async (state) => {
+        translations.language = language;
+        translations.catalog = catalog;
+
+        const restart = vi.mocked(workbenchStore.restartPreviewServer).mockReset().mockResolvedValueOnce('npm run dev');
+
+        let settle!: (label: string) => void;
+        restart.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              settle = resolve;
+            }),
+        );
+        workbenchStore.previewServerState.set({ status: 'error', error: 'Start denied' });
+
+        const view = render(<Preview autoStart={autoStart} setSelectedElement={() => undefined} />);
+
+        const advance = async (ms: number) =>
+          act(async () => {
+            await vi.advanceTimersByTimeAsync(ms);
+          });
+        await act(async () => {
+          fireEvent.click(view.getByRole('button', { name: catalog['idePanels.preview.runPreview'] }));
+          workbenchStore.previewServerState.set({ status: 'idle' });
+        });
+        await advance(2500);
+        await advance(292500);
+        expect(view.getByTestId(screen).textContent).toContain(catalog['idePanels.preview.stalledBody']);
+        await act(async () => {
+          fireEvent.click(view.getByRole('button', { name: catalog['idePanels.preview.stalledRestart'] }));
+
+          if (state === 'settled') {
+            settle('npm run dev');
+          }
+        });
+        await advance(6000);
+        expect(view.container.textContent).not.toContain(catalog['idePanels.preview.noPort']);
+        expect(view.getByTestId(screen).textContent).not.toContain(catalog['idePanels.preview.startPending']);
+        expect(view.getByTestId(screen).textContent).not.toContain(catalog['idePanels.preview.stalledBody']);
+        expect(view.queryByRole('button', { name: catalog['idePanels.preview.stalledRestart'] })).toBeNull();
+        await advance(293999);
+        expect(view.queryByTestId('preview-not-running-state')).toBeNull();
+        await advance(1);
+
+        if (state === 'pending') {
+          expect(view.getByTestId(screen).textContent).toContain(catalog['idePanels.preview.startPending']);
+          expect(view.queryByTestId('preview-not-running-state')).toBeNull();
+          await act(async () => {
+            settle('npm run dev');
+          });
+          await advance(2500);
+        }
+
+        expect(view.getByTestId('preview-not-running-state').textContent).toContain(
+          catalog['idePanels.preview.noPort'],
+        );
+        expect(restart).toHaveBeenCalledTimes(2);
+        expect(workbenchStore.startPreviewServer).not.toHaveBeenCalled();
+        expect(workbenchStore.reinstallDependencies).not.toHaveBeenCalled();
+      },
+    );
+
     it(`BUG-IDE-006 ${language} ${screen} offers retry after a stall and waits for a pending retry to settle`, async () => {
       translations.language = language;
       translations.catalog = catalog;

@@ -772,7 +772,10 @@ export const Preview = memo(
     const bootProject = useRef(projectId);
     const reopenKickedSessionRef = useRef<string | null>(null);
     const cancelBootTimers = useRef<() => void>();
-    const [manualStart, setManualStart] = useState(false);
+
+    // Keep the retry identity after its promise settles while waiting for a port.
+    const [manualAttempt, setManualAttempt] = useState<symbol>();
+    const manualStart = manualAttempt !== undefined;
     const [startOverdue, setStartOverdue] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
     const previewReloadTimer = useRef<number | undefined>();
@@ -908,7 +911,7 @@ export const Preview = memo(
     useEffect(() => {
       if (previewStoppedByUser) {
         pendingStart.current = undefined;
-        setManualStart(false);
+        setManualAttempt(undefined);
         setStartOverdue(false);
         setIsStartingPreview(false);
         setPreviewStatus(undefined);
@@ -1158,7 +1161,7 @@ export const Preview = memo(
       const battement = window.setInterval(() => setHorlogeDeDemarrage(Date.now()), BATTEMENT_DEMARRAGE_MS);
 
       return () => window.clearInterval(battement);
-    }, [projectId, etapeDeDemarrage, unEcranDeDemarrageEstVisible]);
+    }, [projectId, manualAttempt, etapeDeDemarrage, unEcranDeDemarrageEstVisible]);
 
     const startPending =
       Boolean(pendingStart.current) ||
@@ -1195,7 +1198,8 @@ export const Preview = memo(
         if (manual) {
           previewLoadRetryRef.current = 0;
           bootAttemptsRef.current = 0;
-          setManualStart(true);
+          cancelBootTimers.current?.();
+          setManualAttempt(attempt);
           setStartOverdue(false);
           setUpstreamFailed(false);
         }
@@ -1395,7 +1399,7 @@ export const Preview = memo(
       bootAttemptsRef.current = 0;
       setPreviewRunFailed(false);
       setIsStartingPreview(false);
-      setManualStart(false);
+      setManualAttempt(undefined);
       setStartOverdue(false);
       setPreviewStatus(undefined);
     }, [projectId]);
@@ -1849,7 +1853,7 @@ export const Preview = memo(
     useEffect(() => {
       if (previews.length > 0) {
         bootAttemptsRef.current = 0;
-        setManualStart(false);
+        setManualAttempt(undefined);
         setStartOverdue(false);
       }
     }, [previews.length]);
@@ -1901,7 +1905,7 @@ export const Preview = memo(
           return;
         }
 
-        if (manualStart) {
+        if (manualAttempt) {
           setIsStartingPreview(false);
           return;
         }
@@ -1923,7 +1927,7 @@ export const Preview = memo(
       cancelBootTimers.current = cancel;
 
       return cancel;
-    }, [projectId, watchBoot, manualStart, startPreviewServer]);
+    }, [projectId, watchBoot, manualAttempt, startPreviewServer]);
 
     const navigatePreviewHistory = (direction: 'back' | 'forward') => {
       try {
