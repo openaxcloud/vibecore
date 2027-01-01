@@ -6705,11 +6705,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const closeWorkspacePanel = useCallback(
       (panel: IdeWorkspacePanel, paneId = activePaneId, tabId?: string) => {
+        const tree = paneTreeRef.current;
+        const leaf = findLeaf(tree, paneId);
+        const target = leaf?.tabs.find((tab) => tab.panel === panel && (!tabId || tab.id === tabId));
+
+        // Shell can request closure even when the pinned tab hides its close button.
+        if (!target || target.pinned) {
+          return;
+        }
+
         const nextTabs = workspaceTabs.filter((tab) => tab !== panel);
         const safeTabs: IdeWorkspacePanel[] = nextTabs.length ? nextTabs : ['editor'];
-        const leaf = findLeaf(paneTreeRef.current, paneId);
-        const selected = leaf?.tabs.find((tab) => tab.id === leaf.activeTabId);
-        const closesSelected = tabId ? selected?.id === tabId : selected?.panel === panel;
+        const closesSelected = leaf?.activeTabId === target.id;
 
         // During IDE-state hydration the visible selection can precede activeWorkspacePanel.
         const destination =
@@ -6717,7 +6724,15 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             ? safeTabs[safeTabs.length - 1]
             : undefined;
 
-        setWorkspaceTabs(safeTabs);
+        // Another pane may still own a Shell, even though this pane needs a new destination.
+        const sharedShell =
+          panel === 'terminal' &&
+          (flattenTabs(tree).some((tab) => tab !== target && tab.panel === panel) ||
+            floatingPanesRef.current.some(({ pane }) => pane.tabs.some((tab) => tab.panel === panel)));
+
+        if (!sharedShell) {
+          setWorkspaceTabs(safeTabs);
+        }
 
         if (destination) {
           setActiveWorkspacePanel(destination);
@@ -6726,9 +6741,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
         setPaneTree((currentTree) =>
           updateLeaf(currentTree, paneId, (leaf) => {
-            const targetTab = tabId
-              ? leaf.tabs.find((tab) => tab.id === tabId)
-              : leaf.tabs.find((tab) => tab.panel === panel);
+            const targetTab = leaf.tabs.find((tab) => tab.id === target.id && tab.panel === panel);
 
             if (!targetTab || targetTab.pinned) {
               return leaf;
