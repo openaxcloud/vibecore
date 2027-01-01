@@ -71,6 +71,12 @@ export const loader = async (args: EnterpriseLoaderArgs) => {
       throw json({ ok: false, error: copy.errors.projectNotFound }, { status: 404 });
     }
 
+    /*
+     * The agent's default cold-start budget alone is 30 s. Allow time for
+     * provisioning and the localized detection response before giving up.
+     */
+    const deadline = AbortSignal.timeout(45_000);
+
     try {
       const workspaceId = url.searchParams.get('workspace')?.trim();
       const query = workspaceId ? `?${new URLSearchParams({ workspaceId })}` : '';
@@ -78,6 +84,7 @@ export const loader = async (args: EnterpriseLoaderArgs) => {
       const detected = await apiRequest<DeployDetect>(
         args.request,
         `/projects/${projectId}/deployments/detect${query}`,
+        { signal: AbortSignal.any([args.request.signal, deadline]) },
       );
 
       return json({ detected });
@@ -90,7 +97,7 @@ export const loader = async (args: EnterpriseLoaderArgs) => {
         detected: {
           mode: 'unknown' as const,
           framework: 'unknown',
-          reason: copy.errors.detectionUnavailable,
+          reason: deadline.aborted ? copy.errors.detectionTimeout : copy.errors.detectionUnavailable,
           pending: true,
         },
       });

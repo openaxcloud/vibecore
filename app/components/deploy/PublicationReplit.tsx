@@ -271,6 +271,44 @@ export const PublicationReplit = memo(
     const enCours = publicationEnCours(dernier);
 
     /*
+     * A selected historical row may still have a working link. Only the
+     * unique, latest receipt can describe the current publication as ready.
+     */
+    const publicationHeading = () => {
+      if (enCours) {
+        return copy['publication.publishing'];
+      }
+
+      if (dernier?.status === 'FAILED') {
+        return copy['publication.status.echec'];
+      }
+
+      if (dernier?.status === 'CANCELED') {
+        return copy['publication.state.annule'];
+      }
+
+      if (pending || selectedIndex > 0) {
+        return copy['publication.selectedVersion'];
+      }
+
+      const latest = deployments[0];
+
+      if (
+        !previousPublication &&
+        validPublicationId(dernier?.id) &&
+        selectedIndex === 0 &&
+        !deployments.slice(1).some((row) => row.id === dernier.id) &&
+        latest.status === 'READY' &&
+        latest.environment === dernier.environment &&
+        latest.url === dernier.url
+      ) {
+        return copy['publication.status.live'];
+      }
+
+      return copy['publication.unconfirmed'];
+    };
+
+    /*
      * BaseChat sends both callbacks through submitDeployment. Keep the settings
      * path whenever the sticky action cannot submit exactly the same request.
      */
@@ -514,8 +552,8 @@ export const PublicationReplit = memo(
             {dernier ? (
               <section className="bolt-publication-carte bolt-publication-encours" data-testid="publication-encours">
                 <header className="bolt-publication-carte-entete">
-                  <h3>{copy['publication.publishing']}</h3>
-                  {dernier.startedAt ? (
+                  <h3>{publicationHeading()}</h3>
+                  {enCours && dernier.startedAt ? (
                     <span className="bolt-publication-depuis">
                       {texte(copy['publication.startedAgo'], { ago: ilYA(dernier.startedAt) })}
                     </span>
