@@ -12226,10 +12226,13 @@ type SnapshotView = {
 const emptySnapshotView: SnapshotView = {};
 const SnapshotReadsContext = React.createContext<ReturnType<typeof createSnapshotReads> | undefined>(undefined);
 
-// One owner per mounted chat, viewer and project. Never seed from the global
-// panel cache or from a route payload whose viewer cannot be verified.
+/*
+ * One owner per mounted chat, viewer and project. Never seed from the global
+ * panel cache or from a route payload whose viewer cannot be verified.
+ */
 function createSnapshotReads(projectId: string) {
   const listeners = new Set<() => void>();
+
   let view = emptySnapshotView;
   let active: AbortController | undefined;
   let dirty = false;
@@ -12271,7 +12274,12 @@ function createSnapshotReads(projectId: string) {
       const authError = isPanelAuthError(response.status, result?.error?.code);
       const terminalStatus = response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
 
-      if (authError || terminalStatus || result?.error?.code === 'PANEL_FORBIDDEN' || result?.error?.retryable === false) {
+      if (
+        authError ||
+        terminalStatus ||
+        result?.error?.code === 'PANEL_FORBIDDEN' ||
+        result?.error?.retryable === false
+      ) {
         dirty = false;
         publish({ failed: true });
 
@@ -12306,8 +12314,10 @@ function createSnapshotReads(projectId: string) {
       if (active === request) {
         active = undefined;
 
-        // Consume a burst once, even after rejection. A checkpoint during
-        // the follow-up sets the flag again for the next generation.
+        /*
+         * Consume a burst once, even after rejection. A checkpoint during
+         * the follow-up sets the flag again for the next generation.
+         */
         if (dirty && listeners.size) {
           void read();
         }
@@ -12345,6 +12355,7 @@ function createSnapshotReads(projectId: string) {
       if (!listeners.size) {
         window.removeEventListener('vibecore:snapshots-changed', invalidate);
         dirty = false;
+
         const previous = active;
         active = undefined;
         previous?.abort();
@@ -12512,13 +12523,16 @@ function ProjectIdeApiServicePanel({
   const payloadCacheKey = projectId
     ? `${projectId}:${panel}${requestedWorkspaceId ? `:${requestedWorkspaceId}` : ''}`
     : undefined;
+
   const session = React.useContext(SnapshotReadsContext);
   const reads = panel === 'snapshots' && session?.projectId === projectId ? session : undefined;
   const snapshots = useSnapshotView(reads);
   const seededCache = panel === 'snapshots' ? undefined : readProjectPanelCache(payloadCacheKey);
+
   const [panelPayload, setPayload] = useState<any>(() =>
-    panel === 'snapshots' ? undefined : initialPayload ?? seededCache?.payload,
+    panel === 'snapshots' ? undefined : (initialPayload ?? seededCache?.payload),
   );
+
   const payload = panel === 'snapshots' ? snapshots.payload : panelPayload;
   const hasCommittedPayloadRef = useRef(Boolean(payload));
 
@@ -12973,6 +12987,7 @@ function ProjectIdeApiServicePanel({
       // Require a receipt even if the HTTP status arrived before a truncated body.
       const needsReceipt =
         isCollaboratorInvite || ['secrets', 'env', 'database', 'deployments', 'snapshots'].includes(panel);
+
       const workflowUnconfirmed = panel === 'workflows' && response.ok && result?.ok !== true && result?.ok !== false;
 
       if (workflowUnconfirmed || !response.ok || result?.ok === false) {
