@@ -138,7 +138,7 @@ function createFetchMock() {
 
       if (payload.options?.isRegex && payload.query === 'v[0-9]+') {
         return Response.json([
-          { path: 'src/api.ts', lineNumber: 3, line: 'const route = "/v2/users";', startColumn: 20, endColumn: 22 },
+          { path: 'src/api.ts', lineNumber: 3, line: 'const route = "/v2/users";', startColumn: 17, endColumn: 19 },
         ]);
       }
 
@@ -577,16 +577,16 @@ describe('RemoteKubernetesRuntimeAdapter', () => {
       resultLimit: 500,
     });
 
-    // Response mapped straight through from the runtime endpoint (real content hits).
+    // The IDE consumes zero-based columns but keeps the one-based line number.
     expect(results).toEqual([
       {
         path: 'src/App.tsx',
         lineNumber: 12,
         line: 'export const Widget = () => null;',
-        startColumn: 14,
-        endColumn: 20,
+        startColumn: 13,
+        endColumn: 19,
       },
-      { path: 'src/util.ts', lineNumber: 4, line: 'const Widget = 1;', startColumn: 7, endColumn: 13 },
+      { path: 'src/util.ts', lineNumber: 4, line: 'const Widget = 1;', startColumn: 6, endColumn: 12 },
     ]);
 
     const searchCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/files/search'));
@@ -610,6 +610,27 @@ describe('RemoteKubernetesRuntimeAdapter', () => {
     });
   });
 
+  it.each([
+    ['target!', 'target', 1, 7],
+    ['abc target!', 'target', 5, 11],
+    ['one one', 'one', 5, 8],
+    ['été café!', 'café', 5, 9],
+    ['🚀 café 🚀!', '🚀', 9, 11],
+  ] as const)('maps HTTP columns to UTF-16 offsets in "%s"', async (line, query, startColumn, endColumn) => {
+    const row = { path: 'src/sample.txt', lineNumber: 2, line, startColumn, endColumn };
+
+    const adapter = new RemoteKubernetesRuntimeAdapter({
+      baseUrl: 'https://runtime.example.com',
+      workspaceId: 'ws-search',
+      fetchImpl: async () => Response.json([row]),
+    });
+
+    const [hit] = await adapter.searchFiles(query);
+
+    expect(hit).toEqual({ ...row, startColumn: startColumn - 1, endColumn: endColumn - 1 });
+    expect(hit.line.slice(hit.startColumn, hit.endColumn)).toBe(query);
+  });
+
   it('forwards the regex toggle and returns regex content matches from the runtime endpoint', async () => {
     const fetchMock = createFetchMock();
 
@@ -624,7 +645,7 @@ describe('RemoteKubernetesRuntimeAdapter', () => {
     const results = await adapter.searchFiles('v[0-9]+', { isRegex: true });
 
     expect(results).toEqual([
-      { path: 'src/api.ts', lineNumber: 3, line: 'const route = "/v2/users";', startColumn: 20, endColumn: 22 },
+      { path: 'src/api.ts', lineNumber: 3, line: 'const route = "/v2/users";', startColumn: 16, endColumn: 18 },
     ]);
 
     const searchCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/files/search'));
