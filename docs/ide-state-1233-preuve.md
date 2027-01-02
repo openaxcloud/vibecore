@@ -25,3 +25,19 @@ node_modules/.bin/prettier --check app/lib/persistence/{project-chat-scope.spec,
 ```
 
 68 tests réussis dans cinq fichiers, dont conflits réels simulés, conservation du brouillon et isolation des identités. Avertissement i18next dans le banc du hook. ESLint, Prettier et git diff --check réussis. Aucun rejeu navigateur, build complet, appel au réseau applicatif ni relance de CI.
+
+## Changement de discussion avant envoi du lot
+
+Le [candidat complet b4cd03047](https://github.com/openaxcloud/vibecore/commit/b4cd0304709ac67b311545227b41864b0ea9776b) prolonge dad79dcd6. La branche de preuve conserve le premier état du code. Pour exécuter les tests ci-dessus, utiliser le candidat complet.
+
+La [sonde indépendante](https://github.com/openaxcloud/vibecore/blob/7cb7baba3156a1a3cf309f2a1be5d24e5b568a57/docs/evidence/ide-navigation-02dd8295-53193231865.md) a été rejouée sur les deux références, puis sur le candidat avec l’attente de succès pour la transition. Après une première écriture confirmée, elle groupe les métadonnées vidées, le remplacement explicite du fil par une liste vide et le nouvel identifiant. Elle change l’observateur avant expiration du délai.
+
+| Référence | Promesses de la transition | PUT du lot |
+| --- | --- | ---: |
+| main 6df4b33fd | 3 résolues | 1 |
+| PR 02dd8295f | 3 rejets locaux de statut 412 | 0 |
+| Candidat b4cd03047 | 3 résolues | 1 |
+
+Le témoin sans changement anticipé donne trois résolutions et un PUT partout. Le rejet local précède tout transport et ne peut pas produire les erreurs HTTP de la console de l’audit. Le lot gardait l’ancien observateur. Le candidat associe uniquement le remplacement vide explicitement préparé à la discussion attendue, avant envoi, dans le même projet et pour le même lecteur, avec une version connue. Le test vérifie If-Match, clearMessages, la liste vide et le nouvel identifiant. Une autre identité, un autre projet, un autre fil, un lot non vide, un départ sans nouvel observateur et un transfert sans version restent bloqués. Un 412 simulant un fil concurrent incompatible est transmis aux trois promesses, sans nouvelle tentative aveugle.
+
+77 tests ciblés réussis dans cinq fichiers avec le même avertissement i18next. ESLint et contrôle des différences réussis. Aucun changement de clé locale ou d’assertion E2E. Aucune conclusion sur les quatre largeurs après correction sans nouvel audit.
