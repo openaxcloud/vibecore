@@ -27,6 +27,15 @@ async function openPersistedFile({ page, request, context }: Pick<PlaywrightTest
   expect(registration.ok()).toBeTruthy();
 
   const auth = await registration.json();
+  const viewerId: string = auth.user.id;
+  expect(viewerId).toMatch(/\S/);
+
+  // Blank fixture projects have no workspace. Never read an unowned or another viewer's selection.
+  const selectionKey = (id: string) => `vibecore.projectIdeMemory:${JSON.stringify(['history', viewerId, id, null])}`;
+
+  const saved = (id: string) =>
+    page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').ui?.selectedFile, selectionKey(id));
+
   const headers = { authorization: `Bearer ${auth.token}` };
 
   const creation = await request.post(`${apiBaseUrl}/orgs/${auth.organization.id}/projects`, {
@@ -110,7 +119,7 @@ async function openPersistedFile({ page, request, context }: Pick<PlaywrightTest
     expect(response.ok()).toBe(true);
   };
 
-  return { projectId, file, createOtherProject, replaceFixtureFiles };
+  return { projectId, file, createOtherProject, replaceFixtureFiles, saved, selectionKey };
 }
 
 /*
@@ -125,21 +134,14 @@ for (const width of [768, 390]) {
   }, testInfo) => {
     test.setTimeout(90_000);
 
-    const { projectId } = await openPersistedFile({ page, request, context });
+    const { projectId, saved } = await openPersistedFile({ page, request, context });
     await page.setViewportSize({ width, height: 900 });
     await page.getByTestId('tab-editor').click();
 
     const editor = page.locator('.cm-content');
     const assertDocument = () => expect(editor).toContainText('PERSISTENCE-ORIGINAL-20261012', { timeout: 10000 });
     await assertDocument();
-    await expect
-      .poll(() =>
-        page.evaluate((id) => {
-          const raw = localStorage.getItem(`vibecore.projectIdeMemory:${id}`);
-          return raw ? JSON.parse(raw).ui?.selectedFile : undefined;
-        }, projectId),
-      )
-      .toBe('/home/project/audit.txt');
+    await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
 
     const localized = new URL(page.url());
     localized.searchParams.set('lang', 'fr');
@@ -171,7 +173,7 @@ for (const width of [768, 390]) {
   test(`immediate locale after selecting audit at ${width}`, async ({ page, request, context }, testInfo) => {
     test.setTimeout(90_000);
 
-    const { file, projectId } = await openPersistedFile({ page, request, context });
+    const { file, projectId, saved } = await openPersistedFile({ page, request, context });
     await page.setViewportSize({ width, height: 900 });
     await page.getByTestId('tab-editor').click();
     await expect(page.locator('.cm-content')).toContainText('PERSISTENCE-ORIGINAL-20261012');
@@ -183,14 +185,7 @@ for (const width of [768, 390]) {
     };
     await choose('other.txt');
     await expect(page.locator('.cm-content')).toContainText('SECOND-DOCUMENT');
-    await expect
-      .poll(() =>
-        page.evaluate((id) => {
-          const raw = localStorage.getItem(`vibecore.projectIdeMemory:${id}`);
-          return raw ? JSON.parse(raw).ui?.selectedFile : undefined;
-        }, projectId),
-      )
-      .toBe('/home/project/other.txt');
+    await expect.poll(() => saved(projectId)).toBe('/home/project/other.txt');
     await choose('audit.txt');
 
     const localized = new URL(page.url());
@@ -210,17 +205,10 @@ test('restores the mobile file after leaving during archive hydration', async ({
 }, testInfo) => {
   test.setTimeout(90_000);
 
-  const { projectId } = await openPersistedFile({ page, request, context });
+  const { projectId, saved } = await openPersistedFile({ page, request, context });
   await page.setViewportSize({ width: 390, height: 900 });
   await page.getByTestId('tab-editor').click();
-  await expect
-    .poll(() =>
-      page.evaluate((id) => {
-        const raw = localStorage.getItem(`vibecore.projectIdeMemory:${id}`);
-        return raw ? JSON.parse(raw).ui?.selectedFile : undefined;
-      }, projectId),
-    )
-    .toBe('/home/project/audit.txt');
+  await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
   mobileNavigationDiagnostics.mark('first-back');
   await page.getByTestId('button-back').click();
   await expect(page).toHaveURL(/\/dashboard/);
@@ -281,17 +269,12 @@ test('does not persist project A selection into project B during a client route 
 }) => {
   test.setTimeout(90_000);
 
-  const { projectId: projectA, file, createOtherProject } = await openPersistedFile({ page, request, context });
+  const { projectId: projectA, file, createOtherProject, saved } = await openPersistedFile({ page, request, context });
   const projectB = await createOtherProject();
   await page.goto(`/projects/${projectB}/ide?panel=files`);
   await file('project-b.txt').click();
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('PROJECT-B-DOCUMENT');
 
-  const saved = (id: string) =>
-    page.evaluate((id) => {
-      const raw = localStorage.getItem(`vibecore.projectIdeMemory:${id}`);
-      return raw ? JSON.parse(raw).ui?.selectedFile : undefined;
-    }, id);
   await expect.poll(() => saved(projectB)).toBe('/home/project/project-b.txt');
   await page.goto(`/projects/${projectA}/ide?panel=files`);
   await file('audit.txt').click();
@@ -324,7 +307,14 @@ test('a late project A memory response does not write its selection into project
 }) => {
   test.setTimeout(90_000);
 
-  const { projectId: projectA, file, createOtherProject } = await openPersistedFile({ page, request, context });
+  const {
+    projectId: projectA,
+    file,
+    createOtherProject,
+    saved,
+    selectionKey,
+  } = await openPersistedFile({ page, request, context });
+
   const projectB = await createOtherProject();
   await page.goto(`/projects/${projectB}/ide?panel=files`);
   await file('project-b.txt').click();
@@ -360,7 +350,8 @@ test('a late project A memory response does not write its selection into project
    * trigger its five-second abort and let this test pass without any delivery.
    * The HTTP response, parsing errors and all later requests remain unchanged.
    */
-  await page.addInitScript((projectId) => {
+  const observedScope = { projectId: projectA, memoryKey: selectionKey(projectA) };
+  await page.addInitScript(({ projectId, memoryKey }) => {
     const originalFetch = window.fetch;
     const observed = window as typeof window & { __lateProjectMemoryWrites: number };
     const originalSetItem = Storage.prototype.setItem;
@@ -372,7 +363,7 @@ test('a late project A memory response does not write its selection into project
     Storage.prototype.setItem = function (key, value) {
       originalSetItem.call(this, key, value);
 
-      if (released && this === localStorage && key === `vibecore.projectIdeMemory:${projectId}`) {
+      if (released && this === localStorage && key === memoryKey) {
         observed.__lateProjectMemoryWrites += 1;
       }
     };
@@ -415,7 +406,7 @@ test('a late project A memory response does not write its selection into project
 
       return response;
     };
-  }, projectA);
+  }, observedScope);
 
   const writesToB: Array<string | undefined> = [];
   page.on('request', (outgoing) => {
@@ -443,14 +434,7 @@ test('a late project A memory response does not write its selection into project
         ),
       )
       .toBeGreaterThan(0);
-    await expect
-      .poll(() =>
-        page.evaluate(
-          (id) => JSON.parse(localStorage.getItem(`vibecore.projectIdeMemory:${id}`) ?? '{}').ui?.selectedFile,
-          projectB,
-        ),
-      )
-      .toBe('/home/project/project-b.txt');
+    await expect.poll(() => saved(projectB)).toBe('/home/project/project-b.txt');
     await expect.poll(() => writesToB.filter(Boolean).length).toBeGreaterThan(0);
     expect(writesToB.filter(Boolean)).not.toContain('/home/project/audit.txt');
     await expect(page.locator('.cm-content')).toContainText('PROJECT-B-DOCUMENT');
@@ -467,14 +451,9 @@ for (const explicitChoice of [false, true]) {
   }, testInfo) => {
     test.setTimeout(90000);
 
-    const { projectId, file, replaceFixtureFiles } = await openPersistedFile({ page, request, context });
+    const { projectId, file, replaceFixtureFiles, saved } = await openPersistedFile({ page, request, context });
 
-    const saved = () =>
-      page.evaluate(
-        (id) => JSON.parse(localStorage.getItem(`vibecore.projectIdeMemory:${id}`) ?? '{}').ui?.selectedFile,
-        projectId,
-      );
-    await expect.poll(saved).toBe('/home/project/audit.txt');
+    await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
     await page.goto('/dashboard');
 
     // Real archive of a synthetic project in an intermediate state, not a mocked successful service.
@@ -490,14 +469,14 @@ for (const explicitChoice of [false, true]) {
     await page.goto(`/projects/${projectId}/ide?panel=editor`);
     await expect(page.locator('.cm-content')).toContainText('TEMPORARY-README');
     await persisted;
-    await expect.poll(saved).toBe('/home/project/audit.txt');
+    await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
 
     if (explicitChoice) {
       await page.getByTestId('mobile-ide-header').getByTestId('button-more').click();
       await page.getByTestId('mobile-more-menu-files').click();
       await file('other.txt').click();
       await expect(page.locator('.cm-content')).toContainText('SECOND-DOCUMENT');
-      await expect.poll(saved).toBe('/home/project/other.txt');
+      await expect.poll(() => saved(projectId)).toBe('/home/project/other.txt');
     }
 
     await replaceFixtureFiles({
@@ -509,7 +488,9 @@ for (const explicitChoice of [false, true]) {
     await expect(page.locator('.cm-content')).toContainText(
       explicitChoice ? 'SECOND-DOCUMENT' : 'PERSISTENCE-ORIGINAL-20261012',
     );
-    await expect.poll(saved).toBe(explicitChoice ? '/home/project/other.txt' : '/home/project/audit.txt');
+    await expect
+      .poll(() => saved(projectId))
+      .toBe(explicitChoice ? '/home/project/other.txt' : '/home/project/audit.txt');
     await page.screenshot({ path: testInfo.outputPath('pending-selection-restored.png') });
   });
 }
@@ -523,20 +504,15 @@ for (const width of [390, 768]) {
     }, info) => {
       test.setTimeout(90000);
 
-      const { projectId, file, replaceFixtureFiles } = await openPersistedFile({ page, request, context });
+      const { projectId, file, replaceFixtureFiles, saved } = await openPersistedFile({ page, request, context });
 
-      const saved = () =>
-        page.evaluate(
-          (id) => JSON.parse(localStorage.getItem(`vibecore.projectIdeMemory:${id}`) ?? '{}').ui?.selectedFile,
-          projectId,
-        );
-      await expect.poll(saved).toBe('/home/project/audit.txt');
+      await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
       await page.goto('/dashboard');
       await replaceFixtureFiles({ 'README.md': 'TEMPORARY-README', 'other.txt': 'SECOND-DOCUMENT' });
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/projects/${projectId}/ide?panel=editor`);
       await expect(page.locator('.cm-content')).toContainText('TEMPORARY-README');
-      await expect.poll(saved).toBe('/home/project/audit.txt');
+      await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
       await page.getByTestId('mobile-ide-header').getByTestId('button-more').click();
       await page.getByTestId('mobile-more-menu-files').click();
 
@@ -556,7 +532,7 @@ for (const width of [390, 768]) {
       await page.getByTestId('button-back').click();
       await expect(page).toHaveURL(/\/dashboard/);
 
-      const afterExit = await saved();
+      const afterExit = await saved(projectId);
       await replaceFixtureFiles({
         'README.md': 'TEMPORARY-README',
         'other.txt': 'SECOND-DOCUMENT',
@@ -569,13 +545,13 @@ for (const width of [390, 768]) {
         body: JSON.stringify({
           width,
           afterExit,
-          afterReturn: await saved(),
+          afterReturn: await saved(projectId),
           content: await page.locator('.cm-content').textContent(),
         }),
         contentType: 'application/json',
       });
       await expect(page.locator('.cm-content')).toContainText('TEMPORARY-README');
-      await expect.poll(saved).toBe('/home/project/README.md');
+      await expect.poll(() => saved(projectId)).toBe('/home/project/README.md');
       expect(afterExit, 'explicit choice is already persisted when leaving').toBe('/home/project/README.md');
     });
   }
@@ -590,7 +566,7 @@ for (const width of [390, 768]) {
   }, info) => {
     test.setTimeout(90000);
 
-    const { projectId, file, createOtherProject, replaceFixtureFiles } = await openPersistedFile({
+    const { projectId, file, createOtherProject, replaceFixtureFiles, saved } = await openPersistedFile({
       page,
       request,
       context,
@@ -598,11 +574,6 @@ for (const width of [390, 768]) {
 
     const projectB = await createOtherProject();
 
-    const saved = (id: string) =>
-      page.evaluate(
-        (project) => JSON.parse(localStorage.getItem(`vibecore.projectIdeMemory:${project}`) ?? '{}').ui?.selectedFile,
-        id,
-      );
     await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
     await page.goto(`/projects/${projectB}/ide?panel=files`);
     await file('project-b.txt').click();
@@ -657,7 +628,7 @@ test('project A never displays project B while its archive is pending at 768', a
 }, info) => {
   test.setTimeout(90000);
 
-  const { projectId, file, createOtherProject, replaceFixtureFiles } = await openPersistedFile({
+  const { projectId, file, createOtherProject, replaceFixtureFiles, saved } = await openPersistedFile({
     page,
     request,
     context,
@@ -665,11 +636,6 @@ test('project A never displays project B while its archive is pending at 768', a
 
   const projectB = await createOtherProject();
 
-  const saved = (id: string) =>
-    page.evaluate(
-      (project) => JSON.parse(localStorage.getItem(`vibecore.projectIdeMemory:${project}`) ?? '{}').ui?.selectedFile,
-      id,
-    );
   await expect.poll(() => saved(projectId)).toBe('/home/project/audit.txt');
   await page.goto(`/projects/${projectB}/ide?panel=files`);
   await file('project-b.txt').click();

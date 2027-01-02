@@ -19,6 +19,9 @@ test('opening a file in a floating pane updates its tabs and survives docking', 
   expect(registration.ok()).toBeTruthy();
 
   const auth = await registration.json();
+  const viewerId: string = auth.user.id;
+  expect(viewerId).toMatch(/\S/);
+
   const headers = { authorization: `Bearer ${auth.token}` };
 
   const creation = await request.post(`${apiBaseUrl}/orgs/${auth.organization.id}/projects`, {
@@ -28,6 +31,9 @@ test('opening a file in a floating pane updates its tabs and survives docking', 
   expect(creation.ok()).toBeTruthy();
 
   const projectId = (await creation.json()).project.id as string;
+
+  // This blank fixture project has no workspace.
+  const selectionKey = `vibecore.projectIdeMemory:${JSON.stringify(['history', viewerId, projectId, null])}`;
   const zip = new JSZip();
   zip.file('audit.txt', 'PERSISTENCE-ORIGINAL-20261012\nsecond line\n');
   zip.file('other.txt', 'SECOND-DOCUMENT\n');
@@ -131,12 +137,7 @@ test('opening a file in a floating pane updates its tabs and survives docking', 
   const auditEditor = panes.first().locator('.monaco-editor');
   await auditEditor.click();
   await expect
-    .poll(() =>
-      page.evaluate(
-        (id) => JSON.parse(localStorage.getItem(`vibecore.projectIdeMemory:${id}`) ?? '{}').ui?.selectedFile,
-        projectId,
-      ),
-    )
+    .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').ui?.selectedFile, selectionKey))
     .toBe('/home/project/audit.txt');
   await page.keyboard.press('Control+End');
   await page.keyboard.insertText('INDEPENDENT-AUDIT-DRAFT');
