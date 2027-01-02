@@ -23137,8 +23137,8 @@ function ProjectIntegrationsPanel({
                     <div>
                       <strong>{item.name}</strong>
                       <p>{item.description}</p>
+                      {item.configured && <em data-status="idle">{t('baseChatAst.integrations.projectSaved')}</em>}
                     </div>
-                    {item.configured && <em data-status="idle">{t('baseChatAst.integrations.syncUnverified')}</em>}
                   </div>
                   <footer>
                     <small>{integrationCategoryLabel(item.category)}</small>

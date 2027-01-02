@@ -228,7 +228,7 @@ export const chatEn = {
   'chat.copy.connectionString_11a3690d': 'Connection string',
   'chat.copy.connectionStringExamplesByProvider_368f1c1d': 'Connection string examples by provider',
   'chat.copy.connectProjectToolsWebhooksApiKeys_8c15c5e1':
-    'Connect project tools, webhooks, API keys and event streams through backend-persisted project config.',
+    'Configure project tools, webhooks, API keys and event streams. Saving project settings does not verify account connections.',
   'chat.copy.consolidated_067fc063': 'Consolidated',
   'chat.copy.contentHash_16586c72': 'Content hash',
   'chat.copy.contextLoaded_fe9e1240': 'Context loaded',
@@ -1842,7 +1842,7 @@ export const chatFr = {
   'chat.copy.connectionString_11a3690d': 'Chaîne de connexion',
   'chat.copy.connectionStringExamplesByProvider_368f1c1d': 'Exemples de chaînes de connexion par fournisseur',
   'chat.copy.connectProjectToolsWebhooksApiKeys_8c15c5e1':
-    "Connectez les outils de projet, les webhooks, les clés API et les flux d'événements via une configuration de projet persistante dans le service applicatif.",
+    'Configurez les outils du projet, les webhooks, les clés API et les flux d’événements. Enregistrer ces paramètres ne vérifie pas les connexions aux comptes.',
   'chat.copy.consolidated_067fc063': 'Consolidé',
   'chat.copy.contentHash_16586c72': 'Hachage du contenu',
   'chat.copy.contextLoaded_fe9e1240': 'Contexte chargé',

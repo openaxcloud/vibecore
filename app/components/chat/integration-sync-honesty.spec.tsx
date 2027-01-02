@@ -139,6 +139,11 @@ for (const language of ['en', 'fr'] as const) {
       const { container, onSubmit, t } = await mount(language, true);
       const cards = container.querySelectorAll<HTMLButtonElement>('[data-testid^="button-connect-"]');
       expect(cards).toHaveLength(32);
+      expect(container.textContent).toContain(
+        language === 'fr'
+          ? 'Enregistrer ces paramètres ne vérifie pas les connexions aux comptes.'
+          : 'Saving project settings does not verify account connections.',
+      );
 
       for (const card of cards) {
         const id = card.dataset.testid!.slice('button-connect-'.length);
@@ -148,6 +153,14 @@ for (const language of ['en', 'fr'] as const) {
         }
 
         const configured = id === 'slack';
+        const badge = card.closest('article')?.querySelector('em');
+        expect(badge?.textContent).toBe(
+          !configured
+            ? undefined
+            : language === 'fr'
+              ? 'Configuration du projet enregistrée · Connexion non vérifiée'
+              : 'Project settings saved · Connection unverified',
+        );
         expect(card.textContent).toBe(
           configured ? t('chat.copy.manage_bf58d17e') : language === 'fr' ? 'Configurer' : 'Configure',
         );

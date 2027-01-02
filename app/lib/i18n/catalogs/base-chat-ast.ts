@@ -655,6 +655,7 @@ export const baseChatAstEn = {
     'Endpoint configurations are saved. Event delivery is not verified in this panel.',
   'baseChatAst.integrations.secretStored': 'Secret stored',
   'baseChatAst.integrations.browse': 'Browse integrations',
+  'baseChatAst.integrations.projectSaved': 'Project settings saved · Connection unverified',
   'baseChatAst.integrations.projectOnly': 'Project settings only',
   'baseChatAst.integrations.projectOnlyDetail':
     'Saving does not connect an account or verify the token. Sync is unavailable here.',
@@ -1490,6 +1491,7 @@ export const baseChatAstFr: BaseChatAstCopy = {
     'Les configurations des points de réception sont enregistrées. La livraison des événements n’est pas vérifiée dans ce panneau.',
   'baseChatAst.integrations.secretStored': 'Secret enregistré',
   'baseChatAst.integrations.browse': 'Parcourir les intégrations',
+  'baseChatAst.integrations.projectSaved': 'Configuration du projet enregistrée · Connexion non vérifiée',
   'baseChatAst.integrations.projectOnly': 'Configuration du projet uniquement',
   'baseChatAst.integrations.projectOnlyDetail':
     'L’enregistrement ne connecte aucun compte et ne vérifie pas le jeton. La synchronisation est indisponible ici.',
