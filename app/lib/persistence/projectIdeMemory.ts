@@ -1067,7 +1067,31 @@ async function lireUneFois(
       (serverMemory.chat?.id !== localMemory?.chat?.id ||
         serverMemory.chat?.metadata?.aiConversationId !== localMemory?.chat?.metadata?.aiConversationId)
     ) {
-      localMemory = localMemory && { ...localMemory, chat: serverMemory.chat };
+      /*
+       * useChatHistory supplies project:<id> when the server omitted chat.id.
+       * Only recover the extra messages after an unchanged, nonempty prefix.
+       * Keep server metadata and the actual server baseline for future conflicts.
+       */
+      const remote = serverMemory.chat;
+      const local = localMemory?.chat;
+      const conversation = remote?.metadata?.aiConversationId;
+
+      const continuation =
+        !owner.workspaceId &&
+        remote?.id === undefined &&
+        local?.id === `project:${owner.projectId}` &&
+        conversation &&
+        conversation === local.metadata?.aiConversationId &&
+        Array.isArray(remote.messages) &&
+        remote.messages.length > 0 &&
+        Array.isArray(local.messages) &&
+        local.messages.length > remote.messages.length &&
+        remote.messages.every((message, index) => sameMessage(message, local.messages?.[index]));
+
+      localMemory = localMemory && {
+        ...localMemory,
+        chat: continuation ? { ...remote, id: local.id, messages: local.messages } : remote,
+      };
     }
 
     acknowledgedMessages.set(id, serverMemory.chat?.messages ?? []);
@@ -1214,7 +1238,46 @@ export function saveProjectIdeMemory(
       resetDestinations.set(requested, nextId);
     }
 
+    /*
+     * The first conversation id can arrive on either side of the observer
+     * remount. Only the pending, unassigned greeting may follow it.
+     */
+    const greeting = original?.chat?.messages;
+    const baseline = acknowledgedMessages.get(id);
+
+    const firstAssignment =
+      conversation &&
+      (active === target || active?.conversationId === conversation) &&
+      !patch.chat?.messages &&
+      target.conversationId === undefined &&
+      original?.chat?.metadata?.aiConversationId === undefined &&
+      existing.chat?.metadata?.aiConversationId === undefined &&
+      greeting?.length === 1 &&
+      greeting[0].id &&
+      greeting[0].role === 'assistant' &&
+      (!baseline?.length || (baseline.length === 1 && sameMessage(baseline[0], greeting[0])));
+
+    if (
+      nextId &&
+      target.viewerId &&
+      pendingDebouncedSaves.has(id) &&
+      requested.chat.messages.length === 1 &&
+      (firstAssignment || (!patch.chat?.messages && original && firstDestinations.get(original) === nextId))
+    ) {
+      firstDestinations.set(requested, nextId);
+    }
+
     recoveryTargets.set(requested, target);
+
+    if (
+      active &&
+      firstDestinations.has(requested) &&
+      active.conversationId === nextId &&
+      active.viewerId === target.viewerId
+    ) {
+      recoveryTargets.set(requested, active);
+      firstDestinations.delete(requested);
+    }
   }
 
   const unseen = unseenHistory.get(id);
@@ -1361,6 +1424,7 @@ type RecoveryTarget = { viewerId?: string; conversationId?: string; recover: Rec
 
 const recoveryListeners = new Map<string, RecoveryTarget>();
 const recoveryTargets = new WeakMap<ProjectIdeMemory, RecoveryTarget>();
+const firstDestinations = new WeakMap<ProjectIdeMemory, string>();
 const resetDestinations = new WeakMap<ProjectIdeMemory, string>();
 
 function recoveryFor(scope: string) {
@@ -1379,7 +1443,7 @@ export function observeChatConflict(
   const target = { viewerId, conversationId, recover };
   recoveryListeners.set(projectId, target);
 
-  // Only an unsent, explicitly reset thread can follow its new observer.
+  // Only an unsent greeting or explicit reset can follow its exact destination.
   if (viewerId && viewerId === historyViewer() && conversationId) {
     const scope = scopeKey(projectId);
     const pending = pendingDirty.get(scope);
@@ -1388,12 +1452,13 @@ export function observeChatConflict(
     if (
       requested &&
       pendingDebouncedSaves.has(scope) &&
-      versionByProject.has(scope) &&
       recoveryTargets.get(requested)?.viewerId === viewerId &&
-      resetDestinations.get(requested) === conversationId
+      (firstDestinations.get(requested) === conversationId ||
+        (versionByProject.has(scope) && resetDestinations.get(requested) === conversationId))
     ) {
       recoveryTargets.set(requested, target);
       resetDestinations.delete(requested);
+      firstDestinations.delete(requested);
     }
   }
 
@@ -1639,7 +1704,7 @@ function rebaseChatAutosave(
   const server = remote.chat;
   const current = server?.messages ?? [];
 
-  if (!chat || !local || !base) {
+  if (!chat || !local) {
     return dirty;
   }
 
@@ -1652,6 +1717,11 @@ function rebaseChatAutosave(
       chat.metadata.aiConversationId !== server.metadata.aiConversationId)
   ) {
     throw conflict();
+  }
+
+  // A first save can lack a baseline, but a mismatched server thread still conflicts.
+  if (!base) {
+    return dirty;
   }
 
   const previous = new Map(base.map((message) => [message.id, message]));
@@ -1793,7 +1863,11 @@ async function persistWithRetry(scope: string): Promise<void> {
     if (
       outgoing.chat?.messages &&
       owner !== mounted &&
-      (mounted || attempt > 0 || resetDestinations.has(outgoing) || (owner?.viewerId && recoveryListeners.size > 0))
+      (mounted ||
+        attempt > 0 ||
+        firstDestinations.has(outgoing) ||
+        resetDestinations.has(outgoing) ||
+        (owner?.viewerId && recoveryListeners.size > 0))
     ) {
       blockedChats.add(scope);
       pendingDirty.delete(scope);
