@@ -1047,6 +1047,18 @@ async function lireUneFois(
       throw new Error(getPersistenceRuntimeCopy()['persistence.ide.concurrentChange']);
     }
 
+    const version = parseEtagHeader(readResponseHeader(response, 'etag')) ?? payload.ideState?.version;
+    const currentVersion = versionByProject.get(id);
+    const current = memoryCache.get(id);
+
+    /*
+     * A history reload can finish after a PUT. Keep the acknowledged revision,
+     * transcript baseline and any newer local edits together.
+     */
+    if (current && typeof version === 'number' && currentVersion !== undefined && version < currentVersion) {
+      return current;
+    }
+
     const serverMemory = payload.ideState?.state ?? {};
 
     // Never attach a local transcript or its metadata to a different server thread.
@@ -1061,8 +1073,6 @@ async function lireUneFois(
     acknowledgedMessages.set(id, serverMemory.chat?.messages ?? []);
 
     const memory = completerLesMetadonneesDeChat(newerMemory(serverMemory, localMemory), serverMemory, localMemory);
-
-    const version = parseEtagHeader(readResponseHeader(response, 'etag')) ?? payload.ideState?.version;
 
     if (typeof version === 'number' && Number.isFinite(version)) {
       versionByProject.set(id, version);

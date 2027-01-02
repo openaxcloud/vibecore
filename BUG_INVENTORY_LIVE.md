@@ -4,7 +4,7 @@ Une entrée = un fichier dans `docs/bugs/`. Ce fichier est un index DÉRIVÉ :
 il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 `scripts/index-a-jour.spec.mjs` rougit s’il diverge du dossier.
 
-639 entrées.
+640 entrées.
 
 ## Sans section
 
@@ -920,6 +920,7 @@ il se régénère avec `node scripts/migrer-inventaire-bugs.mjs`, et
 - [BUG-AGENT-RETOUR-BROUILLON](docs/bugs/BUG-AGENT-RETOUR-BROUILLON.md) — 📤 Dispatché : Reproduit sur 3cf0c7b6. Une réponse IDE 412 reçue après le retour laisse le bouton absent et la consigne confi · 💻 Codé : Branche de sauvegarde uniquement. Suivi du conflit dans le document actif, actualisation du bouton et retrait · ✅ Testé live : Non vérifié en production. Banc local avec identités fictives et réponses métier simulées.
 - [BUG-HOME-LOGIN-RELAY-IDENTITY](docs/bugs/BUG-HOME-LOGIN-RELAY-IDENTITY.md) — Un retour de connexion crée un projet même si la lecture de l’identité échoue. — 📤 Dispatché : Reproduction locale sur la base `2d0fc0d8aebbf54fceef8b1bf05c54391aac82a8`. · 💻 Codé : Le chargeur attend une identité valide. La création est automatique après connexion ou MFA sans incident. Une · ✅ Testé live : Non. Aucun déploiement, OAuth réel ou appel à un modèle.
 - [BUG-MFA-SETUP-SELF-REDIRECT](docs/bugs/BUG-MFA-SETUP-SELF-REDIRECT.md) — Une personne tenue d’activer la MFA reste bloquée sur une redirection vers la même page après connexion. — 📤 Dispatché : Reproduit localement sur 305df418 avec une idée saisie sur l’accueil et un administrateur fictif sans MFA. · 💻 Codé : Correction locale de la navigation sur la page d’inscription. Aucune publication sur main. · ✅ Testé live : Non. Vérifications locales uniquement.
+- [BUG-IDE-LECTURE-TARDIVE](docs/bugs/BUG-IDE-LECTURE-TARDIVE.md) — 📤 Dispatché : Audit 53193231879, erreurs 412 pendant la navigation. Vérifier la concurrence entre relecture de l’historique · 💻 Codé : Candidat isolé, absent de main. · ✅ Testé live : Non. Uniquement sur données locales inertes.
 
 ## Résidus non tabulaires — reportés mot pour mot
 

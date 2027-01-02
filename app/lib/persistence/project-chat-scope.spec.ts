@@ -63,3 +63,66 @@ it('keeps project and conversation identity distinct in a viewer database', () =
   expect(record).not.toBe(historyRecordId('thread', 'p', 'viewer', 'other'));
   expect(record).not.toBe(historyRecordId('thread', 'p', 'viewer'));
 });
+
+it('keeps the acknowledged layout and next If-Match when a history reload finishes after a PUT', async () => {
+  bindHistoryViewer('viewer');
+
+  let version = 7;
+  let reads = 0;
+  let release!: () => void;
+
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  const writes: Array<[string | null, unknown]> = [];
+
+  let ui: { agentWidth: number; selectedFile?: string } = { agentWidth: 400 };
+
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const snapshot = Response.json({ ideState: { projectId: 'p', version, state: { ui } } });
+
+    if (init.method !== 'PUT') {
+      if (++reads === 2) {
+        await delayed;
+      }
+
+      return snapshot;
+    }
+
+    const match = new Headers(init.headers).get('if-match');
+    const patch = (JSON.parse(String(init.body)) as { state: { ui: Partial<typeof ui> } }).state.ui;
+    writes.push([match, patch]);
+
+    if (match !== '"' + version + '"') {
+      return Response.json(await snapshot.json(), { status: 412 });
+    }
+
+    ui = { ...ui, ...patch };
+    version++;
+
+    return Response.json({}, { headers: { etag: '"' + version + '"' } });
+  });
+
+  await getProjectIdeMemory('p');
+
+  const reload = getProjectIdeMemory('p', undefined, { viewerId: 'viewer' });
+  const resize = saveProjectIdeMemory('p', { ui: { agentWidth: 500 } });
+  await flushProjectIdeMemorySaves();
+  await resize;
+
+  const select = saveProjectIdeMemory('p', { ui: { selectedFile: 'local.ts' } });
+  release();
+
+  const restored = await reload;
+  await flushProjectIdeMemorySaves();
+  await select;
+
+  expect(writes).toEqual([
+    ['"7"', { agentWidth: 500 }],
+    ['"8"', { selectedFile: 'local.ts' }],
+  ]);
+  expect(getProjectIdeMemorySync('p')?.ui).toEqual({ agentWidth: 500, selectedFile: 'local.ts' });
+  expect(reads).toBe(2);
+  expect(restored.ui).toEqual({ agentWidth: 500, selectedFile: 'local.ts' });
+});
