@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { prepareWallDraft } from './helpers/agent-wall-draft';
 
 const api = process.env.SAAS_API_URL ?? 'http://127.0.0.1:3001';
 
@@ -94,16 +95,24 @@ for (const [width, height, language] of [
     };
 
     await persistFailures(0);
-    await page.addInitScript(
-      ({ id, viewer }) => {
-        sessionStorage.setItem(JSON.stringify(['ide.chat.draft', viewer, id]), 'QA draft');
 
+    const recovery = await prepareWallDraft(page, project.id, user.id, 'QA draft');
+    await page.addInitScript(
+      ({ texts }) => {
         const original = window.fetch.bind(window);
 
         window.fetch = (input, init) => {
           if (new URL(input instanceof Request ? input.url : String(input), location.href).pathname !== '/api/chat') {
             return original(input, init);
           }
+
+          const body = String(init?.body);
+          const sends = JSON.parse(sessionStorage.getItem('wall-sends') ?? '[]');
+          sends.push({
+            conversation: JSON.parse(body).conversationId,
+            leaked: texts.some((text) => body.includes(text)),
+          });
+          sessionStorage.setItem('wall-sends', JSON.stringify(sends));
 
           return Promise.resolve(
             new Response(
@@ -145,7 +154,7 @@ for (const [width, height, language] of [
           );
         };
       },
-      { id: project.id, viewer: user.id },
+      { texts: recovery.texts },
     );
 
     const log = page.getByRole('log');
@@ -324,6 +333,13 @@ for (const [width, height, language] of [
     await expect(summary).toBeVisible({ timeout: 30000 });
     await expectCompactStatus(false);
 
+    await draftButton.click();
+
+    const recovered = page.getByRole('dialog', { name: draftLabel, exact: true });
+    await expect(recovered.getByRole('textbox')).toHaveValue('QA draft');
+    await recovered.getByRole('button', { name: fr ? 'Fermer' : 'Close', exact: true }).click();
+    await recovery.verify(1);
+
     const restored = await measure('restored');
     expect(restored.queue).toBeLessThanOrEqual(64);
     await inspect();
@@ -386,5 +402,6 @@ for (const [width, height, language] of [
     expect.soft(closed.summary).toBeGreaterThanOrEqual(44);
     expect.soft(open.diff).toBeGreaterThanOrEqual(44);
     expect.soft(open.top).toEqual(closed.top);
+    await recovery.verify(2);
   });
 }

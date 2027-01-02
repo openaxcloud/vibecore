@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { prepareWallDraft } from './helpers/agent-wall-draft';
 
 const api = process.env.SAAS_API_URL ?? 'http://127.0.0.1:3001';
 
@@ -47,10 +48,10 @@ for (const [width, height, language] of [
       { name: 'vc_session', value: token, url: baseURL!, httpOnly: true },
       { name: 'vibecore-lang', value: language, url: baseURL! },
     ]);
-    await page.addInitScript(
-      ({ id, viewer, title }) => {
-        sessionStorage.setItem(JSON.stringify(['ide.chat.draft', viewer, id]), 'Draft QA');
 
+    const recovery = await prepareWallDraft(page, project.id, user.id, 'Draft QA');
+    await page.addInitScript(
+      ({ texts, title }) => {
         const original = window.fetch.bind(window);
 
         window.fetch = (input, init) => {
@@ -59,6 +60,14 @@ for (const [width, height, language] of [
           if (path !== '/api/chat') {
             return original(input, init);
           }
+
+          const body = String(init?.body);
+          const sends = JSON.parse(sessionStorage.getItem('wall-sends') ?? '[]');
+          sends.push({
+            conversation: JSON.parse(body).conversationId,
+            leaked: texts.some((text) => body.includes(text)),
+          });
+          sessionStorage.setItem('wall-sends', JSON.stringify(sends));
 
           return Promise.resolve(
             new Response(
@@ -124,7 +133,7 @@ for (const [width, height, language] of [
           );
         };
       },
-      { id: project.id, viewer: user.id, title: 'Architect' },
+      { texts: recovery.texts, title: 'Architect' },
     );
     await page.goto('/projects/' + project.id + '/ide?lang=' + language, { waitUntil: 'domcontentloaded' });
 
@@ -161,7 +170,14 @@ for (const [width, height, language] of [
       const run = page.getByTestId('mobile-bottom-navigation').getByTestId('button-play-stop');
       await expect(run).toBeVisible();
       await expect(run).not.toHaveAccessibleName(fr ? 'Arrêter la génération' : 'Stop generation');
-      await expect.poll(() => run.evaluate((button) => button.title === button.getAttribute('aria-label'))).toBe(true);
+      await expect
+        .poll(() =>
+          run.evaluate(
+            (button) =>
+              button instanceof HTMLElement && !!button.title && button.title === button.getAttribute('aria-label'),
+          ),
+        )
+        .toBe(true);
     }
 
     await expect(page.locator('.bolt-project-agent-stop-button')).toHaveCount(0);
@@ -189,5 +205,6 @@ for (const [width, height, language] of [
     await expect(box).toBeInViewport({ ratio: 1 });
     await expect(log.getByText('QA response', { exact: true })).toHaveCount(1);
     await page.screenshot({ path: info.outputPath('stopped.png') });
+    await recovery.verify(1);
   });
 }
