@@ -1191,6 +1191,29 @@ export function saveProjectIdeMemory(
   const target = original?.chat?.messages ? previousTarget : active;
 
   if (requested.chat?.messages && target) {
+    /*
+     * Reset clears the old metadata, archives the thread with an empty
+     * replacement, then supplies the new id before React remounts the observer.
+     * Never transfer a turn or an ordinary metadata change.
+     */
+    const reset = original && resetDestinations.get(original);
+    const nextId = requested.chat.metadata?.aiConversationId;
+
+    if (
+      nextId &&
+      requested.chat.clearMessages &&
+      requested.chat.messages.length === 0 &&
+      (reset === nextId ||
+        (conversation === nextId &&
+          nextId !== target.conversationId &&
+          original?.chat?.clearMessages &&
+          original.chat.messages?.length === 0 &&
+          original.chat.metadata &&
+          !original.chat.metadata.aiConversationId))
+    ) {
+      resetDestinations.set(requested, nextId);
+    }
+
     recoveryTargets.set(requested, target);
   }
 
@@ -1338,6 +1361,7 @@ type RecoveryTarget = { viewerId?: string; conversationId?: string; recover: Rec
 
 const recoveryListeners = new Map<string, RecoveryTarget>();
 const recoveryTargets = new WeakMap<ProjectIdeMemory, RecoveryTarget>();
+const resetDestinations = new WeakMap<ProjectIdeMemory, string>();
 
 function recoveryFor(scope: string) {
   const owner = owners.get(scope);
@@ -1354,6 +1378,24 @@ export function observeChatConflict(
 ) {
   const target = { viewerId, conversationId, recover };
   recoveryListeners.set(projectId, target);
+
+  // Only an unsent, explicitly reset thread can follow its new observer.
+  if (viewerId && viewerId === historyViewer() && conversationId) {
+    const scope = scopeKey(projectId);
+    const pending = pendingDirty.get(scope);
+    const requested = pending && rendererPatch.get(pending);
+
+    if (
+      requested &&
+      pendingDebouncedSaves.has(scope) &&
+      versionByProject.has(scope) &&
+      recoveryTargets.get(requested)?.viewerId === viewerId &&
+      resetDestinations.get(requested) === conversationId
+    ) {
+      recoveryTargets.set(requested, target);
+      resetDestinations.delete(requested);
+    }
+  }
 
   return () => {
     if (recoveryListeners.get(projectId) === target) {
@@ -1748,7 +1790,11 @@ async function persistWithRetry(scope: string): Promise<void> {
       throw chatConflictError();
     }
 
-    if (outgoing.chat?.messages && owner !== mounted && (mounted || attempt > 0)) {
+    if (
+      outgoing.chat?.messages &&
+      owner !== mounted &&
+      (mounted || attempt > 0 || resetDestinations.has(outgoing) || (owner?.viewerId && recoveryListeners.size > 0))
+    ) {
       blockedChats.add(scope);
       pendingDirty.delete(scope);
       owner?.recover(outgoing.chat);

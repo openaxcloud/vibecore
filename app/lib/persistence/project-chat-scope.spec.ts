@@ -126,3 +126,99 @@ it('keeps the acknowledged layout and next If-Match when a history reload finish
   expect(reads).toBe(2);
   expect(restored.ui).toEqual({ agentWidth: 500, selectedFile: 'local.ts' });
 });
+
+it.each([
+  'before',
+  'after',
+  'different viewer',
+  'different project',
+  'different thread',
+  'nonempty',
+  'conflict',
+  'detached',
+  'unversioned',
+])('keeps a debounced conversation reset scoped to its exact destination (%s)', async (change) => {
+  bindHistoryViewer('viewer');
+
+  const messages = [{ role: 'user' as const, id: 'u', content: 'example' }];
+
+  const request = vi.fn(async (_url: string, init: RequestInit) => {
+    if (change === 'conflict' && new Headers(init.headers).has('if-match')) {
+      return Response.json(
+        {
+          ideState: {
+            projectId: 'p',
+            version: 2,
+            state: { chat: { metadata: { aiConversationId: 'other' }, messages } },
+          },
+        },
+        { status: 412, headers: { etag: '"2"' } },
+      );
+    }
+
+    return change === 'unversioned' ? Response.json({}) : Response.json({}, { headers: { etag: '"1"' } });
+  });
+  vi.stubGlobal('fetch', request);
+
+  const recover = vi.fn();
+
+  let off = observeChatConflict('p', recover, 'viewer', 'old');
+
+  const initial = saveProjectIdeMemory('p', { chat: { metadata: { aiConversationId: 'old' }, messages } });
+  await flushProjectIdeMemorySaves();
+  await initial;
+  request.mockClear();
+
+  const pending = Promise.allSettled([
+    saveProjectIdeMemory('p', { chat: { metadata: {} } }),
+    saveProjectIdeMemory('p', { chat: { messages: change === 'nonempty' ? messages : [], clearMessages: true } }),
+    saveProjectIdeMemory('p', { chat: { metadata: { aiConversationId: 'new' } } }),
+  ]);
+
+  if (change !== 'after') {
+    off();
+
+    if (change === 'different viewer') {
+      bindHistoryViewer('second');
+    }
+
+    if (change !== 'detached') {
+      off = observeChatConflict(
+        change === 'different project' ? 'q' : 'p',
+        vi.fn(),
+        change === 'different viewer' ? 'second' : 'viewer',
+        change === 'different thread' ? 'other' : 'new',
+      );
+    }
+  }
+
+  await flushProjectIdeMemorySaves();
+
+  const results = await pending;
+  off();
+
+  if (change === 'before' || change === 'after' || change === 'conflict') {
+    expect(request).toHaveBeenCalledTimes(1);
+
+    const [url, init] = request.mock.calls[0];
+    expect(url).toBe('/api/projects/p/ide-state');
+    expect(init.method).toBe('PUT');
+    expect(new Headers(init.headers).get('if-match')).toBe('"1"');
+    expect(JSON.parse(String(init.body)).state.chat).toMatchObject({
+      messages: [],
+      clearMessages: true,
+      metadata: { aiConversationId: 'new' },
+    });
+  } else {
+    expect(request).not.toHaveBeenCalled();
+  }
+
+  const success = change === 'before' || change === 'after';
+  expect(results).toEqual(
+    Array(3).fill(
+      success
+        ? { status: 'fulfilled', value: undefined }
+        : { status: 'rejected', reason: expect.objectContaining({ status: 412 }) },
+    ),
+  );
+});
